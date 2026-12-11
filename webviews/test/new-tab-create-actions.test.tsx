@@ -2,10 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -151,10 +153,10 @@ test("Minimal's searchable create rows open a terminal, a browser tab and a chat
       // A terminal in the tab's folder, with nothing typed.
       {
         method: "tab.open",
-        params: { kind: "terminal", text: "", run: false, inPlace: true, cwd: "/Users/you/src/app" },
+        params: { kind: "terminal", text: "", run: false, inPlace: true, pick: true, cwd: "/Users/you/src/app" },
       },
       // A browser tab on the new tab page (`browser.newTabPage`), with nothing to load.
-      { method: "tab.open", params: { kind: "browser", text: "", inPlace: true } },
+      { method: "tab.open", params: { kind: "browser", text: "", inPlace: true, pick: true } },
       // The page becomes a chat with the agent Return would ask, sending nothing.
       { method: "chat.new", params: expect.objectContaining({ harness: "claude" }) },
     ]);

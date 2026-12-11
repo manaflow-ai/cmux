@@ -9,6 +9,8 @@ extension SidebarListViewComponents {
     /// The layout the list shows: the model's, or during an internal drag
     /// over a slot, the model with the dragged rows moved to that slot.
     func displayLayout() -> SidebarLayout {
+        // Every drag look is made here: a new slot is one trackpad tick (none for the lift's look, none while it holds).
+        if let drag { drag.haptics.update(SidebarDragSlot(drag)) }
         // Over a row's middle the list keeps the last slot (the row highlights instead), and so does a held drag over
         // a group header's: closing the gap there sprang the rows up, and the same still pointer then read a row lower
         // (Leo 2026-11-05). A drop into the group settles into it. A group drawn as its one row has no header, and a drop
@@ -16,23 +18,17 @@ extension SidebarListViewComponents {
         let drag = shownDrag // the running drag, or a dropped one still settling
         // A group drag draws one function of its frozen base and its slot (`SidebarGroupDragPlan.layout`).
         if let group = drag?.group { return group.layout }
-        let shownPosition: DropPosition? = switch drag?.target {
-        case let .position(position)?: position
-        case .ontoWorkspace?: drag?.lastPosition
-        case let .intoGroup(group)?: drag.flatMap { self.drag === $0 && !drawsAsOneRow(group, without: $0.payload) ? $0.lastPosition : nil }
-        default: nil
-        }
         // Held over the band: the list without the dragged rows (the pin drop's outcome, cx-odqn).
         // A tile has no list row to move: the list opens its gap (`options`).
-        guard let drag, drag.pinTarget == nil, drag.tileSource == nil, let position = shownPosition else {
+        guard let drag, let position = slotShown(for: drag) else {
             return SidebarLayout.make(sections: listSections, metrics: metrics, options: options(includeGap: true))
         }
         let o = SidebarDragLook.shown(options(includeGap: false), leaving: leaving)
         // A workspace drag splices its look from the drag's base (`SidebarDragLook`): only the slot's group, or the
         // dragged rows among a section's rows, are laid out again. A state the splice does not lay out falls back here.
-        if case .workspaces = drag.payload, let base = drag.base, base.key == dragBaseKey(drag), let look = base.look, look.options == o,
+        if case .workspaces = drag.payload, let base = drag.base, looksFromBase(drag, base.key), let look = base.look, look.options == o,
            let layout = look.layout(to: position, metrics: metrics) {
-            return layout
+            return withPatches(layout, of: base.key)
         }
         var sections = listSections
         switch drag.payload {
@@ -50,6 +46,19 @@ extension SidebarListViewComponents {
             layout.gapShift = last.maxY + metrics.rowSpacing - first.y
         }
         return layout
+    }
+
+    /// The slot `drag`'s look shows its rows at (the rule `displayLayout` states): its drop's place, the last one
+    /// while the card is over a row's middle or, for the running drag, over a group that keeps its header. None over
+    /// the band, for a tile, and where no gap shows.
+    func slotShown(for drag: Drag) -> DropPosition? {
+        guard drag.pinTarget == nil, drag.tileSource == nil else { return nil }
+        switch drag.target {
+        case let .position(position)?: return position
+        case .ontoWorkspace?: return drag.lastPosition
+        case let .intoGroup(group)?: return self.drag === drag && !drawsAsOneRow(group, without: drag.payload) ? drag.lastPosition : nil
+        default: return nil
+        }
     }
 
     /// A listed document item at `position` (a loose slot, or a slot among a group's members, counted without it),

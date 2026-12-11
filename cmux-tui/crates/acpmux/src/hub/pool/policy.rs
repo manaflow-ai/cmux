@@ -50,6 +50,15 @@ pub struct PoolKey {
     /// starts (`suggestions_at_start`); `None` for a harness that reads none. A change since
     /// leaves the key unmatched, so the entry is discarded, never served under the old switch.
     pub prompt_suggestions: Option<bool>,
+    /// The agent tool servers a session of this shape gets now (`agent_tools::current`, scoped to
+    /// its spawn env), by name: a pooled agent was given its servers as it started, so a change
+    /// since (the cmux tools setting, `agents.cmuxMcp`; `mcp.enabled`; Computer Use
+    /// off) leaves its key unmatched and the entry is discarded, never served with the old servers.
+    pub tool_servers: String,
+    /// The settings file a session of this shape is told to read (`user_settings::resolved_path`,
+    /// which its `cmux` server's env names, `agent_tools::cmux_server`): a pooled agent's server
+    /// was given the file of its start, so another file since leaves its key unmatched.
+    pub settings_file: PathBuf,
     /// The model a Claude Code agent was started on (its `--model`, `started_on`); `None` for
     /// its own default or a harness whose model is in `args` or set after start. A chat that
     /// asked for another model never takes it: Claude Code cannot switch a new session's model
@@ -57,9 +66,46 @@ pub struct PoolKey {
     pub model: Option<String>,
     /// The effort a Claude Code agent was started on (its `--effort`), as `model`.
     pub effort: Option<String>,
+    /// The owner's connection binding its delivered credential carries (`AgentCredential::
+    /// connection`), never a secret: a withdrawal of that binding (Cloud opt-out, Disconnect)
+    /// ends the entry as it ends the chats bound to it (`pool_withdraw_bindings`).
+    pub binding: Option<String>,
+    /// cmux's rules its `session/new` carried (`context_inventory::session_rules`); `None` for a
+    /// harness that takes them another way. Its agent keeps them with the session, so a chat
+    /// that captured other rules never takes it.
+    pub session_rules: Option<String>,
 }
 
 impl PoolKey {
+    /// The fields of `self` another key differs in, by name (never a value: `auth` and
+    /// `account` are fingerprints, and none is logged). A discard logs them, so a spare that
+    /// keeps missing says why.
+    pub fn differing(&self, other: &PoolKey) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        let mut check = |name: &'static str, same: bool| {
+            if !same {
+                out.push(name);
+            }
+        };
+        check("origin", self.origin == other.origin);
+        check("cwd", self.cwd == other.cwd);
+        check("harness", self.harness == other.harness);
+        check("preset", self.preset == other.preset);
+        check("args", self.args == other.args);
+        check("systemPromptSha256", self.system_prompt_sha256 == other.system_prompt_sha256);
+        check("auth", self.auth == other.auth);
+        check("account", self.account == other.account);
+        check("machine", self.machine == other.machine);
+        check("promptSuggestions", self.prompt_suggestions == other.prompt_suggestions);
+        check("toolServers", self.tool_servers == other.tool_servers);
+        check("settingsFile", self.settings_file == other.settings_file);
+        check("model", self.model == other.model);
+        check("effort", self.effort == other.effort);
+        check("binding", self.binding == other.binding);
+        check("sessionRules", self.session_rules == other.session_rules);
+        out
+    }
+
     /// Entries in one slot compete: a new key for a slot replaces the old one.
     fn same_slot(&self, other: &PoolKey) -> bool {
         self.origin == other.origin
@@ -79,6 +125,10 @@ pub enum Role {
     /// The shape of this harness's newest session: one per harness across
     /// folders (`pool.spare`), kept for `pool.spareIdleMinutes`.
     Spare,
+    /// The folder a Cloud machine's next home chat will take (`reserved.rs`):
+    /// kept like a spare, but one per folder and never refilled; once a chat
+    /// takes it, a fresh folder is reserved in its place.
+    Reserved,
 }
 
 enum Slot<T> {
@@ -92,6 +142,7 @@ struct Entry<T> {
     last_used: bool,
     hinted: bool,
     spare: bool,
+    reserved: bool,
     /// When the newest hint for this key came (the per-harness cap keeps the newest).
     hinted_at: Duration,
     slot: Slot<T>,
@@ -105,7 +156,7 @@ struct Entry<T> {
 
 impl<T> Entry<T> {
     fn wanted(&self) -> bool {
-        self.last_used || self.hinted || self.spare
+        self.last_used || self.hinted || self.spare || self.reserved
     }
 
     fn settle(&self) {
@@ -121,8 +172,9 @@ pub enum Take<T> {
     Warming(watch::Receiver<u64>),
     /// Nothing for this key (or a remote-origin key).
     Miss,
-    /// The slot held a session under another key: end it, start cold.
-    Discard(Option<T>),
+    /// The slot held a session under another key: end it, start cold. With the fields the
+    /// keys differed in (`PoolKey::differing`).
+    Discard(Option<T>, Vec<&'static str>),
 }
 
 /// What `want` asks the caller to do.
@@ -156,6 +208,7 @@ pub struct EntryView {
     pub last_used: bool,
     pub hinted: bool,
     pub spare: bool,
+    pub reserved: bool,
     pub state: &'static str,
     pub deadline: Duration,
 }
@@ -196,6 +249,17 @@ impl<T> Pool<T> {
         if key.origin == Origin::Remote {
             return Wanted::default();
         }
+        // A spare never takes a reserved home chat's slot (`reserved.rs`): the reserved entry is
+        // this harness's warm agent in that folder already, on the key a home chat with no pick
+        // asks for. A personal spare moved into the reserved folder on another model replaced it,
+        // so the first home chat started cold (prod journey 45975681836, 11-27: warm-home answered
+        // "another key holds its slot (ready), differing in model"). The spare starts nothing; a
+        // chat that asks for its model starts cold as it would with no spare at all.
+        if role == Role::Spare
+            && self.entries.iter().any(|e| e.reserved && e.key != key && e.key.same_slot(&key))
+        {
+            return Wanted::default();
+        }
         let mut evicted = Vec::new();
         // A new key for an occupied slot: the old entry is discarded.
         let mut i = 0;
@@ -219,7 +283,7 @@ impl<T> Pool<T> {
                         e.hinted_at = now;
                     }
                 }
-                Role::Spare => {}
+                Role::Spare | Role::Reserved => {}
             }
         }
         // One spare per harness, whatever the folder: the newest session's shape.
@@ -244,7 +308,7 @@ impl<T> Pool<T> {
         let start = match self.entries.iter_mut().find(|e| e.key == key) {
             Some(e) => {
                 // A spare waits its own (longer) time, whichever role wanted it now.
-                e.deadline = now + if e.spare { spare_idle } else { idle };
+                e.deadline = now + if e.spare || e.reserved { spare_idle } else { idle };
                 if matches!(e.slot, Slot::Empty) {
                     let generation = self.next_generation;
                     self.next_generation += 1;
@@ -261,10 +325,16 @@ impl<T> Pool<T> {
                     last_used: role == Role::LastUsed,
                     hinted: role == Role::Hinted,
                     spare: role == Role::Spare,
+                    reserved: role == Role::Reserved,
                     hinted_at: now,
                     key,
                     slot: Slot::Warming(generation),
-                    deadline: now + if role == Role::Spare { spare_idle } else { idle },
+                    deadline: now
+                        + if matches!(role, Role::Spare | Role::Reserved) {
+                            spare_idle
+                        } else {
+                            idle
+                        },
                     ready_at: now,
                     settled: watch::channel(0).0,
                 });
@@ -313,6 +383,17 @@ impl<T> Pool<T> {
             released += 1;
         }
         (released, self.drop_unwanted())
+    }
+
+    /// A chat took `key`'s session: when that entry was the reserved one, it is reserved no more
+    /// (its folder is the chat's now) and goes once nothing else wants it. Returns whether it was
+    /// reserved, and what the pool no longer wants.
+    pub fn end_reserved(&mut self, key: &PoolKey) -> (bool, Vec<T>) {
+        let Some(e) = self.entries.iter_mut().find(|e| &e.key == key && e.reserved) else {
+            return (false, Vec::new());
+        };
+        e.reserved = false;
+        (true, self.drop_unwanted())
     }
 
     fn drop_unwanted(&mut self) -> Vec<T> {
@@ -386,10 +467,14 @@ impl<T> Pool<T> {
         {
             let e = self.entries.remove(i);
             e.settle();
-            return Take::Discard(match e.slot {
-                Slot::Ready(t) => Some(t),
-                _ => None,
-            });
+            let fields = e.key.differing(key);
+            return Take::Discard(
+                match e.slot {
+                    Slot::Ready(t) => Some(t),
+                    _ => None,
+                },
+                fields,
+            );
         }
         Take::Miss
     }
@@ -429,8 +514,9 @@ impl<T> Pool<T> {
     }
 
     /// Keep the ready sessions' RSS (`rss`, bytes) at or under `cap`: the
-    /// entry that became ready first is evicted first. Returns the evicted.
-    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<T> {
+    /// entry that became ready first is evicted first. Returns the evicted, each with whether it
+    /// held the spare role (its spare is held then, `spare_guard.rs`).
+    pub fn enforce_cap(&mut self, cap: u64, rss: impl Fn(&T) -> u64) -> Vec<(T, bool)> {
         let mut out = Vec::new();
         loop {
             let total: u64 = self
@@ -457,9 +543,14 @@ impl<T> Pool<T> {
             let e = self.entries.remove(i);
             e.settle();
             if let Slot::Ready(t) = e.slot {
-                out.push(t);
+                out.push((t, e.spare));
             }
         }
+    }
+
+    /// An entry holds or is starting a session for `key`.
+    pub fn holds(&self, key: &PoolKey) -> bool {
+        self.entries.iter().any(|e| &e.key == key && !matches!(e.slot, Slot::Empty))
     }
 
     /// Mutable access to every ready session (RSS updates).
@@ -507,6 +598,23 @@ impl<T> Pool<T> {
             .collect()
     }
 
+    /// Remove every entry whose key `pick` chooses, whatever it holds: a start still warming
+    /// for one finds its key gone and its session comes back to be ended (`complete`).
+    /// Returns the ready sessions, to end.
+    pub fn remove_keys(&mut self, pick: impl Fn(&PoolKey) -> bool) -> Vec<T> {
+        let (gone, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.entries).into_iter().partition(|e| pick(&e.key));
+        self.entries = kept;
+        let mut out = Vec::new();
+        for e in gone {
+            e.settle();
+            if let Slot::Ready(t) = e.slot {
+                out.push(t);
+            }
+        }
+        out
+    }
+
     /// Empty the pool (config reload, shutdown); returns every ready session.
     pub fn clear(&mut self) -> Vec<T> {
         let mut out = Vec::new();
@@ -527,6 +635,7 @@ impl<T> Pool<T> {
                 last_used: e.last_used,
                 hinted: e.hinted,
                 spare: e.spare,
+                reserved: e.reserved,
                 state: match e.slot {
                     Slot::Empty => "empty",
                     Slot::Warming(_) => "warming",
@@ -538,6 +647,6 @@ impl<T> Pool<T> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "policy_tests.rs"]
 mod tests;

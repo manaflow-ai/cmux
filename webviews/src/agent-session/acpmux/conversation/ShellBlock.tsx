@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
 import { lineCount, PREVIEW_LINES, SIDEWAYS_SCROLLER, usePreview, useSidewaysEdge } from "./blockPartsModel";
+import { useLineWindow } from "./lineWindow";
 import { commandFolder } from "./commandFolder";
 import { CopyButton } from "./CopyButton";
 import { menuPartRef } from "./menuParts";
@@ -32,6 +33,10 @@ export function ShellBlock({
   cut,
   footer,
   live = false,
+  took,
+  pending = false,
+  reserve = false,
+  holdExit = false,
 }: {
   id?: string;
   /** Bumped when Find in Chat reveals the call: shows the whole output, not only its end. */
@@ -47,6 +52,17 @@ export function ShellBlock({
   footer?: ReactNode;
   /** The command still runs: its output may yet run past the right edge (conversation.css `data-live`). */
   live?: boolean;
+  /** How long the finished command took ("4.2s", "1h 4m 3s"), beside the label; its row draws no time. */
+  took?: string;
+  /** Its output is being read (a background task's, backgroundTaskOutput.ts): a quiet placeholder in
+   *  the output box until it comes. */
+  pending?: boolean;
+  /** The output box keeps the height a cut output fills (eight lines), whatever comes, so output
+   *  landing in a card drawn before it never moves the rows under it. */
+  reserve?: boolean;
+  /** The exit code's line stands, empty, until a code comes: a failed task's code read later lands
+   *  in it instead of pushing the output down. */
+  holdExit?: boolean;
 }) {
   const t = useT();
   const raw = useOutput(output, reveal);
@@ -61,11 +77,14 @@ export function ShellBlock({
   const preview = usePreview(lines, reveal, tall);
   const marked = raw.cut || Boolean(cut && raw.shown);
   // `outputTail` returns a suffix, so keep the source line number alongside it. Without this,
-  // every memoized chunk appears to start at line zero whenever the live 400-line window slides.
+  // every memoized chunk appears to start at line zero whenever the live 400-line lineWindow slides.
   const shownStartLine =
     raw.text && raw.shown && raw.shown !== raw.text
       ? raw.text.slice(0, raw.text.length - raw.shown.length).split("\n").length - 1
       : 0;
+  // Finished and cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
+  const shownLines = useMemo(() => (raw.shown ? raw.shown.split("\n").length : 0), [raw.shown]);
+  const lineWindow = useLineWindow(body, shownLines, preview.cut && !live, t("shell.label"), lineCount(raw.shown));
   useSidewaysEdge(body);
   // Following first, so the fade reads where the box ends up, not where it was.
   useFollowEnd(body, raw.shown, live && preview.cut);
@@ -85,6 +104,11 @@ export function ShellBlock({
               {folder}
             </span>
           )}
+          {took && (
+            <span className="cv-shell__time" data-find-skip>
+              {took}
+            </span>
+          )}
         </span>
         <span className="cv-shell__actions">
           {/* One choice for every Shell block (blockWrap.ts): shown on this block's hover or focus only,
@@ -94,13 +118,15 @@ export function ShellBlock({
         </span>
       </div>
       {rest && <ShellCommand command={rest} />}
-      {exitCode !== undefined && exitCode !== 0 && (
+      {exitCode !== undefined && exitCode !== 0 ? (
         // Between the command and its output, in the error tone, as Claude Code desktop opens a
         // failed call ("$ ls fixtures", "Exit code 1", then what it printed). The block's own words,
         // not the output: Find in Chat does not count them (chatFind.ts).
         <div className="cv-shell__exit" data-find-skip>
           {t("shell.exit", { code: exitCode })}
         </div>
+      ) : (
+        holdExit && <div className="cv-shell__exit" data-held="" aria-hidden="true" />
       )}
       {/* Empty (a command with no output yet), it draws nothing (conversation.css). */}
       <pre
@@ -109,6 +135,8 @@ export function ShellBlock({
         data-wrap={wrap}
         data-preview={preview.attribute}
         data-live={live || undefined}
+        data-reserve={reserve || undefined}
+        aria-busy={pending || undefined}
         {...SIDEWAYS_SCROLLER}
       >
         {marked && (
@@ -118,7 +146,19 @@ export function ShellBlock({
         )}
         {raw.shown ? (
           <span className="cv-shell__output">
-            <Lines text={raw.shown} windowed={live && !raw.all} startLine={shownStartLine} />
+            <Lines
+              text={raw.shown}
+              windowed={live && !raw.all}
+              startLine={shownStartLine}
+              lineWindow={preview.cut && !live ? lineWindow : undefined}
+            />
+          </span>
+        ) : pending ? (
+          // Three faint bars where the output will print; no words to read or find.
+          <span className="cv-shell__pending" aria-hidden="true" data-find-skip="">
+            <span />
+            <span />
+            <span />
           </span>
         ) : null}
       </pre>

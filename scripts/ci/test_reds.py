@@ -19,7 +19,7 @@ red was other tests. A job-level comparison hid a real crash. So:
    or a summary counts fewer tests than ran) is the head's own red: an unreadable red fails closed.
 4. No base log, or one that names no failing test while the head's does, excuses nothing.
 
-It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest and `bun test` output (a bun
+It reads Swift Testing, XCTest, xcodebuild and xcresult, cargo test, unittest, pytest, `go test` and `bun test` output (a bun
 failure is `FILE > TEST`; a bun run that printed no closing ` N pass` / ` N fail` counts after its last result was cut
 short). It reads only what the steps printed, never the runner's echo of a step's script (echoed).
 
@@ -27,7 +27,8 @@ short). It reads only what the steps printed, never the runner's echo of a step'
 
     test_reds.py runner --job JOB.json [--annotations ANNOTATIONS.json] [--log LOG]
 
-says whether a failed job lost its runner (lost_runner: infra, no verdict, re-run it; exit 0) or has a verdict (exit 1).
+says whether a failed job lost its runner or was shut down under (lost_runner: infra, no verdict, re-run it;
+exit 0) or has a verdict (exit 1).
 `classify` prints one line per reason and exits 0 when the job's red is the base's, 1 when it is the head's own and 2
 when the log names no failing test, crash or cut-short run (not a test red: the caller judges it as before).
 
@@ -80,11 +81,86 @@ FAILED = (
     re.compile(r"✘ Test (\"[^\"\n]*\"|.+?\)) (?:recorded an issue|failed)"),
     re.compile(r"Test Case '-\[(\S+ \S+)\]' failed"),  # XCTest
     re.compile(r"^test (\S+) \.\.\. FAILED$"),  # cargo test
-    re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\))"),  # unittest
+    # unittest, with a subTest's message and parameters kept (`FAIL: test_x (mod.C.test_x) [msg] (path='a.py')`):
+    # a lint that reports each offender as its own subTest is one red per offender, so a new offender inside a test
+    # the base already fails is a new failing item, never "the same red" (hq excuse-key-drops-identity, 2026-11-22).
+    re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$"),
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
+    re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
+    # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
+    # Unread, a Go job named no test and the excuse compared its last words (`FAIL`), the same on every red Go run, so
+    # a head that failed a test the base passed was excused as the base's red (cmuxterm-hq#45339 at e85830ae: 'go vet
+    # + go test' failed TestAnAskPRsLookLeadsTheUnmergedLooksWithABoundedHeadStart, main failed five others).
+    re.compile(r"^\s*--- FAIL: (\S+) \("),
 )
+GO_FAILED = FAILED[-1]
+# go test's per-package verdict, `FAIL\tPKG\tN.NNNs` or `FAIL\tPKG [build failed]` (or `[setup failed]`): a package
+# that failed with no `--- FAIL:` line since the previous one (a compile error, a panic outside a test, a timeout's
+# panic) names no test, so it is unnamed (runner_unnamed) and never excused.
+GO_PACKAGE_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[(?:build|setup) failed\])\s*$")
+# go test's own deadline (`-timeout`, 10m by default): the test binary panics `panic: test timed out after 12m0s`,
+# lists the tests running then, dumps its goroutines and the package line ends it, `FAIL\tPKG\t720.288s`. That panic
+# names the package and its bound, never which test is slow (whichever happened to run last), so its failure is
+# `PKG: test timed out after BOUND` (go_timeouts): a head and a base whose same package ran past the same bound fail
+# the same way, whichever test each was running. cmuxterm-hq#52075 at 7dc1612c (2026-12-09, run 48260370131) and main
+# (run 48262042137) both timed out build-fleet/cmd/controller after 12m0s, running different tests; the package line
+# named no test, so the head's red was refused as "its log reports more failing tests than it names".
+GO_TIMEOUT = re.compile(r"^panic: test timed out after (\S+)$")
+GO_PACKAGE = re.compile(r"^FAIL\t(\S+)\t[\d.]+s\s*$")
+
+
+def go_timeouts(lines) -> list[str]:
+    """`PKG: test timed out after BOUND`, once per package line a go test deadline panic (GO_TIMEOUT) ended."""
+    found: list[str] = []
+    bound = None
+    for text in lines:
+        if match := GO_TIMEOUT.match(text):
+            bound = match.group(1)
+        elif GO_PACKAGE_FAILED.match(text):
+            if bound is not None and (match := GO_PACKAGE.match(text)):
+                found.append(f"{match.group(1)}: test timed out after {bound}")
+            bound = None
+        elif text.startswith("ok  \t"):
+            bound = None
+    return found
+
+
+# go test's compile failure: `# PKG [PKG.test]` (or `# PKG`), the compiler's `FILE.go:L:C: MESSAGE` lines (a CI gate
+# may re-print each as `##[error]FILE.go:...`), and, anywhere in the log (go test prints the package verdicts in
+# order and the build output after them), `FAIL\tPKG [build failed]`. The package line names no test, so it read as
+# unnamed and was never excused, even when base failed to compile the same way: cmuxterm-hq#52519 at 78cc5e14
+# (2026-12-09, run 48314665884) and main both failed cmd/controller with `undefined: clientbundle.AgentHosts` at the
+# same two lines. Its failure is `PKG: build failed: ERRORS`, the compiler's lines sorted and joined whole (file, line,
+# column and message), so it is excused only when base printed exactly those lines for that package; a package line
+# with no compiler line under its header stays unnamed.
+GO_BUILD_HEADER = re.compile(r"^# (\S+)(?: \[\S+\])?\s*$")
+GO_COMPILE_ERROR = re.compile(r"^(?:##\[error\])?(\S+\.go:\d+(?::\d+)?: \S.*?)\s*$")
+GO_BUILD_FAILED = re.compile(r"^FAIL\t(\S+) \[build failed\]\s*$")
+
+
+def go_compile_errors(lines) -> dict[str, list[str]]:
+    """{PKG: the compiler's error lines under its `# PKG` header (GO_COMPILE_ERROR), sorted}, for each header."""
+    found: dict[str, set[str]] = {}
+    pkg = None
+    for text in lines:
+        if match := GO_BUILD_HEADER.match(text):
+            pkg = match.group(1)
+            continue
+        if pkg is not None and (match := GO_COMPILE_ERROR.match(text)):
+            found.setdefault(pkg, set()).add(match.group(1))
+            continue
+        pkg = None
+    return {name: sorted(errors) for name, errors in found.items()}
+
+
+def go_build_failures(lines) -> list[str]:
+    """`PKG: build failed: ERRORS`, once per `FAIL\tPKG [build failed]` line whose package printed compiler lines."""
+    lines = list(lines)
+    errors = go_compile_errors(lines)
+    return [f"{match.group(1)}: build failed: {'; '.join(errors[match.group(1)])}" for text in lines
+            if (match := GO_BUILD_FAILED.match(text)) and errors.get(match.group(1))]
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -119,7 +195,7 @@ ECHO_VALUE = re.compile(r"^  \S")
 GROUP_EDGE = re.compile(r"^##\[(?:group|endgroup)\]")
 # A line that says the job ran tests at all.
 RAN = re.compile(r"[◇✔✘] (?:Test|Suite) |Test Case '-\[|Test Suite '|^test \S+ \.\.\. |^running \d+ tests?$|"
-                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?")
+                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?|^not ok \d+ - ")
 
 SIGNAL = re.compile(r"(?i:exited with unexpected signal code (\d+)|died on signal (\d+)|exited with signal (?:code )?(\d+)|"
                     r"\(signal: (\d+)|terminated by signal (\d+)|signal (\d+) \(SIG[A-Z]+\))")
@@ -148,6 +224,20 @@ SHELL_SIGNAL_NUMBERS = {"Killed": "9", "Terminated": "15", "Hangup": "1", "Inter
 # tests job read as "the test process crashed (signal 9)"). A fault (`Segmentation fault`, a signal code from SwiftPM,
 # an exit status of 128 + N) is a crash wherever it is.
 STEP_ERROR = re.compile(r"^(?:##\[error\]|::error)")
+# The same holds for a unit inside one step: a runner of many units in one step (cmuxterm-hq's
+# scripts/ci/run_parallel.py: `::group::ok   NAME (exit 0, 8 s)`, the unit's log, `::endgroup::`) prints each unit's
+# log under a header naming how the unit ended. A kill inside a unit whose header says exit 0 is that unit's own doing,
+# even when another unit failed the step (2026-11-26: cmuxterm-hq#28312's Fleet tests, run 45790420707, read as "the
+# test process crashed (signal 9)" from the terminate-app unit's cleanup while the step's one red was another unit).
+# A crash needs the unit itself to end on the signal: its header then says a non-zero exit.
+# A unit that failed on an ordinary exit status (1 to 127: its own assertion, as run_parallel prints it: `FAIL NAME (exit
+# 1, 40 s)`) did not die on a signal either; a `Killed` line in its log is a passing test's output inside it
+# (2026-12-09, hq#52466 and hq#52364, Skills tests / Tooling tests: the runner-guest test prints `Killed` for the
+# runuser it stops, in a unit that exited 1 beside the same three exit-1 units red on main, and every PR read as "the
+# test process crashed (signal 9)", never excused). A unit killed by a signal shows a negative status (-9, from
+# os.waitstatus_to_exitcode) or 128 + N.
+UNIT_PASSED = re.compile(r"^(?:##\[group\]|::group::)(?:ok|FAIL) +\S.* \(exit (?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7]), \d+ s\)$")
+UNIT_EDGE = re.compile(r"^(?:##\[(?:group|endgroup)\]|::(?:group|endgroup)::)")
 # Actions may preserve only the shell status when a process dies after printing its test summary.
 # A 128 + signal status is still an abnormal end; a complete summary cannot excuse it as a base red.
 # Match the runner annotation, never a test name or an assertion quoting the diagnostic.
@@ -181,13 +271,23 @@ XCTEST_RESTART = re.compile(r"(?:Restarting after unexpected exit, crash, or tes
                             r"Test Case '-\[)(\S+)[ .](\w+)\]?'? crashed|"
                             r"Restarting after unexpected exit, crash, or test timeout in (\S+?)\.(\w+)\(\)")
 # What the CI wrapper or GitHub prints when a run's results are cut short: an error line, never test output.
+# Each word below is the wrapper's own word, so it is read as a word and never as part of a longer token: `\b` alone
+# let a file name carry it, and any annotation naming such a file called the job cut short. 2026-11-22,
+# cmuxterm-hq eb73df0c's 'go vet + go test' (job 137452468531) was refused as cut short because actions/checkout
+# annotated `##[error]error: Path 'docs/handbook/stalled-work-nobody-moves.md' not uptodate; will not remove from
+# working tree.` -- `\bstalled` inside that path -- while the job ran five more minutes and ended in a plain
+# `FAIL\tcmuxterm-hq/build-fleet/cmd/controller`, a failure the comparison can name. A word in a path or inside a
+# longer identifier (stalled-work..., TestTimeout, timeouts.go) is not that word.
+TOKEN_BEFORE, TOKEN_AFTER = r"(?<![\w./-])", r"(?![\w-])"
 TRUNCATED = re.compile(r"^(?:##\[error\]|::error[^:]*::)\s*(?:no \"Test run with\" summary line|"
-                       r"swift test ended early|reported fewer tests than it ran|swift test stuck|.*\bnever finished\b|"
+                       r"swift test ended early|reported fewer tests than it ran|swift test stuck|"
+                       r".*" + TOKEN_BEFORE + r"never finished" + TOKEN_AFTER + r"|"
                        r"The job running on runner .* has exceeded the maximum execution time|"
                        r"The operation was canceled|.*\blog (?:is|was) truncated|"
                        # the hang watchdog (hung_test_watchdog.py) and run_with_timeout.py
-                       r".*\b(?:timed out after|made no progress|stopped by SIG[A-Z]+|stalled|[Hh]ung test|"
-                       r"[Cc]ancelled test|[Tt]imeout))|^This log was truncated", re.I)
+                       r".*" + TOKEN_BEFORE + r"(?:timed out after|made no progress|stopped by SIG[A-Z]+|stalled|"
+                       r"[Hh]ung test|[Cc]ancelled test|[Tt]imeout)" + TOKEN_AFTER + r")|"
+                       r"^This log was truncated", re.I)
 # package-test-lane.sh suite: a suite the lane named whose tests did not run (all skipped, or skipped for a missing
 # same-tree cmux-tui) is no result: never a base red, whatever the base shows.
 NO_RESULT = re.compile(r"^(?:##\[error\]|::error[^:]*::)\s*.*\brequired tests did not run\b")
@@ -208,6 +308,14 @@ BUN_FILE = re.compile(r"^(?:##\[group\]|::group::)?(\S+\.(?:test|spec)\.[cm]?[jt
 BUN_PACKAGE = re.compile(r"^(?:\./)*(?:\S*?/)?(?:webviews|web)/|^(?:\./)+")
 BUN_ABSOLUTE = re.compile(r"(?<![\w.])/[^\s'\"()]*?/(?:webviews|web)/")
 BUN_RUN = re.compile(r"^bun test v\d")
+# run-step-table.sh's note on a step it stops once a blocking step failed: a bun run in that step was cut short by
+# the table, not by the tests (pr pipeline / linux of manaflow-ai/cmux#76036, run 48442231927: overflow-memory-floor
+# failed and web-tests-affected's bun run was stopped mid-file; the judge read "printed no summary" as its own red).
+STEP_STOPPED = re.compile(r"^##\[notice\]step (\S+) stopped: blocking step (\S+) failed \(fail-fast\)")
+STEP_GROUP = re.compile(r"^##\[group\]([\w.-]+)$")  # a step table step's group; a bun file's group has a path
+# What killed a run that printed no summary, when its step said: a signal, the OOM killer, a shell's 128+N exit.
+RUN_KILLED = re.compile(r"\b(?:Killed|Segmentation fault|Bus error|Aborted|[Oo]ut of memory|oom[- ]kill\w*|"
+                        r"SIG(?:KILL|TERM|SEGV|ABRT|BUS|INT)|signal \d+|(?:exited|exit code|exit status) 1(?:3[4-9]|4[0-3]))\b")
 BUN_TEST = re.compile(r"^\((pass|fail)\) (.+?)(?: \[[0-9.]+m?s\])?$")
 # A stack frame of the failure: `at <anonymous> (/abs/webviews/test/x.test.ts:12:5)`.
 BUN_AT = re.compile(r"^\s*at .*?\(?(\S+\.[cm]?[jt]sx?):(\d+):\d+\)?$")
@@ -224,6 +332,13 @@ RUN_ENDED = re.compile(r"^[✔✘━] Test run with \d+ tests?")
 RUN_COUNT = re.compile(r"^[✔✘━] Test run with (\d{1,9}) tests?")
 # A unittest run (verbose `name (module.Class...) ... ok` lines, or a FAIL/ERROR block) ends with `Ran N tests`.
 UNITTEST_LINE = re.compile(r"^(?:FAIL|ERROR): \w+ \([\w.]+\)|^\w+ \([\w.]+\)(?: \.\.\.|$)")
+# A Python assertion's message (`AssertionError: 'x' unexpectedly found in '<a whole file>'`) quotes what the test
+# compared, so the crash words in it are that text's, never the process dying (cmux#76419, run 47811592468: a
+# test_ci_pr_runner_pool assertion printed .github/workflows/ci-macos.yml, whose comment quotes SwiftPM's "Exited with
+# unexpected signal code N", and land-judge refused a normal exit 1 as "the test process crashed (no signal named)").
+ASSERTION_MESSAGE = re.compile(r"^\s*(?:\w+\.)*AssertionError: ")
+UNITTEST_PENDING = re.compile(r"^\w+ \([\w.]+\) \.\.\. (?!\s*(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$)")
+UNITTEST_VERDICT = re.compile(r"(?: \.\.\. |^\s+)?(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$")
 XC_SUITE_STARTED = re.compile(r"^\s*Test Suite '.+' started at ")
 XC_SUITE_ENDED = re.compile(r"^\s*Test Suite '.+' (?:passed|failed) at ")
 SUITE_STARTED = re.compile(r"^◇ Suite (.+?) started\.")
@@ -245,6 +360,11 @@ def spliced_pass(name: str, text: str) -> bool:
 XC_STARTED = re.compile(r"Test Case '-\[(\S+ \S+)\]' started")
 XC_FINISHED = re.compile(r"Test Case '-\[(\S+ \S+)\]' (?:passed|failed|skipped)")
 CARGO_RUNNING = re.compile(r"^running \d+ tests?$")
+# A failed cargo test's captured output opens with `---- NAME stdout ----` (or stderr) and runs to the next such header
+# or the binary's `failures:` / `test result:` lines; each panic in it is `thread 'NAME' (TID) panicked at
+# FILE:LINE:COL:` (Rust 1.73+; the thread id since 1.88) or `panicked at 'MESSAGE', FILE:LINE:COL` (older).
+CARGO_OUTPUT = re.compile(r"^---- (\S+) std(?:out|err) ----$")
+CARGO_PANIC = re.compile(r"^thread '[^']*'(?: \(\d+\))? panicked at (?:'.*', )?(\S+?:\d+:\d+):?$")
 MANGLED = re.compile(r"\$s([0-9]+)(\w+)")
 DIGITS = "0123456789"
 LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -264,6 +384,9 @@ class Result:
         # A display-named failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
         # whose name already says its suite (`a()`, `Suite.test()`), and for a log that prints no issue line.
         self.sites: dict = {}
+        # A unittest failure's offender units (offender_units): {"test_x (m.C.test_x)": {"tests/a.py"}}, the files and
+        # lint ids its message lists; an empty set for a failure whose message names none.
+        self.units: dict = {}
         self.crashes: list = []
         self.truncated: list = []
         # The runner lines that report more failures than its parsers name (unnamed_failures): with any, no failure of
@@ -282,8 +405,35 @@ class Verdict:
     """own: the head's own red. reasons: why (first the crashes, then truncation, then the new failures).
     shared: failing tests the base fails too."""
 
-    def __init__(self, own: bool, reasons: list, shared: list = ()):
+    def __init__(self, own: bool, reasons: list, shared: list = (), units_new: dict | None = None):
         self.own, self.reasons, self.shared = own, reasons, list(shared)
+        # A failing test the base fails too, here with offender units the base's message does not list: {name: units}.
+        self.units_new = dict(units_new or {})
+
+
+# A step table line that ends the step being read: the next step's group or stop note, or the runner's verdict lines.
+STEP_TABLE_EDGE = re.compile(r"^##\[group\][\w.-]+$|^##\[notice\]step \S+ |^##\[error\]step \S+ |^##\[error\]Process completed")
+
+
+def fail_fast_stopped(lines: list[str]) -> set[int]:
+    """Indices of LINES inside a step table step that fail-fast stopped (STEP_STOPPED, then that step's group, up to
+    the next step's group or the runner's verdict lines). A run cut off there was stopped because another, blocking
+    step failed: that step is the job's red, judged by itself, so the cut-off run is no truncation of its own.
+    cmux#79578 at cd02ac5d (job 149534467850, 2026-12-10): ci-group-guards failed, fail-fast stopped
+    shell-guards-reading-changes inside tests/test_ci_r2_upload_python.sh's unittest run, and the job was refused as
+    "a unittest run printed no `Ran N tests` line" though every failure it named was a base red."""
+    inside, note, stopped = set(), None, False
+    for index, text in enumerate(lines):
+        if match := STEP_STOPPED.match(text):
+            note, stopped = match.group(1), False
+            continue
+        if match := STEP_GROUP.match(text):
+            stopped, note = match.group(1) == note, None
+        elif STEP_TABLE_EDGE.match(text):
+            stopped = False
+        if stopped:
+            inside.add(index)
+    return inside
 
 
 def echoed(lines: list[str]) -> set[int]:
@@ -486,10 +636,11 @@ def is_rule_failure(name: str) -> bool:
 
 def failed_names(lines: list[str]) -> set[str]:
     """The failing tests LINES name: each FAILED pattern's, an xcresult `FAILED:` line's and the names under
-    xcodebuild's `Failing tests:` (XCRESULT_FAILED). LINES are a step's output (lines_of), never its echoed script."""
+    xcodebuild's `Failing tests:` (XCRESULT_FAILED). LINES are a step's output (lines_of), never its echoed script; what
+    a failed cargo test printed is not read (cargo_captured)."""
     found: set[str] = set()
     listing = False
-    for text in lines:
+    for text in outer_lines(lines):
         if text.startswith(TAP_MARKER):
             continue  # structured diagnostics are data, never another raw failure/runtime line
         if listing:
@@ -509,7 +660,83 @@ def failed_names(lines: list[str]) -> set[str]:
             found.add(match.group(1).strip('"'))
         if match := XCRESULT_FAILED.match(text):
             found.add(f"{match.group(1)}.{match.group(2)}")
+    found.update(go_timeouts(outer_lines(lines)))
+    found.update(go_build_failures(outer_lines(lines)))
     return found
+
+
+# A cargo test binary's run, as libtest prints it: `running N tests`, one `test NAME ... ok|FAILED|ignored` line per
+# test, then (when any failed) a `failures:` section: each failed test's captured output under a `---- NAME stdout
+# ----` header, then the closing list (`failures:`, one `    NAME` line per failed test, a blank line) and the run's
+# `test result:` summary. What a test printed is its own output, not the harness's: a test that re-execs its own
+# binary with a filter (acpmux's linux_sandbox::bwrap tests) prints a whole nested run there, `test X ... FAILED`,
+# `failures:` and `test result: FAILED. 0 passed; 1 failed; ...` included. Read as the job's, that nested summary
+# took the cargo since-count and the run's real summary (`6795 passed; 11 failed`) was compared against nothing, so a
+# red identical to base's read as unnamed and could never be excused (2026-11-22, cmux run 45048355800, `acpmux tests
+# (lib, hub_integration)`). cargo_captured finds each run's own summary structurally: the last `test result:` line
+# before the next cargo or step boundary whose closing list names exactly the tests the run's own `test NAME ...
+# FAILED` lines (those before its `failures:` section) named. A run with no such summary (cut short, or a list and
+# FAILED lines that disagree) hides nothing, so it reads as before and an unnamed count there still refuses.
+CARGO_FAILURES_HEADER = "failures:"
+CARGO_FAILURE_NAME = re.compile(r"^ {4}(\S+)$")
+CARGO_RUN_END = re.compile(r"^\s+(?:Running|Doc-tests) \S|^error: test failed\b|^##\[")
+
+
+def _cargo_closing_lists(lines: list[str]) -> tuple[list[int], dict]:
+    """Each line's boundary segment (CARGO_RUN_END starts a new one), and per (segment, the names its closing list
+    names) the `failures:` header index of the last summary there with that closing list (cargo_captured). One pass:
+    each summary walks back over its own blank and `    NAME` lines only, so a log of many runs stays linear."""
+    segments: list[int] = []
+    segment = 0
+    last: dict = {}
+    for n, text in enumerate(lines):
+        if CARGO_RUN_END.match(text):
+            segment += 1
+        segments.append(segment)
+        if not FAILURE_MARKERS[0].match(text):
+            continue
+        k = n - 1
+        while k >= 0 and not lines[k].strip():
+            k -= 1
+        names = set()
+        while k >= 0 and (match := CARGO_FAILURE_NAME.match(lines[k])):
+            names.add(match.group(1))
+            k -= 1
+        if names and k >= 0 and lines[k] == CARGO_FAILURES_HEADER and segments[k] == segment:
+            last[(segment, frozenset(names))] = k
+    return segments, last
+
+
+def cargo_captured(lines: list[str]) -> set[int]:
+    """The indices of LINES (lines_of) that are a failed cargo test's captured output: the lines of a run's
+    `failures:` section before its closing list (see above), which no failure reader counts as the job's."""
+    if not any(text == CARGO_FAILURES_HEADER for text in lines):
+        return set()
+    segments, last = _cargo_closing_lists(lines)
+    hidden: set[int] = set()
+    failed: set[str] = set()
+    n = 0
+    while n < len(lines):
+        text = lines[n]
+        if CARGO_RUNNING.match(text) or CARGO_RUN_END.match(text):
+            failed = set()
+        elif match := FAILED[2].search(text):
+            failed.add(match.group(1))
+        elif text == CARGO_FAILURES_HEADER and failed:
+            closing = last.get((segments[n], frozenset(failed)))
+            if closing is not None and closing >= n:
+                hidden.update(range(n + 1, closing))
+                failed = set()
+                n = closing + 1
+                continue
+        n += 1
+    return hidden
+
+
+def outer_lines(lines: list[str]) -> list[str]:
+    """LINES without what a failed cargo test printed (cargo_captured)."""
+    hidden = cargo_captured(lines)
+    return [text for n, text in enumerate(lines) if n not in hidden] if hidden else lines
 
 
 # A runner's own word that tests failed, whatever names them: a whole-log comparison (base_red_excuse.py's unplaced
@@ -527,9 +754,10 @@ FAILURE_MARKERS = (
 )
 # Each runner's reported failure total, where its summary counts what failed_names names one line per (#41166's
 # review F2: a log with one parsed name and one unparsed failure counted as fully identified, since an unnamed failure
-# was recorded only when no name at all was read). Per invocation: each summary is compared with the lines its own
-# runner's pattern named since that runner's previous summary, so a run that names more never covers one that names
-# fewer:
+# was recorded only when no name at all was read). Per runner, cumulatively over the step: each summary's total is
+# drawn from the names that runner printed which no earlier summary of its accounted for, so a step with several
+# summaries is judged on the sum of its totals against the union of its names (runner_unnamed says why), while a
+# summary reporting more than its runner has left over is still unnamed:
 # - cargo `test result: FAILED. X passed; N failed;` per test binary, against its `test NAME ... FAILED` lines;
 # - unittest `FAILED (failures=N, errors=M, unexpected successes=K)` (each a test or subtest, none of them named by
 #   anything but a `FAIL:` / `ERROR:` line; an unexpected success is named by none), against those lines;
@@ -547,6 +775,12 @@ FAILURE_MARKERS = (
 # an xcresult `FAILED:` line, xcodebuild's `Failing tests:` list) named a failure; likewise a summary line whose count
 # cannot be read.
 CARGO_FAILED_TOTAL = re.compile(r"^test result: FAILED\. \d+ passed; (\d+) failed\b")
+# cargo's closing list, right above its summary: `failures:`, then each failing test indented four spaces. It names
+# what the summary counts even where a test ran a nested `cargo test` of itself, whose own `running 1 test` ... `test
+# result:` printed inside the parent's output and took the parent's `... FAILED` lines as its own (cmux#50445 at
+# fb4bd6c4, run 45036997271: bwrap's real_second_home_mount_hides_denied_names re-ran itself, and acpmux's lib
+# summary `12 failed` read as naming none though its list named all 12).
+CARGO_LISTED = re.compile(r"^    (\S+)$")
 UNITTEST_FAILED_TOTAL = re.compile(r"^FAILED \(([^)]*)\)$")
 UNITTEST_COUNTED = re.compile(r"\b(failures|errors|unexpected successes)=(\d+)")
 PYTEST_TOTAL = re.compile(r"^=+ (.*?) =+$")
@@ -557,8 +791,9 @@ SWIFT_ISSUE_LINE = re.compile(r"✘ (?:Test|Suite) .* recorded an issue\b")
 
 def unnamed_failures(lines: list[str], steps: list[list[str]] | None = None) -> list[str]:
     """The runner lines of LINES (a step's output, lines_of) that report more failures than that runner's lines name
-    (see above), each summary against the names its runner printed since its previous summary: a failure no parser
-    names, which no comparison can tell from another."""
+    (see above), each summary against the names its runner printed that no earlier summary of its accounted for, so
+    the step is judged on the sum of its summaries: a failure no parser names, which no comparison can tell from
+    another."""
     bun = Result()
     read_bun(lines, bun, steps)
     return runner_unnamed(lines) + bun.unnamed
@@ -575,13 +810,28 @@ def unnamed_why(unnamed: list[str]) -> str:
 def runner_unnamed(lines: list[str]) -> list[str]:
     """unnamed_failures of every runner but bun, whose count read_bun sets against the identities it keeps."""
     found: list[str] = []
-    since = Counter()  # per runner, the lines it named since its last summary
+    since = Counter()  # per runner, named failures not yet accounted for by a summary
+    cargo_parents: list[int] = []
     xc_family = 0  # XCTest, xcresult `FAILED:` and xcodebuild listing names, anywhere in LINES
     xc_summaries: list[str] = []
     listing = False
-    for text in lines:
+    cargo_listed: set | None = None  # the names under cargo's last `failures:` heading, while only names follow it
+    go_timeout = False  # a go test deadline panic since the last package line (go_timeouts)
+    compiled = go_compile_errors(outer_lines(lines))  # they name a build failure's package line (go_build_failures)
+    for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
+        # A failed test can print a child libtest run in its captured stdout (bwrap, #46751).
+        # Its summary closes only the child; the parent's named failures still await their summary.
+        if CARGO_RUNNING.match(text):
+            cargo_parents.append(since["cargo"])
+            since["cargo"] = 0
+        if text.strip() == "failures:":
+            cargo_listed = set()
+        elif cargo_listed is not None and (match := CARGO_LISTED.match(text)):
+            cargo_listed.add(match.group(1))
+        elif text.strip() and not CARGO_FAILED_TOTAL.match(text):
+            cargo_listed = None
         if listing:
             if XCODEBUILD_FAILED.match(text):
                 xc_family += 1
@@ -596,12 +846,28 @@ def runner_unnamed(lines: list[str]) -> list[str]:
         for runner, n in (("cargo", 2), ("unittest", 3), ("pytest", 4)):
             if FAILED[n].search(text):
                 since[runner] += 1
+        if GO_FAILED.search(text):
+            since["go"] += 1
+        elif GO_TIMEOUT.match(text):
+            go_timeout = True  # the package line it ends is named by it (go_timeouts)
+        elif GO_PACKAGE_FAILED.match(text):
+            # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
+            built = GO_BUILD_FAILED.match(text)
+            if not since["go"] and not (go_timeout and GO_PACKAGE.match(text)) and \
+                    not (built and compiled.get(built.group(1))):
+                found.append(text)
+            since["go"] = 0
+            go_timeout = False
+        elif text.startswith("ok  \t"):
+            go_timeout = False
         if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
             xc_family += 1
         reported, runner = None, ""
         if FAILURE_MARKERS[0].search(text):
             runner, match = "cargo", CARGO_FAILED_TOTAL.match(text)
             reported = int(match.group(1)) if match else None
+            since[runner] = max(since[runner], len(cargo_listed or ()))
+            cargo_listed = None
         elif (match := UNITTEST_FAILED_TOTAL.match(text)) and (FAILURE_MARKERS[1].search(text)
                                                               or UNITTEST_COUNTED.search(match.group(1))):
             counts = UNITTEST_COUNTED.findall(match.group(1))
@@ -614,10 +880,36 @@ def runner_unnamed(lines: list[str]) -> list[str]:
         elif FAILURE_MARKERS[3].search(text):
             xc_summaries.append(text)
         if runner:
-            # A count that cannot be read is unnamed unless its runner named something since its last summary.
-            if (reported is None and not since[runner]) or (reported is not None and reported > since[runner]):
+            # Cumulative, per runner, across the whole step: each summary's total is drawn from every name that
+            # runner printed and no earlier summary of its has already accounted for, so a step with N summaries is
+            # judged on the sum of its totals against the union of its names, never on the last summary alone. One
+            # `cargo test` command over several targets prints one summary per test binary, and cargo buffers each
+            # binary's block, so the blocks do not line up one-to-one with the names between two summaries: with a
+            # per-summary reset, a small rerun summary (`0 passed; 1 failed; 6945 filtered out`) swallowed the 16
+            # names the lib target had printed and left its own `15 failed` summary with none, which made every
+            # multi-target cargo job inexcusable by arithmetic alone (cmux#50814, run 45075034049, job
+            # `acpmux tests (lib, hub_integration)`). A surplus of names carries forward; a deficit never does, so a
+            # failure no parser names is still unnamed at the summary that reports it (#41166's review F2). Names are
+            # counted per line and never deduplicated by test name across the step, for two measured reasons. Two
+            # test binaries of one invocation can each fail a test of the same path, and that is two failures. And
+            # where a run does print one failure twice (nextest's `failure-output = "immediate-final"`, cmux-tui/
+            # .config/nextest.toml `[profile.ci]`), it prints that failure's `test result:` summary twice as well, so
+            # the duplication is symmetric and a per-line count against summed totals balances exactly; a dedupe
+            # would compare one name against a total of two and refuse a one-test run
+            # (tests/test_test_reds.py EveryRustStepShapeIsNamed).
+            if reported is None:
+                # A count that cannot be read is unnamed unless its runner has a name left unaccounted for; how many
+                # it would draw is unknown, so it draws the whole pool.
+                if not since[runner]:
+                    found.append(text)
+                since[runner] = 0
+            elif reported > since[runner]:
                 found.append(text)
-            since[runner] = 0
+                since[runner] = 0
+            else:
+                since[runner] -= reported
+        if text.startswith("test result: ") and cargo_parents:
+            since["cargo"] = cargo_parents.pop()
     if not xc_family:
         found.extend(xc_summaries)
     return found
@@ -631,7 +923,7 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
     (unnamed_failures) is added to it."""
     counted: Counter = Counter()
     listing = False
-    for text in lines:
+    for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
         if listing:
@@ -643,6 +935,8 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
             listing = True
             continue
         counted.update(failed_names([text]))
+    counted.update(go_timeouts(outer_lines(lines)))
+    counted.update(go_build_failures(outer_lines(lines)))
     bun = Result()
     read_bun(lines, bun, steps)  # STEPS: LINES split by step, so no bun state crosses one
     if unnamed is not None:
@@ -655,6 +949,75 @@ def failed_in(log: str, unnamed: list | None = None) -> Counter:
     """failed_tests of LOG's steps that did not pass, each read as its own step (red_steps)."""
     steps = red_steps(log)
     return failed_tests([text for section in steps for text in section], unnamed, steps)
+
+
+# Offender units: a lint test that fails once for every offender it finds (hq's "Skill policy tests": tests no workflow
+# runs, tailscale callers, hold_fences writers) is one unittest name on the head and on a red base, so comparing names
+# excused every new offender while the base was red (2026-12-09). Its message lists the offenders as paths, path:line
+# or path:rule; each one is a unit, and a head unit the base does not list is the head's own red. Line numbers are
+# masked (the same offender moved), and a line unittest elided (`[161 chars]`, `Diff is N characters long`) names
+# none. A failure whose message names no path on either side has no units: it compares by name as before.
+UNITTEST_FAILED = re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$")
+UNIT_RULE = re.compile(r"^(?:={20,}|-{20,})\s*$")
+UNIT_RAN = re.compile(r"^Ran \d+ tests? in ")
+UNIT_PATH = re.compile(r"(?<![\w/.-])[\w.-]*(?:/[\w.-]+)*\.(?:py|sh|bash|zsh|ya?ml|json|toml|ts|tsx|js|mjs|swift|rs|go|"
+                       r"md|plist|txt|cfg|ini|service|timer|nix|rb|c|h|m|mm|cpp|hpp|kt|java)(?![\w/])")
+UNIT_ELIDED = re.compile(r"\[\d+ chars\]|^Diff is \d+ characters long")
+UNIT_QUOTED = re.compile(r"'([^'\n]+)'|\"([^\"\n]+)\"")
+_UNITS_UNAVAILABLE: set = set()
+
+
+def _unit(text: str) -> str:
+    """TEXT as one offender unit: run-to-run tokens, line numbers, counts and runs of spaces masked."""
+    text = volatile(text.strip().strip("[](),;"))
+    text = re.sub(r"(?<=:)\d+(?=\b)", "N", text)
+    text = re.sub(r"\bline \d+", "line N", text)
+    # A count or a size outside a path is no offender (cmux#78767: nightly.yml at 480,169 bytes on the head and 480,086
+    # on the base is one red); digits inside a path (test_v2.py) or a rule id (E501) stay.
+    text = re.sub(r"(?<![\w/.-])\d[\d,._]*(?![\w/])", "N", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def line_units(text: str) -> set:
+    """The offender units one message line of a failing unittest lists (offender_units)."""
+    if UNIT_ELIDED.search(text):
+        return set()
+    text = re.sub(r"^[-+?] ", "", text)
+    quoted = [one or two for one, two in UNIT_QUOTED.findall(text)]
+    if found := {_unit(part) for part in quoted if UNIT_PATH.search(part)}:
+        return found
+    if not UNIT_PATH.search(text):
+        return set()
+    parts = re.split(r"[,;]\s+", text) if len(UNIT_PATH.findall(text)) > 1 else [text]
+    return {_unit(part) for part in parts if UNIT_PATH.search(part)} - {""}
+
+
+def offender_units(lines: list[str]) -> dict:
+    """Each unittest failure's offender units in LINES (the message after its traceback): {name: set}."""
+    found: dict = {}
+    at = 0
+    while at < len(lines):
+        match = UNITTEST_FAILED.match(lines[at])
+        at += 1
+        if not match:
+            continue
+        units = found.setdefault(match.group(1), set())
+        while at < len(lines) and not UNIT_RULE.match(lines[at]) and not UNITTEST_FAILED.match(lines[at]):
+            at += 1
+        at += 1
+        frames = False
+        while at < len(lines) and not (UNIT_RULE.match(lines[at]) or UNIT_RAN.match(lines[at])
+                                       or UNITTEST_FAILED.match(lines[at])):
+            text = lines[at]
+            at += 1
+            if text.startswith("Traceback (most recent call last)"):
+                frames = True
+                continue
+            if frames and text[:1].isspace():
+                continue
+            frames = False
+            units |= line_units(text)
+    return found
 
 
 def issue_sites(lines: list[str]) -> dict:
@@ -863,6 +1226,10 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
     run_file = ""  # the file of the run that just ended, for run-webviews-tests.sh's retry
     added = None  # the diagnostic the last result line added, which its timeout note replaces
     pending = False  # an unhandled error whose block is being read: recorded when it ends
+    stop_note = None  # (step, blocker) of the newest fail-fast stop note, until its step's group opens
+    step_stop = None  # (step, blocker) when the step table step being read was stopped by fail-fast
+    run_stop = None  # step_stop when the open bun run started
+    killed = ""  # the newest line naming a signal, OOM or 128+N exit since the open run started
     mine: list[BunAttempt] = []
 
     def begin() -> BunAttempt:
@@ -903,14 +1270,24 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         recapped.clear()
 
     def end_run(why: str) -> None:
-        nonlocal open_run
-        if open_run:
-            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}")
-        open_run = False
+        nonlocal open_run, killed
+        if open_run and run_stop is None:
+            cause = f" ({killed[:160]})" if killed else ""
+            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}{cause}")
+        # A run the step table stopped once a blocking step failed is not cut short by its tests: that blocking step
+        # is the job's red and is judged by itself, so the run adds no truncated reason (STEP_STOPPED).
+        open_run, killed = False, ""
 
     for text in lines:
         if SWIFT_TEST_SUMMARY_FIXTURE.search(text):
             continue
+        if match := STEP_STOPPED.match(text):
+            stop_note = (match.group(1), match.group(2))
+        elif match := STEP_GROUP.match(text):
+            step_stop = stop_note if stop_note and stop_note[0] == match.group(1) else None
+            stop_note = None
+        elif open_run and RUN_KILLED.search(text):
+            killed = text.strip()
         if BUN_RUN.match(text) or text == WEB_RETRY:
             recap_failures()
         if BUN_RUN.match(text) or BUN_FILE.match(text) or text == WEB_RETRY or BUN_TEST.match(text) or \
@@ -919,6 +1296,7 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         if BUN_RUN.match(text):
             end_run("the next bun test run started")
             begin()
+            run_stop = step_stop
             open_run = result.ran = True  # a started run is tests, whatever the job is named
             kept = 0
         elif BUN_RECAP.match(text):
@@ -1000,7 +1378,7 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
 # Each log is parsed once per process (2026-11-06, cmux#36356 at 2c9f6957). base_red_excuse.py's window compares the
 # head's log with up to BASE_WINDOW base logs and re-classifies the whole window each time it grows, and classify,
 # classify_any, observations and flaky_failures each read the head again: 50 reads of 6 logs. A `cmux-next daemon
-# tests` log is 20 to 27 MB, about 3 s a read, so that judge spent 110 s of CPU in read() alone and merge_hold's 120 s
+# tests` log is 20 to 27 MB, about 3 s a read, so that judge spent 110 s of CPU in read() alone and land-judge's 120 s
 # bound on the classifier refused the merge three times. A read depends only on the log's text and BUN, so its result
 # is kept by text: each caller gets its own copy, and at most KEEP_PARSED texts are kept (the window's logs, which
 # the judge holds anyway, plus the head), the oldest dropped first.
@@ -1046,7 +1424,11 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
     named: list[str] = []
     crashed = False
     console = False  # inside a vitest console block (VITEST_CONSOLE)
+    unit_output = False  # inside a unittest -v test's own output (its `name (mod.Cls.name) ... ` line has no verdict yet)
+    unit_passed = False  # inside a passing unit's group of a many-unit step (UNIT_PASSED)
     for passing, text in shown:
+        if UNIT_EDGE.match(text):
+            unit_passed = bool(UNIT_PASSED.match(text))
         if SWIFT_TEST_SUMMARY_FIXTURE.search(text):
             continue
         if VITEST_CONSOLE.match(text):
@@ -1054,6 +1436,18 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
             continue
         if console and not text.strip():
             console = False
+        # unittest -v prints `test_x (m.C.test_x) ... ` and the verdict (`ok`, FAIL, ERROR, skipped) after whatever the
+        # test printed, so its indented lines are that test's output: a probe quoting `crash report x.ips: EXC_BAD_ACCESS`
+        # is not the process dying (hq#26226, run 45717138906 job 139565977393: four named module failures read as a
+        # crash). Only the quoted-diagnostic patterns are muted; `Fatal Python error`, a signal exit and a shell kill
+        # still count.
+        if UNITTEST_PENDING.match(text):
+            unit_output = True
+        elif unit_output and not text[:1].isspace():
+            unit_output = False
+        elif unit_output and UNITTEST_VERDICT.search(text):
+            unit_output = False
+        quoted = unit_output and (text[:1].isspace() or bool(UNITTEST_PENDING.match(text)))
         if BUN_PANIC.match(text):
             crashed = True
         if match := XCTEST_RESTART.search(text):
@@ -1065,9 +1459,10 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
         if 1 <= signal_exit <= 64:
             crashed = True
             signals.append(str(signal_exit))
-        killed = SHELL_SIGNAL.search(text) and not passing
+        killed = SHELL_SIGNAL.search(text) and not passing and not unit_passed
         runtime = HELPER_KILLED.search(text) or killed or (
-            (CRASH.search(text) or CRASH_AT_START.search(text) or SIGNALED.search(text)) and not TEST_LINE.search(text) and not HEADING.match(text)
+            ((CRASH.search(text) and not ASSERTION_MESSAGE.match(text)) or (not quoted and (CRASH_AT_START.search(text) or SIGNALED.search(text))))
+            and not TEST_LINE.search(text) and not HEADING.match(text)
             and not console and not WORKERD_UNCAUGHT.match(text))
         if runtime:
             crashed = True
@@ -1090,6 +1485,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
         result.failed |= names
         result.ran = True
     result.sites = issue_sites(real)
+    result.units = offender_units(real)
     unfinished = started - {m.group(1) for text in lines for m in [FINISHED.search(text)] if m}
     # Each cut-into pass closes one start, the longest name it fits (fooBar(), not foo() too); a run's own
     # summary ("✔ Test run with 1 test ...") is never one, so it does not close a test named run().
@@ -1123,8 +1519,10 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
     if any(re.match(r"^=+ test session starts =+$", text) for text in lines[last_end + 1:]):
         result.truncated.append("a pytest session printed no closing summary")
     # Per invocation: unittest activity after the last `Ran N tests` line is a run that never ended.
+    # A run inside a step fail-fast stopped is the blocking step's red, not a cut-short run (fail_fast_stopped).
     last_ran = max((n for n, text in enumerate(lines) if re.match(r"^Ran \d+ tests? in ", text)), default=-1)
-    if any(UNITTEST_LINE.match(text) for text in lines[last_ran + 1:]):
+    stopped = fail_fast_stopped(lines)
+    if any(UNITTEST_LINE.match(text) for n, text in enumerate(lines[last_ran + 1:], last_ran + 1) if n not in stopped):
         result.truncated.append("a unittest run printed no `Ran N tests` line")
     running = sum(1 for text in lines if CARGO_RUNNING.match(text))
     if running > sum(1 for text in lines if text.startswith("test result: ")):
@@ -1150,15 +1548,199 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
 # re-run (ci-failure-attribution.yml re-runs it once; cmuxterm-hq's next-autoland rerun_infra once a head).
 LOST_RUNNER = re.compile(r"lost communication with the server|The runner has received a shutdown signal|"
                          r"The hosted runner encountered an error")
+# The owned runner hook's own refusals while a job starts (hq#53221 at 8c147aef, 2026-12-10: seven non-required checks
+# red on `Initialize containers`: "the controller refused the job's lease: controller answered 503 ... try again", and
+# "no machine took the job within N s"). No step of the PR's ran: infra, a re-run, never its red.
+RUNNER_HOOK_START = re.compile(
+    r"cmux runner-hook: the controller refused the job's lease: controller answered 50[0-4]\b|"
+    r"cmux runner-hook: no machine took the job within \d+ s")
+RUNNER_HOOK_STEPS = re.compile(r"^(?:set up job|initialize containers)$", re.I)
 BLOB_NOT_FOUND = re.compile(r"\bBlobNotFound\b|The specified blob does not exist")
+
+# The same shutdown, seen from the log instead of an annotation. GitHub sends the job's process group SIGTERM and
+# then prints this line, so the step it was in fails with exit 143 (128 + 15) and the job keeps a failed step: the
+# `job with a failed step keeps its verdict` rule below then read the shutdown as the change's own crash. 2026-11-22,
+# cmux#49751's `build / build x86_64-unknown-linux-musl` (run 44986426867, job 137098396057): "Process completed with
+# exit code 143." directly above "The runner has received a shutdown signal.", on a tree whose diff is two
+# cmux-tui/crates/acpmux files, read as "the test process crashed (signal 15)" in a job that runs no tests at all.
+# Three pull requests sat on that reading at once (cmux#49751, cmux#49030 at exit 137, cmuxterm-hq#17509).
+RUNNER_SHUTDOWN = re.compile(r"The runner has received a shutdown signal")
+# 128 + a signal no process raises on itself: SIGHUP 1, SIGINT 2, SIGQUIT 3, SIGKILL 9, SIGTERM 15. Someone sent it
+# (the runner shutting down, a cancel, a preemption, the kernel's OOM killer); a fault raises SIGSEGV, SIGABRT,
+# SIGBUS, SIGILL, SIGFPE or SIGTRAP instead, and those keep their verdict wherever they appear.
+SENT_SIGNAL_EXITS = {129: 1, 130: 2, 131: 3, 137: 9, 143: 15}
+
+
+# The container hook that runs a job's steps on a leased machine also fails the job itself when it loses the machine
+# after the job started: the runner sent no session state, the worker went silent mid-step, the step channel could not
+# be opened or was lost, or the lease-holding step ended. Each is printed as the hook's own `##[error]` line, never a
+# test's, and the step it cut short has no verdict, so the red is the infrastructure's and the job gets a re-run, even
+# when that step reads as failed. A refused lease or no machine in time is RUNNER_HOOK_START's (only on the hook's own
+# start steps). 2026-12-10: pull requests were stopped as their own red on such lines because their logs did not map
+# onto steps (cmux#78970).
+RUNNER_HOOK_INFRA = re.compile(
+    r"^##\[error\]cmux runner-hook: (?:the runner sent no session state|worker lost: |"
+    r"cannot open a step channel on the controller|the step channel was lost while waiting for a machine|"
+    r"the lease-holding step \S+ ended)")
+
+
+def runner_hook_infra(log: str) -> str | None:
+    """Why LOG says the runner hook lost the job's machine mid-job (RUNNER_HOOK_INFRA), or None. Only the hook's own
+    `##[error]` line counts, anchored at the line's start (log_lines), so a test quoting the words cannot match."""
+    for text in log_lines(log):
+        if RUNNER_HOOK_INFRA.match(text):
+            return "its runner hook lost the machine for it: " + text[len("##[error]"):][:200]
+    return None
+
+
+def runner_shut_down(log: str) -> str | None:
+    """Why LOG says the runner was shut down under this job, rather than the job failing, or None.
+
+    Both halves are required: the runner's own shutdown notice, and a step that ended on a signal nobody raises on
+    itself. A test quoting either phrase cannot produce the other -- PROCESS_EXIT matches only the runner's own
+    `##[error]`/`::error` exit annotation, never a test's line."""
+    # log_lines, like every other reader here: the job-logs endpoint prefixes each line with its job, step and
+    # timestamp, and PROCESS_EXIT is anchored at the line's start.
+    lines = log_lines(log)
+    if not any(RUNNER_SHUTDOWN.search(text) for text in lines):
+        return None
+    for text in lines:
+        if (match := PROCESS_EXIT.match(text)) and (number := SENT_SIGNAL_EXITS.get(int(match.group(1)))):
+            return (f"the runner was shut down under it and its step ended with exit {match.group(1)} "
+                    f"(128 + signal {number}, which nothing raises on itself): the job was cut short")
+    return None
+
+
+# A checkout step's red that is the network's or the reused workspace's, never the commit's: a partial clone's blob
+# fetch that stalled (cmux jobs 139514965769, 139502980388, 139501266914, 2026-11-25: "could not fetch <sha> from
+# promisor remote" after curl 28 "Operation too slow"), a fetch GitHub dropped, or a workspace an earlier job left
+# behind. hq handbook sparse-checkout-left-on-a-reused-runner.md rule 8.
+CHECKOUT_INFRA = re.compile(
+    r"from promisor remote|Operation too slow|Failed to connect to|Could not resolve host|unable to access '|"
+    r"RPC failed|early EOF|bad pack header|unexpected disconnect|transfer closed with|the remote end hung up|"
+    r"The requested URL returned error: (?:5\d\d|429)|Connection (?:reset|refused|timed out)|"
+    r"not uptodate\. Cannot merge|not uptodate; will not remove|fatal: not a git repository|index\.lock': File exists|"
+    r"Another git process seems to be running")
+# What the commit or its workflow did: a ref, path or option that is wrong is the PR's own red.
+CHECKOUT_OWN = re.compile(
+    r"not our ref|unadvertised object|couldn't find remote ref|invalid path|pathspec '[^'\n]{0,400}' did not match|"
+    r"Repository not found|could not read Username|Permission to \S{1,200} denied|Input required|"
+    r"Unexpected input|is not a valid|does not exist|Invalid (?:format|repository)")
+CHECKOUT_STEP = re.compile(r"\bcheck[- ]?out\b|actions/checkout", re.I)
+
+
+def checkout_infra(job, log):
+    """Why failed JOB's red is infra (a re-run, no verdict), or None: every failed step is a checkout
+    (actions/checkout), the section of LOG that failed is that action's own (its `##[group]Run actions/checkout`
+    is the last step header before the first `##[error]`), and its lines show a network or workspace failure
+    (CHECKOUT_INFRA) and nothing the commit or workflow caused (CHECKOUT_OWN). A checkout that went on and a later
+    step that failed keeps its verdict, as does a log with no actions/checkout section."""
+    if (job or {}).get("conclusion") != "failure" or not isinstance(log, str):
+        return None
+    steps = [step for step in (job or {}).get("steps") or [] if isinstance(step, dict)]
+    failed = [str(step.get("name") or "") for step in steps if step.get("conclusion") == "failure"]  # step-name: classify
+    if failed and not all(CHECKOUT_STEP.search(name) for name in failed):
+        return None
+    header, section, erred = None, [], False
+    for text in log_lines(log):
+        if text.startswith("##[group]Run "):
+            if erred:
+                break
+            header, section = text[len("##[group]Run "):], []
+            continue
+        section.append(text)
+        erred = erred or text.startswith("##[error]")
+    if not erred or header is None or not header.startswith("actions/checkout"):
+        return None
+    if any(CHECKOUT_OWN.search(text) for text in section):
+        return None
+    hits = [text for text in section if CHECKOUT_INFRA.search(text)]
+    if not hits:
+        return None
+    said = " ".join(hits[-1].removeprefix("##[error]").split())[:200]
+    return f"its checkout step ({header.split()[0]}) failed on the network or a reused workspace: {said}"
+
+
+# A job that died inside actions/checkout, before any step of the change ran: cmux#51655 at fd3c0b17 (2026-11-25),
+# 'cmux-tui spec inventory / changes' (job 139448781664) failed in `Run actions/checkout@...` on "fatal: unable to
+# access 'https://github.com/manaflow-ai/cmux/': Operation too slow" and "could not fetch ... from promisor remote",
+# then "The process '/usr/local/bin/git' failed with exit code 128", and land-judge stopped the land own_red on it as
+# "'changes' is not red on feat-cmux-next". The same reading as leo-workspace tools/ws-check failed_in_checkout
+# (leo-workspace#11281): the step is the last "##[group]Run ..." line before the log's first ##[error], in the raw log
+# and in `gh run view --log` alike. A step the job ran after that error (a checkout with continue-on-error, then the
+# change's own steps) keeps its verdict. Whether the change itself can break the checkout (a submodule pin it moves)
+# is the caller's to read: this reads the log only. The runner's own job-completed hook (`Run '/opt/cmux-job-clean.sh'`
+# on the fleet, after "A job completed hook has been configured ...") is no step of the job: the read ends there.
+CHECKOUT_RUN = "##[group]Run "
+CHECKOUT_ACTION = "actions/checkout@"
+JOB_COMPLETED_HOOK = "A job completed hook has been configured"
+
+
+def died_in_checkout(log):
+    """The first ##[error] line of LOG when it falls inside an actions/checkout step and no other step ran after it,
+    else None."""
+    step = None
+    first = None
+    for line in (log or "").splitlines():
+        if JOB_COMPLETED_HOOK in line:
+            break
+        if CHECKOUT_RUN in line:
+            step = line.split(CHECKOUT_RUN, 1)[1].strip()
+            if first is not None and not step.startswith(CHECKOUT_ACTION):
+                return None  # a step of the job's own ran after the checkout's error
+        elif first is None and "##[error]" in line:
+            if not (step and step.startswith(CHECKOUT_ACTION)):
+                return None
+            first = line.split("##[error]", 1)[1].strip()
+    return first
+
+
+# A job whose runner's own worker process (GitHub.Runner.Worker) crashed under it: 2026-11-25, cmux#50809's
+# `web / react-apps-base-check` (run 45639356121, job 139341128013, runner cmux-runner-pool-c1c-0124) and cmux#50827's
+# (run 45649635922, job 139340766008, cmux-runner-pool-w1b-0056). Each runner's disk filled, its worker could not write
+# its own trace (`System.IO.IOException: No space left on device : '/home/runner/actions-runner/_diag/Worker_...log'`)
+# and died on `Unhandled exception.` in GitHub.Runner.Worker.Program.Main, mid-step with no step failed and no log
+# stored, leaving that stack as the job's one failure annotation. land-judge read it as "its per-test webview verdict
+# names its own reds (react-apps-base-check failed: a red the replay names is the PR's own)" though no test ran. The
+# annotation is the runner's, never a test's: its stack frames name the runner's own assembly, and the full disk is the
+# runner's _diag directory. A job with a failed step keeps its verdict (a test that failed before the crash).
+RUNNER_WORKER_CRASH = re.compile(r"^Unhandled exception\. .*(?:\n.*)*?\n\s+at GitHub\.Runner\.Worker\.", re.M)
+RUNNER_DIAG_FULL = re.compile(r"No space left on device : '[^'\n]*/actions-runner/_diag/[^'\n]*'")
+
+
+def runner_worker_crashed(job, annotations=()):
+    """Why failed JOB's check-run ANNOTATIONS (dicts with "message" and "annotation_level", or plain messages) say its
+    runner's worker crashed under it (RUNNER_WORKER_CRASH, or RUNNER_DIAG_FULL: the runner's own disk full), when no
+    step of JOB failed; else None."""
+    if (job or {}).get("conclusion") != "failure":
+        return None
+    if any(isinstance(step, dict) and step.get("conclusion") == "failure" for step in (job or {}).get("steps") or []):
+        return None
+    for note in annotations or ():
+        if isinstance(note, dict):
+            if (note.get("annotation_level") or "failure") != "failure":
+                continue
+            message = str(note.get("message") or "")
+        else:
+            message = str(note)
+        full = RUNNER_DIAG_FULL.search(message)
+        crash = RUNNER_WORKER_CRASH.search(message)
+        if full or crash:
+            said = (full or crash).group(0).splitlines()[0].strip()
+            return f"its runner's worker crashed ({said[:200]}) before any step of it failed"
+    return None
 
 
 def lost_runner(job, annotations=(), log=None):
     """Why failed JOB (an Actions job or check run) is infra and no verdict, or None. ANNOTATIONS are its check run's
     annotations (dicts with "message" and "annotation_level", or plain messages); LOG, when the caller read it, is
-    its log text or the error its read gave. Any one is enough: a failure annotation that says the runner was lost;
+    its log text or the error its read gave. Any one is enough: a failure annotation that says the runner was lost,
+    or that its worker crashed with no step failed (runner_worker_crashed);
     a job that completed with a step still unfinished and no step failed (the runner stopped reporting mid-step); or
-    a log GitHub never stored (BlobNotFound) with no step failed. A job with a failed step keeps its verdict."""
+    a log GitHub never stored (BlobNotFound) with no step failed. A job with a failed step keeps its verdict, except
+    the one case where the failed step is the shutdown itself (runner_shut_down): the runner's notice in LOG plus a
+    step that ended on a sent signal, and a checkout step that failed on the network or a reused workspace
+    (checkout_infra)."""
     if (job or {}).get("conclusion") != "failure":
         return None
     for note in annotations or ():
@@ -1170,6 +1752,19 @@ def lost_runner(job, annotations=(), log=None):
             message = str(note)
         if LOST_RUNNER.search(message):
             return "its runner was lost: " + " ".join(message.split())[:200]
+    if why := runner_worker_crashed(job, annotations):
+        return why
+    if isinstance(log, str) and (why := runner_shut_down(log)):
+        return why
+    if why := checkout_infra(job, log):
+        return why
+    if isinstance(log, str) and (hit := RUNNER_HOOK_START.search(log)):
+        failed = [str(step.get("name") or "") for step in (job or {}).get("steps") or []  # step-name: classify
+                  if isinstance(step, dict) and step.get("conclusion") == "failure"]
+        if failed and all(RUNNER_HOOK_STEPS.match(name.strip()) for name in failed):
+            return f"the runner hook could not start it: {hit.group(0)[:200]!r}"
+    if isinstance(log, str) and (why := runner_hook_infra(log)):
+        return why
     steps = [step for step in (job or {}).get("steps") or [] if isinstance(step, dict)]
     if any(step.get("conclusion") == "failure" for step in steps):
         return None
@@ -1224,9 +1819,9 @@ def exported_observations(lines: list[str]) -> list[dict] | None:
 def observations(log: str | None) -> list[dict]:
     """Positive named results from a whole run; absence, skips and infrastructure losses are never passes.
 
-    Signatures use the classifier's Bun diagnostics, Swift issue lines or pytest's failure summary. Other readers
-    can still contribute a score, but an empty diagnostic cannot excuse a future failure of that test. Read once
-    per text, like read().
+    Signatures use the classifier's Bun diagnostics, Swift issue lines, pytest's failure summary or cargo's panic
+    sites (cargo_signatures). Other readers can still contribute a score, but an empty diagnostic cannot excuse a
+    future failure of that test. Read once per text, like read().
     """
     if not log:
         return _observations(log)
@@ -1257,10 +1852,13 @@ def _observations(log: str | None) -> list[dict]:
             if match := pattern.search(line):
                 passed.add(match.group(1))
         # Final Swift failure lines include durations; only issue lines are a stable diagnostic. Pytest's short
-        # summary includes the error. A bare FAILED marker from cargo/unittest is not an error signature.
+        # summary includes the error. A bare FAILED marker from cargo/unittest is not an error signature; cargo's
+        # panic sites are (cargo_signatures, below).
         for pattern in (FAILED[0], FAILED[4]):
             if (match := pattern.search(line)) and ("recorded an issue" in line or line.startswith("FAILED ")):
                 signatures.setdefault(match.group(1), []).append(line)
+    for name, sites in cargo_signatures(lines).items():
+        signatures.setdefault(name, []).extend(sites)
     suites = {m.group(1).strip('"') for line in lines for m in [SUITE_FAILED.search(line)] if m}
     failures = {name for name in found.failed if name not in suites and not is_rule_failure(name)}
     return [{"test": name, "outcome": "fail" if name in failures else "pass",
@@ -1268,10 +1866,39 @@ def _observations(log: str | None) -> list[dict]:
              if name in failures else ""} for name in sorted(passed | failures)]
 
 
+
+def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
+    """Each failed cargo test's diagnostic: `panicked at FILE:LINE:COL` for every panic its captured output holds
+    (CARGO_OUTPUT, CARGO_PANIC), by test name. The site, never the message: a Rust panic message is formatted at run
+    time (cmux-next-ios/rust's wireguard_bitrate_adapts_to_a_capped_link prints its ten measured bitrates, different
+    every run; run 43865211609's attempts), so an exact message would never match the same assertion failing again,
+    while the site names the assertion as Swift's issue line does. The thread's name and id are dropped for the same
+    reason. A test whose output names no panic (a process exit, a harness timeout) has none, so no quarantine can
+    excuse it. Each test's sites are an ordered set (a dict): a test's output is the PR's, and a list's membership test
+    over a test that prints a panic site per line was quadratic in its log (PrLogReadersScale)."""
+    found: dict[str, dict[str, None]] = {}
+    name = None
+    for text in lines:
+        if match := CARGO_OUTPUT.match(text):
+            name = match.group(1)
+        elif text == "failures:" or text.startswith("test result: "):
+            name = None
+        elif name is not None and (match := CARGO_PANIC.match(text)):
+            found.setdefault(name, {})[f"panicked at {match.group(1)}"] = None
+    return {name: list(sites) for name, sites in found.items()}
+
 TAP_STATE_URL = "https://raw.githubusercontent.com/manaflow-ai/cmux/ci-test-health/tap-tests.json"
 TAP_MIN_OBSERVATIONS = 8
 TAP_MIN_FLIP_RATE = 0.2
+# The producer's bar for a timing flake: a row under TAP_MIN_FLIP_RATE that it quarantined anyway because its fails
+# differ only in their numbers or stand apart (hq tools/fleet-reconcilers/tap_flakes.py TIMING_MIN_RATE, hq#14483).
+TAP_TIMING_MIN_FLIP_RATE = 0.06
 TAP_MAX_AGE = timedelta(hours=48)
+# A test that failed, then passed on a rerun of the same commit, on this many commits within the producer's 7-day window
+# is quarantined on that rerun evidence even before it has TAP_MIN_OBSERVATIONS base samples (most reruns are on PR
+# heads, which the base ledger never sees). The producer caps the count it publishes at TAP_MAX_RERUN_FLIPS.
+TAP_MIN_RERUN_FLIPS = 2
+TAP_MAX_RERUN_FLIPS = 32
 # Keep the consumer bound to the producer's public snapshot limits. A bounded
 # list prevents malformed state from turning into an unbounded comparison,
 # while the byte cap keeps one diagnostic cheap to inspect.
@@ -1312,6 +1939,20 @@ def _tap_time(value) -> datetime | None:
         return when.astimezone(timezone.utc) if when.tzinfo else None
     except (AttributeError, TypeError, ValueError):
         return None
+
+
+def _numberless(signature: str) -> str:
+    """A diagnostic with its numbers taken out: what stays the same when only a measured value moves."""
+    return re.sub(r"\d+(?:\.\d+)?", "#", signature)
+
+
+def _tap_signature_matches(signature: str, quarantined: list[str]) -> bool:
+    """The exact quarantined diagnostic, or a timing flake's: two or more quarantined signatures that differ only in
+    their numbers also cover the same assertion missed by another amount, never other words."""
+    if signature in quarantined:
+        return True
+    forms = {_numberless(value) for value in quarantined}
+    return len(quarantined) >= 2 and len(forms) == 1 and _numberless(signature) in forms
 
 
 def _tap_quarantine_signatures(value) -> list[str] | None:
@@ -1360,18 +2001,22 @@ def flaky_failures(head_log: str | None, job: str, workflow: str, state: dict | 
         if any(type(value) is not int or value < 0 for value in counts):
             continue
         count, passes, failures, flips = counts
-        if (count < TAP_MIN_OBSERVATIONS or passes + failures != count or not passes or failures < 2
-                or not 2 <= flips < count):
-            continue
         # Recompute instead of trusting a rounded, corrupt or hand-edited score in the JSON.
-        rate = flips / (count - 1)
+        base_flake = (count >= TAP_MIN_OBSERVATIONS and passes + failures == count and passes and failures >= 2
+                      and 2 <= flips < count and flips / (count - 1) >= TAP_TIMING_MIN_FLIP_RATE)
+        reruns = row.get("rerun_flips")
+        rerun_flake = (type(reruns) is int and TAP_MIN_RERUN_FLIPS <= reruns <= TAP_MAX_RERUN_FLIPS
+                       and passes + failures == count)
+        if not base_flake and not rerun_flake:
+            continue
         quarantine = row.get("quarantine")
         historical_signatures = row.get("failure_signatures")
         quarantine_signatures = _tap_quarantine_signatures(
             quarantine.get("signatures") if isinstance(quarantine, dict) else None)
-        if (rate < TAP_MIN_FLIP_RATE or not isinstance(historical_signatures, list)
+        # Under TAP_MIN_FLIP_RATE only the producer's timing-flake rows carry a quarantine; the floor stays its own.
+        if (not isinstance(historical_signatures, list) or not historical_signatures
                 or not all(isinstance(value, str) and value for value in historical_signatures)
-                or quarantine_signatures is None or signature not in quarantine_signatures):
+                or quarantine_signatures is None or not _tap_signature_matches(signature, quarantine_signatures)):
             continue
         if not isinstance(quarantine, dict):
             continue
@@ -1379,7 +2024,9 @@ def flaky_failures(head_log: str | None, job: str, workflow: str, state: dict | 
         if until is None or not now < until <= now + timedelta(days=7) or not isinstance(issue, str) or not re.fullmatch(
                 r"https://github\.com/manaflow-ai/cmux/issues/[1-9]\d*", issue):
             continue
-        known[name] = f"base flake {flips}/{count - 1} flips, quarantine {issue} until {quarantine['until']}"
+        evidence = (f"base flake {flips}/{count - 1} flips" if base_flake
+                    else f"rerun flake on {reruns} commits (failed, then passed on a rerun)")
+        known[name] = f"{evidence}, quarantine {issue} until {quarantine['until']}"
     return known
 
 
@@ -1429,9 +2076,24 @@ def classify(head_log: str | None, base_log: str | None, job: str = "", base: st
                 f"on {base} in {', '.join(sorted(base_result.sites[name]))})" for name in elsewhere]
         reasons.append(f"{len(elsewhere)} display-named test(s) fail in different files on {base}, so the name is "
                        f"two tests, not one red: {'; '.join(said)[:600]}")
-    shared = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    # A test failing on both sides fails as the base's only when the offenders its message lists are among the base's
+    # (offender_units). With no offender read on a side, the name decides as before, and stderr says so.
+    alike = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    grown = {name: sorted(head.units[name] - base_result.units[name]) for name in alike
+             if head.units.get(name) and base_result.units.get(name) and head.units[name] - base_result.units[name]}
+    if grown:
+        said = [f"{name}: {', '.join(units)}" for name, units in grown.items()]
+        reasons.append(f"{len(grown)} test(s) fail here with offender(s) {base} does not list: {'; '.join(said)[:600]}")
+    blind = [name for name in alike if (name in head.units or name in base_result.units)
+             and not (head.units.get(name) and base_result.units.get(name))]
+    if blind and (key := (job, tuple(blind))) not in _UNITS_UNAVAILABLE:
+        _UNITS_UNAVAILABLE.add(key)
+        print(f"unit-level compare unavailable for {job or 'the job'}: {len(blind)} test(s) name no offender on "
+              f"{'both sides' if not any(head.units.get(n) or base_result.units.get(n) for n in blind) else 'one side'}"
+              f", compared by name: {', '.join(blind)[:300]}", file=sys.stderr)
+    shared = [name for name in alike if name not in grown]
     shared += [f"{name} ({why})" for name, why in sorted(flaky.items())]
-    return Verdict(bool(reasons), reasons, shared)
+    return Verdict(bool(reasons), reasons, shared, grown)
 
 
 def tap_flaky_names(log_dir: Path, state: dict, *, workflow: str, job: str) -> list[str]:
@@ -1473,9 +2135,13 @@ def classify_any(head_log: str | None, bases: list, job: str = "", *, flake_stat
         on.setdefault(name, why)
     new = sorted(head.failed - on.keys())
     labels = ", ".join(label for label, _ in verdicts)
+    grown = first.units_new
+    named = [f"{name} (offender(s) none of them lists: {', '.join(grown[name])})" if name in grown else name
+             for name in new]
     reasons = [f"{len(new)} failing test(s) pass, do not run or fail differently on each of {labels}: "
-               f"{'; '.join(new)[:600]}"] if new else []
-    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)])
+               f"{'; '.join(named)[:600]}"] if new else []
+    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)],
+                   {name: grown[name] for name in new if name in grown})
 
 # The webview tests (scripts/ci/run-webviews-tests.sh, bun), judged per test across jobs. One test file runs in
 # a head shard (`react-apps-check (N)`) and, when red, is replayed on the merge parent by `react-apps-base-check (N)`,
@@ -1494,6 +2160,12 @@ WEB_RETRY = "--- retry, alone ---"
 # guards_new_reds.py --label "Webview test": the tests a base replay charged to the change (errors) or found red on
 # the merge parent too (warnings), as GitHub prints the annotations.
 WEB_CHARGED = re.compile(r"^##\[(error|warning)\]" + WEB_FILE + r"(?: > (.+))?$")
+# guards_new_reds.py's `webview test red step (unknown): NAME`: a head red the base replay never reached (its first
+# replay stopped at CMUX_WEB_TEST_STOP_AT, webviews_test_results.py --mark-unreached), deferred to the merge gate. Its
+# annotation is a warning ("base result unavailable"), which WEB_CHARGED alone read as cleared on the merge parent:
+# cmux#54692's replay (job 138764620789) had 593 such tests, 0 charged, and the merge gate compared only its head
+# re-run's one file. An unknown test is compared with the base's runs here like a charged one, never cleared.
+WEB_UNKNOWN = re.compile(r"^webview test red step \(unknown\): " + WEB_FILE + r"(?: > (.+))?$")
 # A base replay's log is two runs (2026-11-08, ci-web.yml react-apps-base-check): first the merge parent's run of the
 # head's red files, then, after this line, the files it charged re-run alone on the head, and guards_new_reds.py's
 # verdict again with that re-run (a test that passed alone there is a warning now, no longer charged). Only the part
@@ -1536,6 +2208,7 @@ class WebFailures:
         self.crashed: set = set()
         self.charged: set = set()
         self.shared: set = set()
+        self.unknown: set = set()  # WEB_UNKNOWN: no base result, compared with the base like a charged test
         self.truncated: list = []
 
 
@@ -1575,6 +2248,9 @@ def web_failures(log: str | None) -> WebFailures:
                 if match := WEB_CHARGED.match(text):
                     (found.charged if match.group(1) == "error" else found.shared).add(
                         match.group(2) + (f" > {match.group(3)}" if match.group(3) else ""))
+                elif match := WEB_UNKNOWN.match(text):
+                    found.unknown.add(match.group(1) + (f" > {match.group(2)}" if match.group(2) else ""))
+            found.shared -= found.unknown
             return found
         texts = lines_of(web_head_part(log))
     for text in texts:
@@ -1608,6 +2284,9 @@ def web_failures(log: str | None) -> WebFailures:
         if match := WEB_CHARGED.match(text):
             (found.charged if match.group(1) == "error" else found.shared).add(
                 match.group(2) + (f" > {match.group(3)}" if match.group(3) else ""))
+            continue
+        if match := WEB_UNKNOWN.match(text):
+            found.unknown.add(match.group(1) + (f" > {match.group(2)}" if match.group(2) else ""))
             continue
         if current is None:
             continue
@@ -1655,7 +2334,7 @@ def web_failures(log: str | None) -> WebFailures:
                              and not text.startswith("(pass) ")), bun=False)
     found.crashed.update(runtime.crashes)
     found.truncated.extend(runtime.truncated)
-
+    found.shared -= found.unknown  # its "base result unavailable" warning is no base verdict
     return found
 
 
@@ -1671,6 +2350,7 @@ def merged_web(logs: list) -> WebFailures:
         out.crashed |= got.crashed
         out.charged |= got.charged
         out.shared |= got.shared
+        out.unknown |= got.unknown
         out.truncated.extend(got.truncated)
     return out
 
@@ -1682,14 +2362,16 @@ def web_head(head_logs: list, job: str = "", base: str = "the base"):
     if not head_logs or any(log is None for log in head_logs):
         return Verdict(True, [f"{job or 'the job'}: its log could not be read, so no test can be compared with {base}"])
     red = web_failures(head_logs[0])
-    names = sorted(red.charged) if red.charged else sorted(red.failed)
+    # The replay's verdict: what it charged, and what it had no base result for (WEB_UNKNOWN), both compared here.
+    replayed = red.charged | red.unknown
+    names = sorted(replayed) if replayed else sorted(red.failed)
     if not names and not red.timed_out and not red.crashed and not red.truncated:
         return None
     # A replay's own log holds the merge parent's runs of those files, never the head's: the head's errors come from
     # the head's other jobs then.
-    head = merged_web([log for log in (head_logs[1:] if red.charged else head_logs) if log is not None])
-    if red.charged:
-        files = {name.split(" > ", 1)[0] for name in red.charged}
+    head = merged_web([log for log in (head_logs[1:] if replayed else head_logs) if log is not None])
+    if replayed:
+        files = {name.split(" > ", 1)[0] for name in replayed}
         # Replay annotations need not name an unhandled error that the head emitted
         # outside a test. Every head diagnostic in the charged files must be compared.
         # A named test the final verdict cleared (a warning: red on the merge parent too, flaky there, or passed alone
@@ -1784,7 +2466,7 @@ def classify_web_window(head_logs: list, windows, job: str = "", base: str = "th
 # its retries spent the time budget, and jobs 129249378930 and 129359593602 were cancelled) never printed its closing
 # summary or a red file's `##[group]FAIL` log: run-webviews-tests.sh keeps each red file's raw log for that summary. Its
 # live `START` / `PASS` / `FAIL` / `TIMEOUT` lines still name every file it judged. So a cancelled shard is judged per
-# file (claude-sr2-coord, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
+# file (the internal-router coordinator, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
 # classified as base red, not 'no verdict'"): the files whose last result is FAIL, and any file it started and never
 # finished (the one running at the cancel), each red on a base webview run of the window. It is never excused when it
 # names no such file (a shard cancelled while green has no failure to share), when a file timed out on its own or the
@@ -1816,9 +2498,11 @@ def web_cut_short(log: str | None) -> tuple[list[str], list[str], list[str]] | N
 
 
 def web_base_red_files(base_logs: list) -> set[str]:
-    """The webview test files the base logs name as red: failed (any of their tests, or the file) or timed out."""
+    """The webview test files the base logs name as red: failed (any of their tests, or the file). A file that only
+    timed out on the base is not red there: a cut-short file is never a base red, on the head or on the base (review
+    of #39840, F1)."""
     seen = merged_web(base_logs)
-    return {name.split(" > ", 1)[0] for name in seen.failed} | set(seen.timed_out)
+    return {name.split(" > ", 1)[0] for name in seen.failed}
 
 
 def classify_web_cut_short(head_log: str | None, windows, job: str = "", base: str = "the base") -> Verdict | None:
@@ -1852,6 +2536,8 @@ def classify_web_cut_short(head_log: str | None, windows, job: str = "", base: s
                           f"{'; '.join(left)[:600]}"], shared)
 
 
+# (Until 2026-11-21; the post-merge batch tier, cmux-next-post-merge.yml, now runs the base web checks and bisects
+# its own reds, so no new `web bisect` lines come. bisect_report still reads the old runs.)
 # A coalesced feat-cmux-next web run (cmux-next-web.yml runs its web checks at most once every 30 minutes, on the
 # newest push, routed from the last run's commit) covers several commits. When its webview tests go red, its
 # `web bisect` job (scripts/ci/web_coalesce.py bisect) re-runs only the new red files, only on those commits, and
@@ -1898,6 +2584,8 @@ GALLERY_CRASH = re.compile(r"\bcrash|Target (?:page, context or browser )?(?:has
 GALLERY_SLOW = "over its ready-time budget"
 # A state past its layout-shift baseline (shift-baseline.ts); older checkers wrote no `shifted` list.
 GALLERY_SHIFT = "past its layout-shift baseline"
+# A state with a layout move the layout-motion contract does not declare (undeclared-baseline.ts).
+GALLERY_UNDECLARED = "makes an undeclared layout move"
 
 
 def gallery_read(text: str | None, keep_known: bool = False) -> Result:
@@ -1933,6 +2621,8 @@ def gallery_read(text: str | None, keep_known: bool = False) -> Result:
         result.failed.add(f"{item.get('state', '')}: {GALLERY_SLOW}")
     for item in found.get("shifted") or []:
         result.failed.add(f"{item.get('state', '')}: {GALLERY_SHIFT}")
+    for item in found.get("undeclared") or []:
+        result.failed.add(f"{item.get('state', '')}: {GALLERY_UNDECLARED}")
     for item in found.get("geometry") or []:
         for violation in item.get("violations") or []:
             result.failed.add(f"{item.get('state', '')}: breaks {violation.get('key', '')}")

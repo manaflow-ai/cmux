@@ -123,28 +123,38 @@ extension AgentPaneView {
 
     /// The paint and engine state a scene capture must wait for before drawing the agent pane.
     public var debugCaptureState: AgentPaneCaptureState {
-        AgentPaneCaptureState(attached: webView.window != nil, loading: webView.isLoading,
-                              chromium: debugShowsChromium, chromiumStarting: debugChromiumStarting,
-                              chromiumShown: debugChromiumPageShown, painted: debugPageHasPainted)
+        let attached = page.map { $0.window != nil } ?? (webKitViewIfLoaded?.window != nil)
+        let loading = webKitViewIfLoaded?.isLoading ?? false
+        return AgentPaneCaptureState(attached: attached, loading: loading,
+                                     chromium: debugShowsChromium, chromiumStarting: debugChromiumStarting,
+                                     chromiumShown: debugChromiumPageShown, painted: debugPageHasPainted)
     }
 
     /// The zoom the chat shows at: view points per page CSS pixel.
     public var debugPageZoom: Double {
         guard let page else { return webView.pageZoom * webView.magnification }
-        return page.showsChromium ? page.debugPageZoom : page.webKitView.pageZoom * page.webKitView.magnification
+        return page.showsChromium || page.webKitViewIfLoaded == nil
+            ? page.debugPageZoom
+            : (page.webKitViewIfLoaded.map { $0.pageZoom * $0.magnification } ?? page.debugPageZoom)
     }
 
     /// The WebKit view that shows the chat (the page host's or the pane's own), which AppKit
     /// clicks go to; nil when the chat shows in Chromium.
     public var debugPageWebView: WKWebView? {
         guard let page else { return webView }
-        return page.showsChromium ? nil : page.webKitView
+        return page.showsChromium ? nil : page.webKitViewIfLoaded
     }
 
     /// A trusted DevTools left click at `x`,`y` (CSS pixels) on a chat shown in Chromium; false
     /// otherwise (``PageWebView/debugPress(x:y:)``).
     public func debugPress(x: Double, y: Double, beforeRelease: (() -> Void)? = nil) async -> Bool {
         await page?.debugPress(x: x, y: y, beforeRelease: beforeRelease) ?? false
+    }
+
+    /// Trusted DevTools key events into the chat shown in Chromium (``PageWebView/debugDevToolsKeys(_:)``); false otherwise.
+    /// - Parameter events: Each `Input.dispatchKeyEvent` call's parameters, in order.
+    public func debugDevToolsKeys(_ events: [[String: any Sendable]]) async -> Bool {
+        await page?.debugDevToolsKeys(events) ?? false
     }
 
     /// The chat's file input `selector` takes the files at `paths`, as a pick in Chromium's open panel

@@ -8,10 +8,11 @@ import QuartzCore
 /// reused for every card; the app's one `HoverCardPanel` hosts it.
 ///
 /// A tab's card (`TabHoverCardLines`, Leo 2026-10-14; the Codex sidebar card, Leo 2026-10-19): the
-/// tab's own glyph (a page's favicon) and title with the tab's status indicator, then one shared
-/// row (`HoverCardRowView`) each for where it is, what it is doing (a colored dot when the title
-/// shows no indicator), the program's own status words and its memory with the last seconds of
-/// CPU as bars, then the thumbnail (Full previews). 13 pt rows on one leading edge.
+/// tab's own glyph (a page's favicon) and title, then one shared row (`HoverCardRowView`) each for
+/// where it is, what it is doing (a colored dot: the tab itself draws the spinner), an agent chat's
+/// latest words, the program's own status words and its memory with the last seconds of CPU as
+/// bars, then the thumbnail (Full previews; not for an agent chat, whose words say more than a
+/// picture of its page at this size). 13 pt rows on one leading edge.
 ///
 /// Leo 2026-11-07 ("is the length of it based off of anything? ... Or should we have it just be the
 /// same size of the, like max width of a tab?"; "Does this need so many symbols?"): the card is as
@@ -43,6 +44,8 @@ final class TabHoverCardView: NSView {
     let placeRow = HoverCardRowView()
     /// What the tab does and for how long, and the agent's model.
     let statusRow = HoverCardRowView()
+    /// An agent chat's latest words (its running prompt, else its last message), two lines in the primary ink.
+    let latestRow = HoverCardRowView()
     /// The program's own words on its status (OSC 7501, cx-6so.36.9): one line, in a quieter
     /// color, so program text never reads as cmux's.
     let detailRow = HoverCardRowView()
@@ -50,14 +53,28 @@ final class TabHoverCardView: NSView {
     let memoryRow = HoverCardRowView()
     private let rows = NSStackView()
     private let thumbnail = NSView()
+    /// The tab's glyph in the middle of the picture frame while the tab has no picture (a page still
+    /// loading, a page never captured), as Chrome's card shows a tab with no preview: the frame keeps its
+    /// size, so the card never changes height when a picture lands or when the next tab has none.
+    private let placeholderIcon = NSImageView()
+    private static var placeholderIconSize: CGFloat { 24 }
     /// The tab's status in the shared indicator, trailing the title's first line.
     /// Follows its panel's occlusion: the panel orders front after the card moves into it.
-    private let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
+    let activity: StatusIndicatorView = { let view = StatusIndicatorView(); view.tracksWindowOcclusion = true; return view }()
     private var titleTrailing: NSLayoutConstraint?
     private var titleLeading: NSLayoutConstraint?
     private var rowsTop: NSLayoutConstraint?
     private static var indicatorSize: CGFloat { 13 }
     private var thumbnailHeight: NSLayoutConstraint?
+    /// A tab card keeps room for the title's second line, so a one-line title ("github.com") and a two-line
+    /// one give cards of one height: a sweep across them no longer steps the card by a line (user 2026-11-20).
+    /// Measured on a two-line label in the title's font, so it is the height a wrapped title takes.
+    private lazy var titleTwoLines: NSLayoutConstraint = {
+        let probe = ChromeLabel(wrappingLabelWithString: "X\nX")
+        probe.font = titleLabel.font
+        probe.maximumNumberOfLines = 2
+        return titleLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: ceil(probe.fittingSize.height))
+    }()
     private var thumbnailTop: NSLayoutConstraint?
     /// Group cards list at most this many member titles.
     static let maxGroupLines = 8
@@ -71,8 +88,11 @@ final class TabHoverCardView: NSView {
         super.init(frame: .zero)
         let content = self
         titleLabel.font = HoverCardStyle.shared.titleFont
+        // Two lines, the second truncated, as Chrome's card titles a tab. A truncating break mode alone turns
+        // wrapping off (as NSCell's does): the title was one cut line ("Comparing 9650ac9f5...", user 2026-11-20).
         titleLabel.maximumNumberOfLines = 2
-        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.lineBreakMode = .byWordWrapping
+        titleLabel.truncatesLastVisibleLine = true
         titleLabel.preferredMaxLayoutWidth = Self.restWidth - 2 * Self.padding
         kindIcon.imageScaling = .scaleProportionallyUpOrDown
         thumbnail.wantsLayer = true
@@ -80,10 +100,13 @@ final class TabHoverCardView: NSView {
         thumbnail.layer?.cornerCurve = .continuous
         thumbnail.layer?.masksToBounds = true
         thumbnail.layer?.contentsGravity = .resizeAspectFill
+        placeholderIcon.imageScaling = .scaleProportionallyUpOrDown
+        placeholderIcon.translatesAutoresizingMaskIntoConstraints = false
+        thumbnail.addSubview(placeholderIcon)
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = HoverCardStyle.shared.rowGap
-        for row in [placeRow, statusRow, detailRow, memoryRow] {
+        for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] {
             row.isHidden = true
             rows.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: rows.widthAnchor).isActive = true
@@ -108,6 +131,10 @@ final class TabHoverCardView: NSView {
             thumbnail.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: p),
             thumbnail.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -p),
             thumbnail.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -p),
+            placeholderIcon.centerXAnchor.constraint(equalTo: thumbnail.centerXAnchor),
+            placeholderIcon.centerYAnchor.constraint(equalTo: thumbnail.centerYAnchor),
+            placeholderIcon.widthAnchor.constraint(equalToConstant: Self.placeholderIconSize),
+            placeholderIcon.heightAnchor.constraint(equalToConstant: Self.placeholderIconSize),
         ])
         let leading = titleLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: p)
         let rowsTop = rows.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: HoverCardStyle.shared.titleGap)
@@ -136,8 +163,10 @@ final class TabHoverCardView: NSView {
             titleLabel.textColor = Palette.textPrimary
             thumbnail.layer?.backgroundColor = Palette.hoverFill.cgColor
             setKindIcon(tint: Palette.textSecondary)
+            placeholderIcon.image = iconImage(tint: Palette.textTertiary, size: Self.placeholderIconSize)
         }
-        for row in [placeRow, statusRow, detailRow, memoryRow] { row.applyColors() }
+        updatePlaceholder()
+        for row in [placeRow, statusRow, latestRow, detailRow, memoryRow] { row.applyColors() }
     }
 
     func configure(_ content: TabHoverCardContent) {
@@ -148,11 +177,15 @@ final class TabHoverCardView: NSView {
                 cpuHistory.removeAll()
             }
             self.item = item
-            setActivity(item.indicator, style: item.busyStyle)
+            titleTwoLines.isActive = true
+            // The tab under the card already draws its spinner: the card says the state once, as its status row's dot
+            // (Leo 2026-11-27, a chat tab's card with a second spinner by its title: "this hover preview is a bit stuff").
+            setActivity(.idle, style: nil)
             render()
             // The thumbnail frame is the controller's: it shows or hides once the tab's own is known.
         case .group(let group, let titles):
             item = nil
+            titleTwoLines.isActive = false
             report = nil
             cpuHistory.removeAll()
             let shown = titles.prefix(Self.maxGroupLines)
@@ -161,7 +194,7 @@ final class TabHoverCardView: NSView {
             titleLabel.stringValue = group.name.isEmpty ? Strings.groupTabCount(titles.count) : group.name
             setCardWidth(Self.restWidth)
             set(placeRow, HoverCardRowContent(text: lines.joined(separator: "\n"), lines: lines.count))
-            for row in [statusRow, detailRow, memoryRow] { set(row, nil) }
+            for row in [statusRow, latestRow, detailRow, memoryRow] { set(row, nil) }
             setActivity(.idle, style: nil)
             setThumbnailVisible(false)
         }
@@ -197,9 +230,11 @@ final class TabHoverCardView: NSView {
         set(placeRow, lines.place.map { HoverCardRowContent(text: $0) }, truncation: .byTruncatingMiddle)
         // The run state as a dot in its color, unless the title's indicator already shows it.
         let tone = TabHoverCardLines.tone(item)
-        set(statusRow, lines.status.map {
-            HoverCardRowContent(text: $0, accessory: activity.isHidden ? tone.map(HoverCardAccessory.dot) : nil)
+        let dot = activity.isHidden ? tone.map(HoverCardAccessory.dot) : nil
+        set(statusRow, statusText(lines.status, item: item, dot: dot).map {
+            HoverCardRowContent(text: $0.text, lines: $0.lines, accessory: dot)
         })
+        set(latestRow, lines.latest.map { HoverCardRowContent(text: $0, ink: .primary, lines: TabHoverCardLines.latestLines) })
         set(detailRow, lines.detail.map { HoverCardRowContent(text: $0, ink: .tertiary) })
         set(memoryRow, lines.memory.map { HoverCardRowContent(text: $0, accessory: cpuBars()) })
     }
@@ -233,9 +268,24 @@ final class TabHoverCardView: NSView {
         ((cardWidth - 2 * padding) * 10 / 16).rounded()
     }
 
-    /// The memory row's bars: the tab's CPU over the last seconds, warm at a core, hot at two.
+    /// The status line beside its dot: "Needs input · 40s · Opus 5.5" on one line when it fits, else the model whole on
+    /// a second line, never a cut name ("Needs input · 40s · O…", the #64979 readback).
+    private func statusText(_ status: String?, item: TabItem, dot: HoverCardAccessory?) -> (text: String, lines: Int)? {
+        guard let status else { return nil }
+        guard let model = item.hover.model, !model.isEmpty else { return (status, 1) }
+        let font = HoverCardStyle.shared.secondaryFont
+        let mark = dot == nil ? 0 : HoverCardAccessoryView.dotSize + HoverCardRowView.iconGap
+        let room = cardWidth - (rowsLeading?.constant ?? Self.padding) - Self.padding - mark
+        guard (status as NSString).size(withAttributes: [.font: font]).width > room else { return (status, 1) }
+        var facts = item.hover
+        facts.model = nil
+        return TabHoverCardLines.status(facts, now: Date()).map { ($0 + "\n" + model, 2) } ?? (status, 1)
+    }
+
+    /// The memory row's bars: the tab's CPU over the last seconds, warm at a core, hot at two; none under 5% of a
+    /// core in every sample, where each bar is a 1 pt speck read as a stray mark (the #64979 readback).
     private func cpuBars() -> HoverCardAccessory? {
-        guard !cpuHistory.isEmpty else { return nil }
+        guard let busiest = cpuHistory.max(), busiest >= 0.05 else { return nil }
         let newest = cpuHistory.last ?? 0
         let tone: HoverCardTone = newest >= 2 ? .danger : newest >= 1 ? .attention : .secondary
         let peak = max(1, cpuHistory.max() ?? 0)
@@ -244,12 +294,22 @@ final class TabHoverCardView: NSView {
 
     /// The title's leading glyph: the tab's own icon, tinted like the strip draws it (a favicon as is).
     private func setKindIcon(tint: NSColor) {
+        kindIcon.image = iconImage(tint: tint, size: Self.iconSize)
+        kindIcon.isHidden = kindIcon.image == nil
+        titleLeading?.constant = Self.padding + (kindIcon.isHidden ? 0 : Self.iconSize + Metrics.space2)
+        rowsLeading?.constant = titleLeading?.constant ?? Self.padding
+        updateTitleWidth()
+    }
+
+    /// The tab's own glyph at `size`, tinted like the strip draws it (a favicon as is); nil for a tab with none.
+    private func iconImage(tint: NSColor, size: CGFloat) -> NSImage? {
         let scale = window?.backingScaleFactor ?? 2
-        let size = Self.iconSize
         let cg: CGImage? = switch item?.icon {
         case .image(let image)?: image.cgImage
         case .agentMark(let brand)?:
             TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: size, scale: scale)
+        case .terminalAgentMark(let brand)?:
+            TabAgentMarkCache.shared.image(brand: brand, tint: tint, size: size, scale: scale, terminal: DesignSettings.shared.terminalAgentMarks)
         case .icon(let name)?:
             TabPackIconCache.shared.image(name: name, tint: tint, size: size, scale: scale)
                 ?? TabSymbolCache.shared.image(named: IconCatalog.bundled.entry(for: name)?.sf ?? "questionmark.square.dashed",
@@ -258,11 +318,7 @@ final class TabHoverCardView: NSView {
             TabSymbolCache.shared.image(named: name, tint: tint, pointSize: Metrics.smallIconSize, size: size, scale: scale)
         case .none?, nil: nil
         }
-        kindIcon.image = cg.map { NSImage(cgImage: $0, size: NSSize(width: size, height: size)) }
-        kindIcon.isHidden = kindIcon.image == nil
-        titleLeading?.constant = Self.padding + (kindIcon.isHidden ? 0 : Self.iconSize + Metrics.space2)
-        rowsLeading?.constant = titleLeading?.constant ?? Self.padding
-        updateTitleWidth()
+        return cg.map { NSImage(cgImage: $0, size: NSSize(width: size, height: size)) }
     }
 
     /// A row shows only with content; a stack row that hides gives up its line.
@@ -307,11 +363,14 @@ final class TabHoverCardView: NSView {
     /// The thumbnail the card shows.
     private(set) var thumbnailImage: CGImage?
 
-    /// Only a thumbnail landing in an empty frame fades in; one tab's image
-    /// replacing another's swaps at once (two tabs never blend).
-    func setThumbnail(_ image: CGImage?) {
-        let landing = thumbnailImage == nil && image != nil
+    /// The tab's picture, or nil for the placeholder (the tab's glyph on the frame's fill). With `fades`,
+    /// a picture landing on the placeholder fades in (a fetch that took a while); otherwise, and always
+    /// when one tab's picture replaces another's, it swaps at once (two tabs never blend, and a sweep across
+    /// tabs whose pictures are at hand draws each tab's picture in the frame its card moves).
+    func setThumbnail(_ image: CGImage?, fades: Bool = true) {
+        let landing = fades && thumbnailImage == nil && image != nil
         thumbnailImage = image
+        updatePlaceholder()
         guard let layer = thumbnail.layer else { return }
         performWithTheme {
             layer.backgroundColor = Palette.hoverFill.cgColor
@@ -319,6 +378,14 @@ final class TabHoverCardView: NSView {
         layer.actions = landing ? ["contents": Motion.crossfadeAction] : nil
         Motion.hoverCards.transaction(landing ? .crossfade : nil) { layer.contents = image }
     }
+
+    /// The glyph shows only while the frame has no picture.
+    private func updatePlaceholder() {
+        placeholderIcon.isHidden = thumbnailImage != nil || placeholderIcon.image == nil
+    }
+
+    /// Whether the frame shows the placeholder now (tests).
+    var showsPlaceholder: Bool { showsThumbnail && !placeholderIcon.isHidden }
 }
 
 extension TabHoverCardView: HoverCardTextReporting {
