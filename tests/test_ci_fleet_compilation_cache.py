@@ -157,7 +157,8 @@ class FleetCacheTests(unittest.TestCase):
         command = prelude + step[start:]
         command = "\n".join(line[10:] for line in command.splitlines() if line.startswith("          "))
         # The extracted cache section starts after the full step's hedge/fail-fast setup.
-        setup = 'hedge_marker="$RUNNER_TEMP/hedge-primary-compile-failed"; nightly_fail_fast() { :; }\n'
+        setup = ('hedge_marker="$RUNNER_TEMP/hedge-primary-compile-failed"; '
+                 'nightly_fail_fast() { :; }; nightly_phase() { :; }\n')
         return setup + warm_cache(step, command)
 
     def _run_nightly_release_stub(self, diagnostic, **extra_env):
