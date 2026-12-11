@@ -19,6 +19,16 @@ text = re.sub(r"^( *if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
 text = re.sub(r"^( *if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
 open(p, "w").write(text)
 ' "$WORKFLOW_FILE"
+# #80049 leads every runs-on that can name a nightly-only label with the rc-dry/** clause (mac-std, publishes nothing);
+# tests/test_nightly_rc_dry_publishes_nothing.py owns that clause. Drop exactly it here, so the runner checks below
+# still match the rest of each expression whole.
+python3 -c '
+import sys
+p = sys.argv[1]
+clause = "startsWith(github.ref, '"'"'refs/heads/rc-dry/'"'"') && github.repository_owner == '"'"'manaflow-ai'"'"' && '"'"'mac-std'"'"' || "
+text = open(p).read()
+open(p, "w").write(text.replace("${{ " + clause, "${{ "))
+' "$WORKFLOW_FILE"
 # The compilation-cache refreshers nightly.yml calls (its refresh-compilation-caches job), read the same way.
 CACHE_FILE="$(mktemp "${TMPDIR:-/tmp}/nightly-cache-expanded.XXXXXX")"
 python3 "$ROOT_DIR/tests/nightly_workflow_text.py" nightly-compilation-cache.yml > "$CACHE_FILE"
