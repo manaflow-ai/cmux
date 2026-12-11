@@ -1033,10 +1033,18 @@ def second_window_judge():
     decoy_state = decoy.get("result") if isinstance(decoy.get("result"), dict) else decoy
     prompts = [r for r in (decoy_state or {}).get("transcript") or [] if r.get("kind") in ("user", "assistant")]
     origin = (space_chat.get("composerInputs") or {}).get("origin")
-    check("chat", "C8", origin == "remote" and S.get("c1_passed") is True and not prompts
-          and ((decoy_state or {}).get("composerInputs") or {}).get("origin") == "local",
+    # The decoy as the daemon and the app's resolver see it (no agent page needed: runs 3-5 found no page for a chat
+    # of a window behind the run's): a tab of This Mac's daemon with no session (nothing was sent to it).
+    decoy_tab = next((t for t in all_tabs() if t["id"] == c8["decoy"]), {})
+    where = rpc("debug.remote.origin", {"pane": decoy_tab.get("pane")}) if decoy_tab.get("pane") else {}
+    decoy_row = next((t for t in (where.get("pane") or {}).get("tabs") or [] if t.get("id") == c8["decoy"]), {})
+    page_origin = ((decoy_state or {}).get("composerInputs") or {}).get("origin")
+    on_this_mac = (where.get("pane") or {}).get("daemon_local") is True and decoy_row.get("origin") == "home"
+    check("chat", "C8", origin == "remote" and S.get("c1_passed") is True and not prompts and not decoy_tab.get("agent_session")
+          and on_this_mac and page_origin in (None, "local"),
           space_chat_origin=origin, c1_passed=S.get("c1_passed"), decoy_rows=prompts[:3], decoy_error=decoy.get("error"),
-          decoy_origin=((decoy_state or {}).get("composerInputs") or {}).get("origin"), windows=c8.get("windows"))
+          decoy_tab=decoy_tab, decoy_resolver=decoy_row, decoy_daemon_local=(where.get("pane") or {}).get("daemon_local"),
+          decoy_page_origin=page_origin, windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
 
 
 @owns("C6")
