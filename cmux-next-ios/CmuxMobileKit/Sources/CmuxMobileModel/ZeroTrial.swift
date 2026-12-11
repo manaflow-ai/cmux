@@ -12,6 +12,8 @@ public enum ZeroTrial {
     public static let fixes: [(name: String, value: String)] = [
         ("tabs.stillsOnOpen", "settled"),
         ("chat.rowText", "picture"),
+        ("chat.cellFit", "cell"),
+        ("chat.roomEdge", "glide"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
