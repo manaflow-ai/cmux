@@ -780,6 +780,10 @@ path = "tests/test_ci_no_blacksmith_labels.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_feed_dmg_download_retries.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_nightly_push_throttle.py"
 lane = "linux-guard"
 
@@ -1918,6 +1922,10 @@ path = "tests/test_pr_status.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_pr_target_trust_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_gh_budget_wait.py"
 lane = "linux-guard"
 
@@ -1983,6 +1991,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_switch_routes.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_overflow_gate_first.py"
 lane = "linux-guard"
 
 [[test]]
@@ -2778,6 +2790,10 @@ path = "tests/test_ci_apt_ensure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rfd0135_gates_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cla_guard_lander_successor.py"
 lane = "linux-guard"
 
@@ -2803,4 +2819,12 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_pool_rescue_overlay_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_need_secret_noop_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_publication_outcome.py"
 lane = "linux-guard"

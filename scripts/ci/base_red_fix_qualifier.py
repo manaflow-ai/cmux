@@ -6,7 +6,7 @@
 
 Leo, 2026-12-04, after merging cmux#74263, #74286 and #74247 by hand: "i merged those 3 / hoenstly those i think
 could/should be auto merged too", then "auto approved and stuff". A pull request qualifies only when every rule
-below holds; the workflow then has the manaflow-cmux-pr-autofix App approve that exact head commit, and the
+below holds; the workflow then has the cmux-bot App approve that exact head commit, and the
 usual land queue merges it on green CI. Anything that fails a rule waits for a person, as before.
 
   1. base: into feat-cmux-next or main, from this repository (no fork), not a draft, open.
@@ -47,7 +47,7 @@ from typing import Callable, Iterable
 
 BASES = ("feat-cmux-next", "main")
 LABEL = "base-red-auto-approved"
-APP_LOGIN = "manaflow-cmux-pr-autofix[bot]"
+APP_LOGIN = "cmux-bot[bot]"
 MAX_FILES = 12
 MAX_LINES = 300
 MAX_WORKFLOW_LINES = 10

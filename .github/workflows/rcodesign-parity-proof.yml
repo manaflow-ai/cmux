@@ -867,7 +867,7 @@ jobs:
           PY
           )"
           echo "old: $old_url"
-          curl --fail --silent --show-error --location --retry 3 -o old.dmg "$old_url"
+          curl --fail --silent --show-error --location --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o old.dmg "$old_url"
           hdiutil attach -nobrowse -readonly -mountpoint /Volumes/old old.dmg
           ditto "/Volumes/old/$APP_NAME.app" "old/$APP_NAME.app"
           hdiutil detach /Volumes/old
