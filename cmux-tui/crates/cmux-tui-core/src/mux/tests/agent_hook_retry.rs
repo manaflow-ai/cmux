@@ -184,8 +184,7 @@ fn a_plugin_projection_lost_after_journal_commit_is_reconciled_from_the_roster()
     assert_eq!(entry.agent_source(), AgentSource::Plugin);
     assert_eq!(entry.agent.as_deref(), Some("codex"));
     assert_eq!(entry.session.as_deref(), Some("pid:42"));
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -565,8 +564,7 @@ fn assert_live_hook_catchup_retry_budget(replay: bool) {
 
     connection.execute_batch("DROP TRIGGER fail_catchup_notification").unwrap();
     drop(connection);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -666,8 +664,7 @@ fn sessionless_legacy_hook_identity_survives_restart() {
     mux.apply_agent_hook_record(&ingress("SessionStart"), 1).unwrap();
     let first_session_id = mux.agent_hook_fences.lock().unwrap()[&terminal_id].session_id.clone();
     assert_eq!(first_session_id, format!("legacy:{terminal_id}:1"));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open_persistent_test_mux("legacy-marker", &root);
     assert_eq!(mux.agent_hook_fences.lock().unwrap()[&terminal_id].session_id, first_session_id);
@@ -685,8 +682,7 @@ fn sessionless_legacy_hook_identity_survives_restart() {
         ),
         JournalHookTransition::Apply(session_id) if session_id == first_session_id
     ));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -724,7 +720,6 @@ fn a_projected_hooks_retry_row_is_cleared_in_the_writer_batch() {
         own_commits, 0,
         "{own_commits} of {HOOKS} projected hooks cleared their retry row in a commit of its own"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(root);
 }

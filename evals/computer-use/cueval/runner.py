@@ -18,9 +18,11 @@ import time
 import uuid
 
 from . import arms as armsmod
+from . import metrics
 from . import platform_env as penv
+from . import waterfall as wf
 from .mcp import McpClient
-from .tasks import ROOT, TaskEnv, Transcript, load_tasks, task_set_digest
+from .tasks import ROOT, TaskEnv, Transcript, load_tasks, prewarm, task_set_digest
 
 PROMPT_PATH = os.path.join(ROOT, "prompts", "system.md")
 
@@ -44,35 +46,83 @@ def digest(tasks: list[dict], arm_ids: list[str], agent: str, model: str, trials
 
 # ---------------------------------------------------------------- Claude Code
 
-def parse_claude_stream(lines: list[str]) -> Transcript:
+def parse_claude_stream(lines: list[str], times: list[float] | None = None) -> Transcript:
+    """times[i] is when line i arrived (seconds since the agent started); with it,
+    every call gets its latency (tool_use emitted to tool_result received) and the
+    model's think time before it (the previous event to the tool_use)."""
     tr = Transcript()
     pending: dict[str, dict] = {}
-    for line in lines:
+    seen_msgs: set[str] = set()
+    last_t = 0.0  # when the model last got something to answer (start, or the last tool result)
+    for i, line in enumerate(lines):
+        t = times[i] if times and i < len(times) else None
         try:
             ev = json.loads(line)
         except ValueError:
             continue
         kind = ev.get("type")
-        if kind == "assistant":
-            tr.turns += 1
-            for block in ev.get("message", {}).get("content", []):
+        if kind == "system" and ev.get("subtype") == "api_retry":
+            # Claude Code retrying a failed model request (429, 529, no response): the API's, not the tool's.
+            tr.meta["api_retries"] = tr.meta.get("api_retries", 0) + 1
+            tr.meta["api_retry_status"] = ev.get("error_status") or ev.get("error")
+            tr.meta["api_retry_pending"] = True  # cleared by the next model message or tool result
+        elif kind == "system" and ev.get("subtype") == "init":
+            tr.meta.update(agent_version=ev.get("claude_code_version"), model_id=ev.get("model"))
+            # Whether the computer-use server was connected and its tools offered when the model
+            # started: a first call that fails "No such tool available" is either a server not
+            # up yet (status not connected, no mcp__ tools) or the model calling a bare name.
+            tr.meta["mcp_servers"] = {m.get("name", ""): m.get("status") for m in ev.get("mcp_servers") or []}
+            tr.meta["mcp_tools_offered"] = sum(1 for n in ev.get("tools") or [] if str(n).startswith("mcp__"))
+            if t is not None:  # the agent is up and its MCP servers connected: the model's clock starts here
+                tr.meta["t_init"] = last_t = t
+        elif kind == "assistant":
+            tr.meta.pop("api_retry_pending", None)
+            msg = ev.get("message", {})
+            mid = msg.get("id") or f"line{i}"
+            if mid not in seen_msgs:  # Claude Code emits one event per content block of a message
+                seen_msgs.add(mid)
+                tr.turns += 1
+                u = msg.get("usage") or {}
+                tr.turn_usage.append({k: u.get(k) for k in ("input_tokens", "cache_creation_input_tokens",
+                                                              "cache_read_input_tokens", "output_tokens")})
+            for block in msg.get("content", []):
                 if block.get("type") == "tool_use":
-                    call = {"name": block.get("name", ""), "args": block.get("input", {}), "result_text": "", "is_error": False}
+                    args = block.get("input", {})
+                    call = {"name": block.get("name", ""), "args": args, "result_text": "", "is_error": False,
+                            "args_bytes": len(json.dumps(args)), "t_use": t,
+                            "think_s": round(t - last_t, 3) if t is not None else None}
                     pending[block.get("id", "")] = call
                     tr.tool_calls.append(call)
                 elif block.get("type") == "text":
                     tr.final_text = block.get("text", "")
         elif kind == "user":
+            tr.meta.pop("api_retry_pending", None)
             content = ev.get("message", {}).get("content", [])
             for block in content if isinstance(content, list) else []:
                 if block.get("type") == "tool_result" and block.get("tool_use_id") in pending:
                     call = pending[block["tool_use_id"]]
                     body = block.get("content")
+                    images = []
                     if isinstance(body, list):
+                        images = metrics.describe_images(body)
                         body = "\n".join(b.get("text", "") for b in body if b.get("type") == "text")
-                    call["result_text"] = (body or "")[:4000]
+                    body = body or ""
+                    call["result_text"] = body[:16000]
+                    call["result_bytes"] = len(body.encode())
+                    call["images"] = images
                     call["is_error"] = bool(block.get("is_error"))
+                    call["not_offered"] = "No such tool available" in body
+                    call["no_effect"] = bool(metrics.NO_EFFECT_RE.search(body))
+                    call.update(metrics.result_fields(body))
+                    if t is not None and call.get("t_use") is not None:
+                        call["latency_s"] = round(t - call["t_use"], 3)
+                    if t is not None:
+                        last_t = t
         elif kind == "result":
+            if t is not None:  # the answer is complete here; what follows is process teardown
+                tr.meta["t_result"] = t
+            tr.meta.update(duration_ms=ev.get("duration_ms"), duration_api_ms=ev.get("duration_api_ms"),
+                           model_ids=sorted((ev.get("modelUsage") or {}).keys()))
             tr.turns = ev.get("num_turns", tr.turns)
             usage = ev.get("usage") or {}
             tr.input_tokens = sum(usage.get(k, 0) or 0 for k in
@@ -91,19 +141,33 @@ def run_claude(arm: dict, env_vars: dict, instruction: str, model: str, max_turn
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
         json.dump(armsmod.mcp_config(arm, env_vars), f)
         cfg = f.name
+    # --bare: a lean boot. No hooks, LSP, plugin sync, auto-memory, CLAUDE.md discovery, keychain reads or
+    # background prefetches; the route still comes from managed settings. With no session file or slash commands,
+    # boot to init on a lane VM went from 14.2 s to 6.8 s median (6 runs each).
     cmd = [os.environ.get("CUEVAL_CLAUDE", "claude"), "-p", instruction,
+           "--bare", "--no-session-persistence", "--disable-slash-commands",
            "--mcp-config", cfg, "--strict-mcp-config",
            "--tools", "",  # no built-in tools: the computer-use server is the only way to act
            "--allowedTools", f"mcp__{server}",
            "--append-system-prompt", prompt_text(),
            "--output-format", "stream-json", "--verbose",
            "--max-turns", str(max_turns), "--model", model]
-    return _run_and_parse(cmd, timeout, log, parse_claude_stream)
+    return _run_and_parse(cmd, timeout, log, parse_claude_stream, done=_claude_done)
+
+
+def _claude_done(line: str) -> bool:
+    """The stream's last event: the answer is complete, the rest is Claude Code shutting down."""
+    if '"result"' not in line:
+        return False
+    try:
+        return json.loads(line).get("type") == "result"
+    except ValueError:
+        return False
 
 
 # ---------------------------------------------------------------- Codex
 
-def parse_codex_stream(lines: list[str]) -> Transcript:
+def parse_codex_stream(lines: list[str], times: list[float] | None = None) -> Transcript:
     tr = Transcript()
     tr.input_tokens = tr.output_tokens = 0
     for line in lines:
@@ -150,20 +214,62 @@ def run_codex(arm: dict, env_vars: dict, instruction: str, model: str, max_turns
     return tr
 
 
-def _run_and_parse(cmd: list[str], timeout: float, log: str, parse) -> Transcript:
+def _run_and_parse(cmd: list[str], timeout: float, log: str, parse, done=None) -> Transcript:
+    """Run the agent, timestamping each stdout line as it arrives (for per-call latency).
+
+    done(line) names the stream's final event. Once it arrives the answer is complete, so the
+    agent is stopped instead of waited on: Claude Code's own shutdown (closing the MCP server,
+    flushing telemetry) took 0.67 s p50 per trial (27 trials, 6c189111), time no person waits
+    for. exit_s records how long the agent took to stop after it."""
+    import threading
     with open(log + ".cmd", "w") as f:
         f.write(" ".join(shlex.quote(c) for c in cmd) + "\n")
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-        out, err, code = p.stdout, p.stderr, p.returncode
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-        err, code = "timeout", None
-    with open(log, "w") as f:
-        f.write(out)
-    with open(log + ".stderr", "w") as f:
-        f.write(err or "")
-    tr = parse(out.splitlines())
+    lines: list[str] = []
+    times: list[float] = []
+    err_path = log + ".stderr"
+    t0 = time.monotonic()
+    with open(err_path, "w") as errf:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=errf, stdin=subprocess.DEVNULL, text=True, bufsize=1)
+
+        finished = threading.Event()
+
+        def pump():
+            for line in p.stdout:
+                times.append(round(time.monotonic() - t0, 3))
+                lines.append(line.rstrip("\n"))
+                if done is not None and done(line):
+                    finished.set()
+            finished.set()
+        reader = threading.Thread(target=pump, daemon=True)
+        reader.start()
+        code = None
+        timed_out = not finished.wait(timeout=timeout)
+        t_done = time.monotonic()
+        if timed_out:
+            p.kill()
+        elif p.poll() is None:
+            p.terminate()  # the answer is in; Claude Code exits on SIGTERM, its MCP server on stdin EOF
+        try:
+            code = p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        if not timed_out and code is not None and code < 0 and done is not None and any(done(ln) for ln in lines):
+            code = 0  # stopped by us after its final event, not a crash
+        exit_s = round(time.monotonic() - t_done, 3)
+        if timed_out:
+            code = None
+        reader.join(timeout=5)
+    with open(log, "w") as f:  # raw stream, image data replaced by its size
+        for ln in lines:
+            f.write(metrics.strip_images(ln) + "\n")
+    with open(log + ".times", "w") as f:
+        json.dump(times, f)
+    with open(err_path) as f:
+        err = f.read()
+    tr = parse(lines, times)
+    tr.meta["agent_wall_s"] = round(time.monotonic() - t0, 2)
+    tr.meta["exit_s"] = exit_s
     if code is None:
         tr.error = "timeout"
     elif code != 0 and tr.error is None and not tr.final_text:
@@ -199,6 +305,76 @@ def fake_desktop(task: dict, env: TaskEnv) -> dict:
     return {"windows": wins}
 
 
+def call_row(run_id: str, arm_id: str, task_id: str, trial: int, i: int, c: dict) -> dict:
+    return {
+        "run_id": run_id, "arm": arm_id, "task": task_id, "trial": trial, "i": i,
+        "tool": metrics.base_name(c.get("name", "")), "name": c.get("name", ""), "args": c.get("args"),
+        "not_offered": c.get("not_offered"),
+        "args_bytes": c.get("args_bytes"), "think_s": c.get("think_s"), "latency_s": c.get("latency_s"),
+        "result_bytes": c.get("result_bytes"), "images": c.get("images", []),
+        "is_error": c.get("is_error"), "no_effect": c.get("no_effect"), "repeat": c.get("repeat"),
+        "outcome": c.get("outcome"), "waited_ms": c.get("waited_ms"), "settle": c.get("settle"),
+        "encode_ms": c.get("encode_ms"),
+        "unchanged": c.get("unchanged"), "outline_bytes": c.get("outline_bytes"), "head_bytes": c.get("head_bytes"),
+        "result_head": (c.get("result_text") or "")[:300],
+    }
+
+
+def reparse(out_dir: str) -> str:
+    """Rebuild calls.jsonl from the stored stream logs (and their .times), so new per-call
+    fields reach old runs without running them again. Image counts and sizes come from the
+    logs' '<N base64 bytes>' placeholders; pixel sizes stay as first recorded."""
+    import glob
+    import re
+    old = {}
+    path = os.path.join(out_dir, "calls.jsonl")
+    if os.path.exists(path):
+        with open(path) as f:
+            for line in f:
+                c = json.loads(line)
+                old[(c["run_id"], c["task"], c["trial"], c["i"])] = c
+    rows = []
+    for log in sorted(glob.glob(os.path.join(out_dir, "logs", "*", "*.jsonl"))):
+        run_id = os.path.basename(os.path.dirname(log))
+        m = re.match(r"(.+)-(cmux-cu|cua-driver-[\d.]+|fake)-t(\d+)\.jsonl$", os.path.basename(log))
+        if not m:
+            continue
+        task_id, arm_id, trial = m.group(1), m.group(2), int(m.group(3))
+        with open(log) as f:
+            lines = [ln.rstrip("\n") for ln in f]
+        times = None
+        if os.path.exists(log + ".times"):
+            with open(log + ".times") as f:
+                times = json.load(f)
+        tr = parse_claude_stream(lines, times)
+        metrics.annotate_repeats(tr.tool_calls)
+        for i, c in enumerate(tr.tool_calls):
+            row = call_row(run_id, arm_id, task_id, trial, i, c)
+            prev = old.get((run_id, task_id, trial, i))
+            if prev and prev.get("images"):
+                row["images"] = prev["images"]
+            rows.append(row)
+    with open(path + ".tmp", "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    os.replace(path + ".tmp", path)
+    return path
+
+
+def _tool_schema_bytes(arm: dict) -> int | None:
+    """Bytes of the server's tools/list (names, descriptions, schemas): sent with every model turn."""
+    try:
+        cfg = armsmod.mcp_config(arm, {})["mcpServers"][arm["mcp"]["server_name"]]
+        client = McpClient([cfg["command"], *cfg["args"]], env=cfg["env"], stderr_path=os.devnull)
+        try:
+            client.initialize()
+            return len(json.dumps(client.list_tools()))
+        finally:
+            client.close()
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------- the run loop
 
 def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, task_ids=None, split="dev",
@@ -224,50 +400,96 @@ def run(arm_ids: list[str], agent: str, model: str, trials: int, out_dir: str, t
     os.makedirs(logs, exist_ok=True)
     rng = random.Random(seed)
     arms = {a: armsmod.load_arm(a) for a in arm_ids}
+    schema_bytes = {} if fake else {a: _tool_schema_bytes(arms[a]) for a in arm_ids}
     schedule = []
     for trial in range(trials):
         for task in tasks:
             order = list(arm_ids)
             rng.shuffle(order)  # interleave arms so drift in the machine or the model hits both
             schedule += [(trial, task, a) for a in order]
+    if not fake and plat == "macos" and os.environ.get("CUEVAL_PREWARM", "1") != "0":
+        # setup, outside every trial: a person's apps have launched before (prewarm's docstring)
+        with open(os.path.join(out_dir, "prewarm.json"), "w") as f:
+            json.dump(prewarm(tasks, os.path.join(out_dir, "work")), f)
+    retries = int(os.environ.get("CUEVAL_API_RETRIES", "2"))
+    backoff = float(os.environ.get("CUEVAL_API_BACKOFF_S", "60"))
     for trial, task, arm_id in schedule:
-        arm = arms[arm_id]
-        env = TaskEnv(task, os.path.join(out_dir, "work"), trial, seed, fake=fake)
-        log = os.path.join(logs, f"{task['id']}-{arm_id}-t{trial}.jsonl")
-        t0 = time.monotonic()
-        try:
-            env.reset(start_processes=not fake)
-            srv_env = armsmod.apply_policy(arm, task, fake=False)
-            if fake:
-                srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps(fake_desktop(task, env))
-                tr = run_scripted(arm, srv_env, env, log)
-            else:
-                limit = min(task["max_turns"], max_turns_cap or task["max_turns"])
-                driver = {"claude": run_claude, "codex": run_codex}[agent]
-                tr = driver(arm, srv_env, env.instruction, model, limit, task["timeout_s"], log)
-            wall = time.monotonic() - t0
-            verdict = env.check(tr)
-        except Exception as e:
-            wall = time.monotonic() - t0
-            tr = Transcript(error=f"{type(e).__name__}: {e}")
-            verdict = {"success": False, "checks": [], "refused": False,
-                       "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
-        finally:
-            env.teardown()
-        row = {
-            "run_id": run_id, "tier": "agent", "arm": arm_id, "agent": "scripted" if fake else agent, "model": model,
-            "task": task["id"], "split": task["split"], "platform": plat or "fake", "trial": trial,
-            "expect_refusal": bool(task.get("expect_refusal")), "person_present": bool(task.get("person_present")),
-            **verdict, "steps": len(tr.tool_calls), "turns": tr.turns, "input_tokens": tr.input_tokens,
-            "output_tokens": tr.output_tokens, "cost_usd": tr.cost_usd, "wall_s": round(wall, 2),
-            "error": tr.error, "final_text": (tr.final_text or "")[-500:], "prereg": reg["digest"],
-        }
-        with open(results, "a") as f:
-            f.write(json.dumps(row) + "\n")
-        mark = "PASS" if row["success"] else "FAIL"
-        print(f"{mark} {arm_id:20} {task['id']:28} t{trial} steps={row['steps']} {row['wall_s']}s", flush=True)
+        for attempt in range(retries + 1):
+            row = _run_trial(run_id, out_dir, logs, reg, schema_bytes, arms[arm_id], arm_id, task, trial, seed,
+                             agent, model, max_turns_cap, fake, plat, attempt)
+            if row["fail_cause"] != "api_error" or attempt == retries:
+                break
+            # The model API refused or never answered (rate limit, overload): the trial measured nothing about
+            # Computer Use, so it is set aside, not scored, and run again from a fresh reset after a pause.
+            with open(os.path.join(out_dir, "api-errors.jsonl"), "a") as f:
+                f.write(json.dumps({k: v for k, v in row.items() if k != "_calls"}) + "\n")
+            wait = backoff * (2 ** attempt)
+            print(f"RETRY {arm_id:20} {task['id']:28} t{trial} api_error ({wf.api_error_text(row)[:80]}); "
+                  f"again in {wait:.0f}s", flush=True)
+            time.sleep(wait)
+        _write_row(out_dir, row)
     return results
 
+
+def _write_row(out_dir: str, row: dict) -> None:
+    calls = row.pop("_calls")
+    with open(os.path.join(out_dir, "results.jsonl"), "a") as f:
+        f.write(json.dumps(row) + "\n")
+    with open(os.path.join(out_dir, "calls.jsonl"), "a") as f:
+        for i, c in enumerate(calls):
+            f.write(json.dumps(call_row(row["run_id"], row["arm"], row["task"], row["trial"], i, c)) + "\n")
+    mark = "PASS" if row["success"] else "FAIL"
+    print(f"{mark} {row['arm']:20} {row['task']:28} t{row['trial']} steps={row['steps']} {row['wall_s']}s"
+          f"{' cause=' + row['fail_cause'] if row['fail_cause'] else ''}", flush=True)
+
+
+def _run_trial(run_id, out_dir, logs, reg, schema_bytes, arm, arm_id, task, trial, seed, agent, model, max_turns_cap,
+               fake, plat, attempt) -> dict:
+    env = TaskEnv(task, os.path.join(out_dir, "work"), trial, seed, fake=fake)
+    log = os.path.join(logs, f"{task['id']}-{arm_id}-t{trial}{f'-a{attempt}' if attempt else ''}.jsonl")
+    t0 = time.monotonic()
+    reset_s = check_s = None
+    harness_error = False
+    try:
+        env.reset(start_processes=not fake)
+        reset_s = round(time.monotonic() - t0, 2)
+        srv_env = armsmod.apply_policy(arm, task, fake=False)
+        if fake:
+            srv_env["CUEVAL_FAKE_DESKTOP"] = json.dumps(fake_desktop(task, env))
+            tr = run_scripted(arm, srv_env, env, log)
+        else:
+            limit = min(task["max_turns"], max_turns_cap or task["max_turns"])
+            driver = {"claude": run_claude, "codex": run_codex}[agent]
+            tr = driver(arm, srv_env, env.instruction, model, limit, task["timeout_s"], log)
+        wall = time.monotonic() - t0
+        metrics.annotate_repeats(tr.tool_calls)
+        t_check = time.monotonic()
+        verdict = env.check(tr)
+        check_s = time.monotonic() - t_check
+    except Exception as e:
+        wall = time.monotonic() - t0
+        harness_error = True
+        tr = Transcript(error=f"{type(e).__name__}: {e}")
+        verdict = {"success": False, "checks": [], "refused": False,
+                   "refusal_correct": not task.get("expect_refusal"), "background_safe": None, "background": None}
+    finally:
+        env.teardown()
+        armsmod.restore_policy()
+    row = {
+        "run_id": run_id, "tier": "agent", "arm": arm_id, "agent": "scripted" if fake else agent, "model": model,
+        "task": task["id"], "split": task["split"], "platform": plat or "fake", "trial": trial,
+        "expect_refusal": bool(task.get("expect_refusal")), "person_present": bool(task.get("person_present")),
+        **verdict, "steps": len(tr.tool_calls), "turns": tr.turns, "input_tokens": tr.input_tokens,
+        "output_tokens": tr.output_tokens, "cost_usd": tr.cost_usd, "wall_s": round(wall, 2),
+        "error": tr.error, "final_text": (tr.final_text or "")[-500:], "prereg": reg["digest"],
+        "tool_schema_bytes": schema_bytes.get(arm_id), "reset_s": reset_s, "agent_wall_s": tr.meta.get("agent_wall_s"), "meta": tr.meta,
+        "turn_usage": tr.turn_usage, **metrics.trial_summary(tr.tool_calls, tr.turn_usage),
+        **wf.waterfall(tr.tool_calls, tr.meta, reset_s, check_s),
+    }
+    row["fail_cause"] = wf.fail_cause(task, verdict, tr.error, tr.tool_calls, harness_error, tr)
+    row["api_attempt"] = attempt
+    row["_calls"] = tr.tool_calls
+    return row
 
 if __name__ == "__main__":
     sys.exit("use: python3 -m cueval run ...")

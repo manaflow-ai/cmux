@@ -26,7 +26,7 @@ await requireBrowserLane("inspect-element-anchor-browser.test.ts", async () => {
     (window as any).picker = installUiPointer(document, { post: (r) => state.reports.push(r), now: () => state.now });
   `,
   );
-  const built = await Bun.build({ entrypoints: [entry], target: "browser" }).finally(() =>
+  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" }).finally(() =>
     fs.rmSync(dir, { recursive: true, force: true }),
   );
   if (!built.success) throw new Error(built.logs.join("\n"));
@@ -92,6 +92,21 @@ await requireBrowserLane("inspect-element-anchor-browser.test.ts", async () => {
     await at(page, 900);
     await page.mouse.move(B.x + 10, B.y + 1); // after the grace, under 16 px from the origin
     expect(await outlined(page)).toBe("a");
+    await page.close();
+  });
+
+  test("a far move inside the grace, then a click after it with no move between, picks under the click", async () => {
+    const page = await open();
+    await inspectFromMenu(page);
+    await at(page, 20);
+    await page.mouse.move(B.x, B.y + 1); // origin: the first move after the menu
+    await at(page, 300);
+    await page.mouse.move(C.x, C.y, { steps: 3 }); // far, but inside 500 ms: A still holds
+    expect(await outlined(page)).toBe("a");
+    await at(page, 900); // the grace ends with no further move
+    await page.evaluate(([x, y]) => (window as any).picker.pick(x, y), [C.x, C.y]);
+    const reports = await page.evaluate(() => (window as any).state.reports.map((r: any) => r.text_content));
+    expect(reports).toEqual(["C, moved to on purpose"]);
     await page.close();
   });
 

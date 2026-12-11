@@ -240,6 +240,45 @@ import Testing
         #expect(services.activeTeam?.team?.id == "team-personal")
     }
 
+    /// Lifecycle step 7: an invitation sent (or a team joined) while the person is in the browser
+    /// shows when they come back to the app, with Settings already open: no reopen, no Refresh.
+    @Test func comingBackToTheAppReadsInvitationsSentMeanwhile() async throws {
+        let services = MockAccountsServices()
+        let model = await loaded(services)
+        #expect(model.pageState.teamList?.received == nil)
+        services.receivedInvitations = [Self.research]
+
+        model.readTeamsOnActivation()
+        await model.activationTeamRead?.value
+
+        #expect(model.pageState.teamList?.received?.rows.map(\.team) == ["Research"])
+    }
+
+    /// Cmd-Tab back and forth reads the teams once per ``AccountsModel/activationTeamReadAge``, not
+    /// on every activation; signed out reads nothing.
+    @Test func activationReadsTeamsAtMostOncePerAge() async throws {
+        let services = MockAccountsServices()
+        let model = await loaded(services)
+        let start = ContinuousClock.now
+        model.readTeamsOnActivation(now: start)
+        await model.activationTeamRead?.value
+        services.receivedInvitations = [Self.research]
+
+        model.readTeamsOnActivation(now: start + .seconds(5))
+        await model.activationTeamRead?.value
+        #expect(model.pageState.teamList?.received == nil)
+
+        model.readTeamsOnActivation(now: start + AccountsModel.activationTeamReadAge + .seconds(1))
+        await model.activationTeamRead?.value
+        #expect(model.pageState.teamList?.received?.rows.map(\.team) == ["Research"])
+
+        let signedOut = MockAccountsServices()
+        signedOut.isSignedInToCmux = false
+        let other = AccountsModel(services: signedOut)
+        other.readTeamsOnActivation()
+        #expect(other.activationTeamRead == nil)
+    }
+
     @Test func decliningRemovesTheInvitationAndJoinsNothing() async throws {
         let services = MockAccountsServices()
         services.receivedInvitations = [Self.research]

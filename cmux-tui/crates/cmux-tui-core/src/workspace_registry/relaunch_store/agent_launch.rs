@@ -14,6 +14,12 @@
 //!   `--version`) has no launch. Muse Code keeps no worktree flag (`-w`
 //!   would make a new worktree instead of resuming in the session's) and no
 //!   `--image` (it would attach the image again).
+//! - `wrapper`: the words before the program word when the CLI was started
+//!   through a launcher that runs it by name (`sr2 claude ...`, a routing
+//!   wrapper), so the resume goes through the same launcher. Never an
+//!   interpreter that runs the CLI's script (`node .../claude`, `bash
+//!   .../claude`): that is the CLI itself. Dropped whole when a word looks
+//!   like a credential.
 //! - `env`: the harness's account directory only (`CLAUDE_CONFIG_DIR` for
 //!   Claude Code, `CODEX_HOME` for Codex; none for Muse Code), an absolute
 //!   path. Never a token or key: the CLI reads its sign-in from that
@@ -35,12 +41,23 @@ pub(crate) const AGENT_JOB_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOM
 pub(crate) struct AgentLaunch {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The launcher words before the harness's name (`["sr2"]`), else none.
+    pub wrapper: Vec<String>,
 }
 
 /// Whether a respawn knows how to resume a session of `harness`: Claude
-/// Code, Codex and Muse Code.
+/// Code, Codex, Muse Code and Antigravity (`antigravity`, its CLI `agy`).
 pub(crate) fn resumable_harness(harness: &str) -> bool {
-    matches!(harness, "claude" | "codex" | "muse")
+    matches!(harness, "claude" | "codex" | "muse" | "antigravity")
+}
+
+/// The name `harness`'s CLI runs as: `agy` for Antigravity, else the
+/// harness's own name.
+pub(crate) fn harness_program(harness: &str) -> &str {
+    match harness {
+        "antigravity" => "agy",
+        _ => harness,
+    }
 }
 
 /// The account directory variable of a resumable harness, when it has one
@@ -74,7 +91,83 @@ pub(crate) fn agent_launch_from_job(
         })
         .map(|(key, dir)| vec![(key.to_string(), dir.clone())])
         .unwrap_or_default();
-    Some(AgentLaunch { args, env })
+    let wrapper = argv
+        .iter()
+        .position(|argument| is_program(harness, argument))
+        .map(|at| kept_wrapper(harness, &argv[..at], Some(&argv[at])))
+        .unwrap_or_default();
+    Some(AgentLaunch { args, env, wrapper })
+}
+
+/// Programs that run a CLI's script file rather than launch the CLI by name:
+/// a word before the program word that is one of these is not a wrapper.
+const INTERPRETERS: &[&str] = &[
+    "node", "bun", "deno", "npx", "bunx", "sh", "bash", "zsh", "dash", "ksh", "fish", "env",
+    "python", "python3", "ruby", "perl",
+];
+
+/// The launcher words `before` the harness's program word `program` as kept:
+/// only when the launcher runs the CLI by its bare name (`sr2 claude`, not
+/// `node .../cli.js`), no word is an interpreter, and none looks like a
+/// credential. A launcher that is a script shows as its interpreter and its
+/// path (`/bin/bash /Users/a/bin/sr2 claude`): the interpreter is dropped when
+/// the next word is an absolute path to an executable file, which runs by
+/// itself. `program` is `None` when read back from a stored record.
+pub(crate) fn kept_wrapper(
+    harness: &str,
+    before: &[String],
+    program: Option<&String>,
+) -> Vec<String> {
+    let by_name = program.is_none_or(|program| {
+        Path::new(program).file_name().and_then(|name| name.to_str())
+            == Some(harness_program(harness))
+    });
+    let interpreter = |word: &String| {
+        // macOS's python3 runs a script as `.../Python.app/Contents/MacOS/Python`.
+        let name = Path::new(word)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let name = name.as_str();
+        INTERPRETERS.contains(&name)
+            || name.starts_with("python")
+            || name.starts_with("node")
+            || resumable_harness(name)
+            || name == harness_program("antigravity")
+    };
+    let before = match before {
+        [first, script, ..] if interpreter(first) && executable_script(script) => &before[1..],
+        _ => before,
+    };
+    if before.is_empty() || !by_name || before.iter().any(interpreter) {
+        return Vec::new();
+    }
+    let words = before
+        .iter()
+        .any(|word| word.is_empty() || word.chars().any(char::is_control) || holds_secret(word));
+    let mut line = vec![String::new()];
+    line.extend(before.iter().cloned());
+    if words || stored_argv(&line).is_none() {
+        return Vec::new();
+    }
+    before.to_vec()
+}
+
+/// Whether `path` is an absolute path to a file anyone may execute.
+fn executable_script(path: &str) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Path::new(path).is_absolute()
+            && std::fs::metadata(path)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
 }
 
 /// Claude Code's subcommands: none starts a session.
@@ -135,6 +228,25 @@ const MUSE_NON_INTERACTIVE: &[&str] = &[
     "help",
 ];
 
+/// `agy`'s subcommands (`agy --help`, 2026-12-02): none starts a session.
+const AGY_SUBCOMMANDS: &[&str] = &[
+    "acp",
+    "agent",
+    "agents",
+    "changelog",
+    "conversations",
+    "help",
+    "install",
+    "mcp",
+    "mic-serve",
+    "models",
+    "plugin",
+    "plugins",
+    "remote-control",
+    "update",
+    "usage",
+];
+
 /// Whether the process is `harness`'s CLI run without an interactive session
 /// (`claude -p`, a Claude subcommand, `codex exec`, `--version`): a session it
 /// reports cannot be resumed. Only these known forms count: a run this does
@@ -161,13 +273,15 @@ pub(crate) fn job_is_non_interactive(
             return match harness {
                 "claude" => CLAUDE_SUBCOMMANDS.contains(&argument),
                 "muse" => MUSE_NON_INTERACTIVE.contains(&argument),
+                "antigravity" => AGY_SUBCOMMANDS.contains(&argument),
                 _ => CODEX_NON_INTERACTIVE.contains(&argument),
             };
         }
         let (flag, inline) = split_flag(harness, argument);
         match (harness, flag) {
             ("claude", "-p" | "--print" | "-v" | "--version" | "-h" | "--help")
-            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help") => return true,
+            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help")
+            | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return true,
             _ => {}
         }
         if inline.is_some() {
@@ -221,9 +335,9 @@ fn stored_args(harness: &str, args: Vec<String>) -> Vec<String> {
 /// JS entry an npm install runs under `node` (`.../claude-code/cli.js`,
 /// `.../codex.js`), or the binary Muse Code's `muse` launcher `exec`s
 /// (`~/.local/bin/muse-bin-1.4.14-R7309.1`).
-fn is_program(harness: &str, argument: &str) -> bool {
+pub(super) fn is_program(harness: &str, argument: &str) -> bool {
     let name = Path::new(argument).file_name().and_then(|name| name.to_str()).unwrap_or_default();
-    name == harness
+    name == harness_program(harness)
         || name == format!("{harness}.js")
         || (harness == "claude" && name == "cli.js" && argument.contains("claude-code"))
         || (harness == "muse" && name.starts_with("muse-bin-"))
@@ -361,6 +475,39 @@ fn takes(harness: &str, flag: &str) -> Option<Takes> {
             ],
             &[],
         ),
+        // `agy --help`, 2026-12-02. Go flags: each takes one value per use.
+        "antigravity" => found(
+            &[
+                "--dangerously-skip-permissions",
+                "--disable-slash-commands",
+                "--new-project",
+                "--remote-agent",
+                "--remote-control",
+                "--sandbox",
+                "-c",
+                "--continue",
+            ],
+            &[
+                "--add-dir",
+                "--agent",
+                "--conversation",
+                "-r",
+                "--resume",
+                "--effort",
+                "-i",
+                "--prompt-interactive",
+                "--input-format",
+                "--json-schema",
+                "--log-file",
+                "--mode",
+                "--model",
+                "--output-format",
+                "--print-timeout",
+                "--project",
+                "--settings",
+            ],
+            &[],
+        ),
         _ => None,
     }
 }
@@ -392,7 +539,10 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
             matches!(flag, "--settings" | "--mcp-config" | "--agents")
                 && matches!(value.trim_start().chars().next(), Some('{' | '['))
         }
-        "codex" => matches!(flag, "-c" | "--config"),
+        "codex" => matches!(flag, "-c" | "--config") && !codex_effort(value),
+        "antigravity" => {
+            flag == "--settings" && matches!(value.trim_start().chars().next(), Some('{' | '['))
+        }
         "muse" => {
             matches!(flag, "-c" | "--config")
                 || (flag == "--agents"
@@ -400,6 +550,16 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a Codex `-c` value only sets the reasoning effort to a plain
+/// word (`model_reasoning_effort=xhigh`, optionally in TOML quotes): the one
+/// inline setting a resume needs, as Codex takes its effort no other way.
+fn codex_effort(value: &str) -> bool {
+    let Some(effort) = value.strip_prefix("model_reasoning_effort=") else { return false };
+    let effort =
+        effort.strip_prefix('"').and_then(|effort| effort.strip_suffix('"')).unwrap_or(effort);
+    !effort.is_empty() && effort.len() <= 16 && effort.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
 /// Whether one argument may hold a credential anywhere in it: a secret word
@@ -445,6 +605,7 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
                     ("codex", word) if CODEX_NON_INTERACTIVE.contains(&word) => return None,
                     ("claude", word) if CLAUDE_SUBCOMMANDS.contains(&word) => return None,
                     ("muse", word) if MUSE_NON_INTERACTIVE.contains(&word) => return None,
+                    ("antigravity", word) if AGY_SUBCOMMANDS.contains(&word) => return None,
                     _ => {}
                 }
             }
@@ -453,7 +614,8 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
         let (flag, inline) = split_flag(harness, argument);
         match (harness, flag) {
             ("claude", "-p" | "--print" | "-v" | "--version" | "-h" | "--help")
-            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help") => return None,
+            | ("codex" | "muse", "-V" | "--version" | "-h" | "--help")
+            | ("antigravity", "-p" | "--print" | "--prompt" | "-h" | "--help") => return None,
             ("claude", "--resume" | "-r" | "--session-id" | "--from-pr") => {
                 if inline.is_none() && args.get(index).is_some_and(|next| !next.starts_with('-')) {
                     index += 1;
@@ -462,7 +624,19 @@ fn session_free(harness: &str, args: &[String]) -> Option<Vec<String>> {
             }
             ("claude", "--continue" | "-c" | "--fork-session")
             | ("codex", "--last" | "--all")
-            | ("muse", "--last") => {
+            | ("muse", "--last")
+            | ("antigravity", "--continue" | "-c" | "--new-project") => {
+                continue;
+            }
+            // agy's conversation pick, and an initial prompt (`-i <prompt>`)
+            // that would run again.
+            (
+                "antigravity",
+                "--conversation" | "-r" | "--resume" | "-i" | "--prompt-interactive",
+            ) => {
+                if inline.is_none() && args.get(index).is_some() {
+                    index += 1;
+                }
                 continue;
             }
             // A worktree flag would make a new worktree instead of resuming in

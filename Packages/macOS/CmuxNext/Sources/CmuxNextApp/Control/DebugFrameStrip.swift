@@ -12,7 +12,7 @@ import CmuxNextWakeups
 /// `n`, with `modifiers`, default `["command"]`: Cmd-N; `t` for Cmd-T) or a `gesture` (`plus`,
 /// `drag_new`, `mouse` with `mouse`: `debug.mouse`'s params, such as a click on a sidebar row, sent on its event path, or
 /// `agent_click` with `click`: `debug.agent_pane click`'s params, a real click on an element of a chat's page, found before
-/// the recording starts). `content: "rightmost"` judges the rightmost pane's content area instead of the focused pane's. `repeat` (default 1) sends the key that many times, `repeat_interval_ms` (default 40)
+/// the recording starts). `content: "rightmost"` judges the rightmost pane's content area instead of the focused pane's. `grid` (default 1) judges each pane as that many by that many cells (``WindowFrame/paneRects(before:final:cap:grid:)``). `repeat` (default 1) sends the key that many times, `repeat_interval_ms` (default 40)
 /// apart, inside one recording (a fast selection burst retargets moves in flight); a later key is due from the time the first key went in, before its own work (``FrameStripKeyRepeat``). Frames are read off the main actor back to back for `duration_ms` (default 700) after
 /// the key, and some before it (`above`: ``FrameStripRecording``, ScreenCaptureKit without the Screen Recording grant; `capture` in the report). `sent_host_s` is the input's host time (CACurrentMediaTime). The report's times count from the END of the key's or gesture's own work; `before_send_ms` is how long before that zero the key or gesture went in (none for `agent_click`, whose zero is its press). The report: ``NSWindow/frameStripReport(_:sentAt:sentTime:content:strip:panes:tolerance:jump:dir:)`` (`blank` counts a frame where any shown pane's content area goes blank, `blank_panes` per frame); motion knobs: ``MotionFrameProgress``.
 @MainActor
@@ -88,7 +88,7 @@ enum DebugFrameStrip {
         let pane = params["content"]?.stringValue == "rightmost" ? controller.content?.rightmostPane : controller.content?.focusedPane
         guard let report = await window.frameStripReport(frames, sentAt: sentAt, sentTime: sentTime,
                                                          content: params["content"]?.stringValue == "none" || crop != nil ? nil : pane?.view.contentHost,
-                                                         strip: crop != nil ? nil : pane?.view.stripView, panes: (panesBefore, paneRects()), tolerance: tolerance, jump: params["jump"]?.doubleValue, dir: dir),
+                                                         strip: crop != nil ? nil : pane?.view.stripView, panes: (panesBefore, paneRects()), grid: Int(params["grid"]?.doubleValue ?? 1), tolerance: tolerance, jump: params["jump"]?.doubleValue, dir: dir),
               case .object(var fields)? = JSONValue(foundation: report)
         else { return .object(["error": .string("no frames"), "key": sent]) }
         (fields["key"], fields["sent_host_s"], fields["before_send_ms"]) = (sent, .number(agentClick == nil ? preSend : sentTime), agentClick == nil ? .number(((sentAt - BenchSpans.ms(beforeSend - start)) * 10).rounded() / 10) : nil) // sent_host_s: a trace's t0_s clock (split-scale-bench.py); before_send_ms: the key's or gesture's own work, which ends at the report's zero

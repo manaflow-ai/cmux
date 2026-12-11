@@ -1,4 +1,4 @@
-import CmuxNextAgentPane
+@testable import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextHibernation
@@ -179,8 +179,32 @@ import Testing
         #expect(AgentChatDetail.of(summary: ["model": "m"])?.archived == false)
     }
 
+    /// A released idle chat that kept only its scroll place opens again in the prewarmed spare page, with that
+    /// place on the adopt event; one that kept chips, shell text or folds gets a page of its own, which its
+    /// handshake hands them to.
+    @Test func aReleasedChatHoldingOnlyItsPlaceTakesTheSpare() {
+        let anchor = AgentPaneScrollAnchor(rowId: "row-3", offset: 9)
+        let placeOnly = AgentPaneWakeState(scrollAnchor: anchor)
+        #expect(placeOnly.holdsOnlyPlace)
+        #expect(placeOnly.place == .some(anchor))
+        #expect(AgentPaneWakeState(atLatest: true).holdsOnlyPlace)
+        #expect(AgentPaneWakeState(atLatest: true).place == .some(nil), "a chat left at its latest message reopens there")
+        #expect(AgentPaneWakeState().place == nil)
+        #expect(!AgentPaneWakeState(shell: true, shellText: "ls", atLatest: true).holdsOnlyPlace)
+        #expect(!AgentPaneWakeState(atLatest: true, folds: .init(session: "s", expanded: ["t1"])).holdsOnlyPlace)
+
+        let adoption = { (wake: AgentPaneWakeState?) in
+            AgentPaneSpareAdoption(thisMac: true, session: "s-1", newTabPage: false, seeded: false,
+                                   wake: wake.map { !$0.holdsOnlyPlace } ?? false).adopted(chiefKeeps: { _ in false })
+        }
+        #expect(adoption(placeOnly) == "s-1", "a released chat with only its place built a page from nothing")
+        #expect(adoption(AgentPaneWakeState(shell: true, shellText: "make", scrollAnchor: anchor)) == nil)
+        let detail = AgentPaneView.adoptEventDetail(session: "s-1", revealTurn: nil, tail: nil, place: placeOnly.place)
+        #expect(detail.contains("row-3"), "the adopt event lost the released chat's place: \(detail)")
+    }
+
     /// Hidden chats cost only their cursor and kept tail (Leo, 2026-11-16: "the dream is infinite chats of
-    /// infinite length with flat or no growth in cpu/memory/even disk"): only the ``HiddenChatPages/warmHidden``
+    /// infinite length with flat or no growth in cpu/memory/even disk"): only the ``HiddenChatPages/warmHidden(_:)``
     /// most recently hidden idle chats keep their page for the idle wait, so a look at another tab and back stays
     /// warm; every other hidden idle chat gives it back after the composer's short wait. Ten open chats cost the
     /// visible pages plus a warm set, not ten pages.
@@ -193,7 +217,7 @@ import Testing
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         // The warm set's size, written out so this test also runs (and fails) on a planner without one.
-        let warm = Array(order.suffix(2))
+        let warm = Array(order.suffix(6))
         #expect(Set(host.pages.keys) == Set(warm), "hidden idle chats past the warm set kept their page: \(host.pages.keys.sorted())")
         #expect(host.released == Array(order.dropLast(warm.count)), "released out of least-recently-seen order: \(host.released)")
         #expect(planner.hasDeadline, "the warm set has no idle deadline")
@@ -215,18 +239,19 @@ import Testing
         #expect(Set(host.pages.keys) == ["tab_busy"], "the warm set outlived the idle wait: \(host.pages.keys.sorted())")
     }
 
-    /// A chat due at once (archived) takes no place in the warm set: the two newest idle chats it would have
+    /// A chat due at once (archived) takes no place in the warm set: the newest idle chats it would have
     /// pushed out keep their page for the idle wait.
     @Test func aChatDueAtOnceTakesNoWarmPlace() {
         let (planner, host) = Self.make()
-        for key in ["tab_old", "tab_warm_a", "tab_warm_b", "tab_archived"] {
+        let warm = (0..<6).map { "tab_warm_\($0)" }
+        for key in ["tab_old"] + warm + ["tab_archived"] {
             if key == "tab_archived" { host.archived = [key] }
             Self.hide(key, planner, host)
             host.elapsed += .seconds(1)
         }
         Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
         #expect(Set(host.released) == ["tab_old", "tab_archived"], "released: \(host.released)")
-        #expect(Set(host.pages.keys) == ["tab_warm_a", "tab_warm_b"], "an archived chat took a warm place: \(host.pages.keys.sorted())")
+        #expect(Set(host.pages.keys) == Set(warm), "an archived chat took a warm place: \(host.pages.keys.sorted())")
     }
 
     @Test func theLeastRecentlySeenChatGoesFirst() {
@@ -241,6 +266,18 @@ import Testing
         host.elapsed += .seconds(10 * 60)
         planner.replan()
         #expect(host.requested == order, "released out of least-recently-seen order: \(host.requested)")
+    }
+
+    /// Warning pressure keeps the warm set at its old size: four more pages would wait out the warning's idle wait.
+    @Test func warningPressureKeepsASmallerWarmSet() {
+        let (planner, host) = Self.make(pressure: .warning)
+        let order = (0..<4).map { "tab_\($0)" }
+        for key in order {
+            Self.hide(key, planner, host)
+            host.elapsed += .seconds(1)
+        }
+        Self.advance(HiddenChatPages<Host>.minimumHidden, planner, host)
+        #expect(Set(host.pages.keys) == Set(order.suffix(2)), "warning pressure kept more than two warm pages: \(host.pages.keys.sorted())")
     }
 
     @Test func memoryPressureShortensTheWait() {
