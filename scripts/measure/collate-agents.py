@@ -10,8 +10,8 @@ history scan (`git log --all --oneline -- PATH`). The rounds start together, as 
 
 Three passes, same load: "before" with nothing on PATH (each agent runs its own); "after" with
 `acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1 (the default: in-flight only);
-"after_ttl30", the same with a 30 s window. The remote moves before every round, so the 30 s pass
-ends behind it by design; the default pass (in-flight only) must end on its newest commit.
+"after_ttl30", the same with a 30 s cache window configured. The remote moves before every round,
+and fetches in all three passes must still update the worktrees to its newest commit.
 
 Fetches and lists that reached the remote are counted by the remote itself (its `uploadpack` is a
 counting wrapper), not by acpmux's ledger; scans executed are counted by a wrapper around the real
@@ -169,6 +169,7 @@ def run_pass(name, root, acpmux, agents, rounds, tree, collate, ttl_s=None):
         env = dict(shim_env, PATH=shims + ":" + base_path, ACPMUX_COLLATE="1",
                    ACPMUX_COLLATE_DIR=state, ACPMUX_COLLATE_SCAN_SLOTS="2")
         if ttl_s is not None:
+            # Exercise installations that still set the old fetch cache window.
             env["ACPMUX_COLLATE_FETCH_TTL_S"] = str(ttl_s)
             env["ACPMUX_COLLATE_LS_REMOTE_TTL_S"] = str(ttl_s)
     else:
@@ -238,7 +239,7 @@ def main():
             "before": run_pass("before", root, a.acpmux, a.agents, a.rounds, a.tree, False),
             # The default: in-flight sharing only; every caller sees a fetch that began after it asked.
             "after": run_pass("after", root, a.acpmux, a.agents, a.rounds, a.tree, True),
-            # A 30 s window on top: fewer reads, answers up to 30 s old.
+            # A 30 s cache window for ls-remote. Fetches must still see the current tip.
             "after_ttl30": run_pass("after_ttl30", root, a.acpmux, a.agents, a.rounds, a.tree, True, 30),
         }
     finally:

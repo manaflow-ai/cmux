@@ -294,13 +294,13 @@ pub(super) fn fetch(
 ) -> i32 {
     let repo_lock = dir.join(format!("fetch-{}.lock", hex32(&common.to_string_lossy())));
     let kept_path = dir.join(format!("fetch-{}.json", hex32(key)));
-    let ttl_ms = env_u64(FETCH_TTL_ENV, DEFAULT_FETCH_TTL_S) * 1000;
     let head = git_dir.join("FETCH_HEAD");
     let run = || run_kept(git, args, cwd, path_env);
     let capture = || std::fs::read_to_string(&head).ok().filter(|t| t.len() <= MAX_KEPT);
-    let (kept, outcome) =
-        single_read(dir, "fetch", &repo_lock, &kept_path, key, ttl_ms, &run, &capture);
-    if matches!(outcome, Outcome::Shared | Outcome::Cached)
+    // A fetch updates remote-tracking refs. Only a run that began after this caller asked
+    // can do that against the caller’s view of the remote.
+    let (kept, outcome) = single_read(dir, "fetch", &repo_lock, &kept_path, key, 0, &run, &capture);
+    if outcome == Outcome::Shared
         && let Some(text) = &kept.fetch_head
     {
         let _ = crate::home_fs::write(&head, text);

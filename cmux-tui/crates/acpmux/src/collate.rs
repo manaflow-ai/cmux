@@ -23,19 +23,12 @@
 //! - **Fetch** (`git fetch`): one fetch per repository at a time (an `flock` keyed by the
 //!   repository's common git dir, so every worktree shares it). A caller that waited while the
 //!   same fetch ran (same repository, remote, refspecs and options; `-q`/`-v`/`--progress`
-//!   aside), or asks within [`FETCH_TTL_ENV`] seconds (default 0) of one that succeeded, takes
-//!   its result: its exit, its output, and its `FETCH_HEAD` written back into the caller's own
-//!   git dir, so `git fetch origin X && git rev-parse FETCH_HEAD` still means X. A fetch that
-//!   began after the caller asked is shared even when it failed (it saw the remote later than the
-//!   caller asked, so it is as fresh); an older failure is never reused.
+//!   aside) takes its result if the fetch began after the caller asked. It gets the fetch's exit,
+//!   output, and `FETCH_HEAD` written back into its own git dir. A later caller needs a new
+//!   fetch, since the remote can move at any time.
 //! - **List remote** (`git ls-remote`): the same, keyed by the URL when it is one, else by the
 //!   repository and its arguments; output kept for [`LS_REMOTE_TTL_ENV`] seconds (default 0).
 //!
-//! Both windows default to 0: only a run that began after the caller asked answers it, so no
-//! caller ever sees an older remote than its own call would have. Measured on a fleet Mac (10
-//! agents, 4 rounds, the remote moving before each, `scripts/measure/collate-agents.py`): 80
-//! network reads became 21 that way and every worktree ended on the newest commit; a 30 s window
-//! made it 2, but left all 10 behind a remote that moved inside the window.
 //! - **Scan** (a search over a whole checkout or more, a `git log`/`rev-list` over all of history
 //!   or a path's history): at most [`SCAN_SLOTS_ENV`] (default a quarter of the cores, at least 2)
 //!   run at once on this machine; the rest wait their turn, then run. The slot is an `flock` the
@@ -83,8 +76,6 @@ pub const SETTING_ENABLED: &str = "agents.collate.enabled";
 pub const KILL_ENV: &str = "ACPMUX_COLLATE";
 /// Set on every command collation decided, so a nested call through a shim runs as asked.
 pub const DONE_ENV: &str = "CMUX_COLLATED";
-/// Seconds a successful fetch is shared with a later caller (`0`: only one that began after it asked).
-pub const FETCH_TTL_ENV: &str = "ACPMUX_COLLATE_FETCH_TTL_S";
 /// Milliseconds a fetch or list waits, from its own ask, before it runs, so callers asking at
 /// nearly the same moment share it (`0`: none).
 pub const GATHER_ENV: &str = "ACPMUX_COLLATE_GATHER_MS";
@@ -104,7 +95,6 @@ pub const SHIMMED: &[&str] = &["git", "gh", "rg", "ugrep", "ug", "find"];
 /// The `git` subcommands the `git` shim hands to acpmux; every other `git` call never starts it.
 pub const GIT_WORDS: &[&str] = &["fetch", "ls-remote", "log", "rev-list", "whatchanged"];
 
-const DEFAULT_FETCH_TTL_S: u64 = 0;
 const DEFAULT_LS_REMOTE_TTL_S: u64 = 0;
 /// Agents polling together ask within tens of milliseconds of each other; a network read takes
 /// hundreds.
