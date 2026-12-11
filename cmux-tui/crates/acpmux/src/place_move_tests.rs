@@ -100,16 +100,18 @@ fn a_pick_lands_in_one_state() {
     assert_eq!((p.state, p.store, p.move_to), (State::Pinned, true, None));
     let p = plan(&PlaceMode::Machine { id: "mac".into() }, here(), false, true, &one_left(), false);
     assert_eq!((p.state, p.move_to), (State::Pinned, None));
-    // Between turns: moving. Mid-turn: after the turn.
+    // Between turns and mid-turn alike: moving now. A running turn is paused at its next tool-call
+    // boundary and goes on on the machine (Leo, 2026-12-09: "as if a session in progress just had
+    // an extra long tool call response").
     let p = plan(&mini, here(), false, false, &[], false);
-    assert_eq!((p.state, p.move_to), (State::Moving, to_mini));
+    assert_eq!((p.state, p.move_to), (State::Moving, to_mini.clone()));
     let p = plan(&mini, here(), false, true, &[], false);
-    assert_eq!(p.state, State::AfterTurn);
+    assert_eq!((p.state, p.move_to), (State::Moving, to_mini));
     // Something stays behind: asked first, nothing moves; confirmed, it moves.
     let p = plan(&mini, here(), false, false, &one_left(), false);
     assert_eq!((p.state, p.move_to), (State::NeedsConfirm, None));
     assert_eq!(plan(&mini, here(), false, false, &one_left(), true).state, State::Moving);
-    assert_eq!(plan(&mini, here(), false, true, &one_left(), true).state, State::AfterTurn);
+    assert_eq!(plan(&mini, here(), false, true, &one_left(), true).state, State::Moving);
 }
 
 /// Cloud only moves the chat to a fresh Cloud machine, as a machine pick moves it: now between

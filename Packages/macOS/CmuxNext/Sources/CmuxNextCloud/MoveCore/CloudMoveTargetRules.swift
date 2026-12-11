@@ -54,6 +54,24 @@ public nonisolated struct CloudMoveTargetRules: Sendable {
         }.value
     }
 
+    /// Where a move stands, from `_acpmux/place_set` or `place_get`, decoded away from the UI actor.
+    public func placeRow(_ data: Data) async -> PlaceRow {
+        await Task.detached(priority: .high) {
+            (try? JSONDecoder().decode(PlaceRow.self, from: data)) ?? PlaceRow(state: "", reason: nil)
+        }.value
+    }
+
+    public struct PlaceRow: Decodable, Sendable {
+        public var state: String, reason: String?
+        public init(state: String, reason: String?) { (self.state, self.reason) = (state, reason) }
+        public init(from decoder: any Decoder) throws {
+            let row = try decoder.container(keyedBy: CodingKeys.self)
+            state = try row.decodeIfPresent(String.self, forKey: .state) ?? ""
+            reason = try row.decodeIfPresent(String.self, forKey: .reason)
+        }
+        enum CodingKeys: String, CodingKey { case state, reason }
+    }
+
     public struct PaletteReply: Decodable, Sendable {
         public var targets: [Row]
         public struct Row: Decodable, Sendable {

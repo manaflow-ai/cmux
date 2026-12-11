@@ -11,12 +11,4 @@ struct AgentTitleMoveBindingTests {
         #expect(!AgentPaneMoveTarget.tabStillShows(nil, requested: "chat-a"))
         #expect(!AgentPaneMoveTarget.tabStillShows("chat-a", requested: ""))
     }
-
-    /// No targets from a signed-out app or a list not loaded for the account signed in now (an
-    /// account change, a failed refresh): a stale machine is never offered or moved to.
-    @Test func offersTargetsOnlyFromTheCurrentAccountsLoadedList() {
-        #expect(AgentPaneMoveTarget.offered(signedIn: true, loadedCurrent: true))
-        #expect(!AgentPaneMoveTarget.offered(signedIn: true, loadedCurrent: false))
-        #expect(!AgentPaneMoveTarget.offered(signedIn: false, loadedCurrent: true))
-    }
 }

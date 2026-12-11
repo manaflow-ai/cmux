@@ -314,8 +314,9 @@ async fn a_folder_outside_the_targets_roots_is_refused_and_the_chat_stays_frozen
     assert_eq!(here["moving"], true, "frozen on A: {here}");
     assert_eq!(texts(&mut src, &id, "user_message").await, ["hi", "until-cancel"]);
 
-    // A daemon with no webRoots that is not a VM host (a Mac, or `vmHost: false`) takes no
-    // moved chat at all.
+    // A daemon with no webRoots that is not a VM host takes no moved chat at all, except the
+    // person's own Mac, which takes it under its home folder (Leo, 2026-12-09: "it'll assume it's
+    // a user-owned mac"): a folder outside the home is still refused there.
     {
         let mut cfg = b.config.write().await;
         cfg.web_roots.clear();
@@ -324,7 +325,8 @@ async fn a_folder_outside_the_targets_roots_is_refused_and_the_chat_stays_frozen
     let ack =
         hook(ledger.path(), &["move"]).control(&b, &move_message("m-6", "user-1", &body)).await;
     let ack = ack_json(&ack.unwrap());
-    assert!(ack["detail"].as_str().unwrap().contains("transfer.no_roots"), "{ack}");
+    let refusal = if cfg!(target_os = "macos") { "transfer.cwd" } else { "transfer.no_roots" };
+    assert!(ack["detail"].as_str().unwrap().contains(refusal), "{ack}");
 }
 
 #[tokio::test]
