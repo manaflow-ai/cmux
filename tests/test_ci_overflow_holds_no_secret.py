@@ -54,6 +54,10 @@ AWAITING_OWNER: frozenset = frozenset()
 ALLOWED_RUNNER = re.compile(r"(?:cmux|glaeda|mac)-[\w.-]+|blacksmith-\d+vcpu-(?:ubuntu|macos)-[\w.-]+"
                             r"|nscloud-[\w.-]+|namespace-profile-[\w.-]+|(?:ubuntu|macos|windows)-[\w.-]+")
 RUNNER_LITERAL = re.compile(r"(?:&&|\|\||\$\{\{)\s*'([^']+)'")
+# The per-job split read (cmux#79936), `fromJSON(vars.CI_LINUX_SPLIT || '{}')['wf/job']`: its `'{}'` is the JSON
+# fromJSON parses when the variable is unset, never a runner label. Only that exact default is passed over; any
+# other literal in the expression, a fromJSON label list among them, is still judged.
+JSON_DEFAULT = re.compile(r"fromJSON\(\s*vars\.[A-Za-z_][A-Za-z0-9_]*\s*\|\|\s*'\{\}'\s*\)")
 
 
 def _write_scoped(permissions) -> bool:
@@ -93,6 +97,7 @@ def kept_secret(workflow: dict, job: dict) -> str | None:
 
 def foreign_runners(runs_on: str) -> list[str]:
     """Runner labels in `runs-on` that are none of ours, Blacksmith's, Namespace's or GitHub-hosted."""
+    runs_on = JSON_DEFAULT.sub("fromJSON(vars.X)", runs_on)
     return sorted({label for label in RUNNER_LITERAL.findall(runs_on) if not ALLOWED_RUNNER.fullmatch(label)})
 
 
