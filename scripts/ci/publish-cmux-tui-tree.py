@@ -33,9 +33,6 @@ from typing import Any
 # workflow reads this list with --list-companions.
 # Binary and checksum uploads in flight at once (publish_tree).
 UPLOAD_WORKERS = 8
-# completion.json's "variant" of a tree built for the darwin targets only (a pull request head's dispatch).
-# A reader asking for the full tree (Linux binaries) must not take a tree with this marker.
-DARWIN_ONLY_VARIANT = "darwin-only"
 
 COMPANION_NAMES = (
     "cmux-tui-aarch64-apple-darwin",
@@ -256,7 +253,6 @@ def publish_tree(
     windows_source_commit: str | None = None,
     existing_completion_file: Path | None = None,
     conflict_exit_code: int | None = None,
-    darwin_only: bool = False,
 ) -> dict[str, str]:
     """Validate and publish all tree companions (COMPANION_NAMES).
 
@@ -297,10 +293,7 @@ def publish_tree(
         raise PublicationError("commit manifest has no binaries object")
 
     digests: dict[str, str] = {}
-    # DARWIN_ONLY_VARIANT (RFD 0275): a pull request head's darwin-only build never built the Linux targets, so
-    # it publishes under its own key (the workflow derives it from the tree key and this step definition) and
-    # attests only what it built. completion.json says so; no completion-linux.json is written.
-    for name in (n for n in COMPANION_NAMES if not (darwin_only and "-linux-" in n)):
+    for name in COMPANION_NAMES:
         expected = _require_sha(binaries.get(name), f"manifest binary {name}")
         path = assets_dir / name
         if not path.is_file():
@@ -496,8 +489,6 @@ def publish_tree(
                 "sourceCommit": commit,
                 "binaries": binaries,
             }
-            if darwin_only:
-                completion["variant"] = DARWIN_ONLY_VARIANT
             if commit == source_commit and source_file is not None and source_file.is_file():
                 completion["sourceSha256"] = _sha256(source_file)
             completion_file = temporary_dir / name
@@ -513,8 +504,7 @@ def publish_tree(
 
         if windows_digests and windows_source_commit is not None:
             write_completion("completion-windows.json", windows_digests, windows_source_commit)
-        if not darwin_only:
-            write_completion("completion-linux.json", {n: d for n, d in digests.items() if n not in gate_names})
+        write_completion("completion-linux.json", {n: d for n, d in digests.items() if n not in gate_names})
         # Last: the cmux-next gate reads completion.json as "the tree is complete".
         write_completion("completion.json", {n: d for n, d in digests.items() if n in gate_names})
     return {**digests, **release_digests, **windows_digests}
@@ -524,9 +514,6 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv == ["--list-companions"]:
         print("\n".join(COMPANION_NAMES))
-        return 0
-    if argv == ["--list-companions", "--darwin-only"]:
-        print("\n".join(name for name in COMPANION_NAMES if "-linux-" not in name))
         return 0
     if argv == ["--list-windows-companions"]:
         print("\n".join(WINDOWS_NAMES))
@@ -566,8 +553,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uploader", type=Path, required=True)
     parser.add_argument("--endpoint-url", required=True)
     parser.add_argument("--bucket", required=True)
-    parser.add_argument("--darwin-only", action="store_true",
-                        help="publish a darwin-only tree (a pull request head's dispatch): require no Linux binary, write no completion-linux.json, mark completion.json with variant darwin-only")
     parser.add_argument("--conflict-exit-code", type=int,
                         help="exit with this code, with no immutable-r2-conflict annotation, when another "
                              "publisher wrote source.json first; the caller waits for that publication")
@@ -587,7 +572,6 @@ def main(argv: list[str] | None = None) -> int:
             windows_source_commit=args.windows_source_commit,
             existing_completion_file=args.existing_completion_file,
             conflict_exit_code=args.conflict_exit_code,
-            darwin_only=args.darwin_only,
         )
     except PublicationConflict as error:
         print(f"cmux-tui tree {args.key}: {error}", file=sys.stderr)
