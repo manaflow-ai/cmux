@@ -100,18 +100,24 @@ def merge_base(p1: str, p2: str) -> str | None:
     return None
 
 
+def fetch_depth() -> list[str]:
+    """--depth=1 only in an already shallow checkout (the CI one): in a full clone it would write .git/shallow and
+    truncate history for every worktree sharing it (tests/test_ci_no_shallow_dev_fetch.py)."""
+    return ["--depth=1"] if git("rev-parse", "--is-shallow-repository") == "true" else []
+
+
 def unclean_merge(sha: str, parents: list[str]) -> str | None:
     """None when the merge adds nothing beyond its parents: its tree is what git merges them to with no conflict."""
     if len(parents) != 2:
         return f"a merge of {len(parents)} parents is not a clean two-parent merge"
     need = [sha, *parents]
     if any(git("cat-file", "-e", f"{c}^{{commit}}") is None for c in need):
-        git("fetch", "-q", "--no-tags", "--depth=1", "origin", *need)
+        git("fetch", "--no-recurse-submodules", "-q", "--no-tags", *fetch_depth(), "origin", *need)
     base = merge_base(*parents)
     if not base:
         return "its parents' merge base could not be read, so it is not shown to be a clean merge"
     if git("cat-file", "-e", f"{base}^{{commit}}") is None:
-        git("fetch", "-q", "--no-tags", "--depth=1", "origin", base)
+        git("fetch", "--no-recurse-submodules", "-q", "--no-tags", *fetch_depth(), "origin", base)
     res = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={base}", *parents],
                          capture_output=True, text=True)
     tree = git("rev-parse", f"{sha}^{{tree}}")
