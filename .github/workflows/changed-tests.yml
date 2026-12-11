@@ -162,6 +162,8 @@ jobs:
       - name: Set up pinned Rust on sparse auth inputs
         if: steps.auth-witness.outputs.run == 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          prefetch-cargo-sources: 'false'
 
       - name: Execute auth reducer with unrelated workspace crates absent
         if: steps.auth-witness.outputs.run == 'true'
@@ -176,7 +178,7 @@ jobs:
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
-        if: steps.candidates.outputs.full == 'true'
+        if: steps.candidates.outputs.full == 'true' || steps.auth-witness.outputs.run == 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -189,7 +191,7 @@ jobs:
             /*
 
       - name: Verify the full checkout for changed tests
-        if: steps.candidates.outputs.full == 'true'
+        if: steps.candidates.outputs.full == 'true' || steps.auth-witness.outputs.run == 'true'
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -237,7 +239,7 @@ jobs:
       # The copied-test artifact contains cmux-infra's versions of shared guard tests. Keep those for unchanged paths,
       # but never let it replace a test changed by this pull request before the changed-tests check runs it.
       - name: Restore changed test files from the pull request
-        if: ${{ !cancelled() && steps.candidates.outputs.full == 'true' }}
+        if: ${{ !cancelled() && (steps.candidates.outputs.full == 'true' || steps.auth-witness.outputs.run == 'true') }}
         run: |
           set -euo pipefail
           while IFS= read -r path; do
@@ -269,17 +271,19 @@ jobs:
 
       # One-off equivalence pilot: retain the full workspace as the reference.
       - name: Set up pinned Rust for auth workspace parity
-        if: contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
+        if: steps.auth-witness.outputs.run != 'true' && contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Prove slim auth workspace matches the full workspace
-        if: contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
+        if: steps.auth-witness.outputs.run == 'true' || contains(format(' {0} ', steps.route.outputs.changed_tests), ' tests/test_ci_auth_reducer_workspace.py ')
         timeout-minutes: 15
         env:
+          AUTH_WITNESS: ${{ steps.auth-witness.outputs.run }}
           CARGO_BUILD_JOBS: "4"
         run: |
           set -euo pipefail
-          if [[ -s "$RUNNER_TEMP/auth-sparse-receipt.json" ]]; then
+          if [[ "${AUTH_WITNESS:-}" == true ]]; then
+            test -s "$RUNNER_TEMP/auth-sparse-receipt.json"
             python3 -I tests/auth_reducer_workspace.py --compare-sparse-receipt "$RUNNER_TEMP/auth-sparse-receipt.json"
           else
             python3 -I tests/auth_reducer_workspace.py

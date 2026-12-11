@@ -14,6 +14,13 @@ inputs:
     required: false
     default: ""
 
+  prefetch-cargo-sources:
+    description: >-
+      Read all workspace lockfiles into the source cache by default.
+      Set false for an isolated reducer that prepares its own validated lock.
+    required: false
+    default: "true"
+
 runs:
   using: composite
   steps:
@@ -346,7 +353,7 @@ runs:
     # keeps its verified upstream fallback and prints one key-addressed line per
     # source-cache read, plus the aggregate counters used by nightly readback.
     - name: Read Cargo sources from the hash cache
-      if: ${{ runner.os != 'Windows' }}
+      if: ${{ runner.os != 'Windows' && inputs.prefetch-cargo-sources != 'false' }}
       continue-on-error: true
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/../../../scripts/ci/source-cache-cargo.sh"

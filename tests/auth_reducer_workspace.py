@@ -196,7 +196,8 @@ def test_names(output):
 def input_digest(root):
     """Fingerprint the actual reducer sources and inherited Cargo inputs."""
     inputs = [TABLE, f"{WORKSPACE}/Cargo.toml", f"{WORKSPACE}/Cargo.lock",
-              f"{WORKSPACE}/rust-toolchain.toml", ".cargo/config.toml"]
+              f"{WORKSPACE}/rust-toolchain.toml", ".cargo/config.toml",
+              "tests/auth_reducer_workspace.py"]
     crate = root / CRATE_PATH
     require(crate.is_dir(), "auth crate absent")
     for p in sorted(crate.rglob("*")):
@@ -212,12 +213,38 @@ def input_digest(root):
     return digest.hexdigest()
 
 
+def prefill_projected_sources(root, lock):
+    """Use only the validated projection; older overlays fall back to Cargo."""
+    require(lock.is_file() and lock.stat().st_size > 0, "projected lock missing or empty")
+    script = root / "scripts/ci/source-cache-cargo.sh"
+    # Older published wrappers ignore arguments and would prefetch every lock.
+    # The scoped wrapper's usage contract is the compatibility witness.
+    try:
+        supported = "[--lock NONEMPTY_LOCKFILE]" in script.read_text(encoding="utf-8")
+    except OSError:
+        supported = False
+    if not supported:
+        print("auth source prefill: scoped wrapper unavailable; using Cargo's locked resolution", flush=True)
+        return False
+    try:
+        result = subprocess.run(["bash", str(script), "--lock", str(lock)],
+                                cwd=root, timeout=20, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"auth source prefill: {error}; using Cargo's locked resolution", flush=True)
+        return False
+    if result.returncode:
+        print(f"auth source prefill: exit {result.returncode}; using Cargo's locked resolution", flush=True)
+        return False
+    return True
+
+
 def sparse_receipt(root):
     """Run the reducer from sparse inputs, without resolving the full workspace."""
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cmux-auth-sparse-") as tmp:
         dest = Path(tmp)
         original = stage(root, dest)
+        prefill_projected_sources(root, dest / WORKSPACE / "Cargo.lock")
         cargo(dest, "metadata", "--format-version", "1", "--no-deps")
         cargo(dest, "tree", "-p", CRATE, "-e", "normal,build,dev,features")
         resolved = tomllib.loads((dest / WORKSPACE / "Cargo.lock").read_text(encoding="utf-8"))
