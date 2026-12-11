@@ -839,6 +839,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   cmux-next-ui-shells:
     name: ui shells build
@@ -852,6 +853,7 @@ jobs:
       contents: read
       # gallery-shots-fleet reads the base's newest ui-gallery-shots artifact to diff a PR's shots against.
       actions: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   cmux-next-sidebar-bench:
     name: cmux-next sidebar bench
@@ -863,6 +865,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   swift-logic-ratchet:
     name: Swift logic ratchet
@@ -967,6 +970,7 @@ jobs:
       actions: read
       contents: read
       checks: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   first-run-setup-check:
     name: first run setup check
@@ -978,6 +982,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   first-run-decisions-check:
     name: first run decisions check
@@ -991,6 +996,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   cmux-next-cef-shim-compile:
     name: cmux next cef shim compile
@@ -1002,6 +1008,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write  # its callee's packed-slot job submits by OIDC on the public route; GitHub checks the callee's permissions at startup
 
   classic-api-guard:
     name: classic API guard

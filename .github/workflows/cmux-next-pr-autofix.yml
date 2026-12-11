@@ -1718,7 +1718,8 @@ jobs:
           # Repairs ran on the merged tree. Replace the index with the PR head
           # tree before staging so the artifact is a patch against the exact
           # branch head; this avoids applying base-only context at push time.
-          git add -A
+          # The laid ci-stable scripts/ci (RFD 0284) is never part of the repair (tests/test_ci_overlay_not_committed.py).
+          git add -A -- . ':(exclude)scripts/ci'
           mapfile -t changed < <(git diff --cached --name-only)
           git read-tree "$HEAD_SHA"
           test "$(git rev-parse HEAD)" = "${GITHUB_SHA}"

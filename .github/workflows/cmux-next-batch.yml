@@ -513,7 +513,9 @@ jobs:
                 ;;
             esac
           done
-          git add -A -- .
+          # The laid ci-stable scripts/ci and copied tests (RFD 0284) are never part of the patch; no regeneration
+          # writes either (tests/test_ci_overlay_not_committed.py).
+          git add -A -- . ':(exclude)scripts/ci' ':(exclude)tests'
           if ! git diff --cached --quiet; then
             git -c user.name="cmux-next batch queue" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
