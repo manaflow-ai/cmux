@@ -88,6 +88,12 @@ public struct TabsKitTheme: Sendable {
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
+        /// The host's own navigation bar shows over the kit, and Back and Tabs are its items: UIKit
+        /// then morphs them into the items of the screen before and after on a push or pop, as Mail's
+        /// and Conductor's bars do (Aziz, 2026-12-06). The kit draws neither circle on the page,
+        /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
+        /// only what sits between them: the paged strip or the address. Top bar only.
+        public var hostBar: Bool = false
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -102,6 +108,12 @@ public struct TabsKitTheme: Sendable {
         public var exitSymbol: String = "chevron.left"
         public var exitLabel: String = "Back"
         public var exitHint: String = "Leaves the tab"
+        /// The page's leading safe-area inset is under an opaque column beside it (a split view's
+        /// sidebar, the Workspaces list): the page there is never seen. With regular-width cards
+        /// (`OverviewLayout.coveredLeading`) the zoom and the quick slide dock's landing run from
+        /// what is seen of the page, square where it meets the column, so no frame shows the empty
+        /// page from under the list.
+        public var leadingInsetCovered = false
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.

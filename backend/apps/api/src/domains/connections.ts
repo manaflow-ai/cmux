@@ -102,6 +102,10 @@ const merged = (base: TeamIntegrationPolicy, f: PolicyFields, source: TeamIntegr
 })
 
 export const MAX_CONNECTIONS = 50
+
+/** A pending connection past its lifetime reads as expired even before the expiry alarm commits it: no page is behind it. */
+export const asSeen = (c: Connection, now: number): Connection =>
+  c.status === "pending" && now >= c.created_at + PENDING_CONNECTION_TTL_MS ? { ...c, status: "expired" } : c
 const internalByName = new Map(connectionInternalOps.map((d) => [d.name, d]))
 
 /** Whether the team policy allows this connection's provider (checked on every use, not only at link time). */
@@ -146,7 +150,12 @@ export const connectionsDomain: Domain<ConnectionsState> = {
         // Reuse before asking: a connection this person may use already covers the repository, so there is nothing to approve.
         const reused = d.value.repo === undefined ? undefined : githubConnectionFor(state, p, d.value.repo)
         if (reused) return { ok: true, state, value: reused, changed: false }
-        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length >= MAX_CONNECTIONS) {
+        // One pending connect per person and provider: a new Connect ends the earlier one, whose page the person no
+        // longer has (an install cancelled on GitHub, a relaunch); a callback for it is then refused as expired.
+        const superseded = Object.values(state.connections)
+          .filter((x) => x.status === "pending" && x.provider === d.value.provider && x.created_by === p.user)
+          .map((x): Connection => ({ ...x, status: "expired", updated_at: ctx.now }))
+        if (Object.values(state.connections).filter((c) => c.status !== "revoked" && c.status !== "expired").length - superseded.length >= MAX_CONNECTIONS) {
           return reject("integration.limit", `at most ${MAX_CONNECTIONS} connections per team`)
         }
         const c: Connection = {
@@ -162,7 +171,8 @@ export const connectionsDomain: Domain<ConnectionsState> = {
           created_at: ctx.now,
           updated_at: ctx.now
         }
-        return { ok: true, state: { ...state, owner, connections: { ...state.connections, [c.id]: c } }, value: c, outbox: [outbox(c)] }
+        const connections = { ...state.connections, ...Object.fromEntries(superseded.map((x) => [x.id, x])), [c.id]: c }
+        return { ok: true, state: { ...state, owner, connections }, value: c, outbox: [...superseded.map(outbox), outbox(c)] }
       }
 
       case "integration.revoke": {

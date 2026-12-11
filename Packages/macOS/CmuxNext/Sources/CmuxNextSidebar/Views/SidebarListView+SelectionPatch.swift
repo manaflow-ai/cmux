@@ -12,18 +12,16 @@ extension SidebarListViewComponents {
     /// Draws a selection change from `oldItem` / `oldSelection` to the model's
     /// on the old and new rows only, then reveals the new active row as a
     /// reload would. False (nothing changed) when the change moves rows (a
-    /// collapsed group or a "Done (N)" row draws a member it did not draw before) or a
+    /// "Done (N)" row draws a member it did not draw before), when the new selection has no row (a collapsed group
+    /// hides it: the reload draws the same rows and marks the group's header as the one that stands for it), or a
     /// drag holds the rows; the caller then reloads. The old active row stays where it is even when only being active
-    /// kept it out of "Done (N)" or "Show N more": a click moves no row, and the next reload folds it.
+    /// kept it out of "Done (N)" or "Show N more": a click moves no row, and the next reload folds it. Leaving a
+    /// workspace a collapsed group hides moves no row either: the group drew its header alone and still does.
     func patchSelection(from oldItem: SidebarItem?, oldSelection: Set<WorkspaceID>) -> Bool {
         guard drag == nil, external == nil, settling == nil, landing == nil, !displayed.rows.isEmpty else { return false }
-        let oldActive: WorkspaceID? = if case let .workspace(id)? = oldItem { id } else { nil }
         let newActive = model.activeWorkspaceID
-        // A collapsed group's member the list does not draw yet joins the rows; one it draws stays (`revealedMembers`).
-        for id in [oldActive, newActive].compactMap({ $0 }) where model.isInCollapsedGroup(id) && displayed.row(for: .workspace(id)) == nil {
-            return false
-        }
-        // A listed workspace the list does not draw (behind a "Done (N)" row) shows in its place once active.
+        // A listed workspace the list does not draw shows in its place once active (behind a "Done (N)" row), or has
+        // no row to patch (in a collapsed group, which draws its header alone).
         if let newActive, model.filterText.isEmpty, displayed.row(for: .workspace(newActive)) == nil, model.lists(newActive) { return false }
         SidebarPerfCounters.add(.selectionPatches)
         let newKey: SidebarRowKey? = switch model.selectedItem {

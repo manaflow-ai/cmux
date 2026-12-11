@@ -530,6 +530,7 @@ public final class TerminalSurfaceView: NSView {
             if !coalescedLive { gridReports.flush() }
             return true
         }
+        gridGoes(report)
         if forceReport || !coalescedLive {
             gridReports.now(report)
         } else {

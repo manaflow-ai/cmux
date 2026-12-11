@@ -1,11 +1,14 @@
 import type { EnvironmentOpen } from "../../pages/cloud/environmentModel";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 let current: (EnvironmentOpen & { request: number }) | undefined;
 let sequence = 0;
 const listeners = new Set<() => void>();
 
 /** Shared entry point for the Session Info cog and startup checklist. One editor per agent page. */
+/// Nothing opens while cmux Cloud is off by release flag: Environments are Cloud's.
 export function openCloudEnvironment(options: EnvironmentOpen = {}) {
+  if (!releaseFlagOn("cloudRelease")) return;
   current = { ...options, request: ++sequence };
   for (const listener of listeners) listener();
 }

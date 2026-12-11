@@ -90,7 +90,7 @@ test("an empty Cloud Models card offers one Connect entry point", async () => {
   expect(card(rendered).textContent).toContain("No connections yet");
   const controls = card(rendered).querySelectorAll("button");
   expect(controls).toHaveLength(1);
-  expect(controls[0]?.textContent).toBe("Connect");
+  expect(controls[0]?.textContent).toBe("Connect providers");
   await pick(rendered, "anthropic");
   expect(panel()?.dataset.modelsDialog).toBe("anthropic");
 });
@@ -703,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );

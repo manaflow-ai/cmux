@@ -7,10 +7,18 @@ public import CmuxNextDesign
 /// From the move's begin its grid goes to the program with the size asked of Ghostty, as a key resize's does (RESIZE
 /// P0 11), so the program hears its new size at once. Nothing waits for what the program does with it
 /// (``TerminalFramePresenter/ridesCommitMotion(_:)``): Ghostty's frame of the new size shows with its bounds in the
-/// commit that changes the pane, and what the program draws after it shows as it comes.
+/// commit that changes the pane, and what the program draws after it shows as it comes. One bounded case keeps the
+/// last picture instead: a zoom over a program seen to clear its primary screen at a new grid
+/// (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``).
 extension TerminalHostView: PaneCommitMotionRiding {
     /// Whether a split, a close, a zoom or an unzoom moves this host's pane now: one has begun it and not ended.
     var ridesCommitMotion: Bool { commitMotionRides > 0 }
+
+    /// The move that begins is a zoom: the grid that goes at its begin may keep the terminal's last picture for its
+    /// program's repaint (``TerminalSurfaceView/gridGoes(_:)``).
+    public func paneCommitMotionWillZoom() {
+        commitMotionZooms = true
+    }
 
     /// The surface may have its new size from this turn's layout, before the motion began: its grid goes now.
     public func paneCommitMotionDidBegin() {
@@ -18,8 +26,11 @@ extension TerminalHostView: PaneCommitMotionRiding {
         current?.updateSurfaceSize()
     }
 
+    /// Any end ends a zoom's keep: a picture kept for a program's repaint shows its new size from the next commit.
     public func paneCommitMotionDidEnd() {
         commitMotionRides = max(0, commitMotionRides - 1)
+        commitMotionZooms = false
+        current?.frameOwnership.keepsForRepaint = false
     }
 }
 
@@ -62,6 +73,26 @@ extension TerminalHostView: PaneCommitSurface {
         }
         commitWait.report = report
         commitWait.waits += 1
+    }
+
+    /// The change shows in this step, its panes placed: each terminal of this window whose frame of its new size is
+    /// drawn shows it now, with its bounds (``TerminalFramePresenter/passWithChange()``), and this one's first frame,
+    /// when it is drawn and not shown yet (``TerminalFramePresenter/showFirstFrameWithChange(_:)``: a split's new pane).
+    public func commitDidShow() {
+        guard let window else { return }
+        let presenter = TerminalFramePresenter.forWindow(window)
+        presenter.passWithChange()
+        if let current { presenter.showFirstFrameWithChange(current) }
+    }
+
+    /// A terminal that shows no frame yet and whose first one Ghostty has not drawn (a split's new pane, just made):
+    /// the change that brings its pane in waits for that frame, inside its own bound. A drawn frame is not waited
+    /// for: it shows in the change's step (``commitDidShow()``). Nothing waits for a terminal whose frames this
+    /// window's commit does not own, for a hidden one, or when no change waits for terminals (``commitReportTicks`` 0).
+    /// One ask of Ghostty, no present (``TerminalSurfaceView/awaitsFirstFrame``).
+    public var commitAwaitsFirstPicture: Bool {
+        guard Self.commitReportTicks > 0, let current else { return false }
+        return current.awaitsFirstFrame
     }
 }
 
