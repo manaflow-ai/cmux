@@ -214,6 +214,39 @@ def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
     assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
 
 
+def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["verify-signed-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("id") == "fetch-signed-app"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download signed app"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "fetch_run_artifact.py" in str((ranged.get("with") or {}).get("script") or ""), ranged
+    assert (ranged.get("env") or {}).get("ARTIFACT") == (fallback.get("with") or {}).get("name")
+    assert (ranged.get("env") or {}).get("FETCH_DEST") == (fallback.get("with") or {}).get("path")
+    assert "steps.fetch-signed-app.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 18, (track, step_minutes)
+            assert job_minutes - step_minutes >= 25, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
+
+
 if __name__ == "__main__":
     import time
 
