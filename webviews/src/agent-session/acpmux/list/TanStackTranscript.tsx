@@ -1149,9 +1149,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el) return;
     const holdDisclosure = (event: Event) => {
       const opening = (event as CustomEvent<unknown>).detail;
-      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
       const header = event.target;
       if (!(header instanceof Element) || header.closest(".acpmux-scroll") !== el) return;
+      // Keep the pre-direction event contract for keyboard and older callers that only ask the
+      // transcript to hold a disclosure. Typed events below add the opening/closing decision.
+      if (opening === undefined) {
+        event.preventDefault();
+        return;
+      }
+      if (typeof opening !== "boolean" || !followingRef.current || pendingScrollRef.current) return;
       // Release follow before an open is measured, so the hold and the bottom pin never compete.
       if (opening) {
         stopFollowing();
