@@ -13,6 +13,9 @@
 //! - `lanes`: `deflate`, with the conversation on the input lane and image bytes on a channel of
 //!   the bulk stream.
 //!
+//! A terminal is typed in on the input lane throughout (a key every 100 ms): `keys_idle_*` is its
+//! echo before Chief opens, `keys_open_*` while Chief opens and reads its photos.
+//!
 //! Sizes are flags, not a Mac's: `--list-kb`, `--page-kb`, `--images`, `--image-kb`.
 //! The link is shaped as in `link_list_bench` (`--row`, `--relay-rtt`, `--mbit`, `--loss`,
 //! `--chat-kbs`). Prints one JSON line.
@@ -299,6 +302,16 @@ async fn serve(link: cmux_mobile_link::Link, chat_kbs: u64) {
                     }
                 });
             }
+            // A terminal's keystrokes: each frame comes straight back.
+            "keys" => {
+                tokio::spawn(async move {
+                    while let Some(ChannelEvent::Data(key)) = receiver.recv().await {
+                        if sender.send(key).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
             "chat" => {
                 let rate = chat_kbs * 1000;
                 tokio::spawn(async move {
@@ -517,6 +530,47 @@ async fn main() {
     let (list, page, image) = (squeeze(args.list_kb), squeeze(args.page_kb), args.image_kb * 1024);
     let lanes = policy == "lanes";
 
+    // A terminal being typed in on the input lane the whole time: a key every 100 ms, its echo timed.
+    // `keys_idle`: before Chief opens; `keys_open`: from Chief's open until its photos are in.
+    let opening = Arc::new(AtomicU64::new(0));
+    let key_times: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+    {
+        let keys = link.open_on("keys", serde_json::json!({}), Lane::Input).await.expect("keys");
+        let (sender, mut receiver) = keys.split();
+        let sent: Arc<Mutex<HashMap<u64, Instant>>> = Arc::default();
+        let (sent_out, opening_out) = (Arc::clone(&sent), Arc::clone(&opening));
+        tokio::spawn(async move {
+            let mut number = 0u64;
+            loop {
+                number += 1;
+                // The phase rides in the key, so its echo is counted where the key was typed.
+                let mut frame = number.to_be_bytes().to_vec();
+                frame.extend_from_slice(&opening_out.load(Ordering::Relaxed).to_be_bytes());
+                lock(&sent_out).insert(number, Instant::now());
+                if sender.send(Bytes::from(frame)).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        });
+        let times = Arc::clone(&key_times);
+        tokio::spawn(async move {
+            while let Some(ChannelEvent::Data(echo)) = receiver.recv().await {
+                let (Some(number), Some(phase)) = (
+                    echo.get(0..8).and_then(|b| b.try_into().ok()).map(u64::from_be_bytes),
+                    echo.get(8..16).and_then(|b| b.try_into().ok()).map(u64::from_be_bytes),
+                ) else {
+                    continue;
+                };
+                if let Some(at) = lock(&sent).remove(&number) {
+                    lock(&times).push((phase, ms(at)));
+                }
+            }
+        });
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    opening.store(1, Ordering::Relaxed);
+
     // Opening Chief on a link that is up.
     let began = Instant::now();
     let chief = Chief::open(&link, if lanes { Lane::Input } else { Lane::Bulk }).await.expect("chief");
@@ -571,6 +625,18 @@ async fn main() {
         images_done = ms(began);
     }
     let resend_ms = resend.await.unwrap_or(u64::MAX);
+    opening.store(2, Ordering::Relaxed);
+    let keys_of = |phase: u64| -> (usize, u64, u64) {
+        let mut took: Vec<u64> =
+            lock(&key_times).iter().filter(|(at, _)| *at == phase).map(|(_, ms)| *ms).collect();
+        took.sort_unstable();
+        match took.len() {
+            0 => (0, 0, 0),
+            n => (n, took[n / 2], took[n - 1]),
+        }
+    };
+    let ((keys_idle_n, keys_idle_p50, keys_idle_max), (keys_open_n, keys_open_p50, keys_open_max)) =
+        (keys_of(0), keys_of(1));
 
     // Sending with Chief open and nothing else of its own on the way.
     let mut sends = Vec::new();
@@ -612,7 +678,9 @@ async fn main() {
          \"chat_kbs\":{},\"list_kb\":{},\"page_kb\":{},\"images\":{},\"image_kb\":{},\"ratio\":{},\
          \"input_lane\":\"{:?}\",\"connected_ms\":{connected_ms},\"fresh_ms\":{fresh_ms},\
          \"images_ms\":{images_done},\"resend_ms\":{resend_ms},\"send_ms\":{send_ms},\
-         \"send_during_image_ms\":{send_during_image_ms},\"send_photo_ms\":{send_photo_ms}}}",
+         \"send_during_image_ms\":{send_during_image_ms},\"send_photo_ms\":{send_photo_ms},\
+         \"keys_idle_n\":{keys_idle_n},\"keys_idle_p50_ms\":{keys_idle_p50},\"keys_idle_max_ms\":{keys_idle_max},\
+         \"keys_open_n\":{keys_open_n},\"keys_open_p50_ms\":{keys_open_p50},\"keys_open_max_ms\":{keys_open_max}}}",
         args.policy,
         args.row,
         path,
