@@ -385,6 +385,12 @@
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
 }
+/* A refused account switch: the note, then why on its own line (quickModelColumns.css .acpmux-switch-reason). */
+.acpmux-quick-note:has(> .acpmux-switch-reason) {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.acpmux-quick-note > .acpmux-switch-reason { display: block; overflow-wrap: anywhere; }
 
 /* The compact menu's search field (Lawrence 2026-10-22: "spacing + needs search"): a row-high line
    on the menu's glass, no box of its own, a hairline under it as under the full picker's search. The

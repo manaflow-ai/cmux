@@ -11,6 +11,7 @@ import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSett
 import { harnessIcon } from "../shared/harnessIcons";
 import { newestFirst } from "./modelRank";
 import type { ClaudeConnectRowProps } from "./claudeConnect";
+import { errorMessage } from "./transportErrors";
 
 /// What the model button's menu lists (Leo 2026-10-20: every composer's one model control): the
 /// harness's top models, numbered, then Effort, More models and Account submenus, then Fast mode.
@@ -536,38 +537,65 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
 export const runsOffers = (model: Pick<QuickModel, "id" | "offers">, current: string | undefined) =>
   !!model.offers?.some((offer) => offer.id === current);
 
+/// What an account pick did. A refused one carries the reason the picker shows under "Couldn't switch
+/// account": acpmux's or the host's own words (`transportErrors.ts` errorMessage), so a refusal is never a
+/// bare note nobody can act on (a Codex switch read only "Couldn't switch account", 2026-12-11).
+export type AccountPick = { ok: true } | { ok: false; reason?: string };
+
+/// The words a refused switch shows: the pane's own text for a refusal it knows, else the message acpmux
+/// or the host answered with; undefined when the error says nothing.
+export function accountSwitchReason(error: unknown): string | undefined {
+  return errorMessage(error).trim() || undefined;
+}
+
+/// Logs a refused switch with everything that tells its cause apart: the reason code acpmux or the host
+/// answered with, the words the picker shows, and what was asked.
+function logRefusedSwitch(what: string, detail: Record<string, unknown>, error: unknown, reason: string | undefined) {
+  const code = typeof error === "object" && error !== null ? (error as { reason?: unknown; code?: unknown }) : {};
+  console.warn(`account menu: ${what} failed`, {
+    ...detail,
+    reason: reason ?? null,
+    code: typeof code.reason === "string" ? code.reason : (code.code ?? null),
+    error,
+  });
+}
+
 export async function applySessionAccountPick(
   accounts: ChatAccounts,
   sessionId: string,
   routeId: string | null,
   targetFamily: string | undefined,
-): Promise<boolean> {
+): Promise<AccountPick> {
   try {
     await accounts.set(sessionId, routeId);
     if (targetFamily && accounts.setDefault) {
       await accounts.setDefault(targetFamily, routeId).catch(() => undefined);
     }
-    return true;
+    return { ok: true };
   } catch (error) {
-    console.warn("account menu: switching the chat's account failed", error);
+    const reason = accountSwitchReason(error);
+    logRefusedSwitch("switching the chat's account", { sessionId, routeId, family: targetFamily ?? null }, error, reason);
     // The chat may run on it already: an account just signed in becomes its family's default
     // (acpmux account_sign_in.rs), so a chat with no route of its own is on it. Not a failure then.
     const now = await accounts.list(sessionId).catch(() => undefined);
-    return routeId !== null && now?.active === routeId;
+    if (routeId !== null && now?.active === routeId) return { ok: true };
+    return reason ? { ok: false, reason } : { ok: false };
   }
 }
 
-async function applyFamilyAccountPick(
+export async function applyFamilyAccountPick(
   accounts: ChatAccounts,
   targetFamily: string,
   routeId: string | null,
-): Promise<boolean> {
-  if (!accounts.setDefault) return false;
+): Promise<AccountPick> {
+  if (!accounts.setDefault) return { ok: false };
   try {
     await accounts.setDefault(targetFamily, routeId);
-    return true;
-  } catch {
-    return false;
+    return { ok: true };
+  } catch (error) {
+    const reason = accountSwitchReason(error);
+    logRefusedSwitch("switching the family's default account", { family: targetFamily, routeId }, error, reason);
+    return reason ? { ok: false, reason } : { ok: false };
   }
 }
 
@@ -579,6 +607,8 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const [list, setList] = useState<ChatAccountList>();
   const [failed, setFailed] = useState(false);
   const [switchFailed, setSwitchFailed] = useState(false);
+  // Why the last switch was refused, shown under the note (undefined: the refusal said nothing).
+  const [switchReason, setSwitchReason] = useState<string>();
   const [reloadTick, setReloadTick] = useState(0);
   // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
   // one before the switch until its agent restarts on the new one.
@@ -621,6 +651,7 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     pickFor.current = scopeKey;
     setList(undefined);
     setSwitchFailed(false);
+    setSwitchReason(undefined);
     setPicked(false);
   }, [scopeKey]);
   const pick = async (routeId: string | null): Promise<boolean> => {
@@ -641,8 +672,10 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
+      const result = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
+      const ok = result.ok;
       if (pickFor.current === forScope) {
+        setSwitchReason(result.ok ? undefined : result.reason);
         if (ok) {
           setSwitchFailed(false);
         } else {
@@ -665,8 +698,10 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
+    const result = await applyFamilyAccountPick(accounts, targetFamily, routeId);
+    const ok = result.ok;
     if (pickFor.current === forScope) {
+      setSwitchReason(result.ok ? undefined : result.reason);
       if (ok) {
         setSwitchFailed(false);
         // Again after the switch: a list read that was running when the person picked can land in
@@ -686,5 +721,5 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
     }
     return ok;
   };
-  return { list, failed, switchFailed, picked, pick, reload };
+  return { list, failed, switchFailed, switchReason, picked, pick, reload };
 }

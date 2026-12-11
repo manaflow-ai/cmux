@@ -2147,8 +2147,10 @@ function Columns({
                 );
               })}
               {showAccountsForOwner && accounts.switchFailed && (
-                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" role="alert">
                   {t("picker.accountSwitchFailed")}
+                  {/* Why acpmux or the host refused it, in their words: the note alone named no cause. */}
+                  {accounts.switchReason && <span className="acpmux-switch-reason">{accounts.switchReason}</span>}
                 </div>
               )}
               {accountsLoading && !accounts.switchFailed && (

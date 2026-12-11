@@ -856,6 +856,9 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   white-space: normal;
 }
 .acpmux-cols-note .acpmux-cols-name { white-space: normal; overflow: visible; }
+/* A refused account switch's reason, on its own line under "Couldn't switch account" (also the compact
+   menu's note, modelPicker.css). It wraps in the note's width and never widens the column. */
+.acpmux-switch-reason { display: block; overflow-wrap: anywhere; }
 /* A model with no levels: a level row's size, line and place (the levels' "Low"), muted, and no
    width of its own, so a longer translation never widens the column. */
 .acpmux-cols-none { contain: inline-size; }
