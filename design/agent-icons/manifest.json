@@ -2,6 +2,13 @@
   "about": "Brand marks for the coding agents, harnesses and model providers cmux supports. svg/<brand>.svg is the monochrome mark (currentColor); `color` says how the brand style paints it; `import` is the recipe scripts/agent-icons/import.py re-imports it from. scripts/agent-icons/generate.py turns this file into the Swift catalog (Packages/Shared/CmuxAgentBrands) and the TS module (webviews/src/agent-session/shared/agentBrands.generated.ts); --check fails when they drift. Each mark is the owner's trademark and identifies the agent or provider a session uses; it implies no endorsement. Path data is the owner's artwork, minimized with svgo (merged paths, rounded coordinates); nothing is redrawn.",
   "retrieved": "2026-10-04",
   "sizeBudgetBytes": 4096,
+  "optics": {
+    "about": "How generate.py pads each mark (optical_box): perceived size (bbox area x ink area)^(1/4) at blend 0.5 is `target` of the slot, the ink's longer side at most `cap` of it, centered `centroid` of the way from the bbox's center to the ink's centroid.",
+    "blend": 0.5,
+    "target": 0.6,
+    "cap": 0.875,
+    "centroid": 0.5
+  },
   "brands": [
     {
       "id": "claude",
@@ -166,7 +173,7 @@
       },
       "source": {
         "url": "https://github.com/can1357/oh-my-pi/blob/HEAD/assets/icon.svg",
-        "file": "repo assets/icon.svg; rects and circles converted to paths; the connector's two slots are hidden in mono",
+        "file": "repo assets/icon.svg; rects and circles converted to paths; the connector's two slots are hidden in mono; view box cropped from the 120 by 90 canvas to the glyph",
         "license": "Repository artwork; trademark of its owner."
       },
       "import": {
@@ -197,7 +204,8 @@
           }
         ],
         "precision": 1,
-        "shapes": true
+        "shapes": true,
+        "viewBox": "10 8 100 74"
       }
     },
     {
@@ -254,6 +262,93 @@
           "file": "Nous Research site, Hermes landing page asset hermes-landing/teams/hermes-wing.svg (the Hermes wing); its light silhouette path only (the blue shading path is detail that cannot show at 16 pt); the traced staircase outline simplified (steps under 0.35 of 78.5 units dropped); view box squared",
           "license": "Nous Research site artwork; trademark of Nous Research. The wing is Nous Research's Hermes motif, not the agent's app icon; Lawrence/coordinator to confirm this identity at small sizes."
         }
+      }
+    },
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "owner": "OpenClaw",
+      "kind": "mark",
+      "color": {
+        "tone": "#FF4D4D",
+        "paths": {
+          "3": {
+            "tone": "#181A1F"
+          },
+          "4": {
+            "tone": "#DDE2E9"
+          }
+        },
+        "overlays": [
+          {
+            "x1": 15,
+            "y1": 10,
+            "x2": 105,
+            "y2": 110,
+            "stops": [
+              [
+                0,
+                "#FF4D4D",
+                1
+              ],
+              [
+                1,
+                "#991B1B",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://openclaw.ai/favicon.svg",
+        "file": "openclaw.ai favicon.svg (the same art as brand/openclaw-mascot.svg): body with the eyes cut out (even-odd), the claws, the antennae as 3-unit strokes, and the eyes and their highlights, which only the brand style paints; circles converted to paths. The file's lobster gradient (#FF4D4D to #991B1B, top-left to bottom-right) is laid over the body's box.",
+        "license": "Trademark of its owner; site artwork."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://openclaw.ai/favicon.svg"
+        },
+        "shapes": true,
+        "paths": [
+          {
+            "from": [
+              0,
+              5,
+              6
+            ],
+            "fillRule": "evenodd"
+          },
+          {
+            "from": [
+              1,
+              2
+            ]
+          },
+          {
+            "from": [
+              3,
+              4
+            ],
+            "strokeWidth": "3"
+          },
+          {
+            "from": [
+              5,
+              6
+            ],
+            "opacity": "0"
+          },
+          {
+            "from": [
+              7,
+              8
+            ],
+            "opacity": "0"
+          }
+        ],
+        "viewBox": "3.1 1 113.8 113.8",
+        "precision": 1
       }
     },
     {
@@ -351,6 +446,35 @@
           "npm": "simple-icons@16.34.0",
           "member": "package/icons/googlegemini.svg"
         },
+        "precision": 2
+      }
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "owner": "Google",
+      "kind": "mark",
+      "color": {
+        "tone": "#3186FF",
+        "glows": {
+          "fetch": {
+            "url": "https://antigravity.google/assets/image/brand/Google-Antigravity-Press-Kit.zip",
+            "zip": "svg/antigravity-icon__full-color.svg"
+          },
+          "precision": 2
+        }
+      },
+      "source": {
+        "url": "https://antigravity.google/press/",
+        "file": "press kit Google-Antigravity-Press-Kit.zip: svg/antigravity-icon__one-color.svg (the mark, unchanged; view box cropped from the 180-unit canvas to the glyph, squared) and svg/antigravity-icon__full-color.svg (the brand style: its #3186FF base and its blurred color shapes, glows/antigravity.svg, clipped to the mark as the file's mask does)",
+        "license": "Trademark of Google; press-kit artwork (\"Press assets\" on antigravity.google/press). Drawn unaltered, only to identify the Antigravity agent a chat runs; it implies no endorsement."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://antigravity.google/assets/image/brand/Google-Antigravity-Press-Kit.zip",
+          "zip": "svg/antigravity-icon__one-color.svg"
+        },
+        "viewBox": "22.5 22.8 134.3 134.3",
         "precision": 2
       }
     },
@@ -1303,7 +1427,10 @@
       "owner": "Vercel",
       "kind": "mark",
       "color": {
-        "tone": ["#FFFFFF", "#000000"]
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
       },
       "source": {
         "url": "https://github.com/simple-icons/simple-icons/blob/16.34.0/icons/vercel.svg",
@@ -1324,7 +1451,10 @@
       "owner": "Prime Intellect",
       "kind": "mark",
       "color": {
-        "tone": ["#FFFFFF", "#000000"]
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
       },
       "source": {
         "url": "https://github.com/PrimeIntellect-ai/prime-rl/blob/HEAD/src/prime_rl/dashboard/static/butterfly-white.svg",
@@ -1437,6 +1567,90 @@
         ],
         "precision": 2
       }
+    },
+    {
+      "id": "computer-use",
+      "name": "Computer Use",
+      "owner": "cmux",
+      "kind": "mark",
+      "color": {
+        "tone": "#2691FC",
+        "overlays": [
+          {
+            "x1": 0,
+            "y1": 0,
+            "x2": 10.34,
+            "y2": 13.38,
+            "stops": [
+              [
+                0,
+                "#62D8FB",
+                1
+              ],
+              [
+                0.45,
+                "#2691FC",
+                1
+              ],
+              [
+                1,
+                "#3060F6",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://cmux.com",
+        "file": "cmux's own art: the Computer Use cursor (the agent cursor of webviews/src/agent-session/acpmux/computerUse/cursorArt.tsx, cmux-computer-use's overlay.rs) without its tile, filled with its gradient (#62D8FB, #2691FC at 45%, #3060F6, tip to heel).",
+        "license": "cmux's own artwork."
+      },
+      "import": {
+        "own": "svg/computer-use.svg is the source; edit it there."
+      }
+    },
+    {
+      "id": "browser-use",
+      "name": "Browser Use",
+      "owner": "cmux",
+      "kind": "mark",
+      "color": {
+        "tone": "#2691FC",
+        "overlays": [
+          {
+            "x1": 5,
+            "y1": 3,
+            "x2": 19,
+            "y2": 21,
+            "stops": [
+              [
+                0,
+                "#62D8FB",
+                1
+              ],
+              [
+                0.45,
+                "#2691FC",
+                1
+              ],
+              [
+                1,
+                "#3060F6",
+                1
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://cmux.com",
+        "file": "cmux's own art: Browser Use's globe (ring, meridian and equator, 2 units thick on a 24 grid) without its tile, in the Computer Use cursor's gradient.",
+        "license": "cmux's own artwork."
+      },
+      "import": {
+        "own": "svg/browser-use.svg is the source; edit it there."
+      }
     }
   ],
   "agents": [
@@ -1458,13 +1672,15 @@
       "aliases": [
         "codex-acp",
         "codex-cli"
-      ]
+      ],
+      "sharedMark": "OpenAI publishes no separate Codex mark."
     },
     {
       "id": "chatgpt",
       "name": "ChatGPT",
       "brand": "openai",
-      "aliases": []
+      "aliases": [],
+      "sharedMark": "OpenAI publishes no separate ChatGPT mark for agents."
     },
     {
       "id": "opencode",
@@ -1486,6 +1702,13 @@
       ]
     },
     {
+      "id": "cmux-harness",
+      "name": "cmux Harness (Pi)",
+      "brand": "pi",
+      "aliases": [],
+      "sharedMark": "cmux's supervisor around Pi's model loop; it runs Pi, so it draws Pi's mark."
+    },
+    {
       "id": "omp",
       "name": "oh-my-pi",
       "brand": "omp",
@@ -1500,6 +1723,12 @@
       "aliases": [
         "hermes"
       ]
+    },
+    {
+      "id": "openclaw",
+      "name": "OpenClaw",
+      "brand": "openclaw",
+      "aliases": []
     },
     {
       "id": "deepseek",
@@ -1539,7 +1768,8 @@
       "brand": "copilot",
       "aliases": [
         "github-copilot",
-        "copilot-cli", "github-copilot-cli"
+        "copilot-cli",
+        "github-copilot-cli"
       ]
     },
     {
@@ -1561,9 +1791,10 @@
     {
       "id": "antigravity",
       "name": "Antigravity",
-      "brand": "gemini",
+      "brand": "antigravity",
       "aliases": [
-        "agy"
+        "agy",
+        "antigravity-acp"
       ]
     },
     {
@@ -1595,8 +1826,10 @@
       "name": "Muse Code",
       "brand": "meta",
       "aliases": [
-        "muse-code"
-      ]
+        "muse-code",
+        "muse-terminal"
+      ],
+      "sharedMark": "Meta's coding agent; Meta publishes no separate Muse Code mark."
     },
     {
       "id": "codebuddy",
@@ -1652,7 +1885,17 @@
       "id": "vercel-ai-gateway",
       "name": "Vercel AI Gateway",
       "brand": "vercel",
-      "aliases": []
+      "aliases": [],
+      "sharedMark": "Vercel's gateway; Vercel publishes no separate AI Gateway mark."
+    },
+    {
+      "id": "unii",
+      "name": "UniiChat",
+      "brand": null,
+      "aliases": [
+        "uniichat"
+      ],
+      "note": "UniiChat publishes no mark; its harness draws the generic agent glyph."
     },
     {
       "id": "mux",
@@ -1786,10 +2029,58 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "gemini"], ["agy", "gemini"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    [
+      "github-copilot-cli",
+      "copilot"
+    ],
+    [
+      "Muse Code",
+      "meta"
+    ],
+    [
+      "acp:muse",
+      "meta"
+    ],
+    [
+      "grok-build",
+      "grok"
+    ],
+    [
+      "factory-droid",
+      "factory"
+    ],
+    [
+      "qwen-code",
+      "qwen"
+    ],
+    [
+      "antigravity-acp",
+      "antigravity"
+    ],
+    [
+      "agy",
+      "antigravity"
+    ],
+    [
+      "Antigravity",
+      "antigravity"
+    ],
+    [
+      "amp-acp",
+      "amp"
+    ],
+    [
+      "codebuddy-code",
+      "codebuddy"
+    ],
+    [
       "prime-agent",
       "prime"
-    ], ["vercel-ai-gateway", "vercel"],
+    ],
+    [
+      "vercel-ai-gateway",
+      "vercel"
+    ],
     [
       "campfire",
       null

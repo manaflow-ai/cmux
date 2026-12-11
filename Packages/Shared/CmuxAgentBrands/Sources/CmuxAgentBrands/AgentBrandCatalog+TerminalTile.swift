@@ -11,6 +11,9 @@ public extension AgentBrandCatalog {
     static let terminalTileCornerShare: CGFloat = 0.3
     /// How much of the tint a mono tile shows under its mark.
     static let terminalTileAlpha: CGFloat = 0.2
-    /// The mark's side as a share of a mono tile's.
+    /// The mark's ink as a share of a mono tile's side.
     static let terminalTileMarkShare: CGFloat = 0.6
+    /// The mark's slot as a share of a mono tile's side: the ink share over the padding the catalog gives each
+    /// mark (``opticalFill``), so the ink keeps its share.
+    static var terminalTileSlotShare: CGFloat { terminalTileMarkShare / CGFloat(opticalFill) }
 }

@@ -10,7 +10,7 @@
 //
 // l10n-allow-file: the notes are text for the agent, not the person, so they are not localized.
 import type { StringKey, Translate } from "./i18n";
-import browserUseTile from "./icons/browserUseTile.png";
+import { agentBrandImageUrl } from "../shared/agentBrandImage";
 import computerUseTile from "./icons/computerUseTile.png";
 import { codeSpans, skillsFirst, type SlashCommand } from "./slashCommands";
 import { withoutAnnotationsBlock } from "./annotations/annotationModel";
@@ -20,8 +20,12 @@ import { withoutAnnotationsBlock } from "./annotations/annotationModel";
 /// classic (non-module) script that bundles this file cannot parse `import.meta`.
 export const COMPUTER_USE_TILE: string = computerUseTile;
 
-/// Browser Use's tile (Lucas's globe on the computer use tile: same navy, glow and gradient): the composer's @browser-use.
-export const BROWSER_USE_TILE: string = browserUseTile;
+/// The tools' marks in the menus' rows and the draft's badges, from the agent brand catalog (design/agent-icons,
+/// cmux's own art): the cursor and the globe alone in the cursor's blue gradient, with no tile, the form of the
+/// harness marks beside them (Lawrence 2026-12-05 on the two 192 px tiles: "come up with better icons for these";
+/// default pick "Bare mark" from the Swift gallery ToolMarkGallerySheet). Vector, so sharp at 14 px.
+/// undefined only if the catalog lost the mark: the rows then draw `icon` (toolMentions.test.ts fails first).
+const toolMark = (brand: "computer-use" | "browser-use"): string | undefined => agentBrandImageUrl(brand);
 
 export type ToolMentionId = "computer-use" | "browser-use";
 
@@ -31,7 +35,9 @@ export type ToolMention = {
   label: StringKey;
   hint: StringKey;
   icon: string;
-  /** A full-color picture drawn in place of `icon` (the menus' rows and both badges), when it has one. */
+  /** Its mark in the agent brand catalog (design/agent-icons/manifest.json). */
+  mark: "computer-use" | "browser-use";
+  /** The mark, full color, drawn in place of `icon` (the menus' rows and both badges). */
   image?: string;
   /** What a typed word may start to name it (`@comp`, `@brow`, `@cu`). */
   words: readonly string[];
@@ -43,8 +49,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     label: "mention.computerUse",
     hint: "mention.computerUseHint",
     icon: "computeruse.observe",
-    // Lucas 2026-11-23: "lets use this icon here for computer use" (the midnight cursor tile).
-    image: COMPUTER_USE_TILE,
+    // The cursor of Lucas's tile (2026-11-23, "lets use this icon here for computer use"), without the tile.
+    mark: "computer-use",
+    image: toolMark("computer-use"),
     words: ["computer-use", "computer use", "cu"],
   },
   {
@@ -52,8 +59,9 @@ export const TOOL_MENTIONS: readonly ToolMention[] = [
     label: "mention.browserUse",
     hint: "mention.browserUseHint",
     icon: "browser",
-    // Lucas 2026-12-02: the globe made from the computer use tile.
-    image: BROWSER_USE_TILE,
+    // The globe of Lucas's tile (2026-12-02), without the tile.
+    mark: "browser-use",
+    image: toolMark("browser-use"),
     words: ["browser-use", "browser use", "bu"],
   },
 ];

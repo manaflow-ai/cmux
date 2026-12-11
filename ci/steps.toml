@@ -2362,9 +2362,10 @@ exit "$status"
 job = "linux"
 timeout = 300
 title = "Agent brand icons are generated from design/agent-icons"
-about = "the generated agent brand catalog (Swift, TS, Rust) matches design/agent-icons and every SVG keeps the rules and size budget; agent-brands.yml keeps the Swift tests on macOS"
+about = "the generated agent brand catalog (Swift, TS, Rust) matches design/agent-icons, every SVG keeps the rules and size budget, every shipped harness profile is a manifest agent whose icon is its mark, and every agent's mark is its own product's (or says why) and is padded to one optical size inside its slot; agent-brands.yml keeps the Swift tests on macOS"
 inputs = [
   "design/agent-icons/**",
+  "cmux-tui/crates/acpmux/harnesses/**",
   "scripts/agent-icons/**",
   "scripts/icons/build_pack.py",
   "Packages/Shared/CmuxAgentBrands/**",

@@ -503,8 +503,9 @@ test("a harness whose models are still loading is no launch tab", async () => {
 });
 
 // Lucas 2026-11-25: "the icon for account on gemini/antigravity should be gemini". The account
-// avatar's badge on a tab whose routes are other products draws the tab's brand.
-test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity route", async () => {
+// avatar's badge on a tab whose routes are other products draws the tab's mark, which for the
+// Gemini tab is Antigravity's own (Lawrence 2026-12-05: "we need better logo for antigravity chats tabs").
+test("the Gemini tab's account avatar wears the tab's Antigravity mark on its Antigravity route", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const geminiCli = {
@@ -542,7 +543,7 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
   const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
-  expect(badge?.getAttribute("data-agent")).toBe("gemini");
+  expect(badge?.getAttribute("data-agent")).toBe("antigravity");
 });
 
 // Lucas 2026-11-25: "resizing seems to move the anchor ... ensure the anchor of the menu is always the

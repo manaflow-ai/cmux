@@ -187,6 +187,15 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+# harness marks and tool icon gallery output
+Packages/macOS/CmuxNext/harness-marks-gallery/
+Packages/macOS/CmuxNext/harness-marks-gallery.tar
+Packages/macOS/CmuxNext/tool-marks-gallery/
+Packages/macOS/CmuxNext/tool-marks-gallery.tar
+
+# agent mark padding gallery output
+Packages/macOS/CmuxNext/mark-padding-gallery/
+Packages/macOS/CmuxNext/mark-padding-gallery.tar
 # Each linux-guard step's `inputs_from`, built by ci_steps.load (BUILT_INPUTS) and by `--write` for a look; never
 # committed (cmuxterm-hq RFD 0048). tests/test_generated_files_guard.py fails if git tracks a "build" output.
 /ci/test-reads.txt

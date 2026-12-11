@@ -245,7 +245,7 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
 /// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
 /// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
 /// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
-/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
+/// the tab draws Antigravity's mark over both routes. Each route still lists every model its harness reports (including Claude
 /// and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
@@ -265,7 +265,7 @@ export type QuickTab = {
   name: string;
   routes: QuickFamily[];
   /// The mark the rail draws for a tab whose routes are other products: its brand's (the Gemini
-  /// mark also while the Antigravity route is shown). Absent: the shown route's own.
+  /// tab draws Antigravity's, whichever route is shown). Absent: the shown route's own.
   mark?: string;
 };
 
@@ -291,12 +291,12 @@ export function familyTabs(list: readonly QuickFamily[]): QuickTab[] {
       tab.name = AGENT_BRANDS[tab.key as keyof typeof AGENT_BRANDS].name;
       tab.mark = tab.key;
     }
-    // The Gemini tab shows as Antigravity, Google's current name for its agent (Lawrence
-    // 2026-11-27: "let's call it antigravity"), under the Gemini mark (cmux#57125: "use the gemini
-    // logo everywhere instead of the antigravity logo").
+    // The Gemini tab shows as Antigravity, Google's current name for its agent, under Antigravity's
+    // own mark from its press kit (Lawrence 2026-11-27: "let's call it antigravity", "needs the new
+    // antigravity logo"; 2026-12-05: "we need better logo for antigravity chats tabs").
     if (tab.key === GEMINI_TAB) {
-      tab.name = "Antigravity";
-      tab.mark = GEMINI_TAB;
+      tab.name = AGENT_BRANDS.antigravity.name;
+      tab.mark = "antigravity";
     }
   }
   return cmuxUnderAgents(geminiUnderCodex([...tabs.values()]));

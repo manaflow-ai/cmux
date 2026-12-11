@@ -6,8 +6,8 @@ final class TabAgentMarkCache {
     static let shared = TabAgentMarkCache()
     private var cache: [String: CGImage] = [:]
 
-    /// The mark fills about the symbol's optical size inside the icon square.
-    private static let fill: CGFloat = 0.82
+    /// The mark's slot is the whole icon square: the catalog pads each mark to one optical size (manifest `optics`).
+    private static let fill: CGFloat = 1
 
     /// `terminal` draws the mark smaller on a soft rounded square of `tint` (a terminal agent's tab).
     func image(brand: String, tint: NSColor, size: CGFloat, scale: CGFloat, terminal: Bool = false) -> CGImage? {
@@ -27,7 +27,7 @@ final class TabAgentMarkCache {
             context.setFillColor(resolved.withAlphaComponent(resolved.alphaComponent * AgentBrandCatalog.terminalTileAlpha).cgColor)
             context.fillPath()
         }
-        let side = CGFloat(pixels) * (terminal ? AgentBrandCatalog.terminalTileMarkShare : Self.fill)
+        let side = CGFloat(pixels) * (terminal ? AgentBrandCatalog.terminalTileSlotShare : Self.fill)
         let inset = (CGFloat(pixels) - side) / 2
         AgentBrandRenderer.draw(
             spec, in: context, rect: CGRect(x: inset, y: inset, width: side, height: side),
