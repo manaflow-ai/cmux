@@ -95,6 +95,7 @@ MOVED = {
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": "CMUX_CI_CLIENT",
 }
 
 

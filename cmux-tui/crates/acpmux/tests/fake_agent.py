@@ -2801,7 +2801,20 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                result = {}
+                # FAKE_SET_MODEL_STATE=1: changing model refreshes the target agent's modes and
+                # effort levels, as the Cloud v2 bridge does when a fork crosses agent families.
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    result = {
+                        "modes": {"currentModeId": "default", "availableModes": [
+                            {"id": "default", "name": "Default"},
+                            {"id": "bypassPermissions", "name": "Bypass Permissions"}]},
+                        "configOptions": [{"id": "effort", "name": "Reasoning", "category": "thought_level",
+                                            "type": "select", "currentValue": "medium",
+                                            "options": [{"value": v, "name": v}
+                                                        for v in ("low", "medium", "high", "xhigh")]}],
+                    }
+                send({"jsonrpc": "2.0", "id": rid, "result": result})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
@@ -3141,6 +3154,12 @@ def main():
                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
                     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
                      "options": [{"value": v, "name": n} for v, n in CLAUDE_MODELS]}]
+            # FAKE_FORK_MODELS=<id,id>: a fork can expose the bridge's account-wide models before
+            # its first prompt, even when the parent session listed only its current agent's model.
+            if os.environ.get("FAKE_FORK_MODELS"):
+                ids = [i for i in os.environ["FAKE_FORK_MODELS"].split(",") if i]
+                result["models"] = {"currentModelId": ids[0],
+                                    "availableModels": [{"modelId": i, "name": i} for i in ids]}
             if os.environ.get("FAKE_FORK_DELAY_MS"):
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
                 threading.Timer(int(os.environ["FAKE_FORK_DELAY_MS"]) / 1000, send, args=(reply,)).start()
