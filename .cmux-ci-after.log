@@ -23,3 +23,37 @@ cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:30Z: started 2026-1
 0a36addf0b7889f9861a6a65 state=running worker=cmux-linux-pool-1211-064206-afddb3a0 total_seconds=303.84 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
 cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 6m09s; still waiting (deadline 2026-12-11T07:30Z)
 cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 7m10s; still waiting (deadline 2026-12-11T07:30Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 8m10s; still waiting (deadline 2026-12-11T07:30Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 9m10s; still waiting (deadline 2026-12-11T07:30Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:45Z: its placement SLO 2026-12-11T07:30:42Z + its class p90 run time 8m48s
+0a36addf0b7889f9861a6a65 state=queued worker=unassigned total_seconds=563.62 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+0a36addf0b7889f9861a6a65 state=leased worker=owned-ovh-1 total_seconds=589.37 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:35Z: started 2026-12-11T07:10Z + its declared timeout 15m00s + 10m00s
+0a36addf0b7889f9861a6a65 state=running worker=owned-ovh-1 total_seconds=591.07 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on owned-ovh-1 after 10m10s; still waiting (deadline 2026-12-11T07:35Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on owned-ovh-1 after 11m10s; still waiting (deadline 2026-12-11T07:35Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:45Z: its placement SLO 2026-12-11T07:30:42Z + its class p90 run time 8m48s
+0a36addf0b7889f9861a6a65 state=failed worker=owned-ovh-1 total_seconds=705.03 queue_and_setup_seconds=591.12 execution_seconds=113.90 free_gib=407.04->410.38
+error=exit status 101
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=109.87 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 101"
+  phase=job_end_cleanup seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (31 lines)
+error: failed to acquire package cache lock
+  ... (1 lines)
+Caused by:
+  failed to open: /var/lib/cmux-step/.cache/fast-checks/cargo/.package-cache
+  ... (1 lines)
+Caused by:
+  failed to create directory `/var/lib/cmux-step/.cache/fast-checks/cargo`
+  ... (1 lines)
+Caused by:
+  No space left on device (os error 28)
+command failed: exit status 101
+job 0a36addf0b7889f9861a6a65 failed: exit status 101
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/a011858901d54baaaa722250d023fdee.fleet-0a36addf0b7889f9861a6a65.log (43 lines; --verbose or AGENT_VERBOSE=1 prints it)
+cmux-ci test: FAILURE source=94a6331fcf93725d85f30079e02fe768c3543722 snapshot_sha=8e40bd2950d6e83aaa7cc9e02cc5b4e8900bdea7 fleet=linux-pool job=0a36addf0b7889f9861a6a65
+cmux-ci test: this verdict ran on the build fleet during a GitHub Actions stall: it is not merge evidence
+cmux-ci test: exit 1: the command failed, or the run ended with no verdict. stage=start host=this host receipt=none. Next: read the output above; cmux-ci test
