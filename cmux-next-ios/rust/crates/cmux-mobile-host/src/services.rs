@@ -1392,6 +1392,16 @@ async fn acpmux(
             event = receiver.recv() => match event {
                 Some(ChannelEvent::Data(bytes)) => {
                     let Some(text) = message.push(&bytes)? else { continue };
+                    // Which chats the phone shows (`acpmux_row_pace.rs`): answered here, it
+                    // changes only when a row goes, and acpmux never sees it.
+                    if let Some(reply) = rows.note_hint(&text, std::time::Instant::now()) {
+                        if let Some(reply) = reply
+                            && sender.send(Bytes::from(reply.into_bytes())).await.is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let hidden = exposure.as_ref().is_some_and(|receiver| crate::acpmux_policy::restricted(&receiver.borrow()));
                     let Some((text, dependencies)) = canonicalize_requests(&config.acpmux, &text, hidden).await else {
                         tracing::warn!("acpmux request refused: its session could not be resolved");

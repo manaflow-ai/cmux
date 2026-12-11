@@ -97,6 +97,37 @@ public final class AcpmuxHub {
     /// Whether a chat of `sessionID` is open now (one of its sources has a reader).
     func isOpen(_ sessionID: String) -> Bool { (sources[sessionID] ?? []).contains { $0.source?.hasReaders == true } }
 
+    /// The chats open now, as the Mac was last told (nil: not on this link yet), and whether a
+    /// telling is on its way.
+    @ObservationIgnored private var openTold: Set<String>?
+    @ObservationIgnored private var tellingOpen = false
+    /// The chats with a reader now: the ones on screen, and any kept running behind them.
+    var openChats: Set<String> { Set(sources.keys.filter(isOpen)) }
+
+    /// Tells the Mac which chats are open (`_cmux/open_chats`): it sends every row of those as
+    /// it comes and the rows of the others at most once every few seconds (cmux-mobile-host
+    /// `acpmux_row_pace.rs`), and a chat named here gets its held row at once. Runs when a chat
+    /// gains its first reader or loses its last, and when the link comes up (`again`). A Mac
+    /// from before this answers "Method not found", which changes nothing: it treats every chat
+    /// this phone attached as open.
+    func openChatsChanged(again: Bool = false) {
+        if again { openTold = nil }
+        guard !tellingOpen, isReady, connection != nil else { return }
+        tellingOpen = true
+        Task { [weak self] in
+            // The newest set last: a change during a telling is told after it, in order.
+            while let self, self.isReady, let connection = self.connection {
+                let open = self.openChats
+                if open == self.openTold { break }
+                self.openTold = open
+                _ = try? await connection.request(Self.openChatsMethod, .object(["sessionIds": .array(open.sorted().map(JSONValue.string))]))
+            }
+            self?.tellingOpen = false
+        }
+    }
+
+    static let openChatsMethod = "_cmux/open_chats"
+
     /// Sessions whose first message this phone is sending (New Task), until that send ends
     /// (its turn finished, or it failed). Observed: the chat leaves its starting state with it.
     private(set) var firstPromptsInFlight: [String] = []
@@ -323,6 +354,7 @@ public final class AcpmuxHub {
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
             for source in liveSources { source.linkUp() }
+            openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
                 readingRest = true
@@ -1013,6 +1045,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let id = UUID()
         continuations[id] = continuation
         readers += 1
+        if readers == 1 { hub?.openChatsChanged() }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.continuations.removeValue(forKey: id)
@@ -1032,6 +1065,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard readers <= 0 else { return }
         readers = 0
         stopEarlier()
+        hub?.openChatsChanged()
     }
 
     public func send(_ intent: AgentClientIntent) {
