@@ -100,29 +100,23 @@ fn every_chief_prompt_opens_things_in_workspaces_and_links_them() {
 }
 
 #[test]
-fn every_agent_prompt_groups_by_topic_only_and_lands_by_the_users_rule() {
-    // Lawrence 2026-12-03: the Chief puts the user's workspaces in their topic
-    // (project) group; subagents make no groups. Landing is the user's choice,
-    // learned once per repository; until then nothing is pushed.
+fn every_agent_prompt_keeps_workspaces_ungrouped_by_default() {
+    // Lawrence 2026-12-11: both Chief and subagents keep workspaces out of
+    // sidebar groups by default. An explicit group request still uses the
+    // direct workspace-group tools. Landing is the user's choice, learned
+    // once per repository; until then nothing is pushed.
     for (name, text) in prompts() {
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if name.starts_with("chief") {
-            assert!(
-                flat.contains("into its topic group"),
-                "{name}: no group rule"
-            );
-        } else {
-            assert!(
-                flat.contains("never make a sidebar group"),
-                "{name}: no group rule"
-            );
-        }
-        for topic in [
-            "by its topic",
+        assert!(
+            flat.contains("never make a sidebar group"),
+            "{name}: no group rule"
+        );
+        let forbidden_topics = [
             "sorted by topic",
             "workspace group create",
             "Agents & routing",
-        ] {
+        ];
+        for topic in forbidden_topics {
             assert!(
                 !flat.contains(topic),
                 "{name}: still groups by topic ({topic})"
