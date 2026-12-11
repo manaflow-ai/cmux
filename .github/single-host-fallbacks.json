@@ -381,6 +381,11 @@
       "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
     },
+    "CI_NIGHTLY_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "note": "Unset, the NIGHTLY tip build takes cmux-linux-nightly, which every owned Linux pool host serves first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); set to cmux-linux, it moves back to the shared pool."
+    },
     "CMUX_TUI_PUBLISH_RUNNER": {
       "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
@@ -388,6 +393,11 @@
   },
   "nightly_workflow_marker": "nightly",
   "nightly_terminal_labels": {
+    "cmux-linux-nightly": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "served_by": "Every owned Linux pool host serves it first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); CI_NIGHTLY_LINUX_RUNNER=cmux-linux moves the tip build back to the shared pool."
+    },
     "cmux-mac": {
       "fallback": "another runner pool",
       "after_minutes": 10,
