@@ -1252,6 +1252,7 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("signing-keychain-mac
 # fail-fast and merged-past-red jobs follow the compiles they report on.
 KEEP_ON_EVERY_HEAD |= {("cmux-next-fast-gates.yml", job) for job in (
     "compile-route",
+    "settings-schema",  # cmux-config's tests on a settings head, routed by compile-route (#78772)
     "static-checks",
     "compile-swift",
     "compile-swift-tests",
@@ -1738,7 +1739,9 @@ class RouterRerunPlanTests(unittest.TestCase):
     def test_caller_names_cover_every_callee(self) -> None:
         names = self.names()
         self.assertEqual(names["pr-pipeline.yml"], ["pr pipeline", "pr web pipeline"])
-        self.assertEqual(set(names), set(pr_router.caller_jobs(pr_router.ENTRY.read_text())))
+        # ci-infra-overlay.yml is plumbing, not a routed callee (pr_router.NOT_ROUTED): its job is a bare call with no
+        # name (test_ci_infra_overlay_steps), so it has no caller prefix.
+        self.assertEqual(set(names), set(pr_router.caller_jobs(pr_router.ENTRY.read_text())) - {"ci-infra-overlay.yml"})
 
     def test_only_red_cancelled_short_or_absent_reruns(self) -> None:
         jobs = [self.job("pr router"),
