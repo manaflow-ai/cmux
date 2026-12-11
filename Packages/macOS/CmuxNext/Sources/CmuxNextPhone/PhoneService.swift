@@ -101,8 +101,24 @@ public final class PhoneService {
         let check = input.check(on: id, backend.capabilities(for: device))
         guard check.allowed else { throw PhoneError.unsupported(mode: id.mode, what: check.what) }
         await recorder.note(input, on: id)
-        try await backend.send(input, to: id)
+        do {
+            try await backend.send(input, to: id)
+        } catch {
+            await relist(after: error)
+            throw error
+        }
         changeCount += 1
+    }
+
+    /// After a call finds a phone shut down or gone (shut down outside cmux, `simctl shutdown`), lists phones again
+    /// so every tab showing it offers Boot instead of a stale screen with live buttons.
+    func relist(after error: any Error) async {
+        switch error as? PhoneError {
+        case .notRunning?, .unknownDevice?:
+            try? await reload()
+            changeCount += 1
+        default: break
+        }
     }
 
     /// Sends a tap or swipe the person made on the tab's still frame, in 0...1 screen coordinates.

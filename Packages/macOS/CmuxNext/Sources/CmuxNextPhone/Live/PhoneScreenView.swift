@@ -143,17 +143,28 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         ring.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
         ring.strokeColor = NSColor.controlAccentColor.cgColor
         ring.lineWidth = 2
+        // An explicit fade: the ring shows at full strength, then fades. (Setting `opacity = 0` right after adding
+        // the layer in the same pass gave Core Animation no drawn ring to fade from, so no ring ever showed.)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = Self.rippleSeconds
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        ring.opacity = 0 // the value after the fade
         layer?.addSublayer(ring)
+        ring.add(fade, forKey: "fade")
         CATransaction.commit()
-        ring.opacity = 0 // the implicit fade from the ring as drawn
         touchMarks = [ring]
         lastRipple = point
     }
 
+    /// How long an agent touch's ring takes to fade.
+    static let rippleSeconds: CFTimeInterval = 0.6
+
     /// The rings drawn at agent touches, removed at the next one.
-    private var touchMarks: [CALayer] = []
+    private(set) var touchMarks: [CALayer] = []
 
     /// The last ripple's point (tests).
     private(set) var lastRipple: CGPoint?

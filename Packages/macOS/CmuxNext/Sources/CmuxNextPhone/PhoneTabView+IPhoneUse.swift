@@ -25,7 +25,10 @@ final class PhoneAgentBanner {
         label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         label.lineBreakMode = .byTruncatingTail
         label.usesSingleLineMode = true
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Just under the banner's width cap: the text truncates when the tab is narrow, but never shrinks to
+        // nothing (at .defaultLow the stack view collapsed it and the banner showed only its icon and button).
+        label.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
+        label.setContentHuggingPriority(.defaultHigh, for: .horizontal)
         button.bezelStyle = .push
         button.controlSize = .small
         button.setAccessibilityIdentifier("phone.iphoneUse.stop")

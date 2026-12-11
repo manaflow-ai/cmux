@@ -187,8 +187,12 @@ public final class SimulatorKitHID: SimulatorHIDSending {
     }
 
     private func transport(_ udid: String) throws -> SimulatorHIDTransport {
+        // Every input asks whether the simulator still runs: a transport kept from before a shutdown accepted a
+        // button and answered success while nothing happened (a tap, which reads the screen size first, failed).
+        let device: NSObject
+        do { device = try runtime.device(udid) } catch { reset(udid); throw error }
         if let known = transports[udid] { return known }
-        let made = try SimulatorHIDTransport(device: runtime.device(udid), runtime: runtime)
+        let made = try SimulatorHIDTransport(device: device, runtime: runtime)
         transports[udid] = made
         return made
     }
