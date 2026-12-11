@@ -118,6 +118,15 @@ jobs:
             /scripts/cmux-next/**/*.py
             /tests/test-execution.d/
             /tests/**/*.py
+            /.github/actions/setup-cmux-tui-rust/
+            /.github/actions/runner-cargo-home/
+            /.cargo/config.toml
+            /cmux-tui/Cargo.toml
+            /cmux-tui/Cargo.lock
+            /cmux-tui/rust-toolchain.toml
+            /cmux-tui/crates/cmux-auth-coordinator/
+            /cmux-tui/build-support/notices/
+            /schemas/auth-coordinator/table.json
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -140,6 +149,30 @@ jobs:
           paths = Path(sys.argv[1]).read_text().splitlines()
           print("full=true" if any(kind_of(path.strip()) for path in paths) else "full=false")
           PY
+
+      # Parity experiment: prove the reducer executes with the rest of the
+      # Cargo workspace absent, then compare against the normal full checkout.
+      - name: Select sparse auth parity witness
+        id: auth-witness
+        run: |
+          if grep -Eq '^tests/(auth_reducer_workspace[.]py|test_ci_auth_reducer_workspace[.]py)$' "$RUNNER_TEMP/changed-tests-paths"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up pinned Rust on sparse auth inputs
+        if: steps.auth-witness.outputs.run == 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+
+      - name: Execute auth reducer with unrelated workspace crates absent
+        if: steps.auth-witness.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          CARGO_BUILD_JOBS: "4"
+        run: |
+          set -euo pipefail
+          git ls-files -t -- cmux-tui/crates/acpmux/Cargo.toml | grep -Fx 'S cmux-tui/crates/acpmux/Cargo.toml'
+          test ! -e cmux-tui/crates/acpmux/Cargo.toml
+          python3 -I tests/auth_reducer_workspace.py --write-sparse-receipt "$RUNNER_TEMP/auth-sparse-receipt.json"
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
@@ -244,7 +277,13 @@ jobs:
         timeout-minutes: 15
         env:
           CARGO_BUILD_JOBS: "4"
-        run: python3 -I tests/auth_reducer_workspace.py
+        run: |
+          set -euo pipefail
+          if [[ -s "$RUNNER_TEMP/auth-sparse-receipt.json" ]]; then
+            python3 -I tests/auth_reducer_workspace.py --compare-sparse-receipt "$RUNNER_TEMP/auth-sparse-receipt.json"
+          else
+            python3 -I tests/auth_reducer_workspace.py
+          fi
 
       - name: The routing's own tests
         run: python3 tests/test_ci_changed_test_files.py
