@@ -212,6 +212,25 @@ import Testing
         #expect(SpyShim.calls == ["flush", "hide"])
     }
 
+    /// When earlier save steps leave only the cookie-flush reserve before `QuitDeadline` ends the
+    /// process during a Nightly update relaunch (`timeout == .zero`, `stopsEngine == false`),
+    /// shutdown skips waiting on stuck pages and commits the cookie stores immediately.
+    @Test func updateRelaunchWithZeroCloseBudgetStillFlushesCookiesImmediately() async throws {
+        SpyShim.reset()
+        SpyShim.createOpensWindow = false
+        SpyShim.hasUncommittedStores = true
+        let (runtime, root) = try Self.spyRuntime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try Self.startCreation(runtime)
+        SpyShim.answerFlush = Self.answerAfterCommit(runtime)
+
+        await runtime.shutdown(timeout: .zero, stopsEngine: false, beforeEngineStop: { SpyShim.calls.append("hide") })
+
+        #expect(SpyShim.calls == ["flush"])
+        #expect(SpyShim.storesCommitted, "cookies must reach disk even when the close budget is exhausted")
+        #expect(runtime.state == .shutDown)
+    }
+
     /// The App's step before CefShutdown is async (it awaits the closing pages' drafts, cmuxterm-hq#11994):
     /// CefShutdown runs only once it returned.
     @Test func cefShutdownWaitsForTheAppsAsyncStepBeforeIt() async throws {
