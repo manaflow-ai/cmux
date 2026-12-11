@@ -2942,6 +2942,56 @@ class SetThemeTest(unittest.TestCase):
                 hv.set_theme("/tmp/s.sock", "dark")
 
 
+class ShooterFallbackTest(unittest.TestCase):
+    """cmux#78469's look (2026-12-10): `screencapture -l` failed on a Mac without the Screen Recording grant, so the
+    look took no still; a bench copy's own `debug.window_snapshot` takes it instead."""
+
+    def failing_screencapture(self, *args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 1, "", "could not create image from window")
+
+    def test_a_failed_screencapture_takes_the_copys_own_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "after/light.png"
+            path.parent.mkdir()
+            path.write_bytes(b"stale")  # a scratch shot left from before must not pass for this one
+            calls = []
+
+            def rpc(sock, method, params=None, timeout=0):
+                calls.append((sock, method, params))
+                self.assertFalse(path.exists())
+                Path(params["path"]).write_bytes(b"\x89PNG fresh")
+                return {"path": params["path"]}
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", side_effect=rpc):
+                self.assertEqual(shoot(42, path), "debug.window_snapshot")
+            self.assertEqual(path.read_bytes(), b"\x89PNG fresh")
+            self.assertEqual(calls, [("/tmp/copy.sock", "debug.window_snapshot", {"path": str(path)})])
+
+    def test_a_release_copy_fails_with_both_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", return_value={"error": {"code": "method_not_found"}}):
+                with self.assertRaises(hv.LookError) as raised:
+                    shoot(42, Path(tmp) / "light.png")
+            self.assertIn("could not create image from window", str(raised.exception))
+            self.assertIn("debug.window_snapshot", str(raised.exception))
+
+    def test_without_a_known_socket_the_screencapture_error_stands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc") as rpc:
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, Path(tmp) / "light.png")
+            rpc.assert_not_called()
+
+
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
         from types import SimpleNamespace

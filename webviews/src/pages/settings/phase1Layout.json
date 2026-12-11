@@ -387,6 +387,7 @@
       "cut": [
         "app.globalHotKey",
         "app.hideDockIconWithoutWindows",
+        "app.confirmQuit",
         "general.clearPaletteHistory",
         "tasks.layout",
         "card:replayIntro",

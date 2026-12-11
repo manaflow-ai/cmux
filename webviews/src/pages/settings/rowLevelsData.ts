@@ -240,6 +240,7 @@ export const ROW_LEVELS: {
     "appearance.saturation": "hidden",
     // Phase 1 settings overhaul cuts (2026-11-28)
     "announcements.enabled": "hidden",
+    "app.confirmQuit": "hidden",
     "app.globalHotKey": "hidden",
     "app.hideDockIconWithoutWindows": "hidden",
     "appearance.agentSignature": "hidden",
@@ -315,9 +316,13 @@ export const ROW_LEVELS: {
         title: "Idle Workspaces",
       },
       {
-        // The untitled card that held When Quitting until the quit settings were retired (CMUX-630).
-        into: "settings.group.history",
-        from: ["settings.group.tasks", "settings.group.announcements", "settings.group.picker"],
+        into: "settings.group.quit",
+        from: [
+          "settings.group.history",
+          "settings.group.tasks",
+          "settings.group.announcements",
+          "settings.group.picker",
+        ],
         title: "",
       },
     ],

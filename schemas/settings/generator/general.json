@@ -4,9 +4,9 @@
   "type": "GeneralSettingsSchema",
   "lists": {
     "language": ["language", null],
+    "quitting": ["quitting", null],
     "history": ["history", null],
     "window": ["window", null],
-    "quitting": ["quitting", null],
     "columns": ["columns", null],
     "layout": ["layout", null],
     "workspaceList": ["workspaceList", null],
