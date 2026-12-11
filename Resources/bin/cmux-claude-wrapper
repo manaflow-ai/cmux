@@ -355,7 +355,22 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
                 local env_lookup_spawn=false
                 local launcher_flat="${launcher_text//[[:space:]]/}"
                 /usr/bin/grep -Eq '(spawn|exec)[^()]*\(process\.env' <<< "$launcher_flat" && env_lookup_spawn=true
-                [[ "$launcher_text" =~ $bare_claude || "$env_lookup_spawn" == true ||
+                # The lookup can be assigned to a name first (`const target =
+                # process.env.AGENT; spawnSync(target, ...)`) and still resolve
+                # the shim through PATH, so such an assignment plus any
+                # spawn/exec call is an env-lookup target too. The assignment
+                # must name `process.env.X` directly on the right side, so a
+                # platform binary launcher (`const bin = path.join(...)` with
+                # `process.platform`) stays non-shim.
+                if /usr/bin/grep -Eq '[[:alnum:]_]+=process\.env\.[[:alnum:]_]+' <<< "$launcher_flat"; then
+                    /usr/bin/grep -Eq '(spawn|exec)' <<< "$launcher_flat" && env_lookup_spawn=true
+                fi
+                # The lookup keeps the shim classification wherever it sits in
+                # the file: the launcher-line checks below read only the first
+                # 160 lines (snippet) and must not downgrade a launcher whose
+                # full text shows an env lookup.
+                [[ "$env_lookup_spawn" == true ]] && return 0
+                [[ "$launcher_text" =~ $bare_claude ||
                    "$launcher_text" != *'process.platform'* ]] || return 1
                 ;;
         esac
