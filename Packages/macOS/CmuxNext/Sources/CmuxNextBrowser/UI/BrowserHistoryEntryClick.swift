@@ -5,7 +5,8 @@ import CmuxNextBrowserCore
 /// cmux-browser-rules' `history_entry_open` (op `browser_rules_history_entry_open`), the same gesture and
 /// `browser.links.*` mapping a page's link follows. Leo, 2026-12-11: "let's get middle clicking opening new tabs
 /// working in our built in browser. and i guess command click or whatever as well."
-public nonisolated enum BrowserHistoryEntryClick {
+public nonisolated struct BrowserHistoryEntryClick {
+    public nonisolated init() {}
     /// The new tab's disposition for a click with `flags` on `button` (2: the middle button); nil goes to the
     /// entry in the tab itself (a plain click, a gesture mapped to the current tab or a download, no answer).
     static func newTab(flags: NSEvent.ModifierFlags, button: Int, mapping: BrowserLinkClickMapping) -> BrowserNewTabDisposition? {
