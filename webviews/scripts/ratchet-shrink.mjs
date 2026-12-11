@@ -3,13 +3,23 @@
 // event but pull_request) it only warns: the merged tree broke nothing, and failing it base-reds the branch and costs
 // a fix PR. cmux#75876, #75873, #75895 and #75862 were four such fixes on 2026-12-06; growth still fails everywhere.
 
-/** True when a shrink should fail this run: locally (no GitHub event) and on a pull request. */
+/**
+ * True when a shrink should fail this run: locally (no GitHub event) and on a pull request.
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {boolean}
+ */
 export function shrinkFails(env = process.env) {
   const event = env.GITHUB_EVENT_NAME;
   return !event || event === "pull_request" || event === "pull_request_target";
 }
 
-/** Print SHRANK lines (already headed by the caller) as a warning on a base run; returns whether they fail. */
+/**
+ * Print SHRANK lines (already headed by the caller) as a warning on a base run; returns whether they fail.
+ * @param {string} name
+ * @param {readonly string[]} shrank
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {boolean}
+ */
 export function shrinkVerdict(name, shrank, env = process.env) {
   if (!shrank.length) return false;
   if (shrinkFails(env)) return true;
@@ -17,7 +27,11 @@ export function shrinkVerdict(name, shrank, env = process.env) {
   return false;
 }
 
-/** Split ERRORS into the shrink lines (they start "baseline can shrink") and the rest. */
+/**
+ * Split ERRORS into the shrink lines (they start "baseline can shrink") and the rest.
+ * @param {readonly string[]} errors
+ * @returns {{ shrink: string[], other: string[] }}
+ */
 export function splitShrink(errors) {
   const shrink = errors.filter((e) => e.startsWith("baseline can shrink"));
   return { shrink, other: errors.filter((e) => !e.startsWith("baseline can shrink")) };
