@@ -558,8 +558,12 @@ pub(super) fn uses_provider_managed_workspaces(machine_ui: Option<&MachineUiStat
 
 /// Route core diagnostics to the bounded client log. Core work can run on a
 /// reconnect thread while this process owns a raw terminal, so the sink must
-/// not echo to stderr.
+/// not echo to stderr. Routine records (an accepted location step) are INFO
+/// lines there; diagnostics stay WARN.
 pub(crate) fn install_mux_diagnostic_logger(mux: &Arc<Mux>) {
+    let _ = mux.set_note_reporter(Arc::new(|message| {
+        crate::client_log::info("mux", message);
+    }));
     let _ = mux.set_diagnostic_reporter(Arc::new(|message| {
         crate::client_log::warn("mux", message);
     }));

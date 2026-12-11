@@ -21,11 +21,15 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+WORKFLOW = nightly_text()
 
 
 def import_block() -> str:
@@ -61,7 +65,7 @@ def decide(env: dict[str, str], track: str = "nightly-next") -> dict[str, str]:
     )
     full_env = {"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
                 "NIGHTLY_NEXT_BROWSER_DATA_IMPORT": "compiled-out", **env}
-    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True)
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, env=full_env, check=True, stdin=subprocess.DEVNULL)
     return json.loads(out.stdout)
 
 

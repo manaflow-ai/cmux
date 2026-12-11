@@ -83,6 +83,6 @@ fn writes_to_dev_null(fd: i32) -> bool {
     (unsafe { libc::stat(path.as_ptr(), &mut null) } == 0) && null.st_rdev == st.st_rdev
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "log_cap_tests.rs"]
 mod tests;
