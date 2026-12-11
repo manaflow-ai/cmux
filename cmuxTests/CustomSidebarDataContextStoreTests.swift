@@ -42,14 +42,20 @@ struct CustomSidebarDataContextStoreTests {
         let manager = makeManager()
         defer { manager.tabs.forEach { $0.teardownAllPanels() } }
         let workspace = try addWorkspace(to: manager, title: "Original")
+        let panelId = try #require(workspace.focusedPanelId)
         let store = makeStore(manager: manager)
         let initial = store.dataContext
         let invalidation = observe(store)
 
         workspace.setCustomTitle("Intermediate one")
         workspace.setCustomTitle("Intermediate two")
-        workspace.applyProcessTitle("Committed title")
+        // The deferred selection callback resolves the process title from the
+        // focused panel. Send the terminal update through that same source.
+        try #require(manager.updatePanelTitle(tabId: workspace.id, panelId: panelId, title: "Committed title"))
+        #expect(workspace.title == "Intermediate two")
         workspace.setCustomTitle(nil)
+        manager.focusedSurfaceTitleDidChange(tabId: workspace.id)
+        #expect(workspace.title == "Committed title")
 
         #expect(store.dataContext == initial)
         #expect(invalidation.fired == false)

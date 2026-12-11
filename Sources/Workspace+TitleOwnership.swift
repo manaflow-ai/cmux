@@ -246,10 +246,6 @@ extension Workspace {
             }
             customTitle = nil
             customTitleSource = nil
-            // Clearing an explicit title is a committed user edit. Publish it
-            // through the immediate sidebar title revision so stores that are
-            // already observing the workspace see the restored process title
-            // without depending on the settled terminal-title stream.
             self.title = processTitle
         } else {
             sidebarProcessTitleObservation.cancelPendingProcessTitleChange()
