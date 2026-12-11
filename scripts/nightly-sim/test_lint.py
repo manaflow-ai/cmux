@@ -109,6 +109,29 @@ def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
     assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
 
 
+def test_sibling_yaml_checks_paths_without_running_full_graph_lint():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        workflows = root / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "nightly-main.yml").write_text("jobs: {}\n")
+        (workflows / "nightly-sign.yaml").write_text(
+            "jobs:\n  sign:\n    runs-on: mac\n    steps:\n"
+            "      - run: bash scripts/ci/gone.sh\n"
+            "      - uses: ./.github/actions/gone\n"
+        )
+        (workflows / "nightly-not-a-workflow.txt").write_text("[")
+        with patch.object(lint, "lint", side_effect=AssertionError("full lint is unnecessary here")):
+            findings = lint.sibling_findings(root, workflows / "nightly-main.yml")
+        assert [(item["rule"], item["job"]) for item in findings] == [
+            ("script-missing", "nightly-sign.yaml:sign"),
+            ("action-missing", "nightly-sign.yaml:sign"),
+        ], findings
+
+
 def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
     bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
     assert not bad, bad
@@ -178,8 +201,108 @@ def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
     assert len(bad) == 2, bad
 
 
+
+def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
+    # 48816147688 spent three fetch attempts in safe_storage_keys.py after
+    # the preceding always() cleanup removed the mirror-borrowing .git.
+    workflow = lint.sim.load_yaml(ROOT / ".github/workflows/nightly.yml")
+    steps = workflow["jobs"]["decide"]["steps"]
+    guard, = (index for index, step in enumerate(steps) if step.get("id") == "saved-data")
+    cleanup, = (index for index, step in enumerate(steps)
+                if step.get("name") == "Drop the mirror-borrowing git store")
+    assert guard < cleanup, "the cookie/password guard needs the Git checkout for both revisions"
+    assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
+
+
+def test_lay_step_after_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284: a sparse checkout followed by "Lay ci-stable scripts/ci" (download-artifact into scripts/ci)
+    # has scripts/ci at run time; nightly-sim flagged 27 of these in cmux-next.yml (cmux#80527).
+    co = {"uses": "actions/checkout@v6", "with": {"sparse-checkout": "/scripts/ci/one.sh\n", "sparse-checkout-cone-mode": "false"}}
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    run = {"run": "bash scripts/ci/other.sh"}
+    job = {"steps": [co, lay, run]}
+    assert not list(lint.not_checked_out(job)), "the lay step lays scripts/ci"
+    job = {"steps": [co, run]}
+    assert list(lint.not_checked_out(job)), "without the lay step scripts/ci/other.sh is missing"
+    job = {"steps": [co, {**lay, "with": {**lay["with"], "path": "elsewhere"}}, run]}
+    assert list(lint.not_checked_out(job)), "a lay elsewhere does not cover scripts/ci"
+
+
+def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["verify-signed-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("id") == "fetch-signed-app"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download signed app"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "fetch_run_artifact.py" in str((ranged.get("with") or {}).get("script") or ""), ranged
+    assert (ranged.get("env") or {}).get("ARTIFACT") == (fallback.get("with") or {}).get("name")
+    assert (ranged.get("env") or {}).get("FETCH_DEST") == (fallback.get("with") or {}).get("path")
+    assert "steps.fetch-signed-app.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 18, (track, step_minutes)
+            assert job_minutes - step_minutes >= 25, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
+
+
+def test_publish_nightly_variant_parallel_download_has_rc_budget():
+    """publish-nightly downloads 3 variants (~2.8 GB) on rc; 10m times out mid-download (run 48783133945 attempt 4)."""
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["publish-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts (parallel)"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "steps.variants-parallel.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 35, (track, step_minutes)
+            assert job_minutes - step_minutes >= 120, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 10, (track, step_minutes)
+
 if __name__ == "__main__":
+    import time
+
+    _start = time.monotonic()
+    _count = 0
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
             _f()
+            _count += 1
             print("pass", _n)
+    if not _count:
+        raise SystemExit("no nightly lint tests ran")
+    print(f"Ran {_count} tests in {time.monotonic() - _start:.3f}s")
+    print("OK")
