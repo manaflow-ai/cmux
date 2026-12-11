@@ -657,13 +657,15 @@ fn launcher<'a>(
         return None;
     }
     let name = Path::new(script).file_name()?.to_str()?;
-    Some(Launcher { name, args, install: npm_install(Path::new(script))? })
+    Some(Launcher { name, script, args, install: npm_install(Path::new(script))? })
 }
 
 /// A launcher (`launcher`): its script's file name, the args after the script, and the npm install
 /// that holds the script (`npm_install`).
 struct Launcher<'a> {
     name: &'a str,
+    /// The script by the path the leader named it (`/home/u/.local/bin/gemini`).
+    script: &'a str,
     args: &'a [String],
     install: PathBuf,
 }
@@ -696,6 +698,33 @@ fn relays(who: &crate::agent_host::tree::Identity, launcher: &Launcher) -> bool 
         && args == launcher.args
         && runs_file(who, program)
         && std::fs::canonicalize(&who.exe).is_ok_and(|exe| exe.starts_with(&launcher.install))
+}
+
+/// Whether `who`, the leader's own child, is the launcher run again by the same interpreter with
+/// interpreter options of its own: gemini-cli relaunches itself as
+/// `.../node --max-old-space-size=N .../bin/gemini --experimental-acp` and that child is the
+/// agent. Before, it was no relay (an interpreter, not a native program), so every idle Gemini
+/// harness was refused for its own relaunch and its orphaned host never ended: on one Mac 58 such
+/// hosts ran for days and held 504 of its 511 pseudo-terminals, so no terminal could open
+/// (https://github.com/manaflow-ai/cmux/issues/76980). The child's executable must be the file
+/// the leader runs, its argv `INTERPRETER [-OPTION...] SCRIPT ARGS` with the leader's script path
+/// and exactly its args; an option's value must be joined to it (`--max-old-space-size=N`), so a
+/// word that is not an option can only be the script.
+#[cfg(unix)]
+fn relaunches(
+    who: &crate::agent_host::tree::Identity,
+    leader: &crate::agent_host::tree::Identity,
+    launcher: &Launcher,
+) -> bool {
+    let [interp, rest @ ..] = who.argv.as_slice() else { return false };
+    let options = rest.iter().take_while(|w| w.starts_with('-')).count();
+    let [script, args @ ..] = &rest[options..] else { return false };
+    is_interpreter(interp)
+        && options > 0
+        && runs_file(who, interp)
+        && (who.exe == leader.exe || same_file(&who.exe, &leader.exe))
+        && script == launcher.script
+        && args == launcher.args
 }
 
 /// A native wrapper (`wrapper`): the agent it names and the args it passes on.
@@ -1048,6 +1077,12 @@ pub(crate) fn unknowns<'a>(
             {
                 harness.push(p.pid);
                 harness_programs.extend(who.argv.first().cloned());
+            } else if p.ppid == leader
+                && let (Some(l), Some(leader_who)) = (&launched, &leader_identity)
+                && relaunches(who, leader_who, l)
+            {
+                // The launcher again with interpreter options (gemini-cli's relaunch): the agent.
+                harness.push(p.pid);
             } else if let Some(w) =
                 wrapped.as_ref().filter(|w| p.ppid == leader && relays_for(who, w))
             {
