@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unittest
 from pathlib import Path
 
 import yaml
@@ -25,15 +26,18 @@ def _overlay_downloads(job: dict) -> list[dict]:
     ]
 
 
-def test_release_signing_has_one_overlay_download():
-    """The overlay is already prepared by ci-infra-overlay and must be laid once."""
-    downloads = _overlay_downloads(_job("build-sign-notarize"))
-    assert len(downloads) == 1, f"expected one overlay download, found {len(downloads)}"
-    assert downloads[0]["with"]["merge-multiple"] is True
-    assert downloads[0]["with"]["path"] == "scripts/ci"
+class ReleaseRcHelpers(unittest.TestCase):
+    def test_release_signing_has_one_overlay_download(self):
+        """The overlay is already prepared by ci-infra-overlay and must be laid once."""
+        downloads = _overlay_downloads(_job("build-sign-notarize"))
+        self.assertEqual(len(downloads), 1)
+        self.assertTrue(downloads[0]["with"]["merge-multiple"])
+        self.assertEqual(downloads[0]["with"]["path"], "scripts/ci")
 
 
-def test_release_has_independent_rc_helpers():
-    """The signing job keeps its three independent preparation helpers in parallel."""
-    needs = set(_job("build-sign-notarize")["needs"])
-    assert {"build-ghostty-cli-helper", "resolve-release-cmux-tui-client", "pick-sign-runner"} <= needs
+    def test_release_has_independent_rc_helpers(self):
+        """The signing job keeps its three independent preparation helpers in parallel."""
+        needs = set(_job("build-sign-notarize")["needs"])
+        self.assertTrue(
+            {"build-ghostty-cli-helper", "resolve-release-cmux-tui-client", "pick-sign-runner"} <= needs
+        )
