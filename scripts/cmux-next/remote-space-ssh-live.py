@@ -980,6 +980,11 @@ def second_window_chat():
         record("chat", "C8", "UNVERIFIED", why="no second window in front", windows=window_ids(), main=main)
         return
     act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})
+    # A new workspace of This Mac in that window, so its New Chat is beside a tab of This Mac: the Default Space's
+    # workspace also holds C6's host terminal, and New Chat beside that goes to the host (rs-chatp-4 run 1).
+    spaces_before = set(workspaces())
+    act("space.newWorkspace", {"space": "default"}, target={"kind": "window", "id": second})
+    wait(lambda: set(workspaces()) - spaces_before, "a workspace of This Mac in the second window", 30)
     before = {t["id"] for t in all_tabs()}
     opened = act("palette.newAgentChat", {})
     decoy = wait(lambda: next((t for t in all_tabs() if t["id"] not in before and str(t["id"]).startswith("tab_")
