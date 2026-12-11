@@ -316,6 +316,7 @@ extension DaemonStore {
                 let consumed = min(barrier, driver.inbox.takenThrough)
                 snapshotCoveredPersonal(through: consumed)
                 advanceAppliedSequence(to: consumed)
+                logger.info("resync applied: \(tree.workspaces.count, privacy: .public) workspaces, revision \(tree.workspaceRevision, privacy: .public), barrier \(barrier, privacy: .public), applied through \(consumed, privacy: .public), epoch \(self.connectionEpoch, privacy: .public)")
                 resyncPacer.reset()
                 if seedAgents {
                     do {

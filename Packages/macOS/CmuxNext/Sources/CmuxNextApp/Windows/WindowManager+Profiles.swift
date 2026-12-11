@@ -52,7 +52,7 @@ extension WindowManager {
             state.enterProfile(profile)
             recordSaver.stateDidChange(state)
             guard let daemon = services.remoteSpaces.coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
-            services.remoteSpaces.coordinator.firstWorkspaces.start(space: profile, windowID: state.id, on: daemon) { key in var spawn = WorkspaceSpawn(newTabPage: opensNewTabPage); spawn.key = key; return startWorkspace(spawn, on: daemon, into: state.id) }
+            services.remoteSpaces.coordinator.firstWorkspaces.start(space: profile, windowID: state.id, on: daemon, reason: "entered") { key in var spawn = WorkspaceSpawn(newTabPage: opensNewTabPage); spawn.key = key; return startWorkspace(spawn, on: daemon, into: state.id) }
             return
         }
         let remembered = state.profileWorkspaces[profile].flatMap { visible.contains($0) ? $0 : nil }

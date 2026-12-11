@@ -1,5 +1,6 @@
 public import CmuxNextActions
 public import CmuxNextDaemon
+import os
 
 /// One window's workspace creates and closes run one at a time, in the order
 /// they were asked for (cx-7cit9). Cmd-N at key-repeat speed used to start
@@ -16,6 +17,7 @@ public import CmuxNextDaemon
 @MainActor
 public final class WorkspaceLanes {
     public static let shared = WorkspaceLanes()
+    private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "workspace.create")
 
     public init() {}
 
@@ -58,8 +60,11 @@ public final class WorkspaceLanes {
         let task = enqueue(lane) { [weak self] () async throws -> String in
             if entry.cancelled { throw CancellationError() }
             entry.started = true
+            let origin = ActionRunScope.current.map { $0.origin.rawValue } ?? "app"
+            self?.logger.info("create key=\(key.rawValue, privacy: .public) window=\(lane, privacy: .public) origin=\(origin, privacy: .public)")
             do {
                 let id = try await body()
+                self?.logger.info("created key=\(key.rawValue, privacy: .public) id=\(id, privacy: .public)")
                 entry.settled = await settle()
                 entry.created = true
                 if entry.closeWhenCreated {
@@ -68,6 +73,7 @@ public final class WorkspaceLanes {
                 }
                 return id
             } catch {
+                self?.logger.info("create failed key=\(key.rawValue, privacy: .public) cancelled=\(error is CancellationError, privacy: .public)")
                 self?.drop(entry, from: lane)
                 throw error
             }
