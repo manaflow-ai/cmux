@@ -119,12 +119,17 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         p.waiters.add(done);
       });
     }
-    const server = [...p.servers].at(-1);
+    const server = p.servers.values().next().value;
     if (!server) return errno("EIO", 503, "the person's computer is not connected");
     const req = `q${crypto.randomUUID().replace(/-/g, "")}`;
     return new Promise<Response>((resolve) => {
       const timer = setTimeout(() => {
         waiting.delete(req);
+        // If the pinned server timed out and another socket also serves this folder, demote it so the next call fails over.
+        if (p.servers.size > 1 && p.servers.has(server)) {
+          p.servers.delete(server);
+          p.servers.add(server);
+        }
         resolve(errno("EIO", 504, "the person's computer did not answer in time"));
       }, fetchMs);
       waiting.set(req, { id, done: resolve, timer });
@@ -217,7 +222,12 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         for (const id of ids.slice(0, 256)) {
           if (typeof id !== "string") continue;
           const p = loadProjected(id);
-          if (p && p.owner === owner) ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+          if (p && p.owner === owner) {
+            const active = p.servers.values().next().value;
+            // Ignore startup `changed` wakes from secondary bridge sockets while a pinned active server already serves the folder.
+            if (active && active !== client) continue;
+            ctx.sendToMachine(p.machineId, { op: "ext", ns: FOLDER_NS, type: "changed", body: { id } });
+          }
         }
         return;
       }
@@ -226,8 +236,9 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
         const p = loadProjected(id);
         if (p) {
           if (p.owner === owner) {
-            p.servers.delete(client); // the newest registration is asked first
-            p.servers.add(client);
+            // Keep the active server pinned across periodic `serve` heartbeats and secondary tabs so `ProjectionSource`
+            // keeps one epoch, `sent` set, and `ready` lookahead instead of ping-ponging `{ all: true }` every 5s.
+            if (!p.servers.has(client)) p.servers.add(client);
             for (const wake of [...p.waiters]) wake();
           }
           continue;
@@ -241,8 +252,7 @@ export function foldersFeature(o: FoldersOptions = {}): Feature {
           if (early.size >= EARLY_SERVE_MAX) early.delete(early.keys().next().value!);
           early.set(id, (map = new Map()));
         }
-        map.delete(client);
-        map.set(client, owner);
+        if (!map.has(client)) map.set(client, owner);
       }
     },
     onClientClose(client) {

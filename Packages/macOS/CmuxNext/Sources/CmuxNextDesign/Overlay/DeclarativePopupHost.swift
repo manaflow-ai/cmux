@@ -59,8 +59,8 @@ final class DeclarativePopupHost {
         // The root stays open for a press in any of its layers. A submenu stays open only for a
         // press in itself or its own submenus: a press back in an ancestor panel closes it.
         popup.keepsOpen = { [weak self] event in
-            guard let self else { return false }
-            return (parent == nil ? root : self).contains(event.window)
+            guard let self, let window = event.window else { return false }
+            return (parent == nil ? root : self).contains(window) && window.containsPopupCardClick(event)
         }
         // NativePopupHost installs key-loss handling and the click/escape monitors. Keep that
         // callback intact: replacing it here would skip the host's focus restoration path.

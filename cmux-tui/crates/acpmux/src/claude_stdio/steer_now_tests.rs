@@ -332,7 +332,7 @@ async fn a_steer_that_stops_the_step_says_no_one_stopped_you() {
 }
 
 /// A steer already written, stopped for later (`MUX_STEP_NOW`: a blocker's notice unread past
-/// `hub/urgent_steer.rs` `UNREAD_AFTER`, or Send now on another session's message), gets the
+/// the urgent-steer watcher #75529 removed, or Send now on another session's message), gets the
 /// same note as one sent now: Claude Code answers the stopped step "STOP ... wait for the user",
 /// and a coordinator told Leo he had stopped it (Leo, 2026-12-01: "what stop? i never told you to
 /// stop. wtf?", "this is false stop attribution"). The note goes in after the steer and before the
@@ -371,7 +371,7 @@ async fn a_waiting_steer_stopped_for_later_says_no_one_stopped_you() {
     }
 }
 
-/// acpmux's watchdog for an unread blocker (`hub/urgent_steer.rs`) asks with
+/// acpmux's watchdog for an unread blocker (the urgent-steer watcher, removed by #75529) asks with
 /// `by: STEP_BY_WATCHDOG`. Leo, 2026-12-01, on "You stopped after 4m 39s" over a turn this stop
 /// ended: "what stop? i never told you to stop. wtf?", "this is false stop attribution".
 fn watchdog(id: i64) -> Message {

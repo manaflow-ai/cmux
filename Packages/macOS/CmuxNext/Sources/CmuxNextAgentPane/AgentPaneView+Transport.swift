@@ -113,7 +113,19 @@ extension AgentPaneView {
                 }
             }
         }
+        // A Cloud plan limit: the page's words on the app's dialog card. SECURITY: a paying button answers only on
+        // the person's own click (the event in dispatch), which is recorded as this pane's gesture for the page's
+        // one follow-up (the plan's checkout, or the credits'); anything else answers "later".
+        model.onCloudLimitAsk = { [weak self] ask in
+            guard let self, self.isShownToPerson else { return AgentPaneModel.unsupported(AgentPaneCloudLimitAsk.method) }
+            return await withCheckedContinuation { continuation in
+                _ = CmuxDialogCenter.shared.present(ask.spec, in: .tab(self)) { [weak self] reply in
+                    continuation.resume(returning: AgentPaneCloudLimitAsk.reply(self?.cloudLimitChoice(reply)))
+                }
+            }
+        }
         installReplyLinks()
+        installRenderActions()
         // The host owns the acpmux socket; its frames reach the page in display-frame batches.
         let pacer = AgentPaneFramePacer(view: self)
         transportPacer = pacer
@@ -174,6 +186,18 @@ extension AgentPaneView {
     static func isPersonsAgreement(_ reply: CmuxDialogAnswer, event: NSEvent?, sources: EventSourceProcesses) -> Bool {
         guard !reply.isDismissal, reply.button == AgentPaneInferenceConsent.agreeButton, let event else { return false }
         return AgentPanePersonInput.isPerson(event, sources: sources)
+    }
+
+    /// The paying button of a Cloud limit's dialog the person chose (``AgentPaneCloudLimitAsk``): Upgrade or the
+    /// credits button, pressed (never a dismissal) by the person's own click now in dispatch. That click is recorded
+    /// as this pane's gesture, for the page's follow-up to spend; anything else is nil and records nothing.
+    func cloudLimitChoice(_ reply: CmuxDialogAnswer, event: NSEvent? = NSApp.currentEvent) -> String? {
+        guard !reply.isDismissal,
+              reply.button == AgentPaneCloudLimitAsk.upgradeButton || reply.button == AgentPaneCloudLimitAsk.creditsButton,
+              let event, AgentPanePersonInput.isPerson(event, sources: eventSources) else { return nil }
+        // The generic gesture, as the consent's: never the click that may answer a permission prompt.
+        model.transport.gestures.record()
+        return reply.button
     }
 
     /// The ticket of an agreement (``isPersonsAgreement(_:event:sources:)``): the click is recorded as this

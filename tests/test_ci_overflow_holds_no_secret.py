@@ -14,19 +14,22 @@ Two rules, one class each:
    `secrets.X` read other than GITHUB_TOKEN, `secrets: inherit`, an App token mint (actions/create-github-app-token),
    or a write-scoped token (a `write` permission, `write-all`, `id-token: write`) on the job or, when the job sets
    none, on the workflow. The Namespace switch CI_GATE_LINUX counts as overflow too.
-2. SECRET_FREE_JOBS_OVERFLOW: a job on cmux-need-gate-control or cmux-need-gate that holds no secret
-   reads CI_OVERFLOW_LINUX, so a full pool never strands it.
+2. SECRET_FREE_JOBS_OVERFLOW: a job on cmux-need-gate-control, cmux-need-gate or cmux-lane-host-linux that holds no secret
+   reads CI_OVERFLOW_LINUX or CI_GATE_LINUX (the lane-host attempt-routed re-run), so a full pool never strands it.
 """
 from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+from owned_linux_spill import KEEP_ENVIRONMENT, KEEP_SECRET  # noqa: E402
 WORKFLOWS = ROOT / ".github" / "workflows"
 OVERFLOW_VAR = "vars.CI_OVERFLOW_LINUX"
 GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
@@ -34,12 +37,23 @@ GATE_VAR = "vars.CI_GATE_LINUX"  # the Namespace switch: hosted too
 
 def _overflows(runs_on: str) -> bool:
     return OVERFLOW_VAR in runs_on or GATE_VAR in runs_on
-OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate")
+# cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited while every owned
+# host was full (2026-12-09); it leaves on a re-run through CI_GATE_LINUX (attempt-routed, cmux#78052).
+OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate", "cmux-lane-host-linux")
 SECRET_READ = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)[A-Za-z_][A-Za-z0-9_]*")
 APP_TOKEN_MINT = "actions/create-github-app-token"
 # Jobs that hold a secret on an overflow runs-on until their owner moves them. Empty: the CI owner decided
 # (2026-12-07) that every secret holder runs owned-only. Only shrinks; nothing joins.
 AWAITING_OWNER: frozenset = frozenset()
+
+# Leo, 2026-12-08, on the gate jobs that hold CI test and gate secrets (the App key, the CI pool tokens, a statuses or
+# id-token write): "I think it's fine to go to blacksmith or namespace at the least". So a CI secret may ride the
+# overflow and gate switches, whose values are Blacksmith or Namespace labels, and every runner label its runs-on names
+# is ours (cmux-*, glaeda-*, mac-*), Blacksmith's, Namespace's or GitHub-hosted: any other third-party runner is refused. Release,
+# signing, deploy and production credentials (owned_linux_spill.KEEP_SECRET, KEEP_ENVIRONMENT) still never overflow.
+ALLOWED_RUNNER = re.compile(r"(?:cmux|glaeda|mac)-[\w.-]+|blacksmith-\d+vcpu-(?:ubuntu|macos)-[\w.-]+"
+                            r"|nscloud-[\w.-]+|namespace-profile-[\w.-]+|(?:ubuntu|macos|windows)-[\w.-]+")
+RUNNER_LITERAL = re.compile(r"(?:&&|\|\||\$\{\{)\s*'([^']+)'")
 
 
 def _write_scoped(permissions) -> bool:
@@ -65,6 +79,37 @@ def secret_held(workflow: dict, job: dict) -> str | None:
     return None
 
 
+def kept_secret(workflow: dict, job: dict) -> str | None:
+    """A release, signing, deploy or production credential the job holds: it stays on our runners on every route."""
+    text = json.dumps(job)
+    if found := KEEP_SECRET.search(text):
+        return found.group(0)
+    environment = job.get("environment")
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    if isinstance(name, str) and KEEP_ENVIRONMENT.search(name):
+        return f"environment {name}"
+    return None
+
+
+def foreign_runners(runs_on: str) -> list[str]:
+    """Runner labels in `runs-on` that are none of ours, Blacksmith's, Namespace's or GitHub-hosted."""
+    return sorted({label for label in RUNNER_LITERAL.findall(runs_on) if not ALLOWED_RUNNER.fullmatch(label)})
+
+
+# A pull_request_target job is never a secret-free gate job, whatever its steps read: the event gives it the base
+# repository's secrets context and a write-capable token while an outsider's pull request starts it. So rule 2 never
+# asks it to overflow. It stays pinned to its one-job label, as tests/test_ci_fork_runner_routing.py requires of a
+# required gate (the coordinators' call, 2026-12-10, on backend-migrations.yml plan: "If plan's wait time hurts, the
+# fix is more cmux-need-gate capacity, not spilling"). Rule 1 still applies to it unchanged.
+PULL_REQUEST_TARGET = re.compile(r"(?<![\w-])pull_request_target(?![\w-])")
+
+
+def outsider_target(workflow: dict) -> bool:
+    """The workflow runs on pull_request_target: its jobs hold the base secrets context and a write-capable token."""
+    on = workflow.get("on", workflow.get(True))
+    return bool(PULL_REQUEST_TARGET.search(json.dumps(on)))
+
+
 def jobs() -> list[tuple[str, str, str, str | None]]:
     """(workflow, job, runs-on, what it holds) for every job with a string runs-on."""
     found = []
@@ -77,17 +122,43 @@ def jobs() -> list[tuple[str, str, str, str | None]]:
     return found
 
 
+def secret_free_gate_candidates() -> list[tuple[str, str, str]]:
+    """(workflow, job, runs-on) for every job rule 2 asks to overflow: secret-free, not started by pull_request_target."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if outsider_target(workflow):
+            continue
+        for name, job in (workflow.get("jobs") or {}).items():
+            runs_on = job.get("runs-on") if isinstance(job, dict) else None
+            if isinstance(runs_on, str) and secret_held(workflow, job) is None:
+                found.append((path.name, name, runs_on))
+    return found
+
+
 class OverflowHoldsNoSecretTests(unittest.TestCase):
     def test_scan_is_not_vacuous(self) -> None:
         overflowing = [job for job in jobs() if OVERFLOW_VAR in job[2]]
         self.assertGreater(len(overflowing), 10)
         self.assertTrue(any(held for *_, held in jobs()), "the secret detector finds nothing anywhere")
 
-    def test_no_secret_on_an_overflow_runs_on(self) -> None:
-        bad = [f"{wf}: {job} holds {held}" for wf, job, runs_on, held in jobs()
-               if _overflows(runs_on) and held and (wf, job) not in AWAITING_OWNER]
-        self.assertEqual(bad, [], "a job that can overflow off our runners holds a secret; keep it on its owned "
-                                  "label (drop vars.CI_OVERFLOW_LINUX) or drop the secret")
+    def test_no_release_secret_on_an_overflow_runs_on(self) -> None:
+        bad = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            for name, job in (workflow.get("jobs") or {}).items():
+                runs_on = job.get("runs-on") if isinstance(job, dict) else None
+                if isinstance(runs_on, str) and _overflows(runs_on) and (kept := kept_secret(workflow, job)):
+                    bad.append(f"{path.name}: {name} holds {kept}")
+        self.assertEqual(bad, [], "a job that can overflow off our runners holds a release, signing or deploy "
+                                  "credential; keep it on its owned label (drop the switch)")
+
+    def test_a_secret_holder_names_no_other_third_party_runner(self) -> None:
+        bad = [f"{wf}: {job} holds {held} and names {foreign_runners(runs_on)}" for wf, job, runs_on, held in jobs()
+               if held and foreign_runners(runs_on)]
+        self.assertEqual(bad, [], "a job holding a secret may run on our runners, Blacksmith, Namespace or GitHub-hosted "
+                                  "only (Leo, 2026-12-08: \"I think it's fine to go to blacksmith or namespace at the "
+                                  "least\")")
 
     def test_the_awaiting_set_only_shrinks(self) -> None:
         still = {(wf, job) for wf, job, runs_on, held in jobs() if _overflows(runs_on) and held}
@@ -95,10 +166,39 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                                              "drop them from AWAITING_OWNER")
 
     def test_secret_free_pr_control_and_gate_jobs_overflow(self) -> None:
-        bad = [f"{wf}: {job}" for wf, job, runs_on, held in jobs()
-               if held is None and any(label in runs_on for label in OVERFLOW_LABELS) and OVERFLOW_VAR not in runs_on]
+        bad = [f"{wf}: {job}" for wf, job, runs_on in secret_free_gate_candidates()
+               if any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
         self.assertEqual(bad, [], "a secret-free job on a pr-control or gate label cannot overflow while the pool is "
-                                  "full; put `vars.CI_OVERFLOW_LINUX ||` before its owned label")
+                                  "full; put `vars.CI_OVERFLOW_LINUX ||` (or the lane-host attempt-routed re-run) before its owned label")
+
+    def test_a_pull_request_target_workflow_is_never_secret_free(self) -> None:
+        for on in ({"pull_request_target": {"branches": ["main"]}}, ["push", "pull_request_target"],
+                   "pull_request_target"):
+            self.assertTrue(outsider_target({"on": on}), on)
+            self.assertTrue(outsider_target({True: on}), on)  # PyYAML reads a bare `on:` key as True
+        for on in ({"pull_request": {}}, ["push", "workflow_dispatch"], "pull_request_target_x", None):
+            self.assertFalse(outsider_target({"on": on}), on)
+        names = {(wf, job) for wf, job, _ in secret_free_gate_candidates()}
+        self.assertNotIn(("backend-migrations.yml", "plan"), names)
+        self.assertTrue(names, "rule 2 sees no job at all")
+
+    def test_the_lane_host_rule_sees_a_bare_lane_host_job(self) -> None:
+        bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
+        self.assertTrue(any(label in bare for label in OVERFLOW_LABELS) and OVERFLOW_VAR not in bare)
+        routed = bare.replace("|| 'cmux-lane-host-linux'", "|| github.run_attempt > 1 && (vars.CI_GATE_LINUX || "
+                              "fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux'")
+        self.assertTrue(_overflows(routed))
+
+    def test_the_runner_allowlist_sees_each_kind(self) -> None:
+        self.assertEqual(foreign_runners("${{ vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 "
+                                         "&& 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}"), [])
+        self.assertEqual(foreign_runners("${{ github.event_name == 'push' && 'blacksmith-4vcpu-ubuntu-2404' || "
+                                         "'ubuntu-24.04' }}"), [])
+        self.assertEqual(foreign_runners("${{ github.run_attempt == 1 && 'cmux-need-gate' || 'depot-ubuntu-24.04' }}"),
+                         ["depot-ubuntu-24.04"])
+        self.assertEqual(kept_secret({}, {"env": {"K": "${{ secrets.APPLE_SIGNING_P12 }}"}}), "secrets.APPLE_SIGNING_P12")
+        self.assertEqual(kept_secret({}, {"environment": "production"}), "environment production")
+        self.assertIsNone(kept_secret({}, {"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}))
 
     def test_detector_sees_each_kind(self) -> None:
         self.assertEqual(secret_held({}, {"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}), "secrets.CMUX_BOT_APP_KEY")

@@ -67,18 +67,6 @@ name = "acpmux/plan#STATE_VERSION"
 policy = "unreviewed"
 
 [[format]]
-file = "crates/cmux-auto-session/src/consts.rs"
-const = "MANIFEST_VERSION"
-name = "auto-session-manifest"
-about = "a chat's snapshot manifest in the Cloud: what the next holder (maybe a newer build) needs besides the events"
-policy = "migrate"
-floor = 1
-fixtures = "auto-session-manifest"
-test = "cmux_next_persisted_auto_session_manifest"
-downgrade = "refuses"
-downgrade_note = "an older build's import fails on a manifest version it does not read (chunks::validate: manifest version N is not read here) and writes nothing; the Cloud copy stays for a newer holder"
-
-[[format]]
 file = "crates/cmux-chat-index/src/index.rs"
 const = "CACHE_VERSION"
 name = "chat-index-cache"
@@ -211,6 +199,18 @@ name = "cmux-tui-core/journal_checkpoint#JOURNAL_REDUCER_VERSION"
 policy = "unreviewed"
 
 [[format]]
+file = "crates/cmux-tui-core/src/journal_checkpoint/boundary.rs"
+const = "JOURNAL_BOUNDARY_VERSION"
+name = "journal-checkpoint-boundary-row"
+about = "a row of journal_checkpoints the daemon writes by itself (journal maintenance, a terminal host's reconnect, shutdown): the boundary that sealing and pruning read, with no session state in it"
+policy = "migrate"
+floor = 2
+fixtures = "journal-checkpoint-boundary-row"
+test = "cmux_next_persisted_journal_checkpoint_boundary_row"
+downgrade = "reads"
+downgrade_note = "an older daemon starts on a registry that holds a boundary row, lists it, and seals and prunes by it (none of those reads a row's state); it refuses a restore preview of one (\"unsupported checkpoint reducer version 2\") and changes nothing, until its own next checkpoint stores a state again"
+
+[[format]]
 file = "crates/cmux-tui-core/src/language_packs.rs"
 const = "MANIFEST_VERSION"
 name = "cmux-tui-core/language_packs#MANIFEST_VERSION"
@@ -265,6 +265,18 @@ fixtures = "window-docks"
 test = "cmux_next_persisted_window_docks"
 downgrade = "reads"
 downgrade_note = "an older TUI reads the docks it knows; a dock, orientation or field it lacks is kept in WindowFrameRecord.unread and saved back as written, so its next dock action never erases a newer client's docks"
+
+[[format]]
+file = "crates/cmux-tui-core/src/state/window_record_parts.rs"
+const = "PARTS_FORMAT_VERSION"
+name = "window-record-parts"
+about = "a window record whose lists (the workspaces the window lists, the selected tab of each pane) are rows of window_record_parts in the session registry, beside its head row in window_records"
+policy = "migrate"
+floor = 1
+fixtures = "window-record-parts"
+test = "cmux_next_persisted_window_record_parts"
+downgrade = "reads"
+downgrade_note = "an older daemon reads only the head row and ignores the table. The head keeps the lists whole beside the rows from the registry open that moved them until the record's first patch, and a daemon that stops in order writes them into each head whose whole record is at most 1 MiB (write_whole_copies). So the older daemon reads that record whole as of the stop; after a crash or a kill it reads the copy of the stop or the open before, or, for a record patched since with no stop in order, a head without lists (as for a record over 1 MiB). A record over 1 MiB has no whole form the older daemon accepts: it reads the head, a window that lists no workspace and no selected tab (closed history then names the window by the workspace it shows). Nothing is deleted: the rows stay, and the next daemon with parts reads them again. An older app that puts the record whole replaces it, and its rows go."
 
 [[format]]
 file = "crates/cmux-tui/src/link/sync_cli/project_cache.rs"

@@ -40,6 +40,10 @@ fronted, and only processes the harness started are ended (by PID).
 from __future__ import annotations
 
 import json, random, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import control_settings  # noqa: E402  (settings.set with the wait for the settings writer)
 
 # (id, capability, how it is exercised, how it is checked). "0 diffs" is the oracle above; "expect" names a shown value.
 # `auto`: A the app lane (this file), P the package tests (SidebarConformanceTests), - not automated (NOT_AUTOMATED says why).
@@ -142,7 +146,8 @@ class Sidebar:
         return self.arm.act(action, target=target, focus=focus, **args)
 
     def setting(self, path, value):
-        return self.call("settings.set", {"path": path, "value": value})
+        # A new app answers before its settings writer connects ("unavailable"): control_settings retries that.
+        return control_settings.settings_set(lambda method, params: self.call(method, params), path, value)
 
     def id(self, ref):
         """The id a workspace's row has (the daemon's workspace id) for its public id (`ws_…`, what an action answers
@@ -199,6 +204,18 @@ class Sidebar:
             out["first"] = (last.get("diffs") or [])[:6]
         return out
 
+    def app_rss_mb(self):
+        """The bench app's resident memory now, MiB (`ps` of the PID the harness started); None when it cannot be read."""
+        import subprocess
+        pid = getattr(getattr(self.arm.bench, "process", None), "pid", None)
+        if not pid:
+            return None
+        try:
+            out = subprocess.run(["/bin/ps", "-o", "rss=", "-p", str(int(pid))], capture_output=True, text=True, check=False).stdout.strip()
+            return round(int(out) / 1024, 1) if out.isdigit() else None
+        except (OSError, ValueError):
+            return None
+
     def counters(self, reset=False):
         reply = self.call("debug.sidebar_perf", {"reset": reset})
         return {k: v for k, v in reply.items() if "@" not in k and number(v) is not None}
@@ -234,6 +251,7 @@ class Sidebar:
         if changed is not None:
             entry["changed"] = changed
         entry["check"] = self.check(settle)
+        entry["app_rss_mb"] = self.app_rss_mb()  # after the check: a run of scenarios that grows it names where
         if expect and not entry.get("not_exercised"):
             try:
                 failures = [f for f in (expect() or []) if f]
@@ -247,7 +265,7 @@ class Sidebar:
         self.arm.say(f"sidebar: {capability}/{name}: diffs {entry['check'].get('diffs')}"
                      f"{' EXPECT ' + str(entry.get('expect_failed'))[:160] if entry.get('expect_failed') else ''}"
                      f"{' (not exercised: ' + entry['not_exercised'][:80] + ')' if entry.get('not_exercised') else ''}"
-                     f", row_maps {entry['counts'].get('row_maps')}, main {entry['main_ms']} ms"
+                     f", row_maps {entry['counts'].get('row_maps')}, main {entry['main_ms']} ms, app {entry.get('app_rss_mb')} MiB"
                      + (f" FIRST {json.dumps(entry['check'].get('first'))[:400]}" if bad and entry['check'].get('first') else ""))
         return entry
 
@@ -375,8 +393,7 @@ class Sidebar:
         S("group_header", "member_ticks_collapsed", lambda: self.call("debug.scale_fixture", {"tick": 30}))
         S("group_header", "member_rename_collapsed", lambda: self.act("renameWorkspace", target=far, name="conf in folded group"))
         for key, values in (("sidebar.groupHeader.memberCount", (False, True)), ("sidebar.groupHeader.unreadCount", (False, True)),
-                            ("sidebar.detailedStatusIcons", (True, False)),
-                            ("sidebar.groupHeader.background", ("folder", "glass", "solid", "sections", "chip", "tree", "card", "auto"))):
+                            ("sidebar.detailedStatusIcons", (True, False))):
             for value in values:
                 S("group_header", f"{key.split('.')[-1]}_{value}", lambda key=key, value=value: self.setting(key, value))
         S("reveal", "reveal_far_in_folded_group", lambda: self.act("sidebar.revealWorkspace", target=far),
@@ -399,10 +416,6 @@ class Sidebar:
 
     def run_settings(self):
         S, bench = self.scenario, self.arm.bench_ws
-        for value in ("compact", "expanded", "comfortable"):
-            S("density", value, lambda value=value: self.act(f"sidebar.density.{value}", focus=True))
-        for value in ("large", "larger", "default"):
-            S("density", f"text_{value}", lambda value=value: self.setting("sidebar.textSize", value))
         for key, values in (("sidebar.showTimestamps", (True, False)), ("sidebar.relativeTimestamps", (False, True)),
                             ("sidebar.settleFinished", (True, False)), ("sidebar.sessionTree", (True, False)),
                             ("sidebar.showAgentSessions", (True, False)), ("sidebar.groupBy", ("recents", "folder", "none")),
@@ -454,6 +467,23 @@ class Sidebar:
             return {} if reply.get("menu") else {"error": f"no menu: {str(reply)[:120]}"}
         if (self.arm.workspaces or 0) <= 2000:  # debug.sidebar_rows answers with every row
             S("menus", "row_menu", menu)
+
+    def run_look(self):
+        """The look settings, last: group header background, density, text size. On 2026-12-07 each of these grew the
+        bench app's memory geometrically (1.2 GB to 9.3 GB over seven writes at 30 workspaces) until an allocation trap
+        in `ObservationRegistrar.registerTracking`; they run after everything else so the rest has its result, and
+        each scenario's `app_rss_mb` is the regression check (`look_growth_mb` sums it)."""
+        S = self.scenario
+        before = self.app_rss_mb()
+        for value in ("folder", "glass", "solid", "sections", "chip", "tree", "card", "auto"):
+            S("group_header", f"background_{value}", lambda value=value: self.setting("sidebar.groupHeader.background", value))
+        for value in ("compact", "expanded", "comfortable"):
+            S("density", value, lambda value=value: self.act(f"sidebar.density.{value}", focus=True))
+        for value in ("large", "larger", "default"):
+            S("density", f"text_{value}", lambda value=value: self.setting("sidebar.textSize", value))
+        after = self.app_rss_mb()
+        return {"app_rss_mb_before": before, "app_rss_mb_after": after,
+                "look_growth_mb": round(after - before, 1) if before and after else None, "writes": 14}
 
     def run_structure(self):
         S, bench = self.scenario, self.arm.bench_ws
@@ -663,8 +693,6 @@ class Sidebar:
         moved("insert_above", insert_top)
         moved("insert_above_again", insert_top)
         moved("remove_above", lambda: self.act("closeWorkspace", target=made[0], confirm=True) if made else {"error": "no row was inserted"})
-        moved("density_expanded", lambda: self.act("sidebar.density.expanded", focus=False))
-        moved("density_comfortable", lambda: self.act("sidebar.density.comfortable", focus=False))
         moved("ticks_above", lambda: self.call("debug.scale_fixture", {"tick": 60}))
         moved("timestamps_on", lambda: self.setting("sidebar.showTimestamps", True))
         moved("timestamps_off", lambda: self.setting("sidebar.showTimestamps", False))
@@ -713,7 +741,6 @@ class Sidebar:
             ("move_top", lambda: self.act("palette.moveWorkspaceToTop", target=pick())),
             ("pin", lambda: self.act("palette.toggleWorkspacePin", target=pick())),
             ("scroll", lambda: self.conformance(scroll=rng.random())[0]),
-            ("density", lambda: self.act(f"sidebar.density.{rng.choice(['compact', 'comfortable', 'expanded'])}", focus=False)),
             ("timestamps", lambda: self.setting("sidebar.showTimestamps", rng.random() < 0.5)),
             ("detailed_status", lambda: self.setting("sidebar.detailedStatusIcons", rng.random() < 0.5)),
             ("group_by", lambda: self.setting("sidebar.groupBy", rng.choice(["none", "none", "folder", "recents"]))),
@@ -745,7 +772,6 @@ class Sidebar:
         # Leave the session as the next phase expects it: default settings, the sidebar shown, the first space.
         for key, value in (("sidebar.groupBy", "none"), ("sidebar.showTimestamps", False), ("sidebar.detailedStatusIcons", False)):
             self.setting(key, value)
-        self.act("sidebar.density.comfortable", focus=False)
         for ref in fuzz_made:
             self.act("closeWorkspace", target=ref, confirm=True)
         self.go(arm.bench_ws)
@@ -866,6 +892,7 @@ def run(arm) -> dict:
         result["drag"] = getattr(sidebar, "report_drag", {})
         result["fuzz"] = sidebar.run_fuzz(steps)
         result["perf"] = sidebar.run_perf(max(3, int(getattr(arm.opts, "rounds", 5) or 5)))
+        result["look"] = sidebar.run_look()
     except Exception as error:  # noqa: BLE001  what ran so far is still the result
         result["error"] = f"{type(error).__name__}: {error}"
     result["scenarios"] = sidebar.scenarios
@@ -933,7 +960,16 @@ def relaunch(arm) -> dict:
            "rows_before_quit": len(before.get("rows") or {}), "rows_settled": len(settled), "settled_diffs": final.get("diffs"),
            "wrong_values_shown": len(flashes), "flashes": flashes[:30], "rows_that_moved_after_first_sample": len({m["workspace"] for m in moved}),
            "moves": moved[:10], "samples_with_diffs_while_live": sum(1 for s in samples if not s.get("launching") and s.get("diffs")),
-           "lost_rows": sorted(set(before.get("rows") or {}) - set(settled))[:20]}
+           }
+    # Rows that should come back are compared; the bench's own fixture lanes are not among them: their sessions exist
+    # only in the running app (`debug.scale_fixture`: the arm's lane chats and the lanes' `churn-N`), so a relaunch
+    # has no session to show for them. They are counted apart and never reported as lost.
+    fixture = {str(x) for x in getattr(arm, "sessions", None) or []}
+    gone = set(before.get("rows") or {}) - set(settled)
+    not_persisted = sorted(i for i in gone if str(i) in fixture or str(i).startswith("churn-"))
+    lost = sorted(gone - set(not_persisted))
+    out.update({"rows_expected_back": len(before.get("rows") or {}) - len(not_persisted), "fixture_rows_not_persisted": len(not_persisted),
+                "lost_rows": lost[:20], "lost": len(lost)})
     arm.say(f"sidebar: relaunch {json.dumps({k: v for k, v in out.items() if k not in ('flashes', 'moves')})}")
     return out
 

@@ -460,7 +460,7 @@ impl Translator {
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
                     //
-                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`, `hub/urgent_steer.rs`) stops
+                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`, the urgent-steer watcher, removed by #75529) stops
                     // only a step waiting on the model: Claude Code answers an interrupt during a
                     // tool call with "The user doesn't want to proceed ... STOP", the person's
                     // refusal, for a stop no person made (cosmic-gray, 2026-12-01 06:20Z: a Bash
@@ -485,7 +485,7 @@ impl Translator {
                             ));
                         }
                         // An agent's or acpmux's steer (a blocker's notice unread past
-                        // `hub/urgent_steer.rs` `UNREAD_AFTER`, or Send now on another session's
+                        // the urgent-steer watcher #75529 removed, or Send now on another session's
                         // message): Claude Code answers the stopped step as a person's "STOP ...
                         // wait for the user", so a line after it says no one asked for the stop.
                         // Only the person's own words go without it (`PERSON_STEER_NOW`). Leo,

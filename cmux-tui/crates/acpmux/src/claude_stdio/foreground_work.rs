@@ -15,7 +15,7 @@ impl Translator {
     /// Notes a tool call of the chat's own turn as it comes (`inbound.rs`).
     pub(super) async fn foreground_call(&self, name: &str, id: &str, input: &Value) {
         // Any call of the chat's own, of any tool, holds the step until its result: the
-        // step-stop watchdog never cuts one (`open_call`, `hub/urgent_steer.rs`). One started in
+        // step-stop watchdog never cuts one (`open_call`, the urgent-steer watcher, removed by #75529). One started in
         // the background holds nothing.
         if input.get("run_in_background") != Some(&Value::Bool(true)) {
             self.open_calls.lock().await.insert(id.to_owned());
@@ -42,7 +42,7 @@ impl Translator {
     /// Whether a tool call of the chat's own turn runs now (its call came, its result has not):
     /// the step is the tool's, not a model request's. Claude Code tells the agent an interrupt
     /// there is the user's refusal ("The user doesn't want to proceed with this tool use ...
-    /// STOP"), so a stop no person asked for never lands on one (`hub/urgent_steer.rs`).
+    /// STOP"), so a stop no person asked for never lands on one (the urgent-steer watcher, removed by #75529).
     pub(super) async fn open_call(&self) -> bool {
         !self.open_calls.lock().await.is_empty()
     }

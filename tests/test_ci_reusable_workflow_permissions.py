@@ -31,11 +31,8 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
 CI_GUARDS_WORKFLOW = WORKFLOWS_DIR / "ci-guards.yml"
 
-spec = importlib.util.spec_from_file_location("check_reusable_workflow_permissions", CHECKER)
-assert spec and spec.loader
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+sys.path.insert(0, str(CHECKER.parent))
+import check_reusable_workflow_permissions as module  # noqa: E402
 
 # The manaflow-ai/cmux Actions setting "Workflow permissions" is "Read and write" (verified via
 # `gh api repos/manaflow-ai/cmux/actions/permissions/workflow` on 2026-09-08). It only matters for
@@ -610,11 +607,6 @@ def test_every_pull_request_head_runs_the_check_over_every_workflow() -> None:
     assert route.index("check_reusable_workflow_permissions.py --workflows-dir") < route.index("pr_router.py route")
 
 
-if __name__ == "__main__":
-    for name, value in sorted(globals().items()):
-        if name.startswith("test_") and callable(value):
-            value()
-    print("PASS: reusable workflow permission guard")
 
 
 GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
@@ -685,3 +677,17 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     subprocess.run([*env_git, "add", "-A"], check=True)
     subprocess.run([*env_git, "commit", "-qm", "readme"], check=True)
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

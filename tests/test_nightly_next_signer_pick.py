@@ -278,6 +278,28 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
+    def test_live_sibling_job_overrides_an_idle_census(self):
+        runners = [runner("maca-glaeda"), runner("maca-glaeda-1"), runner("macb-glaeda")]
+        retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
+        variant = {"name": "sign-live-code-variant", "runner_name": "maca-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("maca", "macb")):
+            for status, primary, hedge_host in (("in_progress", "macb", ""),
+                                                ("completed", "maca", "macb"),
+                                                ("queued", "maca", "macb")):
+                with self.subTest(status=status):
+                    api = Api([retry], {1: [dict(variant, status=status)]})
+                    chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
+                    self.assertEqual(chosen[0], primary, chosen[2])
+                    self.assertEqual(hedge[0], hedge_host, hedge[2])
+                    self.assertEqual(len(api.paths), 2, api.paths)
+
+    def test_active_unlisted_sibling_is_not_a_free_hedge(self):
+        job = {"name": "sign-live-code-variant", "status": "in_progress",
+               "runner_name": "maca-glaeda-new"}
+        signers = [runner(n) for n in ("maca-glaeda", "maca-glaeda-1", "macb-glaeda", "macb-glaeda-1")]
+        host, pin, why = pick_mod.hedge(signers, [job], "macb")
+        self.assertEqual((host, pin), ("", ""), why)
+
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
         """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
         both took cmux15, and the second build waited 32 min in nightly-next-one-push-cmux15 while ultra1 was
@@ -469,6 +491,14 @@ class GuestPinTests(unittest.TestCase):
         self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
                          '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
 
+    def test_no_guest_pin_when_no_runner_carries_the_guest_label(self):
+        pin = pick_mod.pin_for("ultra1-glaeda") if False else '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        have = {"glaeda-host-ultra1-compile-guest"}
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, have),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, set()), "")
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, {"glaeda-host-other-compile-guest"}), "")
+
     def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
         self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")
         self.assertEqual(pick_mod.guest_pin_for("evil", '["glaeda-trusted-next-signing","x"]'), "")
@@ -580,6 +610,44 @@ class OverloadedHostTests(unittest.TestCase):
     def test_the_workflow_passes_the_variable_to_the_pick(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn("NIGHTLY_NEXT_SIGNER_LOAD: ${{ vars.NIGHTLY_NEXT_SIGNER_LOAD }}", text)
+
+    def test_a_host_without_a_load_reading_does_not_hide_the_others(self):
+        raw = self.load(busy_mac={"load1": 105, "cores": 30}, roomy_mac={"free_gb": 145.0})
+        self.assertEqual(pick_mod.overloaded_hosts(raw, NOW), {"busy_mac"})
+
+
+class LowDiskHostTests(unittest.TestCase):
+    """NIGHTLY_NEXT_SIGNER_LOAD free_gb: a signer under DISK_FLOOR_GB free goes after every other one (run 47935585158:
+    a signer started a Release nightly build at 18.2 GB free and ran out of disk mid-compile)."""
+
+    load = OverloadedHostTests.load
+
+    def test_free_disk_under_the_floor_is_low(self):
+        raw = self.load(full_mac={"load1": 3, "cores": 30, "free_gb": 11.8}, roomy_mac={"load1": 3, "cores": 30, "free_gb": 145.0},
+                        edge_mac={"free_gb": 46.2}, no_disk_mac={"load1": 3, "cores": 30})
+        self.assertEqual(pick_mod.low_disk_hosts(raw, NOW), {"full_mac"})
+
+    def test_the_floor_is_over_the_failed_build_s_free_space(self):
+        self.assertGreater(pick_mod.DISK_FLOOR_GB, 18.2)
+
+    def test_a_stale_missing_or_malformed_reading_demotes_nothing(self):
+        for raw in (self.load(minutes_ago=31, full_mac={"free_gb": 1.0}), "", "{", "[]", None,
+                    self.load(full_mac={"free_gb": "lots"}), self.load(full_mac={"free_gb": None}),
+                    self.load(full_mac={"load1": 3, "cores": 30}),
+                    json.dumps({"hosts": {"full_mac": {"free_gb": 1.0}}})):
+            with self.subTest(raw=raw):
+                self.assertEqual(pick_mod.low_disk_hosts(raw, NOW), frozenset())
+
+    def test_evaluate_all_passes_a_low_disk_host_over_for_a_free_one(self):
+        (first, _, why), _ = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # both free: the order's first
+        (_, (second, _, _)) = pick_mod.evaluate_all(env(), get=Api([], {}), now=NOW)  # and the hedge is the other
+        self.assertTrue(first and second and first != second, why)
+        raw = self.load(**{first: {"load1": 3, "cores": 30, "free_gb": 11.8}, second: {"load1": 3, "cores": 30, "free_gb": 145.0}})
+        (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=raw), get=Api([], {}), now=NOW)
+        self.assertEqual(host, second, why)
+        stale = self.load(minutes_ago=31, **{first: {"free_gb": 11.8}})
+        (host, _, why), _ = pick_mod.evaluate_all(env(NIGHTLY_NEXT_SIGNER_LOAD=stale), get=Api([], {}), now=NOW)
+        self.assertEqual(host, first, why)
 
 if __name__ == "__main__":
     unittest.main()

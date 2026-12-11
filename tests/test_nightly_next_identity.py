@@ -184,10 +184,10 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # nightly-next builds only arm64, so it bakes and publishes only appcast-arm64.xml. Since #56983 every
-    # track but rc (nightly-next and NIGHTLY) is arm64 only.
-    assert "const variants = fastBuild || track !== 'rc' ? ['arm64'] :" in WORKFLOW
-    assert "const feeds = track !== 'rc'\n              ? ['appcast-arm64.xml']\n" in WORKFLOW
+    # nightly-next and main NIGHTLY build arm64 only (appcast-arm64.xml);
+    # RC builds universal + arm64 + x86_64 and publishes all three feeds.
+    assert "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" in WORKFLOW
+    assert "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" in WORKFLOW
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -253,6 +253,74 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert 'key="${NIGHTLY_NEXT_RETIRED_R2_PREFIX:?}notes/announcements.json$suffix"' in upload
     # Nothing writes an appcast under the retired prefix.
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
+
+
+def test_first_intel_rc_app_build_targets_the_xl_builder():
+    route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
+    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+    assert rc in route
+    assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+    for name in ("build-sign-notarize-nightly", "publish-nightly"):
+        assert "glaeda-nightly-only-xl-builder" not in job_block(name)
+
+
+def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
+    # cmux NEXT 2.0 release candidate reuses classic's side-by-side RC identity (com.cmuxterm.app.rc,
+    # https://files.cmux.com/rc, environment: release) without touching classic's stable feed.
+    decide = (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text()
+    rc_block = re.search(r"\brc:\s*\{(.*?)\}", decide, re.S)
+    assert rc_block, "rc channelIdentity missing from decide.cjs"
+    assert "bundleId: 'com.cmuxterm.app.rc'" in rc_block.group(1)
+    assert "appName: 'cmux RC'" in rc_block.group(1)
+    assert "urlScheme: 'cmux-rc'" in rc_block.group(1)
+    assert "feedBase: 'https://files.cmux.com/rc'" in rc_block.group(1)
+    assert "entitlements: 'cmux.rc.entitlements'" in rc_block.group(1)
+    assert "iconName: 'AppIcon-RC'" in rc_block.group(1)
+    # RC builds on feat-cmux-next bundle NEXT components and disable Sparkle silent auto-downloads.
+    inject = (ROOT / "scripts/ci/nightly-steps/inject-nightly-identities.sh").read_text()
+    assert 'if [ "$TRACK" = "nightly-next" ] || [ "$TRACK" = "rc" ]; then' in inject
+    verify_archs = (ROOT / "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh").read_text()
+    assert '"$CHANNEL_RELEASE_TAG" == "nightly-next" || "$CHANNEL_RELEASE_TAG" == "rc"' in verify_archs
+    # Screen Sharing helper TCC identity is pinned for stable and RC too.
+    screen = (ROOT / "scripts/ci/check-screen-share-identity.sh").read_text()
+    assert "com.cmuxterm.app) echo com.cmuxterm.app.screen-sharing ;;" in screen
+    assert "com.cmuxterm.app.rc) echo com.cmuxterm.app.rc.screen-sharing ;;" in screen
+    # Stable release.yml sets SUAllowsAutomaticUpdates=false, checks version surfaces, and wires phased rollout.
+    release_yml = (ROOT / ".github/workflows/release.yml").read_text()
+    assert 'Set :SUAllowsAutomaticUpdates false' in release_yml
+    assert './scripts/cmux-next/check-version-surfaces.sh "build-universal/Build/Products/Release/cmux.app"' in release_yml
+    assert 'SPARKLE_PHASED_ROLLOUT_INTERVAL: ${{ vars.STABLE_PHASED_ROLLOUT_INTERVAL }}' in release_yml
+    # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
+    publish = job_block("publish-nightly")
+    assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # Select the build to publish runs .publish-tooling/...; the tooling is checked out before it, held outside the
+    # workspace while actions/checkout (which empties a workspace with no .git) checks out the publish ref, then restored.
+    tooling = publish.index("name: Checkout publication tooling at the workflow commit")
+    select_build = publish.index("name: Select the build to publish")
+    hold = publish.index("name: Hold .publish-tooling outside the workspace")
+    checkout_ref = publish.index("name: Checkout publish ref")
+    restore = publish.index("name: Put .publish-tooling back")
+    assert tooling < select_build < hold < checkout_ref < restore
+    assert publish.count("name: Checkout publication tooling at the workflow commit") == 1
+    # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
+    # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
+    for job_name in (
+        "build-nightly-ghostty-cli-helper",
+        "build-nightly-inputs",
+        "verify-signed-nightly",
+        "verify-final-dmg-nightly",
+    ):
+        block = job_block(job_name)
+        assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
+            f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
+        )
+    # verify-signed-ssh-daemon-contract skips classic --verify-cli when bundling the Rust CLI (including on RC).
+    ssh_contract = (ROOT / "scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh").read_text()
+    assert 'readlink "$CHANNEL_APP_PATH/Contents/Resources/bin/cmux-tui"' in ssh_contract
+    # publish-prepare-release-notes passes --root . so sparse .publish-tooling finds cmux-tui/Cargo.toml.
+    prep_notes = (ROOT / "scripts/ci/nightly-steps/publish-prepare-release-notes.sh").read_text()
+    assert 'nightly_version.py" next-base --root .' in prep_notes
 
 
 def test_chromium_default_user_data_dir_matches_bundle_id():
