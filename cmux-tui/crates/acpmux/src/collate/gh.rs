@@ -118,7 +118,7 @@ pub fn classify_gh(
     let Some(first) = args.first() else { return Intent::Pass };
     let scope = || gh_repo_scope(git, cwd);
     if first == "api" {
-        return classify_gh_api(&args[1..], gh, identity, &scope);
+        return classify_gh_api(args.get(1..).unwrap_or_default(), gh, identity, &scope);
     }
     if !GH_GROUPS.contains(&first.as_str())
         || !args.get(1).is_some_and(|s| GH_READS.contains(&s.as_str()))
@@ -126,7 +126,7 @@ pub fn classify_gh(
         return Intent::Pass;
     }
     // `pr checks` exits by the checks' state, a read; `--watch` makes it a poll that never shares.
-    if args[2..].iter().any(|a| gh_unshared(a)) {
+    if args.get(2..).unwrap_or_default().iter().any(|a| gh_unshared(a)) {
         return Intent::Pass;
     }
     let key = json!({"gh": gh, "id": identity, "repo": std::env::var("GH_REPO").ok(),
@@ -148,7 +148,7 @@ fn classify_gh_api(
     let mut revalidate = true;
     let mut i = 0;
     while i < rest.len() {
-        let a = rest[i].as_str();
+        let Some(a) = rest.get(i).map(String::as_str) else { break };
         let next = rest.get(i + 1).map(String::as_str);
         match a {
             "-H" | "--header" => {
@@ -192,7 +192,7 @@ fn classify_gh_api(
                 i += 1;
             }
             _ if a.starts_with("--header=") => {
-                let h = &a["--header=".len()..];
+                let h = a.strip_prefix("--header=").unwrap_or_default();
                 if h.trim().to_ascii_lowercase().starts_with("if-") {
                     revalidate = false;
                 }
@@ -238,8 +238,8 @@ pub fn split_included(out: &[u8]) -> Option<(u16, Option<String>, &[u8])> {
     let mut status = None;
     let mut etag = None;
     loop {
-        let rel = out[at..].iter().position(|&b| b == b'\n')?;
-        let line = &out[at..at + rel];
+        let rel = out.get(at..)?.iter().position(|&b| b == b'\n')?;
+        let line = out.get(at..at + rel)?;
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         at += rel + 1;
         if status.is_none() {
@@ -257,7 +257,7 @@ pub fn split_included(out: &[u8]) -> Option<(u16, Option<String>, &[u8])> {
             etag = Some(value.trim().to_owned());
         }
     }
-    Some((status?, etag, &out[at..]))
+    Some((status?, etag, out.get(at..)?))
 }
 
 /// `args` with `-i` (and `If-None-Match: etag`) put right after `api`.
