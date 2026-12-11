@@ -195,6 +195,9 @@ class ShardTests(unittest.TestCase):
         self.assertNotIn(self.step.HEAD_OUT_ENV, run.call_args.kwargs["env"])
 
 
+class BaseTreeSelectionTests(unittest.TestCase):
+    """Outside ShardTests, whose setUp mocks step.changed."""
+
     def test_the_base_run_selects_what_the_head_run_selected(self) -> None:
         """new_red_only.sh reruns the step in the base's own tree with CMUX_GUARDS_HEAD_SHA: the paths are the base's
         diff to that head, not the base's own last commit (which selected none, so the base passed and each red it
