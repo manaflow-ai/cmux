@@ -5250,7 +5250,7 @@ jobs:
     # The signer only signs (Leo asked that the signer only signs and compiling runs anywhere; hq docs/design/signer-service.md):
     # publish-nightly holds no signing key (no certificate, notary key or Sparkle key), so it publishes from the trusted
     # nightly-only build pool, beside nightly-next-build, and takes no whole-Mac signing claim.
-    runs-on: ${{ github.repository_owner != manaflow-ai && ubuntu-24.04 || vars.CI_NIGHTLY_ONLY_RUNNER || glaeda-nightly-only-m4pro }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: ${{ 180 }}
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
