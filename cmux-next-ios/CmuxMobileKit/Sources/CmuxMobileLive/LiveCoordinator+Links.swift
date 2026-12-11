@@ -1825,6 +1825,7 @@ extension LiveCoordinator {
         // shows in its own section header.
         guard session === focused else { return }
         updateBanner(session)
+        refocusIfFocusedLinkLost(session)
     }
 
     /// The focused Mac's banner for its link's phase. A reconnect the link keeps trying

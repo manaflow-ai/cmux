@@ -1270,6 +1270,21 @@ final class Seen: @unchecked Sendable {
         picked.isOnline = true
         #expect(LinkMachine.target(in: [stale, picked], remembered: "e2e", current: "e2e", linked: ["stale"])?.id == "e2e")
     }
+
+    /// The Mac that kept the focus through "offline" then loses its link (it really quit): the
+    /// focus is chosen again and goes to the online Mac. While the link is up, or the Mac is
+    /// online, nothing is chosen again.
+    @Test func theFocusMovesOnceTheKeptMacsLinkIsGone() {
+        var other = stale
+        other.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: true))
+        #expect(LinkMachine.focusFollowsPresenceAgain(e2e, linkConnected: false))
+        #expect(LinkMachine.target(in: [other, e2e], remembered: "e2e", current: "e2e", linked: [])?.id == "stale")
+        var online = e2e
+        online.isOnline = true
+        #expect(!LinkMachine.focusFollowsPresenceAgain(online, linkConnected: false))
+        #expect(!LinkMachine.focusFollowsPresenceAgain(nil, linkConnected: false))
+    }
 }
 
 @Suite struct ProbeRaceTests {
