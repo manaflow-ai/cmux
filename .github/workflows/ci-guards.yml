@@ -526,6 +526,17 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_cli_lane_in_admission.py
 
+      # Main-only guards. The ci-infra/stable overlay lays its own scripts/ci/workloads/ci-guard.sh (written
+      # for feat-cmux-next, where neither test exists) over scripts/ci, so the profile step below cannot be
+      # what runs them on main. These steps are their only runner; ci-guard.sh does not name them.
+      - name: Validate every workflow main dispatches by file name resolves on main
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_dispatch_targets_on_main.py
+
+      - name: Validate no macOS job reaches Blacksmith past CI_BLACKSMITH_MACOS
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_blacksmith_macos_switch.py
+
       - name: Run canonical CMUX CI guard profile
         if: ${{ matrix.group == 'ci' }}
         run: |
