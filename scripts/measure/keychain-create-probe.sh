@@ -13,21 +13,31 @@
 # Given --daemon-matrix (needs passwordless sudo) it starts two one-shot system launchd daemons that run as this user,
 # the shape of a runner started by a system launchd job: one without SessionCreate and one with it. Each prints its
 # id, a lookup of the user by name and its keychain creates, and runs the real import test.
+# Given --bsexec-label LABEL it also prints whether /Library/LaunchDaemons/LABEL.plist sets SessionCreate, and with
+# --daemon-matrix it adds a third daemon with the SessionCreate value that plist has (the runner's real shape).
+# Given --real-test it sets CMUX_SIGNING_KEYCHAIN_REAL_TEST=1, so the real import test runs instead of skipping.
+# Given --codesign-diff it only runs the real test's create on a throwaway identity and prints what codesign depends on
+# (search list, find-identity with and without -v, key ACL and partition ids, intermediates, trust settings, lock
+# state, clock) before and after three codesign calls, then deletes the keychain.
 # Every keychain it makes is deleted and the user search list is put back. No secret is read or made.
 # Everything it prints is also written to keychain-create-probe-report.txt in the checkout.
 #
 # Run: cmux-ci run --class light --measurement --label measure --script scripts/measure/keychain-create-probe.sh \
 #        --ref <sha> --target-worker HOST --artifact keychain-create-probe-report.txt \
-#        [--arg=--bsexec-label --arg=LABEL] [--arg=--daemon-matrix]
+#        [--arg=--bsexec-label --arg=LABEL] [--arg=--daemon-matrix] [--arg=--real-test]
 set -u
 
 label=""
 daemon_matrix=no
+codesign_diff=no
+real_env=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bsexec-label) label="${2:-}"; shift 2 ;;
     --daemon-matrix) daemon_matrix=yes; shift ;;
-    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix]" >&2; exit 2 ;;
+    --codesign-diff) codesign_diff=yes; shift ;;
+    --real-test) export CMUX_SIGNING_KEYCHAIN_REAL_TEST=1; real_env="<key>CMUX_SIGNING_KEYCHAIN_REAL_TEST</key><string>1</string>"; shift ;;
+    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix] [--real-test] [--codesign-diff]" >&2; exit 2 ;;
   esac
 done
 
@@ -84,6 +94,76 @@ try() {
 }
 
 n=$$
+# --codesign-diff: the real test's create, then everything codesign depends on, dumped before and after signing.
+codesign_diff() {
+  local d="$tmp/cdiff" tool="$repo/scripts/ci/signing-keychain.sh" name="cmux-cdiff-$n.keychain" subj="cmux CI throwaway codesign diff $n"
+  local file hash out rc ossl=/usr/bin/openssl
+  mkdir -p "$d/home/Library/Keychains" "$d/state"
+  file="$d/home/Library/Keychains/$name-db"
+  echo "=== codesign diff: date -u $(date -u '+%Y-%m-%dT%H:%M:%SZ') ntp: $(sntp -t 3 time.apple.com 2>&1 | tail -n 1)"
+  cat > "$d/req.cnf" <<CNF
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = $subj
+[ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CNF
+  "$ossl" req -x509 -newkey rsa:2048 -nodes -days 1 -config "$d/req.cnf" -keyout "$d/key.pem" -out "$d/cert.pem" >/dev/null 2>&1
+  echo "--- cert dates: $("$ossl" x509 -in "$d/cert.pem" -noout -dates 2>&1 | tr '\n' ' ')"
+  "$ossl" x509 -inform DER -in "$repo/scripts/apple-developer-id-certs/DeveloperIDG2CA.cer" -out "$d/g2.pem" 2>/dev/null
+  local pw; pw="$("$ossl" rand -hex 16)"
+  local a=(-export -inkey "$d/key.pem" -in "$d/cert.pem" -certfile "$d/g2.pem" -out "$d/id.p12" -passout "pass:$pw" -name "$subj" -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1)
+  "$ossl" pkcs12 "${a[@]}" >/dev/null 2>&1 || "$ossl" pkcs12 -legacy "${a[@]}" >/dev/null 2>&1
+  rm -f "$d/key.pem"
+  out="$(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" APPLE_CERTIFICATE_BASE64="$(base64 < "$d/id.p12" | tr -d '\n')" \
+    APPLE_CERTIFICATE_PASSWORD="$pw" "$tool" create --keychain "$name" 2>&1)"; rc=$?
+  made+=("$file")
+  echo "--- create: rc=$rc"; printf '%s\n' "$out" | sed 's/^/    /'
+  dump() {
+    echo "--- [$1] list-keychains -d user:"; HOME="$d/home" security list-keychains -d user 2>&1 | sed 's/^/    /'
+    echo "--- [$1] default-keychain: $(HOME="$d/home" security default-keychain -d user 2>&1)"
+    echo "--- [$1] show-keychain-info: $(HOME="$d/home" security show-keychain-info "$file" 2>&1)"
+    echo "--- [$1] find-identity -p codesigning FILE:"; HOME="$d/home" security find-identity -p codesigning "$file" 2>&1 | sed 's/^/    /'
+    echo "--- [$1] find-identity -v -p codesigning FILE:"; HOME="$d/home" security find-identity -v -p codesigning "$file" 2>&1 | sed 's/^/    /'
+    echo "--- [$1] find-identity -v -p codesigning (search list):"; HOME="$d/home" security find-identity -v -p codesigning 2>&1 | sed 's/^/    /'
+    echo "--- [$1] certificates in FILE:"; HOME="$d/home" security find-certificate -a -Z "$file" 2>&1 | grep -E 'SHA-1|"labl"' | sed 's/^/    /'
+    echo "--- [$1] key ACL / partition ids:"; HOME="$d/home" security dump-keychain -a "$file" 2>&1 | grep -iE 'class:|partition|teamid|apple|description|entry' | head -n 30 | sed 's/^/    /'
+  }
+  dump before-codesign
+  hash="$(HOME="$d/home" security find-identity -p codesigning "$file" 2>/dev/null | awk -v s="$subj" 'index($0, s) {print $2; exit}')"
+  echo "--- hash: ${hash:-none}"
+  echo "--- verify-cert codeSign, keychain FILE: $(HOME="$d/home" security verify-cert -c "$d/cert.pem" -p codeSign -k "$file" 2>&1 | tr '\n' ' ')"
+  echo "--- verify-cert G2 intermediate: $(security verify-cert -c "$d/g2.pem" 2>&1 | tr '\n' ' ')"
+  echo "--- Developer ID CA in System/SystemRoots: $(security find-certificate -a -c 'Developer ID Certification Authority' -Z /Library/Keychains/System.keychain /System/Library/Keychains/SystemRootCertificates.keychain 2>&1 | grep -c 'SHA-1')"
+  echo "--- Apple Root CA in SystemRoots: $(security find-certificate -a -c 'Apple Root CA' -Z /System/Library/Keychains/SystemRootCertificates.keychain 2>&1 | grep -c 'SHA-1')"
+  for dom in "" -d -s; do
+    echo "--- dump-trust-settings $dom: $(security dump-trust-settings $dom 2>&1 | head -n 6 | tr '\n' ' ' | cut -c1-300)"
+  done
+  echo "--- unlock: $(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" "$tool" unlock 2>&1 | tr '\n' ' ')"
+  cp /usr/bin/true "$d/bin1"; cp /usr/bin/true "$d/bin2"; cp /usr/bin/true "$d/bin3"
+  if [ -n "$hash" ]; then
+    echo "--- codesign --sign HASH --keychain FILE: $(HOME="$d/home" codesign --force -v --sign "$hash" --keychain "$file" "$d/bin1" 2>&1 | tr '\n' ' ')"
+    echo "--- codesign --sign HASH (search list): $(HOME="$d/home" codesign --force -v --sign "$hash" "$d/bin2" 2>&1 | tr '\n' ' ')"
+  fi
+  echo "--- codesign --sign SUBJECT --keychain FILE: $(HOME="$d/home" codesign --force -v --sign "$subj" --keychain "$file" "$d/bin3" 2>&1 | tr '\n' ' ')"
+  dump after-codesign
+  echo "--- unified log, codesign/trustd/securityd/secd, last 2 min:"
+  sudo -n /usr/bin/log show --last 2m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd" OR process == "secd"' 2>&1 \
+    | grep -iE 'identit|keychain|error|fail|denied|partition|not found' | grep -v SecKeyVerifySignature | tail -n 40 | cut -c1-260 | sed 's/^/    /'
+  echo "--- delete: $(cd "$d" && HOME="$d/home" CMUX_SIGNING_KEYCHAIN_STATE_DIR="$d/state" "$tool" delete 2>&1 | tail -n 2 | tr '\n' ' ')"
+}
+if [ "$codesign_diff" = yes ]; then
+  codesign_diff
+  echo "search list after (restored on exit):"
+  security list-keychains -d user 2>&1
+  return 0
+fi
+
 try "by name, HOME=$tmp/home (the test's way)" "$tmp/home/Library/Keychains/probe-home-$n.keychain" \
   env HOME="$tmp/home" security create-keychain -p probe "probe-home-$n.keychain"
 try "absolute /tmp path" "$tmp/probe-abs-$n.keychain" \
@@ -101,6 +181,15 @@ if sudo -n /usr/bin/true 2>/dev/null; then
   uid="$(id -u)" user="$(id -un)"
   try "launchctl asuser $uid, absolute /tmp path" "$tmp/probe-asuser-$n.keychain" \
     sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" security create-keychain -p probe "$tmp/probe-asuser-$n.keychain"
+  if [ -f "$real_test" ] && [ -n "${CMUX_SIGNING_KEYCHAIN_REAL_TEST:-}" ]; then
+    out="$(cd "$repo" && sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" /usr/bin/env HOME="$HOME" PATH="$PATH" CMUX_SIGNING_KEYCHAIN_REAL_TEST=1 /bin/bash "$real_test" 2>&1)"; rc=$?
+    echo "--- real import test, launchctl asuser $uid: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+  fi
+  echo "--- launchctl print user/$uid/com.apple.trustd.agent: $(sudo -n /bin/launchctl print "user/$uid/com.apple.trustd.agent" 2>&1 | grep -E 'state|pid =|domain' | head -n 4 | tr '\n' ' ')"
+  echo "--- launchctl print gui/$uid: $(sudo -n /bin/launchctl print "gui/$uid" 2>&1 | head -n 2 | tr '\n' ' ')"
+  echo "--- unified log, codesign/trustd/securityd, last 3 min:"
+  sudo -n /usr/bin/log show --last 3m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd"' 2>&1 \
+    | grep -iE 'trust|identity|keychain|error|fail' | grep -v '^Timestamp' | tail -n 40 | cut -c1-260 | sed 's/^/    /'
   if [ -n "$label" ]; then
     pid="$(sudo -n /bin/launchctl print "system/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     echo "system/$label pid: ${pid:-none}"
@@ -133,6 +222,18 @@ if sudo -n /usr/bin/true 2>/dev/null; then
   fi
 else
   echo "no passwordless sudo: the asuser and bsexec cases are not run"
+fi
+
+asker_session=""
+if [ -n "$label" ]; then
+  asker_plist="/Library/LaunchDaemons/$label.plist"
+  if [ -f "$asker_plist" ]; then
+    sc="$(/usr/bin/plutil -extract SessionCreate raw -o - "$asker_plist" 2>/dev/null)"
+    if [ "$sc" = true ]; then asker_session=yes; else asker_session=no; fi
+    echo "$asker_plist: SessionCreate=${sc:-absent}, modified $(/usr/bin/stat -f %Sm "$asker_plist" 2>&1)"
+  else
+    echo "$asker_plist: none"
+  fi
 fi
 
 # A one-shot system daemon as this user, with or without SessionCreate; $1 its name, $2 yes|no.
@@ -169,7 +270,7 @@ RUN
 <key>ProgramArguments</key><array><string>/bin/bash</string><string>$dir/run.sh</string><string>$dir</string><string>${real_test:-none}</string><string>$n</string></array>
 <key>UserName</key><string>$(id -un)</string>
 <key>GroupName</key><string>$(id -gn)</string>
-<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string>$real_env</dict>
 <key>ProcessType</key><string>Interactive</string>
 <key>StandardOutPath</key><string>$dir/out.txt</string>
 <key>StandardErrorPath</key><string>$dir/out.txt</string>
@@ -194,6 +295,7 @@ if [ "$daemon_matrix" = yes ]; then
   if sudo -n /usr/bin/true 2>/dev/null; then
     run_daemon nosession no
     run_daemon session yes
+    if [ -n "$asker_session" ]; then run_daemon asker-plist "$asker_session"; fi
   else
     echo "no passwordless sudo: the daemon matrix is not run"
   fi
