@@ -1329,7 +1329,7 @@ jobs:
       owned: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.owned || '' }}
       # nightly-next-prebuild's runner: the warm builder label while one of its runners is idle (xl first), else the pool.
       prebuild: ${{ needs.decide.outputs.one_job == 'true' && github.run_attempt == 1 && steps.pick.outputs.owned || '' }}
-      helper: ${{ (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
+      helper: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
       blacksmith: ${{ steps.pick.outputs.blacksmith }}
       attempt: ${{ steps.pick.outputs.attempt }}
     steps:
