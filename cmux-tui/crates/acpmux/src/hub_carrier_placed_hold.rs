@@ -98,8 +98,8 @@ impl HubCarrier {
                             tracing::info!(
                                 "hub carrier: closing placed relay registration while machine pauses"
                             );
-                            // timeout: best-effort close of a registration the pause already abandons; it re-registers on wake, so a slow close is cut at 300 ms
                             let _ = tokio::time::timeout(
+                                // timeout: best-effort close of a registration the pause already abandons; it re-registers on wake, so a slow close is cut at 300 ms
                                 std::time::Duration::from_millis(300),
                                 registration.shutdown(),
                             )
