@@ -29,6 +29,8 @@
 //!   come back one after another with no round trip between them.
 //!
 //! `--drop-s N` closes the whole link every N seconds and dials again (a network change).
+//! `--spike-every-s N` raises the relayed path's round trip to `--spike-ms` (3000) for
+//! `--spike-hold-ms` (1500) every N seconds: a cell handover, a relay that stalls.
 //! `--row dpi` is a network that drops WireGuard over UDP: the link starts on TURN over UDP,
 //! hears nothing and moves to TURN over TLS in its first seconds (a path change under the bind).
 //! The paths are shaped as in `link_flood_bench`. Prints one JSON line.
@@ -253,6 +255,11 @@ struct Args {
     bandwidth_s: u64,
     /// What the phone uploads beside it (KB/s offered), `--bandwidth-s` only.
     up_kbs: u64,
+    /// Every this many seconds the relayed path's round trip rises to `spike_ms` for
+    /// `spike_hold_ms` (a cell handover, a relay that stalls), 0: never.
+    spike_every_s: u64,
+    spike_ms: u64,
+    spike_hold_ms: u64,
 }
 
 fn args() -> Args {
@@ -283,6 +290,9 @@ fn args() -> Args {
         daemon_sock: String::new(),
         bandwidth_s: 0,
         up_kbs: 0,
+        spike_every_s: 0,
+        spike_ms: 3000,
+        spike_hold_ms: 1500,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -316,6 +326,9 @@ fn args() -> Args {
             "--window" => parsed.window = number().max(1),
             "--bandwidth-s" => parsed.bandwidth_s = number(),
             "--up-kbs" => parsed.up_kbs = number(),
+            "--spike-every-s" => parsed.spike_every_s = number(),
+            "--spike-ms" => parsed.spike_ms = number(),
+            "--spike-hold-ms" => parsed.spike_hold_ms = number(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -954,6 +967,17 @@ async fn main() {
     let args = Arc::new(args);
     LAN_ONE_WAY_US.store(args.lan_rtt_ms * 500, Ordering::Relaxed);
     RELAY_ONE_WAY_US.store(args.relay_rtt_ms * 500, Ordering::Relaxed);
+    if args.spike_every_s > 0 {
+        let args = Arc::clone(&args);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(args.spike_every_s)).await;
+                RELAY_ONE_WAY_US.store(args.spike_ms * 500, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_millis(args.spike_hold_ms)).await;
+                RELAY_ONE_WAY_US.store(args.relay_rtt_ms * 500, Ordering::Relaxed);
+            }
+        });
+    }
     let rate = args.mbit * 1_000_000.0 / 8.0;
     let queue = Duration::from_millis(args.queue_ms);
     let turn = TestTurn::start().await;
