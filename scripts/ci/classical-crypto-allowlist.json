@@ -816,21 +816,6 @@
    "deadline": "2027-12-31",
    "reason": "GitHub Actions secret encryption uses RSA-OAEP API; migrate when GitHub supports PQ wrapping"
   },
-  "scripts/cmux-next/auto-journal-nightly-recovery.ts": {
-   "count": 1,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
-  },
-  "scripts/cmux-next/auto-journey.ts": {
-   "count": 2,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
-  },
-  "scripts/cmux-next/autocloud-sync-probe.ts": {
-   "count": 1,
-   "deadline": "2027-12-31",
-   "reason": "not yet migrated: classical-only signature or key exchange; move to ML-DSA-87 / ML-KEM-1024 hybrid"
-  },
   "scripts/cmux-next/cloud-dev-stack/gateway/index.js": {
    "count": 2,
    "deadline": "2027-12-31",
