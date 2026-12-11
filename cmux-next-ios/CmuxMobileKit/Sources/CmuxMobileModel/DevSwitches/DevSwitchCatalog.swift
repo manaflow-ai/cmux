@@ -69,5 +69,6 @@ extension DevSwitches {
         .workspacesPageReads,
         .resourcesDiskRead,
         .tabsOverviewRest,
+        .tabsStillsAtRest,
     ]
 }

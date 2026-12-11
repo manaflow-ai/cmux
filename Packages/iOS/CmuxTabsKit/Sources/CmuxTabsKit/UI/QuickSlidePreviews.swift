@@ -93,8 +93,34 @@ import SwiftUI
 
     /// A quick slide, a swipe or a zoom runs: no still is drawn in their frames.
     @ObservationIgnored var held = false {
-        didSet { if held { stopLink() } else { wake() } }
+        didSet {
+            if held {
+                stopLink()
+            } else {
+                // The tabs were just used (a slide, a swipe, a zoom, or the app came back): stills
+                // that waited out a rest are due now, as before `holdsAtRest`.
+                if Self.holdsAtRest { for id in stale where intervals[id] == Self.restInterval { intervals[id] = nil } }
+                wake()
+            }
+        }
     }
+
+    /// `devswitch.tabs.stillsAtRest` at `hold` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=stills` or `all`): the still of a tab that is not on screen, once
+    /// drawn, is drawn again for a change of its card at most every `restInterval`, and when the
+    /// tabs are next used. Today a card that keeps changing (a working agent's chat, a terminal
+    /// printing, a page loading) has its still drawn again every `maxInterval` (8 s) for as long
+    /// as the workspace is open: each drawing lays the whole card out and renders it on the main
+    /// thread (110 to 130 ms on a busy simulator, 2026-12-11), under a page nobody touches, for a
+    /// picture only the dock shows.
+    nonisolated static let holdsAtRest: Bool = {
+        #if DEBUG
+        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
+        if forced.contains("stills") || forced.contains("all") { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.tabs.stillsAtRest") == "hold"
+    }()
+    nonisolated static let restInterval: CFTimeInterval = 60
 
     /// The pane's tabs as they are now (empty: the dock is off, every still goes). `make` builds a
     /// tab's card for a still, laid out at the page's size (`Layout.page`) with the screen's
@@ -273,6 +299,14 @@ import SwiftUI
                 // Not the tab on screen whose page the dock copies: its card changes with every token
                 // of a streaming answer, and each drawing would stall the page the reader scrolls.
                 guard !self.followsScreen(id) else { return }
+                if Self.holdsAtRest, self.stills[id] != nil {
+                    // A still that exists waits `restInterval` for its next drawing, or for the
+                    // tabs to be used (`held` ending), whichever is first.
+                    self.intervals[id] = Self.restInterval
+                    self.stale.insert(id)
+                    self.wake()
+                    return
+                }
                 let sinceDrawn = CACurrentMediaTime() - (self.drawnAt[id] ?? 0)
                 self.intervals[id] = Self.interval(after: sinceDrawn, current: self.intervals[id] ?? Self.minInterval)
                 self.stale.insert(id)
@@ -284,6 +318,9 @@ import SwiftUI
         let image = TabsKitStill.image(card, layout: layout.page, output: layout.card, scale: layout.scale,
                                        style: layout.dark ? .dark : .light)
         let end = CACurrentMediaTime()
+        #if DEBUG
+        TabsKitBodyProbe.note("still")
+        #endif
         renders += 1
         drawnAt[id] = end
         slowestDraw = max(slowestDraw, end - start)
