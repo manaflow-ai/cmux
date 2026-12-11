@@ -59,6 +59,18 @@ import Testing
         return store
     }
 
+    /// A chat on screen, as its source sees one: a reader of its events until `close()`.
+    @MainActor final class Reader {
+        let source: AcpmuxSessionSource
+        private var task: Task<Void, Never>?
+        init(_ hub: AcpmuxHub, _ id: String) {
+            source = hub.source(sessionID: id, summary: OpenChatsToldTests.summary(id))
+            let events = source.events()
+            task = Task { for await _ in events {} }
+        }
+        func close() { task?.cancel(); task = nil }
+    }
+
     @Test func theMacHearsEachChangeOfTheOpenChats() async throws {
         let mac = Mac()
         let link = Self.link(mac)
@@ -69,28 +81,34 @@ import Testing
         #expect(mac.told == [[]])
 
         // A chat opens: named at once.
-        var one: AgentChatStore? = await open(hub, "s1")
+        let one = Reader(hub, "s1")
         await settle { mac.told.last == ["s1"] }
         #expect(mac.told.last == ["s1"])
 
         // A second beside it (iPad, the Duo's inner screen): both.
-        var two: AgentChatStore? = await open(hub, "s2")
+        let two = Reader(hub, "s2")
         await settle { mac.told.last == ["s1", "s2"] }
         #expect(mac.told.last == ["s1", "s2"])
 
+        // A second reader of the first (its chat drawn twice) changes nothing, and one of the two leaving neither.
+        let again = Reader(hub, "s1")
+        for _ in 0..<300 { await Task.yield() }
+        again.close()
+        for _ in 0..<300 { await Task.yield() }
+        #expect(mac.told.last == ["s1", "s2"])
+
         // The first closes: only the second stays open.
-        one = nil
+        one.close()
         await settle { mac.told.last == ["s2"] }
         #expect(mac.told.last == ["s2"])
 
         // Back on the list: none.
-        two = nil
+        two.close()
         await settle { mac.told.last == [] && mac.told.count >= 5 }
         #expect(mac.told.last == [])
         // Each change once, in order, and nothing told twice in a row.
-        #expect(zip(mac.told, mac.told.dropFirst()).allSatisfy { $0 != $1 }, "\(mac.told)")
-        _ = (one, two)
-        withExtendedLifetime(hub) {}
+        #expect(mac.told == [[], ["s1"], ["s1", "s2"], ["s2"], []], "\(mac.told)")
+        withExtendedLifetime((hub, one, two, again)) {}
     }
 
     @Test func aMacThatDoesNotKnowTheMethodChangesNothing() async throws {
