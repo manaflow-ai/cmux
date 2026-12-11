@@ -74,6 +74,7 @@ for (const family of ["claude", "codex"]) {
       ],
       family,
     );
+    console.log("TRACE running", family, ids(running));
     expect(running.at(-1)!.id).toBe(LIVE_THINKING);
     expect(running.at(-1)!.doingCall).toBe("c-1");
     expect(ids(running).indexOf("u-2")).toBe(running.length - 2);
@@ -108,6 +109,7 @@ for (const family of ["claude", "codex"]) {
       ],
       family,
     );
+    console.log("TRACE landed", family, ids(shaped), shaped.map((each) => [each.id, each.kind, callIds([each], each.id)]));
     const list = ids(shaped);
     const run = list.find((id) => callIds(shaped, id).includes("c-0"))!;
     expect(list.indexOf(run)).toBeLessThan(list.indexOf("u-2"));
