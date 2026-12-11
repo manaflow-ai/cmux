@@ -331,16 +331,17 @@ say "Prevent Storing of IP Addresses" alone leaves the geo) removes the location
   `environment` `dev` (Debug, Demo, Production), `nightly` (TestFlight, cmux INTERNAL) or `production` (App Store); the
   tags `cmux.config` and `cmux.audience` tell builds and audiences apart.
 - **DSN:** Info.plist `CmuxSentryDSN`, from the build setting `CMUX_SENTRY_DSN` (project.yml; empty by default). No DSN,
-  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store archive
-  workflows read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
+  no Sentry: the SDK is linked and never started. The DSN is never in the repository; the INTERNAL and App Store signer
+  jobs read it from the secret `CMUX_IOS_SENTRY_DSN`, a local build from `CMUX_SENTRY_DSN=... xcodebuild ...`.
 - **Who runs it** (`IOSSentryPolicy`, with a DSN): Debug and Demo builds always; Production and Release the team's accounts
   only; TestFlight always; App Store the team's accounts, or everyone else when they share diagnostics
   (`TelemetryPreference.appStoreShares()`: their choice, else `appStoreDefaultOn`, which is `true`). The account
   (`RootView`) and the Share switch (`UserDefaults.didChangeNotification`) re-evaluate it: a change starts or stops the SDK
   (`SentrySDK.close()`) at once, with no relaunch. A report an earlier launch left on disk is sent when Sentry next starts.
   Leaving the team forgets the team's breadcrumbs.
-- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` right after the archive
-  (in `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s archive step), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
+- **dSYMs:** `testflight-build.sh` uploads the archive's dSYMs with `sentry-cli debug-files upload` (in CI on the signer,
+  `ios-internal-nightly.yml` and `ios-cmux-testflight.yml`'s upload job: the archive job builds a dispatched sha on a
+  shared Mac and holds no secret, so the signer also stamps the DSN into the unsigned bundle before it signs), when `SENTRY_AUTH_TOKEN`, `SENTRY_ORG` and
   `SENTRY_PROJECT` are set and `sentry-cli` is on the PATH; otherwise it logs "skipped". A failed upload warns and does not
   fail the build. By hand: `sentry-cli debug-files upload --org ORG --project PROJECT <archive>/dSYMs`. The token lives in
   1Password and the workflow secret, never in the repository.
@@ -386,6 +387,36 @@ background: no timer, no background mode, no signal handler.
   trees and the raw JSON are never read. MetricKit redelivers: payloads are identified by source and time range and the
   last 64 are remembered across launches. Histograms put each MetricKit bucket's count at its upper edge, so a quantile
   is an upper estimate. MetricKit delivers on a real device only, about once a day.
+
+### Reading a memory kill
+
+"iOS killed the app for memory" covers two different things; only one is about our footprint. Tell them apart before
+anyone profiles anything (2026-12-10: a kill read as an out-of-memory was the kernel clearing out idle apps).
+
+- **In the phone's system log** the exit is `termination reported by launchd (1, N, 9)` from `runningboardd`, or
+  `domain:jetsam(1) code:N` from SpringBoard. `N` is xnu's `JETSAM_REASON_*` (`bsd/sys/kern_memorystatus.h`):
+
+  | N | Name | Meaning |
+  |---|---|---|
+  | 7 | per-process-limit | **Ours.** The app's footprint passed its limit. Almost always in the foreground |
+  | 2 | highwater | A process passed its soft limit while idle (extensions and daemons, not the app) |
+  | 4 | vm-pageshortage | The phone ran out of free pages and ended the lowest band first: suspended apps |
+  | 9 | idle-exit | A daemon that said it may be ended when idle |
+  | 17 | long-idle-exit | The reaper: with free pages low it ends, in one batch, processes idle in band 0 for 300 s or more |
+
+  Read three more things from the same log: the app's band (`Set jetsam priority to P`: 100 on screen, 0 suspended), how
+  long it had been there, and what else exited in that second. A batch of other apps and daemons with the same code is
+  the phone making room, not a fault of ours. The kernel's own lines (`memorystatus: ...`) say how many pages were
+  free; a log pulled with a process filter does not have them, and the per-process footprints are only in the phone's
+  `JetsamEvent-*.ips` report (Settings → Privacy & Security → Analytics Data, or `devicectl` with the phone connected).
+- **In telemetry** a per-process-limit kill is `exits_memory_limit` in `metrickit_daily` and, the same day,
+  `app_exit` `unknown_unclean` with `was_foreground: true`. A suspended app that the phone cleared is `exits_jetsam`
+  and `unknown_unclean` with `was_foreground: false`: common and expected. How close we come to the limit is
+  `resource_window`: `footprint_mb_max + avail_mb_min` is the limit (about 3,376 MiB on the iPhone 16 Pro and 17 Pro
+  Max), `mem_warnings` counts the warnings the app answered (`MemoryPressure`: chats, the Feed, terminals and card
+  images each give memory back).
+- A suspended app's size does not decide whether the reaper takes it (idle time does), so a smaller background
+  footprint does not prevent code 17. What a cleared app costs the person is a cold launch; that is where to spend effort.
 
 The pure parts (`MetricKitMapper`, the sentinel's classification, `ResourceWindowAggregator`) take plain structs and an
 injected clock; only `SystemResourceProbe`, `MetricKitSubscriber` and `ResourceObservability` touch the system, behind
