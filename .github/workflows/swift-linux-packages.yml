@@ -93,7 +93,7 @@ jobs:
   # plan that fails runs every group (`*`).
   plan:
     name: Swift packages on Linux plan
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       groups: ${{ steps.reach.outputs.groups || '*' }}
@@ -140,7 +140,7 @@ jobs:
     # 32 vCPU: swift build compiles a package's modules in parallel (tests/test_ci_linux_compile_runners.py);
     # 16 vCPU while the Blacksmith outage switch is on (tests/test_ci_blacksmith_linux_failover.py).
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # `listed` on a push runs every row (LISTED_ROWS `*`) from a cold .build: Save .build skips a group that
     # handed a package to the Mac, and on feat-cmux-next it hands CmuxAgentCursor, CmuxSpinner and CmuxNext every
     # run. 35 suites took 28 min cold (run 46163879438) and 30 min cut two later base runs off mid-suite
@@ -476,7 +476,7 @@ jobs:
   linux-targets:
     name: Swift targets on Linux (ratchet)
     # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     needs: ci-infra-overlay
     steps:
@@ -502,7 +502,7 @@ jobs:
     name: Mac fallback plan
     needs: swift-linux-packages
     if: always() && !cancelled() && github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       needed: ${{ steps.plan.outputs.needed }}

@@ -41,7 +41,17 @@ GATE_SWITCH_TAIL = ("vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_
                     + "' || 'nscloud-ubuntu-24.04-amd64-")
 
 
+# A base push or a dispatch reads the idle-core base label after the gate switch (RFD 0208, cmux#79855): the gate
+# switch still wins while it is set.
+BASE_PUSH_RUNG = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || "
+
+
+def without_base_rung(runs_on: str) -> str:
+    return runs_on.replace("vars.CI_GATE_LINUX || " + BASE_PUSH_RUNG, "vars.CI_GATE_LINUX || ")
+
+
 def hosted(runs_on: str) -> bool:
+    runs_on = without_base_rung(runs_on)
     return runs_on == HOSTED_SWITCH or (runs_on.startswith(FORK) and GATE_SWITCH_TAIL in runs_on)
 
 
@@ -80,7 +90,7 @@ class LandGateLabelTest(unittest.TestCase):
 
     def test_the_secret_free_spine_reads_the_hosted_gate_switch(self) -> None:
         all_jobs = jobs("cmux-next-fast-gates.yml")
-        self.assertEqual(str(all_jobs["compile-route"].get("runs-on")), HOSTED_SWITCH)
+        self.assertEqual(without_base_rung(str(all_jobs["compile-route"].get("runs-on"))), HOSTED_SWITCH)
         for name in ("resolve", "post"):
             self.assertTrue(hosted(str(all_jobs[name].get("runs-on"))), name)
 

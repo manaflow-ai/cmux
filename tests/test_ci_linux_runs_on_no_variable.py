@@ -44,6 +44,9 @@ LINUX = re.compile(r"linux|ubuntu|cmux-gcp|cmux-need|blacksmith-\d+vcpu-ubuntu",
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|needs\.|'))", re.I)
 OVERFLOW_SWITCH = re.compile(
     r"(?:\|\||\${{)\s*(?:vars\.CI_GATE_LINUX\s*\|\|\s*)?"
+    # A base push or a dispatch takes the idle-core base label first while it is set (RFD 0208, cmux#79855); unset,
+    # the job runs where it did. Pull-request runs never read it.
+    r"(?:\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*vars\.CI_BASE_LINUX\s*\|\|\s*)?"
     # A job in the L or XL size class first takes the size-matched overflow label while the switch is on.
     # The pull_request-only form takes the size-matched label the same way (pr-pipeline.yml, cmux#78288).
     r"(?:(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*&&\s*vars\.CI_OVERFLOW_LINUX_X?L\s*\|\|\s*)?"
@@ -61,7 +64,12 @@ OVERFLOW_SWITCH = re.compile(
     r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-lane-host-linux'|"
     # The busiest switched jobs read their per-job CI_LINUX_SPLIT label first (cmux#79936), then the switch tail
     # `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`: exactly that form, keyed 'WORKFLOW/JOB', and nothing looser.
-    r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
+    r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*"
+    # The base-push rung (cmux#79855) may sit between the per-job split label and the switch tail.
+    r"(?:\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*vars\.CI_BASE_LINUX\s*\|\|\s*)?"
+    r"(?:github\.event_name\s*==\s*'pull_request'\s*&&\s*)?vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
+    # A secret-holding job's base-push rung falls back to the owned label alone (cmux#79855).
+    r"\(github\.event_name\s*==\s*'push'\s*\|\|\s*github\.event_name\s*==\s*'workflow_dispatch'\)\s*&&\s*vars\.CI_BASE_LINUX\s*\|\|\s*'cmux-linux'|"
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"

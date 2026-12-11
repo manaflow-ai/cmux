@@ -78,5 +78,26 @@ class WorkflowGateTests(unittest.TestCase):
                 )
 
 
+    def test_a_finding_the_base_already_had_does_not_fail_a_change(self):
+        finding = {"rule": "output-undefined", "job": "a", "message": "a.if: needs.b.outputs.x: b declares no output x"}
+        new = {"rule": "script-missing", "job": "c", "message": "runs scripts/gone.sh"}
+        name = ".github/workflows/ci.yml"
+        with mock.patch.object(workflow_gate, "changed_workflows", return_value=[name]), \
+             mock.patch.object(workflow_gate, "check_workflow", side_effect=lambda path, root: [dict(finding)]), \
+             mock.patch.object(workflow_gate, "baseline_findings",
+                               return_value={name: {workflow_gate.finding_key(finding, ROOT)}}):
+            self.assertEqual(workflow_gate.main(["--root", str(ROOT), "--changed-since", "HEAD^1"]), 0)
+        with mock.patch.object(workflow_gate, "changed_workflows", return_value=[name]), \
+             mock.patch.object(workflow_gate, "check_workflow", side_effect=lambda path, root: [dict(finding), dict(new)]), \
+             mock.patch.object(workflow_gate, "baseline_findings",
+                               return_value={name: {workflow_gate.finding_key(finding, ROOT)}}):
+            self.assertEqual(workflow_gate.main(["--root", str(ROOT), "--changed-since", "HEAD^1"]), 1)
+
+    def test_without_a_base_every_finding_fails(self):
+        finding = {"rule": "output-undefined", "job": "a", "message": "m"}
+        with mock.patch.object(workflow_gate, "check_workflow", side_effect=lambda path, root: [dict(finding)]):
+            self.assertEqual(workflow_gate.main(["--root", str(ROOT), "--workflow", ".github/workflows/ci.yml"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

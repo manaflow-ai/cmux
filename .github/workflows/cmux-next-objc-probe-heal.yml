@@ -39,7 +39,7 @@ jobs:
   detect:
     name: objc selector probe needed?
     if: ${{ github.repository_owner == 'manaflow-ai' }}
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       needed: ${{ steps.check.outputs.needed }}
