@@ -1425,7 +1425,13 @@ merged_head_checks() {
     if ! bun=$(command -v bun); then
       status=2
       printf 'not merged: bun is not on PATH, so vp check cannot run on the merged head of %s\n' "$ref" >&2
-    elif ! output=$(cd "$merged/webviews" && "$bun" install --frozen-lockfile --ignore-scripts 2>&1 && "$bun" x vp check 2>&1); then
+    elif ! output=$(cd "$merged/webviews" && "$bun" install --frozen-lockfile --ignore-scripts 2>&1); then
+      status=1
+      printf '%s\n' "$output" | grep -vE '^\s*$' | tail -n 15 | sed 's/^/  /' >&2
+      printf 'not merged: bun install --frozen-lockfile fails on the merged head of %s\n' "$ref" >&2
+    # Only vp check's own output is compared with the base's: bun install's lines name package.json and were
+    # blamed on cmux#79487 as a new vp red the base lacked (2026-12-10).
+    elif ! output=$(cd "$merged/webviews" && "$bun" x vp check 2>&1); then
       # A red the base already has is not this PR's: check the base tree with
       # the same install, and refuse only for files the base does not flag.
       local base_output new_files base_tree
