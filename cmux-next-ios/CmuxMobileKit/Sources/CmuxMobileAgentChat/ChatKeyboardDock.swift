@@ -668,7 +668,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // interactive dismissal drags the content away mid-gesture, then
             // it settles back).
             if !scrollView.isTracking, !scrollView.isDecelerating, positionedInitially, abs(distanceFromBottom) < 2,
-               surface.find?.currentMatch == nil {
+               surface.find?.currentMatch == nil, !surface.following {
+                // Only a real change: this pass also runs inside SwiftUI's graph update
+                // (`stackHeightFrame`), where a write that changes nothing still invalidates.
                 surface.following = true
             }
             #if DEBUG
@@ -1408,6 +1410,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                                           keyboardDragging: keyboardDragging)
         }
         guard surface.showJump != shown else { return }
+        // SwiftUI observes `showJump`, and this pass can come from the stack's drawn-height report,
+        // inside SwiftUI's graph update (`stackHeightFrame`): the write waits for the update to end
+        // and is worked out again then (`DrawnHeightReport`). Written here it aborted the app.
+        guard !DrawnHeightReport.isRunning else {
+            DrawnHeightReport.afterUpdate { [weak self] in self?.updateJump() }
+            return
+        }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
     }

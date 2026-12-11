@@ -496,6 +496,13 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         let under: CGFloat = !isEmpty && distanceFromNewest > 1 ? 1 : 0
         if bottomFade.alpha != under { bottomFade.alpha = under }
         guard surface.showJump != shown else { return }
+        // SwiftUI observes `showJump`, and this pass can come from the stack's drawn-height report,
+        // inside SwiftUI's graph update (`stackHeightFrame`): the write waits for the update to end
+        // and is worked out again then (`DrawnHeightReport`). Written here it aborted the app.
+        guard !DrawnHeightReport.isRunning else {
+            DrawnHeightReport.afterUpdate { [weak self] in self?.updateJump() }
+            return
+        }
         withAnimation(.cmuxMobileSnap.unlessReduceMotion) { surface.showJump = shown }
         jumpHost?.view.isUserInteractionEnabled = shown
     }
