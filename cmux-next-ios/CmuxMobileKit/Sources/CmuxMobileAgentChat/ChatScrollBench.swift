@@ -1371,8 +1371,9 @@ final class ChatScrollBench: NSObject {
             if stepFrames == 0 {
                 beginDrag(scrollView, list)
                 alignStill = 0
+                alignID = list.benchRowID(prefix: id) ?? id
             }
-            if let top = list.benchTop(of: id), abs(top - offset - bandTop - y) > 0.5 {
+            if let top = list.benchTop(of: alignID), abs(top - offset - bandTop - y) > 0.5 {
                 alignStill = 0
                 if dt > 0 { velocity = min(max((top - offset - bandTop - y) / dt, -20000), 20000) }
             } else {
@@ -1826,6 +1827,7 @@ final class ChatScrollBench: NSObject {
     private var lastOffset: CGFloat = 0
     /// Frames in a row an `align` step's row has been at its place.
     private var alignStill = 0
+    private var alignID = ""
     private var lastFollowing = true
     private var lastFromBottom: CGFloat = 0
     private var topResting = false
