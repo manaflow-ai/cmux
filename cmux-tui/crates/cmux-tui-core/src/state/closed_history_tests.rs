@@ -580,3 +580,55 @@ fn a_workspace_close_names_the_groups_it_stored_and_reopens_exactly_them() {
     let closed_plain = mutate(&mux, "workspace.close", json!({"workspace": plain}), "close-4");
     assert_eq!(closed_plain, json!({}), "{closed_plain}");
 }
+
+/// A workspace that held only a page (a chat is a page tab) comes back with
+/// only that page: Undo of its close never adds a terminal it did not have.
+#[test]
+fn a_reopened_workspace_that_held_only_a_page_has_no_terminal() {
+    let mux = Mux::new_for_test("closed-reopen-page-only", SurfaceOptions::default());
+    terminal_tabs(&mux, 1); // the window keeps a workspace
+    let public = named_workspace(&mux, "page only", "create-page-only");
+    let slot = mux.with_state(|state| {
+        state.workspaces.iter().find(|workspace| workspace.public_id.as_str() == public).unwrap().id
+    });
+    mux.new_browser_tab_in_workspace_with_fields_as(
+        &crate::Actor::Daemon,
+        "about:blank#page-only".into(),
+        slot,
+        serde_json::Map::new(),
+    )
+    .unwrap();
+    let closed = mutate(
+        &mux,
+        "workspace.close",
+        json!({"workspace": public, "report_closed_ids": true}),
+        "close-page-only",
+    );
+    let reopened = mutate(
+        &mux,
+        "closed.reopen",
+        json!({"closed": closed["closed_ids"][0]}),
+        "reopen-page-only",
+    );
+    let workspace = reopened["workspace_ids"][0].as_str().unwrap().to_string();
+    let surfaces = mux.with_state(|state| {
+        let index = state
+            .workspaces
+            .iter()
+            .position(|candidate| candidate.public_id.as_str() == workspace)
+            .unwrap();
+        state
+            .panes
+            .iter()
+            .filter(|(pane, _)| state.screen_of(**pane).map(|(at, _)| at) == Some(index))
+            .flat_map(|(_, pane)| pane.tabs.clone())
+            .collect::<Vec<_>>()
+    });
+    let kinds =
+        surfaces.iter().map(|surface| mux.surface(*surface).unwrap().kind()).collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        vec![crate::surface::SurfaceKind::Browser],
+        "the reopened workspace's tabs: {kinds:?}"
+    );
+}
