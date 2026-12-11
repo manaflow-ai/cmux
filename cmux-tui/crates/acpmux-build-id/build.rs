@@ -41,6 +41,29 @@ fn git(args: &[&str]) -> Option<String> {
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 
+fn git_path(path: &str) -> Option<PathBuf> {
+    git(&["rev-parse", "--path-format=absolute", "--git-path", path]).map(PathBuf::from)
+}
+
+/// What to watch for the branch `reference` (`refs/heads/...`): its loose ref
+/// file, or, when the ref is packed and has no loose file, the nearest
+/// existing directory under refs/ that the file will be created in, so the
+/// first commit on a packed branch (which writes the loose file) still reruns
+/// this script.
+fn branch_ref_watch_path(reference: &str) -> Option<PathBuf> {
+    let loose = git_path(reference)?;
+    if loose.exists() {
+        return Some(loose);
+    }
+    let refs = git_path("refs")?;
+    loose
+        .ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(&refs))
+        .find(|dir| dir.is_dir())
+        .map(Path::to_owned)
+}
+
 fn main() {
     // ACPMUX_BUILD_OVERRIDE: a fixed build id for builds that never ship, as
     // cmux-build-identity's CMUX_TUI_BUILD_COMMIT is. The PR compile check
@@ -104,8 +127,18 @@ fn main() {
     // (reproducible-builds.org/specs/source-date-epoch). A malformed value
     // fails the build, as that spec asks, rather than silently embedding the
     // wall-clock date into a build that was meant to be reproducible.
+    //
+    // ACPMUX_SOURCE_DATE_EPOCH, when set, is read instead. A dev build keeps
+    // SOURCE_DATE_EPOCH constant for cargo: the cc crate reruns every C build
+    // script (zstd-sys, ring, aws-lc-sys) when it changes, which recompiled
+    // acpmux and every crate above zstd on each new commit, though no source
+    // changed. This leaf crate
+    // alone keeps the commit's date and time.
+    println!("cargo:rerun-if-env-changed=ACPMUX_SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let date = match std::env::var("SOURCE_DATE_EPOCH") {
+    let epoch =
+        std::env::var("ACPMUX_SOURCE_DATE_EPOCH").or_else(|_| std::env::var("SOURCE_DATE_EPOCH"));
+    let date = match epoch.clone() {
         Ok(raw) => match source_date_epoch::parse(&raw) {
             Ok(secs) => source_date_epoch::utc_date(secs),
             Err(e) => panic!("acpmux build: {e}"),
@@ -130,16 +163,20 @@ fn main() {
         .as_ref()
         .and_then(|_| git(&["log", "-1", "--format=%ct", "HEAD"]))
         .and_then(|t| t.parse::<u64>().ok())
-        .or_else(|| {
-            std::env::var("SOURCE_DATE_EPOCH")
-                .ok()
-                .and_then(|raw| source_date_epoch::parse(&raw).ok())
-        })
+        .or_else(|| epoch.ok().and_then(|raw| source_date_epoch::parse(&raw).ok()))
         .unwrap_or(0);
     println!("cargo:rustc-env=ACPMUX_COMMIT_TIME={commit_time}");
-    // The commit: HEAD, the branch ref it names, packed-refs, and logs/HEAD
-    // (every commit, amend, reset, rebase and checkout appends to it, also
-    // when the branch ref is packed and no loose ref file exists yet). Not
+    // The commit: HEAD (a checkout, or a commit on a detached HEAD, rewrites
+    // it), packed-refs, and the branch ref HEAD names (a commit, amend, reset
+    // or rebase on the branch rewrites its loose file). Only files whose bytes
+    // are the ref state: a fresh clone of the same commit has the same bytes,
+    // so a cache that serves mtimes by content (hq build-fleet/cache-bench)
+    // leaves this script fresh. Not logs/HEAD, though every ref move appends
+    // to it: its lines carry wall-clock times, so every clone differs, and a
+    // target/ restored under a fresh clone relinked acpmux (133 s, not ~1 s).
+    // The case it covered, a commit on a branch whose ref is packed (no loose
+    // file to watch yet), is covered by `branch_ref_watch_path`; a clone
+    // writes its branch loose, so that case never meets a cache. Not
     // .git/index: `git status` and `git diff HEAD` rewrite it on a stat
     // refresh, including the calls in this script and cmux-remote's, so
     // tracking it reran both scripts on an unchanged tree (bin no-op 6.2-6.4 s,
@@ -149,21 +186,20 @@ fn main() {
     // same. Only paths that exist: Cargo reruns a script on every build for a
     // missing path.
     // reftable/tables.list is the ref store of a reftable repository.
-    let mut git_paths = vec![
-        "HEAD".to_owned(),
-        "packed-refs".to_owned(),
-        "logs/HEAD".to_owned(),
-        "reftable/tables.list".to_owned(),
-    ];
-    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        git_paths.push(reference);
-    }
-    for path in &git_paths {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", path])
-            && Path::new(&p).exists()
+    // cmux-build-identity's tests/git_watch_lint.rs keeps every cmux-tui
+    // build script off logs/, index, FETCH_HEAD and ORIG_HEAD; its
+    // tests/acpmux_build_id_git_watch.rs checks this script's watches.
+    for path in ["HEAD", "packed-refs", "reftable/tables.list"] {
+        if let Some(p) = git_path(path)
+            && p.exists()
         {
-            println!("cargo:rerun-if-changed={p}");
+            println!("cargo:rerun-if-changed={}", p.display());
         }
+    }
+    if let Some(reference) = git(&["symbolic-ref", "-q", "HEAD"])
+        && let Some(p) = branch_ref_watch_path(&reference)
+    {
+        println!("cargo:rerun-if-changed={}", p.display());
     }
     // Everything the binary embeds, so the dirty check reruns for each.
     for dir in

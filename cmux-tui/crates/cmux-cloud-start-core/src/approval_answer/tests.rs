@@ -11,12 +11,14 @@ fn request(steps: Vec<Value>) -> Request {
         params: json!({"name": "box", "size": {"cpu": 2}}),
         team: "team_a".into(),
         steps,
+        elapsed_ms: 0,
+        deadline_ms: None,
     }
 }
 
 fn call(next: Next) -> (String, Value) {
     match next {
-        Next::Call { path, body } => (path, body),
+        Next::Call { path, body, .. } => (path, body),
         Next::Done { outcome } => panic!("expected a call, got {outcome:?}"),
     }
 }
@@ -24,7 +26,7 @@ fn call(next: Next) -> (String, Value) {
 fn done(next: Next) -> Outcome {
     match next {
         Next::Done { outcome } => outcome,
-        Next::Call { path, body } => panic!("expected done, got {path} {body}"),
+        Next::Call { path, body, .. } => panic!("expected done, got {path} {body}"),
     }
 }
 
@@ -301,13 +303,47 @@ fn a_retryable_refusal_sends_the_same_step_again() {
 }
 
 #[test]
-fn a_third_retryable_refusal_is_the_refusal() {
-    let (path, body) = call(next(&request(vec![])));
-    assert_eq!(call(next(&request(vec![unreachable(), unreachable()]))), (path, body));
-    assert_eq!(
-        done(next(&request(vec![unreachable(), unreachable(), unreachable()]))),
-        Outcome::Refused { code: "owner.unreachable".into() }
-    );
+fn a_retryable_refusal_is_resent_with_backoff_until_the_deadline() {
+    let first = call(next(&request(vec![])));
+    let refused = Outcome::Refused { code: "owner.unreachable".into() };
+    // An app that sends its deadline (ms from its first ask) and the time spent waits each resend's afterMs.
+    let timed = |refusals: usize, elapsed_ms: u64, deadline_ms: u64| {
+        let mut r = request(vec![unreachable(); refusals]);
+        (r.elapsed_ms, r.deadline_ms) = (elapsed_ms, Some(deadline_ms));
+        next(&r)
+    };
+    let after = |next: Next| match next {
+        Next::Call { after_ms, .. } => after_ms,
+        Next::Done { outcome } => panic!("expected a resend, got {outcome:?}"),
+    };
+    // 250 ms, doubled each time, at most 4 s, the same step every time, while the wait ends inside the deadline.
+    let waits: Vec<_> = (1..=7).map(|n| after(timed(n, 0, 120_000))).collect();
+    let expected: [u64; 7] = [250, 500, 1_000, 2_000, 4_000, 4_000, 4_000];
+    assert_eq!(waits, expected.map(Some));
+    assert_eq!(call(timed(12, 60_000, 120_000)), first);
+    assert_eq!(after(timed(3, 118_000, 120_000)), Some(1_000));
+    // A wait that would end past the deadline is not asked: the outcome is the refusal's own code.
+    assert_eq!(done(timed(3, 119_000, 120_000)), refused);
+    // A clock that stands still still ends: the waits already asked count as time spent (250+500+1000+2000+4000).
+    assert_eq!(after(timed(5, 0, 10_000)), Some(4_000));
+    assert_eq!(done(timed(6, 0, 10_000)), refused);
+    // The app reads the wait as `afterMs`, and sends its clock as `elapsedMs` and `deadlineMs`; a first call has no wait.
+    assert_eq!(serde_json::to_value(timed(1, 0, 120_000)).unwrap()["afterMs"], 250);
+    assert!(serde_json::to_value(next(&request(vec![]))).unwrap().get("afterMs").is_none());
+    let asked = json!({"request": REQ, "op": OP, "params": {}, "team": "t", "steps": [],
+        "elapsedMs": 9, "deadlineMs": 120_000});
+    let sent: Request = serde_json::from_value(asked).unwrap();
+    assert_eq!((sent.elapsed_ms, sent.deadline_ms), (9, Some(120_000)));
+    // An app built before the deadline (none sent) cannot wait and asks at most eight times: it gets the resends that
+    // fit those asks on the longest path, and ends on the refusal's own code, never `too_many_steps`.
+    assert_eq!(call(next(&request(vec![unreachable(); 3]))), first);
+    assert_eq!(done(next(&request(vec![unreachable(); 4]))), refused);
+    let off = json!({"ok": false, "error": {"code": "approval.one_call_off"}});
+    let open = json!({"value": {"items": [item("team_a", "dg_1")]}});
+    let last_step_refused = [vec![off, held("pending"), open], vec![unreachable(); 4]].concat();
+    let (ops, outcome) = answer_with(&mut Memo::default(), 0, &last_step_refused);
+    assert_eq!(outcome, refused);
+    assert!(ops.len() < 8, "{ops:?} and the ask that reads the outcome pass eight asks");
 }
 
 #[test]

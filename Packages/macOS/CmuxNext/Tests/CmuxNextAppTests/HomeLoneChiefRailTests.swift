@@ -56,9 +56,9 @@ struct HomeLoneChiefRailTests {
         let home = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 600))
         home.update(model(chiefs: chiefs))
         let split = HomeSidebarSplitView(sidebar: home, content: NSView(), widths: HomeSidebarWidth(defaults: defaults))
+        split.tunables = tunables ?? HomeMessagingTogglesTests.tunables(topLeftButtons: true)
         split.showsList = true // the person showed the list (folded by default: ChiefReplacesHomeTests)
         split.windowKey = { "w" }
-        if let tunables { split.tunables = tunables }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -118,8 +118,9 @@ struct HomeLoneChiefRailTests {
 
     @Test func theDebugToggleKeepsTheAvatarListForOneConversation() async throws {
         let store = TunableStore()
-        store.register([HomeTunables.loneConversationRail.descriptor])
+        store.register([HomeTunables.loneConversationRail.descriptor, HomeTunables.topLeftButtons.descriptor])
         store.activate(file: nil)
+        store.set(HomeTunables.topLeftButtons.key, .bool(true))
         store.set(HomeTunables.loneConversationRail.key, .bool(true))
         let p = try Self.page(chiefs: 1, width: 400, tunables: store)
         defer { p.close() }

@@ -189,6 +189,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
+             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
+             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
+             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
+             natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -261,16 +265,17 @@ const SETTINGS_STEER: &str = " To get a GitHub connection or any setting from th
 /// asked for "your next-step box" reached for AskUserQuestion instead (2026-11-04), and the
 /// server's instructions carried a second copy until `cmux_exec` stopped being deferred.
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
-pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, call \
-    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as its last step: it draws the \
-    next-step box under your answer. recap says in two or three plain sentences what changed and \
-    where things stand, including what is not done or not verified. Add ask (one short question) \
-    and actions (one or two answers, your pick first) only when a decision waits on the person, \
-    in place of AskUserQuestion or a question in prose; their click comes back as their next \
-    message. When the person corrected you this turn, or a command failed and a later one \
-    worked, add learned: at most three one-line facts about this project for its instructions \
-    file (\"Use pnpm, not npm.\"); leave it out otherwise. Then end the turn without repeating the \
-    recap.";
+pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
+    with two or three plain sentences on what changed and where things stand, including what is \
+    not done or not verified. When a decision waits on the person at the end of a turn, call \
+    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
+    question in prose: it draws the question box under your answer and does not block, so end the \
+    turn right after and their click comes back as their next message (for a question that must \
+    wait for an answer before you continue, use your blocking question tool instead). recap is one \
+    line and is not shown; ask is one short question, actions one or two answers, your pick first. \
+    When the person corrected you this turn, or a command failed and a later one worked, call it \
+    with learned: at most three one-line facts about this project for its instructions file \
+    (\"Use pnpm, not npm.\"). Then end the turn.";
 
 /// acpmux's `offer_session` behind this server (acpmux `offer_mcp.rs`, its upstream `cmux-sessions`
 /// folds as `sessions`): a new chat the agent suggests, which the agent pane draws as a card with
@@ -644,6 +649,9 @@ fn exec_mode(
                 let drawn = match &request {
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
+                    }
+                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                        super::render_tool::shown(arguments)
                     }
                     _ => None,
                 };

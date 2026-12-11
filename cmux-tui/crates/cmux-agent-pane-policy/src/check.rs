@@ -372,7 +372,31 @@ pub fn redacted(frame: &Map<String, Value>) -> Value {
 
 /// The full check of `text` (see the module docs).
 pub fn check_frame(text: &str, state: &FrameState<'_>) -> Checked {
-    check_frame_inner(text, state, None)
+    check_frame_inner(text, state, None, false, &mut Notes::default())
+}
+
+/// What a host that logs its own lines reads besides [`Checked`] (Swift
+/// `checkOne`'s notice and debug lines and its refusal log).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notes {
+    /// An initialize's unknown `_meta.acpmux` opt-ins, as the page named them.
+    pub initialize_keys: Vec<String>,
+    /// The other params P0 dropped ([`stripping_unknown_params`]).
+    pub unknown_params: Vec<String>,
+    /// The rule an `intent_invalid` refusal broke: `params` or `answers`.
+    pub rule: Option<&'static str>,
+    /// That refused frame's `params.sessionId`, for the log line.
+    pub session: Option<String>,
+}
+
+/// [`check_frame`] for a host that decides the click itself, after this
+/// check, on its own thread (Swift `answerAllowed`): no click rule here, so a
+/// click-only frame is neither refused nor marked `needs_gesture` for it
+/// (`needs_click` still says so); [`FrameState::gesture`] is not read.
+pub fn check_frame_host_click(text: &str, state: &FrameState<'_>) -> (Checked, Notes) {
+    let mut notes = Notes::default();
+    let checked = check_frame_inner(text, state, None, true, &mut notes);
+    (checked, notes)
 }
 
 /// Check with a host-owned ticket verifier. The legacy API and C ABI never
@@ -383,13 +407,15 @@ pub fn check_frame_with_answer_tickets(
     state: &FrameState<'_>,
     verifier: &mut dyn AnswerTicketVerifier,
 ) -> Checked {
-    check_frame_inner(text, state, Some(verifier))
+    check_frame_inner(text, state, Some(verifier), false, &mut Notes::default())
 }
 
 fn check_frame_inner(
     text: &str,
     state: &FrameState<'_>,
     verifier: Option<&mut dyn AnswerTicketVerifier>,
+    host_click: bool,
+    notes: &mut Notes,
 ) -> Checked {
     let p = policy();
     let mut object = match allowlist_check(text, state.is_first) {
@@ -403,6 +429,7 @@ fn check_frame_inner(
     let mut opt_ins = Vec::new();
     if let Some((stripped, keys)) = stripping_initialize_opt_ins(&object, state.mode_fields) {
         object = stripped;
+        notes.initialize_keys.clone_from(&keys);
         opt_ins = keys.into_iter().map(|k| format!("_meta.acpmux.{k}")).collect();
     }
     // P0: any other key this host's lists do not name is dropped, not refused
@@ -411,6 +438,7 @@ fn check_frame_inner(
         Some((stripped, dropped)) => (stripped, dropped),
         None => (object, Vec::new()),
     };
+    notes.unknown_params.clone_from(&dropped);
     if !opt_ins.is_empty() {
         dropped.extend(opt_ins);
         dropped.sort();
@@ -430,7 +458,10 @@ fn check_frame_inner(
     {
         return Checked::Refuse { refused, spend: carried };
     }
+    let session = || params.get("sessionId").and_then(Value::as_str).map(str::to_owned);
     if let Some(cause) = params_rule_violation(&object, state.mode_fields) {
+        notes.rule = Some("params");
+        notes.session = session();
         let refused = Refused {
             refusal: Refusal::IntentInvalid,
             method,
@@ -446,6 +477,8 @@ fn check_frame_inner(
     if let Some(cause) = crate::answers::answers_rule_violation(&object, |permission| {
         options.question_keys(permission)
     }) {
+        notes.rule = Some("answers");
+        notes.session = session();
         let refused = Refused {
             refusal: Refusal::IntentInvalid,
             method,
@@ -480,10 +513,12 @@ fn check_frame_inner(
         let click_only = method.as_deref().is_some_and(is_click_only);
         let ruled = method.as_deref().is_some_and(|m| p.gesture_rules.contains_key(m));
         facts.needs_click = needs_click(click_only, ruled, facts.needs_gesture);
-        facts.needs_gesture |= facts.needs_click;
+        // A host that decides the click itself reads `needs_click` only.
+        let click_rule = facts.needs_click && !host_click;
+        facts.needs_gesture |= click_rule;
         // A raw ticket or key is never proof. Only the opt-in host verifier
         // may supply already-consumed native click/Return provenance.
-        if facts.needs_click
+        if click_rule
             && state.gesture != Gesture::Click
             && !facts.other_meta
             && let (Some(verifier), Some(ticket), Some(pick)) =
@@ -506,7 +541,7 @@ fn check_frame_inner(
             facts.redeemed_answer =
                 origin.filter(|origin| *origin == AnswerTicketOrigin::Click || question_allow);
         }
-        if facts.needs_click && state.gesture != Gesture::Click && facts.redeemed_answer.is_none() {
+        if click_rule && state.gesture != Gesture::Click && facts.redeemed_answer.is_none() {
             let refused = Refused {
                 refusal: Refusal::GestureRequired,
                 method,

@@ -482,7 +482,7 @@ made="$(remote_tip)"
 lane_commit "lane edits it again" Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Settings.swift "setting v3"
 moved="$(remote_tip)"
 # Fails on any range without marker.txt, i.e. on SETTINGS_MADE_AT..tip but not on BASE..tip.
-printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt <<<"$in" || exit 3\nexec "%s" <<<"$in"\n' \
+printf '#!/usr/bin/env bash\nin="$(cat)"\ngrep -qx marker.txt < <(printf "%%s\\n" "$in") || exit 3\nexec "%s" < <(printf "%%s\\n" "$in")\n' \
   "$here/../autofix-areas.sh" > "$tmp/flaky-areas.sh"
 chmod +x "$tmp/flaky-areas.sh"
 if (cd "$tmp/bot" && CMUX_BASE_AUTOFIX_AREAS="$tmp/flaky-areas.sh" bash "$script" "$tmp/remote.git" feat "$base" "$made") > "$tmp/out" 2>&1; then
@@ -674,6 +674,32 @@ for input in cmux-tui/spec/sdk-schema.json cmux-tui/spec/api-compat.json \
   [[ "$(remote_show "$surface")" == old ]] || fail "daemon surface was written from stale $input"
 done
 
+# The phone API contract lands past acpmux source moves that leave its real inputs (the acpmux IR, the SDK
+# schema, hostd's lists) as the repair made them, and waits when one of those moved. 2026-11-30: run
+# 46484315465 regenerated it, ~25 acpmux merges held it, and the base stayed red (cmux#70325).
+setup_phone_api() {
+  setup
+  phone=cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json
+  ir=cmux-tui/crates/acpmux/spec/acpmux-protocol.json
+  (cd "$tmp/lane" && git pull -q --ff-only origin feat && mkdir -p "$(dirname "$phone")" "$(dirname "$ir")" \
+    && echo stale > "$phone" && echo ir-v2 > "$ir" && git add -A && git commit -q -m "lane: acpmux IR v2" \
+    && git push -q origin feat)
+  (cd "$tmp/bot" && git fetch --no-recurse-submodules -q origin feat && git reset -q --hard FETCH_HEAD)
+  base="$(git -C "$tmp/bot" rev-parse HEAD)"
+  (cd "$tmp/bot" && echo "made from ir-v2" > "$phone" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+}
+setup_phone_api
+lane_push cmux-tui/crates/acpmux/src/server/requests.rs '// an acpmux change the IR does not see'
+run > "$tmp/out" 2>&1 || fail "the phone contract did not land past an acpmux source move: $(cat "$tmp/out")"
+[[ "$(remote_show "$phone")" == "made from ir-v2" ]] || fail "the phone contract was held by an acpmux move outside its inputs"
+grep -q "phone API contract's inputs are the same" "$tmp/out" || fail "the run does not say why the contract landed"
+for input in "$ir" cmux-tui/spec/sdk-schema.json cmux-next-ios/rust/crates/cmux-mobile-host/src/policy.rs; do
+  setup_phone_api
+  lane_push "$input" changed
+  if run > "$tmp/out" 2>&1; then fail "the phone contract landed after its input $input changed"; fi
+  [[ "$(remote_show "$phone")" == stale ]] || fail "the phone contract was written from a stale $input"
+done
+
 # A held Cargo lock is made again on the moved tip, never left stale there: #67155 moved cmux-rd-host and left
 # cmux-tui/Cargo.lock stale; run 46267761313 fixed it, every base push in the next half hour moved a manifest,
 # the lock was held, and swift_parity --locked on the tip's stale lock refused the whole repair. The fake
@@ -723,5 +749,72 @@ for mode in FAKE_LOCKS_LEFT FAKE_LOCKS_STRAY; do
   [[ "$(remote_show cmux-tui/Cargo.lock)" == stale ]] || fail "$mode: a held lock was overwritten"
   if git -C "$tmp/remote.git" cat-file -e feat:cmux-tui/stray.rs 2>/dev/null; then fail "$mode: a stray fixer write landed"; fi
 done
+
+# A re-pin marker the regenerated action exports retire lands with them. On a tip that moved the actions
+# area the exports land as progress; the marker deletion (cmux-tui/..., the fmt area) used to wait when
+# cmux-tui moved too, so the candidate had exports without the row and the marker still naming it, and
+# swift_parity refused every repair (run 48414353889, 2026-12-09).
+marker=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/old.action
+setup
+lane_commit "lane: exports and a re-pin marker" plans/cmux-next/action-surfaces.json "surface old" \
+  plans/cmux-next/action-catalog.json "dump old" "$marker" ""
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surface new" > plans/cmux-next/action-surfaces.json && echo "dump new" > plans/cmux-next/action-catalog.json \
+  && git rm -q "$marker" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits an action and the daemon" Packages/macOS/CmuxNext/Sources/CmuxNextActions/A.swift "action v2" \
+  cmux-tui/src/lib.rs "lib v2"
+run > "$tmp/out" 2>&1 || fail "a re-pin marker deletion did not land with its exports: $(cat "$tmp/out")"
+[[ "$(remote_show plans/cmux-next/action-surfaces.json)" == "surface new" ]] || fail "the action exports did not land as progress: $(cat "$tmp/out")"
+if git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null; then fail "the exports landed without the marker deletion they carry"; fi
+
+# When a moved tip takes the action export, the catalog index in that same push must describe
+# both the new export and the tip's app catalog. A follow-up push leaves app-platform red in between.
+app_index=cmux-tui/crates/cmux-app-host/schema/merged/index.json
+app_generator=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
+app_ops=cmux-tui/spec/resource-operations-v2.json
+action_surfaces=plans/cmux-next/action-surfaces.json
+setup
+lane_commit "lane: action and app catalogs" "$action_surfaces" old-actions "$app_index" 'old-actions old-ops' \
+  "$app_ops" old-ops "$app_generator" fixture
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo new-actions > "$action_surfaces" && echo 'new-actions old-ops' > "$app_index" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits action and app inputs" Packages/macOS/CmuxNext/Sources/CmuxNextActions/A.swift action-v2 \
+  "$app_ops" new-ops "$app_index" 'old-actions new-ops'
+cat > "$tmp/parity-bin/bun" <<'BUN'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $# == 2 && "$1" == cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts && "$2" == --write-merged-index ]]
+[[ -z "${TOKEN:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}${GIT_CONFIG_COUNT:-}" ]]
+[[ "${STUB_APP_INDEX_FAIL:-0}" == 0 ]]
+printf '%s %s\n' "$(cat plans/cmux-next/action-surfaces.json)" "$(cat cmux-tui/spec/resource-operations-v2.json)" \
+  > cmux-tui/crates/cmux-app-host/schema/merged/index.json
+BUN
+chmod +x "$tmp/parity-bin/bun"
+before="$(remote_tip)"
+repair="$(git -C "$tmp/bot" rev-parse HEAD)"
+if STUB_APP_INDEX_FAIL=1 run > "$tmp/out" 2>&1; then fail "an unverified action export was published"; fi
+[[ "$(remote_tip)" == "$before" ]] || fail "a failed index regeneration moved the remote"
+git -C "$tmp/bot" checkout --quiet --detach "$repair"
+run > "$tmp/out" 2>&1 || fail "the moved tip did not take the index with its action export: $(cat "$tmp/out")"
+[[ "$(remote_show "$action_surfaces")" == new-actions ]] || fail "the action export did not land"
+[[ "$(remote_show "$app_index")" == 'new-actions new-ops' ]] || fail "the same push did not include the index of the final tree"
+rm "$tmp/parity-bin/bun"
+
+# The exports and their marker wait together when a newer commit wrote the exports itself.
+setup
+lane_commit "lane: exports and a re-pin marker" plans/cmux-next/action-surfaces.json "surface old" \
+  plans/cmux-next/action-catalog.json "dump old" "$marker" ""
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surface new" > plans/cmux-next/action-surfaces.json && echo "dump new" > plans/cmux-next/action-catalog.json \
+  && echo repaired > "$gen" && git rm -q "$marker" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane regenerates the exports" plans/cmux-next/action-surfaces.json "surface lane" \
+  plans/cmux-next/action-catalog.json "dump lane"
+run > "$tmp/out" 2>&1 || true
+[[ "$(remote_show plans/cmux-next/action-surfaces.json)" == "surface lane" ]] || fail "the repair overwrote the lane's own exports"
+git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null || fail "the marker was deleted although its exports were dropped for the lane's: $(cat "$tmp/out")"
 
 echo "PASS: base autofix lands its repair on a moved feat-cmux-next; files whose inputs moved or that a newer commit wrote wait; the settings exports are regenerated on the newest tip, or land as progress"

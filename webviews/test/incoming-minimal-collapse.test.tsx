@@ -1,7 +1,7 @@
 // Another agent's message is one line whether or not cmux's Minimal Mode is on
 // (conversation/IncomingMessageCard.tsx; Leo 2026-10-24: "we could just have the first line be the
-// thing that's there, and then you can expand that", and 2026-10-29: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"): the sender's name, then
+// thing that's there, and then you can expand that", and 2026-10-29: "why did you guys
+// ellipsis everything with no way to expand what was said to see"): the sender's name, then
 // the message's first line, with no "Received message from" lead. The line opens the sender's chat;
 // its chevron, the shared DisclosureRow's toggle, opens the whole message in place and closes it again.
 import { afterAll, afterEach, expect, test } from "bun:test";

@@ -59,6 +59,30 @@ dead = [{"size": 1000, "p99_ms": None, "missed": None, "over_8_33_ms": None, "re
 b = f.bounds({"rows": dead, "drive_scroll": True, "facts": {"any_120hz": True}})
 k1 = "scroll_frame_p99<=8.33ms, 0 dropped @1000 rows"
 assert b[k1]["reading"] is None and b[k1]["met"] is False and b[k1]["unreadable"].startswith("drive error"), b[k1]
+# key-to-glyph: the page's typing.to_paint p99 per size, judged against 50 ms and 1.2x the 1k chat's; no key is null.
+ok = {"ok": True, "result": {"running": True}}
+drove = {"ok": True, "result": {"delivered": 60, "letters": 60, "app_frame_p99_ms": 12.0}}
+def page(p99): return {"ok": True, "result": {"typing": {"keys": 60, "to_paint": {"p50_ms": 9, "p95_ms": 14, "p99_ms": p99, "max_ms": p99 + 1}}}}
+k1k = f.key_reading("t1", ok, drove, page(20.0))
+assert k1k["p99_ms"] == 20.0 and "unreadable" not in k1k, k1k
+k1m = f.key_reading("t2", ok, drove, page(30.0))
+none = f.key_reading("t3", ok, {"ok": True, "result": {"delivered": 0}}, page(5.0))
+assert none["p99_ms"] is None and none["unreadable"] == "no typed key reached the chat page", none
+err = f.key_reading("t4", {"ok": True, "result": {"error": "no key window"}}, {"ok": True, "result": {}}, {})
+assert err["p99_ms"] is None and err["unreadable"] == "key drive error: no key window", err
+blind = f.key_reading("t5", ok, drove, {"ok": True, "result": {"typing": {"keys": 0, "to_paint": {"p99_ms": 0}}}})
+assert blind["p99_ms"] is None and "timed no typed key" in blind["unreadable"], blind
+kr = [{"size": 1000, "p99_ms": 8.0, "missed": 0, "refresh_ms": 8.33, "key_to_glyph": k1k},
+      {"size": 1000000, "p99_ms": 8.0, "missed": 0, "refresh_ms": 8.33, "key_to_glyph": k1m}]
+b = f.bounds({"rows": kr, "drive_scroll": True, "facts": {"any_120hz": True}})
+a, m = b["key_to_glyph_p99<50ms @1000 rows"], b["key_to_glyph_p99<50ms @1000000 rows"]
+assert a["reading"] == 20.0 and a["ratio_to_1k"] == 1.0 and a["met"] is True, a
+assert m["reading"] == 30.0 and m["ratio_to_1k"] == 1.5 and m["ratio_met"] is False and m["met"] is False, m
+kr[1]["key_to_glyph"] = none
+m = f.bounds({"rows": kr, "drive_scroll": True})["key_to_glyph_p99<50ms @1000000 rows"]
+assert m["reading"] is None and m["met"] is False and m["unreadable"], m
+assert "unreadable" in f.bounds({"rows": rows, "drive_scroll": True})["key_to_glyph_p99<50ms"]
+assert f.find_tab({"result": {"session": "s", "tab": "tab-9"}}) == "tab-9" and f.find_tab({"x": [1]}) is None
 PY
 grep -q 'sys.exit(5)' "$root/scripts/measure/chats-felt-nightly.sh" || { echo "chats-felt-nightly.sh lost its no-frames exit 5" >&2; exit 1; }
-echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5"
+echo "ok: chats-felt-nightly --fleet refuses off the fleet; a 60 Hz panel never passes a frame bound; a drive that never scrolled is unreadable; zero frames exits 5; key-to-glyph is judged per size and no key is null"

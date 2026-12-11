@@ -4,6 +4,23 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes feed.post declares.
+    FeedPostError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        FeedClosed = "feed.closed",
+        FeedFull = "feed.full",
+        FeedMoving = "feed.moving",
+        FeedRateLimited = "feed.rate_limited",
+        IdempotencyConflict = "idempotency.conflict",
+        OwnerMoved = "owner.moved",
+        RevisionConflict = "revision.conflict",
+        SelectorNotFound = "selector.not_found",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
 wire_op! {
     /// Change the user's synced push rules.
     FeedPrefsSetOp {
@@ -331,6 +348,12 @@ pub struct FirewallCreateParams {
 }
 
 wire_enum! {
+    FirewallCreateResultAction {
+        Allow = "allow",
+    }
+}
+
+wire_enum! {
     FirewallCreateResultSourceProtocol {
         Tcp = "tcp",
         Udp = "udp",
@@ -385,7 +408,7 @@ pub struct FirewallCreateResultDestination {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FirewallCreateResult {
     pub id: String,
-    pub action: LitAllow,
+    pub action: FirewallCreateResultAction,
     pub source: FirewallCreateResultSource,
     pub destination: FirewallCreateResultDestination,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -461,6 +484,12 @@ pub struct FirewallGetParams {
 }
 
 wire_enum! {
+    FirewallGetResultAction {
+        Allow = "allow",
+    }
+}
+
+wire_enum! {
     FirewallGetResultSourceProtocol {
         Tcp = "tcp",
         Udp = "udp",
@@ -515,7 +544,7 @@ pub struct FirewallGetResultDestination {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FirewallGetResult {
     pub id: String,
-    pub action: LitAllow,
+    pub action: FirewallGetResultAction,
     pub source: FirewallGetResultSource,
     pub destination: FirewallGetResultDestination,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -553,6 +582,12 @@ pub struct FirewallListParams {
     pub vm_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tunnel_id: Option<String>,
+}
+
+wire_enum! {
+    FirewallListResultRulesItemAction {
+        Allow = "allow",
+    }
 }
 
 wire_enum! {
@@ -610,7 +645,7 @@ pub struct FirewallListResultRulesItemDestination {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FirewallListResultRulesItem {
     pub id: String,
-    pub action: LitAllow,
+    pub action: FirewallListResultRulesItemAction,
     pub source: FirewallListResultRulesItemSource,
     pub destination: FirewallListResultRulesItemDestination,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -862,43 +897,4 @@ pub struct GroupCreateParams {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_placement: Option<GroupCreateParamsDefaultPlacement>,
-}
-
-wire_errors! {
-    /// The error codes group.create declares.
-    GroupCreateError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// One cloud group with its workspaces (each with its placement) and its links. Link a group only by an id read back here or from group.list.
-    GroupGetOp {
-        name: "group.get",
-        class: Read,
-        idempotency: Forbidden,
-        owner: "cloud:TeamDO",
-        risk: "read",
-        principals: [Session, Install],
-        params: GroupGetParams,
-        result: GroupGetResult,
-        error: GroupGetError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupGetParams {
-    pub group: GroupId,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct GroupGetResult {
-    pub group: CloudGroup,
-    pub items: Vec<CloudGroupItem>,
-    pub link: String,
-    pub web_link: String,
 }

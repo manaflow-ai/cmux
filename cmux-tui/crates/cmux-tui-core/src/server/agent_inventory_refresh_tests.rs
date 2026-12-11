@@ -2,6 +2,7 @@
 //! raw operation. It cannot become a legacy health call or start an owner.
 
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use std::sync::atomic::AtomicUsize;
 
 const COMMAND: &str = "agent-inventory-refresh";

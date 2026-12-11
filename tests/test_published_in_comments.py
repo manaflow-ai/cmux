@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -46,6 +46,15 @@ class PublishedInTests(unittest.TestCase):
         self.assertIsNone(module.shipped_at(self.FEED, "4580000000001"))
         # Served, then replaced past the feed's two items: shipped, at an unknown time.
         self.assertEqual(module.shipped_at(self.FEED, "4560000000001"), "")
+
+    def test_read_feed_sends_its_own_user_agent(self):
+        # Python's default user agent gets 403 from the files-next CDN (run 46363374454).
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b"<rss/>"
+        with patch.object(module.urllib.request, "urlopen", return_value=response) as urlopen:
+            self.assertEqual(module.read_feed("https://feed/appcast-arm64.xml"), "<rss/>")
+        request = urlopen.call_args.args[0]
+        self.assertNotIn("Python-urllib", request.get_header("User-agent") or "Python-urllib")
 
     def test_main_skips_a_build_the_feed_does_not_serve(self):
         with patch.object(module, "read_feed", return_value=self.FEED), \
@@ -467,7 +476,7 @@ class PublishedInTests(unittest.TestCase):
             run("commit", "-q", "--allow-empty", "-m", "feat: y (#3)")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", since, "--head", "HEAD", "--name", "v1", "--url", "https://x", "--dry-run"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([line.split(":")[0] for line in result.stdout.splitlines()[:-1]], ["#3", "#2"])
@@ -487,7 +496,7 @@ class PublishedInTests(unittest.TestCase):
             run("commit", "-q", "--allow-empty", "-m", "fix: x (#101)")
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", since, "--head", "HEAD", "--name", "v1", "--url", "https://x", "--dry-run"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual([line.split(":")[0] for line in result.stdout.splitlines()[:-1]], ["#101"])
 
@@ -512,7 +521,7 @@ class PublishedInTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 [sys.executable, str(SCRIPT), "--repo", "o/r", "--since", "nope", "--head", "HEAD", "--name", "v1", "--url", "https://x"],
-                cwd=directory, capture_output=True, text=True,
+                cwd=directory, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
         self.assertEqual(result.returncode, 0)
         self.assertIn("cannot read", result.stderr)

@@ -203,7 +203,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
   },
   {
     id: "antigravity",
-    dialog: dialog("gemini-login", "Antigravity", "local"),
+    dialog: dialog("antigravity", "Antigravity", "local"),
     name: "Antigravity",
     group: "subscriptions",
     kind: "subscription",
@@ -286,6 +286,21 @@ export const providerCatalog: readonly CatalogProvider[] = [
     families: ["codex"],
     detectedOnly: true,
     cloud: true,
+  },
+  {
+    id: "antigravity-login",
+    dialog: dialog("antigravity", "Antigravity", "local"),
+    name: "Antigravity",
+    group: "subscriptions",
+    kind: "subscription",
+    signIn: "antigravity",
+    baseUrl: "https://accounts.google.com",
+    keyUrl: null,
+    docsUrl: "https://antigravity.google/docs/ide/extensions/acp",
+    mark: { agent: "antigravity" },
+    families: ["antigravity"],
+    detectedOnly: true,
+    cloud: false,
   },
   {
     id: "gemini-login",
@@ -792,6 +807,7 @@ const LAB_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   gemini: ["google", "antigravity"],
   "vertex-express": ["google", "gemini"],
   "gemini-login": ["google"],
+  "antigravity-login": ["google", "gemini", "agy"],
   grok: ["xai"],
   xai: ["grok", "supergrok"],
   copilot: ["github", "microsoft"],
@@ -824,6 +840,14 @@ export function searchProviders(query: string): CatalogProvider[] {
   });
 }
 
+/** A Google sign-in on this Mac runs the Antigravity CLI's own (`cmux harness login -- antigravity`, agy's
+ * Google OAuth), never Gemini CLI's: Gemini CLI gave way to Antigravity (Leo, 2026-11-30). */
+export const MAC_GOOGLE_SIGN_IN_HARNESS = "antigravity";
+
+export function isGoogleSignIn(signIn: ModelDeviceProvider | LocalSignIn): signIn is "gemini" | "antigravity" {
+  return signIn === "gemini" || signIn === "antigravity";
+}
+
 export function isDeviceSignIn(signIn: ModelDeviceProvider | LocalSignIn): signIn is ModelDeviceProvider {
   return (
     signIn === "chatgpt" || signIn === "grok" || signIn === "copilot" || signIn === "kimi" || signIn === "openrouter"
@@ -832,6 +856,16 @@ export function isDeviceSignIn(signIn: ModelDeviceProvider | LocalSignIn): signI
 
 export function canAddProvider(provider: CatalogProvider, cloud: boolean): boolean {
   return !provider.detectedOnly && (!cloud || provider.cloud);
+}
+
+/// Providers the Connect picker leaves out, though Settings still knows them: Gemini, whose Google models
+/// Antigravity covers (a Google sign-in on this Mac is Antigravity's, MAC_GOOGLE_SIGN_IN_HARNESS). A saved Gemini
+/// connection keeps its row, and a link that names Gemini (`?provider=gemini`) still opens its form.
+const HIDDEN_FROM_CONNECT_PICKER: ReadonlySet<string> = new Set(["gemini"]);
+
+/// Whether the Connect picker (ModelProviderPicker, on Settings > Models and Settings > Cloud) lists `provider`.
+export function listedInConnectPicker(provider: CatalogProvider): boolean {
+  return !HIDDEN_FROM_CONNECT_PICKER.has(provider.id);
 }
 
 export function providerDisabledReason(provider: CatalogProvider): string | undefined {

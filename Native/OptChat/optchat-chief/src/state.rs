@@ -46,6 +46,29 @@ pub fn folded(chat: &OptChat, session: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// [`HostState::kept_turn`]: the brain's kept turn (`brain::turns::KeptTurn`) on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptTurnState {
+    /// The acpmux session id; the same as [`HostState::kept_session`].
+    pub session: String,
+    /// The last event seq the kept turn folded.
+    pub after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_total: Option<u64>,
+    /// The session's shape (`keep_sig`).
+    pub sig: u64,
+    /// The frozen view's parts at the kept turn's end: (level, index, built).
+    #[serde(default)]
+    pub view_identity: Vec<(u32, u64, bool)>,
+    /// The log length the session has read.
+    pub seen_end: u64,
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct HostState {
     /// The Chief conversation (from conversation-create).
@@ -63,9 +86,15 @@ pub struct HostState {
     #[serde(default)]
     pub turn: Option<PendingTurn>,
     /// The turn session kept for the next turn (`Settings::keep_turn_session`):
-    /// a host that restarts ends it (it knows nothing of its history).
+    /// a host that restarts with no [`HostState::kept_turn`] for it ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_session: Option<String>,
+    /// What the kept session has read and its shape, so a host that restarts (an app
+    /// update's handoff, every half hour or so on NIGHTLY) prompts the same session
+    /// again instead of starting a new one: a `session/new` per update cost a whole
+    /// uncached view and, on a saturated host, the Chief's reply (Leo, 2026-12-09).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_turn: Option<KeptTurnState>,
     /// E22: what the last turn answered (message ids): a spawn made after
     /// that turn's end still belongs to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -464,6 +493,11 @@ pub struct SubRecord {
     /// local subagents count against the live cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The acpmux daemon (its socket) its session was made on
+    /// (`AgentPort::daemon`): a host that later runs on another daemon of the
+    /// same Chief home does not find it there, and must not call it gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<String>,
     /// Its own sandbox key's public id (`vmk_...`, agent_keys.rs) until it is
     /// revoked; the key itself is never stored here.
     #[serde(default, skip_serializing_if = "Option::is_none")]

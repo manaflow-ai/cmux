@@ -39,6 +39,8 @@ export type SessionInfoProcess = {
   /// The page it serves: a loopback address its own output printed that accepted a connect
   /// (hub/processes.rs). Only while it runs.
   preview?: ProcessPreview;
+  /// `false`: `_acpmux/process/kill` cannot stop it (an ACP agent's command, hub/acp_background.rs).
+  stoppable?: false;
 };
 
 /// A dev server's page: `http://localhost:5173/` and its port.
@@ -78,6 +80,7 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
     ...(typeof raw.endedAt === "number" ? { endedAt: raw.endedAt } : {}),
     state: raw.state,
     ...(preview ? { preview } : {}),
+    ...(raw.stoppable === false ? { stoppable: false as const } : {}),
   };
 }
 
@@ -473,12 +476,20 @@ export type BackgroundCommand = {
   toolCallId?: string;
   /// The registry's id, which Stop (`_acpmux/process/kill`) takes; none for transcript-only.
   processId?: string;
+  /// `false`: the registry lists it, but nothing can stop it on its own (an ACP agent's command):
+  /// no Stop (`stopId`).
+  stoppable?: false;
   /// Epoch ms, for its elapsed time.
   startedAt?: number;
   endedAt?: number;
   /// The page it serves, from the registry (`SessionInfoProcess.preview`).
   preview?: ProcessPreview;
 };
+
+/// The id a command's Stop sends (`_acpmux/process/kill`): its registry id, unless acpmux says it
+/// cannot stop it. Undefined: no Stop.
+export const stopId = (command: BackgroundCommand): string | undefined =>
+  command.stoppable === false ? undefined : command.processId;
 
 /// The key a command enters its list under (ui/presence.ts `useArrivals`): the starting call, which
 /// stays when the registry lists a command only the transcript knew.
@@ -493,13 +504,22 @@ const PROCESS_STATE: Record<string, BackgroundCommand["state"]> = {
   lost: "lost",
 };
 
+/// How long a transcript task may say running with no registry list to confirm it. Its end row is
+/// lost when the harness that ran it exits (a restart, a host reboot, a resumed chat), and a chat
+/// whose registry never answers (a hung or older acpmux, a peer's chat) has nothing else to end it:
+/// the bar said "4 background commands running" with clocks at 26h to 114h (c-0b6dbbc429). A
+/// command the registry lists keeps its own clock, however long it runs.
+export const UNCONFIRMED_RUNNING_MS = 12 * 60 * 60 * 1000;
+
 /// The chat's background commands: registry processes, then transcript tasks no process stands for.
 /// Once the registry has listed (`listed`) it knows every running command, so an unknown transcript
 /// task still saying running (pre-registry, or ended unseen) is dropped rather than shown running forever.
+/// Before it lists, one that started more than `UNCONFIRMED_RUNNING_MS` ago is stopped, not running.
 export function backgroundCommands(
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
   listed: boolean,
+  now: number = Date.now(),
 ): BackgroundCommand[] {
   const described = new Map(transcript.flatMap((task) => (task.description ? [[task.id, task.description]] : [])));
   const fromRegistry = processes.map((process): BackgroundCommand => ({
@@ -518,6 +538,7 @@ export function backgroundCommands(
     ...(process.toolCallId ? { toolCallId: process.toolCallId } : {}),
     ...(process.endedAt !== undefined ? { endedAt: process.endedAt } : {}),
     ...(process.preview ? { preview: process.preview } : {}),
+    ...(process.stoppable === false ? { stoppable: false as const } : {}),
   }));
   const known = new Set(processes.flatMap((process) => (process.toolCallId ? [process.toolCallId] : [])));
   const fromTranscript = transcript
@@ -526,7 +547,10 @@ export function backgroundCommands(
       id: task.id,
       command: task.command,
       ...(task.description ? { description: task.description } : {}),
-      state: task.state,
+      state:
+        task.state === "running" && task.startedAt !== undefined && now - task.startedAt > UNCONFIRMED_RUNNING_MS
+          ? "stopped"
+          : task.state,
       toolCallId: task.id,
       ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
     }));

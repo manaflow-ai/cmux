@@ -3,6 +3,8 @@
 //! cannot bind; the host proxy never forwards this verb from a teammate.
 //! A link share's guest binds the same way (`link_guest`, agent_session_shares.rs).
 use super::*;
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 #[path = "agent_session_shares.rs"]
 pub(super) mod shares;
@@ -92,6 +94,9 @@ pub(super) fn scope(
     }
     None
 }
+
+// The shares' owner check reads it for a Drive grant (agent_session_shares.rs `handle`).
+use super::agent_session_link::mac_rules;
 
 pub(super) fn author(mux: &Mux, client: u64) -> Option<Value> {
     let authors = &mux.control_clients().agent_sessions.proxy_authors;

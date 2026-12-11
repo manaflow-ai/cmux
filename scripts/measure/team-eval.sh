@@ -7,7 +7,7 @@
 #     [--arg=budget=25] \
 #     [--arg=minutes=60] [--arg=claude=2.1.300] \
 #     --artifact .build/team-eval/out.tgz --timeout 7200
-# base_url= is a Claude route that signs requests itself (the team subrouter);
+# base_url= is a Claude route that signs requests itself (the team account gateway);
 # Claude Code gets only that base URL and a placeholder key, so no credential
 # reaches the worker. The Chief, its desk and its subagents all run
 # claude-opus-5-5 at medium effort, the one setting the Chief is used with
@@ -230,7 +230,7 @@ if [[ -d "$repo/webviews" ]]; then
       (cd "$repo/webviews" && { "$BUN" x playwright install webkit && "$repo/scripts/ci/ensure-system-chrome.sh" --optional; } > "$work/out/playwright-install.log" 2>&1) || true
     fi
     hidden_rc=0
-    IFS=, read -ra files <<< "$hidden"
+    IFS=, read -ra files < <(printf '%s\n' "$hidden")
     names=()
     for f in "${files[@]}"; do
       name="${f%.test.ts}.hidden.test.ts"

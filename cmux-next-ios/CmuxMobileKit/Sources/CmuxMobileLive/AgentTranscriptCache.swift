@@ -23,6 +23,20 @@ public struct AgentTranscriptEntry: Sendable, Hashable, Codable {
 
     /// The newest seq kept (0: none).
     public var lastSeq: Int { Int(records.last?["seq"]?.numberValue ?? 0) }
+
+    /// The entry a kept file holds, nil when it is not one. Parsed by `JSONSerialization`
+    /// (`JSONValue(jsonData:)`), not by `JSONDecoder`: `JSONValue`'s `Decodable` tries each JSON
+    /// type in turn at every value, with an error thrown per miss, and a reopened chat's head file
+    /// (up to 64 KB, read on the main actor for its first frame) took 240 ms of an iPhone 16 Plus's
+    /// main thread that way (2026-12-07, the stall monitor: `JSONValue.init(from:)`, 21 frames deep).
+    /// A file `JSONSerialization` refuses goes through `JSONDecoder` as before.
+    static func decoded(_ data: Data) -> AgentTranscriptEntry? {
+        if let value = JSONValue(jsonData: data), let sessionID = value["sessionID"]?.stringValue,
+           case .bool(let earlier)? = value["earlier"], case .array(let records)? = value["records"] {
+            return AgentTranscriptEntry(sessionID: sessionID, earlier: earlier, records: records)
+        }
+        return try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data)
+    }
 }
 
 /// Keeps one `AgentTranscriptEntry` per chat (account, Mac and tab) on disk, in Application
@@ -105,15 +119,15 @@ public final class AgentTranscriptCache: @unchecked Sendable {
     /// small head file (at most ``firstScreenBytes``) read in this turn, as the Workspaces cache's
     /// head is (`LiveSnapshotStore.loadFirstScreen`). The head says `earlier` when the kept copy
     /// holds more; ``load(_:)`` reads that off the main thread. Nil when nothing is kept, or it was
-    /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to shut the
-    /// f*** up and load faster/percievably load faster".
+    /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to be
+    /// quiet and load faster/percievably load faster".
     @MainActor public func firstScreen(_ key: String) -> AgentTranscriptEntry? {
         if let held = cached(key) { return held }
         if let lastHead, lastHead.key == key { return lastHead.entry }
         // A bounded read on the main actor, on purpose: the first frame draws the kept turns,
         // never "Loading chat…" over a chat this phone holds.
         guard let data = try? Data(contentsOf: headFile(for: key)),
-              let entry = try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data) else { return nil }
+              let entry = AgentTranscriptEntry.decoded(data) else { return nil }
         lastHead = (key, entry)
         return entry
     }
@@ -125,7 +139,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         let read: AgentTranscriptEntry? = await withCheckedContinuation { continuation in
             queue.async {
                 let data = try? Data(contentsOf: url)
-                continuation.resume(returning: data.flatMap { try? JSONDecoder().decode(AgentTranscriptEntry.self, from: $0) })
+                continuation.resume(returning: data.flatMap(AgentTranscriptEntry.decoded))
             }
         }
         guard started == generation, forgot == forgets[key, default: 0] else { return nil }
@@ -254,8 +268,14 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         return Array(records[first...])
     }
 
+    /// A prompt record: where a turn starts, so where a page or a kept copy may begin. A message
+    /// steered into a running turn (`msg.steer`) is a `user_message` too, and starts none; nor does
+    /// acpmux's next attempt at a cut turn (`_meta.provenance.kind` `auto_resume`,
+    /// hub/auto_resume.rs), which continues the turn before it: a page that began there drew the
+    /// attempt's instructions as the person's message, a turn apart from the one it continues.
     static func isPrompt(_ record: JSONValue) -> Bool {
-        record["kind"]?.stringValue == "user_message" && record["msg"]?["steer"] != .bool(true)
+        guard record["kind"]?.stringValue == "user_message", let msg = record["msg"] else { return false }
+        return msg["steer"] != .bool(true) && msg["_meta"]?["provenance"]?["kind"]?.stringValue != "auto_resume"
     }
 
     func file(for key: String) -> URL {

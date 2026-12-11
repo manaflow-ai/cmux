@@ -16,7 +16,7 @@
   },
   "appearance.theme": "Builtin Dark",
   "appearance.appTheme": "followTerminal",
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.accent": "theme",
   "colors": {
     "background": "#000000",

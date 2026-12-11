@@ -43,6 +43,8 @@ pub use features::{PEER_FEATURES, PeerFeature, gating as features_gating};
 pub(crate) mod health;
 #[path = "peer_overlay.rs"]
 pub(crate) mod overlay;
+#[path = "peer_second_route.rs"]
+mod second_route;
 #[path = "peer_tailnet.rs"]
 mod tailnet_path;
 #[path = "peer_wg_learn.rs"]
@@ -415,6 +417,9 @@ pub struct Peer {
     carried: Arc<StdMutex<carried::Carriers>>,
     /// The link ended to switch paths; its bound requests go again on the next link.
     switched: AtomicBool,
+    /// The link ended with its daemon restarting (Close 1012): its reads that may run again go
+    /// on the next link (`peer_dual::rerun_on_restart`).
+    restarted: AtomicBool,
     /// This peer's own part of each dual id, and the frames copied so far.
     dual_nonce: String,
     dual_frames: AtomicU64,

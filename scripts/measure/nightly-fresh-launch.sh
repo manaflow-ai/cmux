@@ -28,6 +28,8 @@ set -uo pipefail
 source "${NFL_BUILD_PROGRESS:-$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)/scripts/measure/build-progress.sh}" || exit 3
 
 # One function, called on the last line: bash has read all of it before a base=SHA checkout changes this file.
+. "$(git rev-parse --show-toplevel)/scripts/measure/arm-derived-data.sh"  # before an arm is checked out: a base may predate it
+
 main() {
   cd "$(dirname "$0")/../.." || exit 3
   local out="$PWD/.build/nightly-fresh-launch"
@@ -72,8 +74,9 @@ main() {
   exit "$rc"
 }
 
-# Builds the checkout at its current commit into OUT/NAME.dmg (a tagged Release app; a fleet measurement step's
-# DerivedData is shared by the checkout's builds, so the second build recompiles only what the two commits change).
+# Builds the checkout at its current commit into OUT/NAME.dmg (a tagged Release app). Each arm has its own DerivedData
+# (arm-derived-data.sh; the head arm's is the checkout's warm one), so a stale module of the other arm cannot fail the
+# second build.
 # Each NAME has its own tag, nflab-NAME: the tag names the app's daemon session (cmux-app-<tag>), whose socket is one
 # per user (the account's temporary folder, whatever HOME a launch has). With one tag for base and head, the owner a
 # base launch kept for its terminals held that socket, and the head's `server ensure` refused it as another state
@@ -128,7 +131,7 @@ build_dmg() {
   fi
   local started=$SECONDS
   measure_quiet "NFL build $name" "$out/build-$name.log" \
-    env ${acpmux[@]+"${acpmux[@]}"} CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "nflab-$name" --no-global-cli-links "${configuration[@]}"
+    env ${acpmux[@]+"${acpmux[@]}"} CMUX_DERIVED_DATA="$(measure_arm_derived_data "$name")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "nflab-$name" --no-global-cli-links "${configuration[@]}"
   [[ "$overlaid" == 0 ]] || git checkout --quiet -- "$phase"
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$name.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

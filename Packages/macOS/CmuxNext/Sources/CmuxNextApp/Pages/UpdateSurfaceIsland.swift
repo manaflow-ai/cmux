@@ -4,19 +4,19 @@ import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSidebar
+import CmuxNextUpdatedCard
 import CmuxNextUpdater
 
-/// The React update surfaces in the sidebar (cx-urd.61.2): the changelog page's bundle, opened on
-/// `#/surface/ready` (the staged update's highlights), `#/surface/updated` (the "cmux Updated!"
-/// card) or `#/surface/updated-notes` (its changes in a popover). The page reads
-/// ``UpdateHighlights`` and sends its buttons back through `cmux.changelog.surface.*`.
+/// The sidebar's update surfaces: the "Updated to Nightly" card is native (UpdatedCardIsland: it keeps up with a
+/// dragged divider), its popovers the changelog page's bundle on `#/surface/ready` or `#/surface/updated-notes`; the
+/// page reads ``UpdateHighlights`` and sends its buttons back through `cmux.changelog.surface.*`.
 @MainActor
 final class UpdateSurfaceIslands: SidebarUpdateSurfaces {
     private weak var services: AppServices?
 
     init(services: AppServices) { self.services = services }
 
-    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { UpdateSurfaceIsland(kind: kind, services: services) }
+    func island(_ kind: SidebarUpdateSurfaceKind) -> any SidebarSurfaceIsland { kind != .updated ? UpdateSurfaceIsland(kind: kind, services: services) : UpdatedCardIsland(updater: services?.updater) { [weak services] in services?.environment.relaunchBehind != nil } }
 }
 
 @MainActor
@@ -35,7 +35,7 @@ final class UpdateSurfaceIsland: SidebarSurfaceIsland {
     var onDismiss: (() -> Void)?
     var onDrag: ((SidebarCardDrag) -> Void)?
     let provider: UpdateSurfaceProvider
-    var zoom: CGFloat { ((view as? PageWebView)?.webKitView).map { $0.pageZoom * $0.magnification } ?? 1 }
+    var zoom: CGFloat { (view as? PageWebView)?.surfaceZoom ?? 1 }
 
     init(kind: SidebarUpdateSurfaceKind, services: AppServices?) {
         let provider = UpdateSurfaceProvider(kind: kind, services: services)

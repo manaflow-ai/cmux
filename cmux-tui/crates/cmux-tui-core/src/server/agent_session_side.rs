@@ -23,7 +23,7 @@ pub(super) struct Params {
 }
 
 /// The `acp.session.fork` boundary of `session`: `live` or a positive `through_seq`, never both.
-fn boundary(session: &str, live: bool, through_seq: Option<u64>) -> Option<Value> {
+pub(super) fn boundary(session: &str, live: bool, through_seq: Option<u64>) -> Option<Value> {
     match (live, through_seq) {
         (true, None) => Some(json!({"sessionId": session, "live": true})),
         (false, Some(seq)) if seq > 0 => Some(json!({"sessionId": session, "throughSeq": seq})),

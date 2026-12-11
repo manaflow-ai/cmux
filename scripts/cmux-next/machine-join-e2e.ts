@@ -53,7 +53,7 @@
  */
 import { spawn } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
-import { dirname } from "node:path"
+import { dirname, join } from "node:path"
 
 export const DEV_PLATFORM = "https://cmux-platform-development.debussy.workers.dev"
 export const DEV_API = "https://cmux-api-development.debussy.workers.dev"
@@ -139,6 +139,11 @@ export interface Options {
   sha: string
   /** A root-owned script run as the disposable user while the machine is joined (before the revoke), or "". */
   bench?: string
+  /** A tagged dev build's hub data space (`dev:<slug>`), given to every child as CMUX_BUILD_SPACE: the join,
+   * the daemon and its share host, and the viewer and guest. A dev build's viewer (the timing run's tagged
+   * app) only finds devices of its own space, so its target must register there (run 46546421017's viewer:
+   * "device hub 404 not_found: device not found" for a device online in the default space). */
+  buildSpace?: string
   /** Share mode: the run's root-owned cmux-rd (the joined home's ~/.local/bin/cmux-rd links to it, unless
    * `install`), the viewer's disposable user and home, and the device hub. With `install`, the join line's
    * cmux-rd step (the root-owned machine-join.sh) installs the host's cmux-rd from the channel, whose
@@ -364,6 +369,9 @@ class Refused extends Error {}
 class Failed extends Error {}
 
 /** The refusal for an invocation, or undefined: the origin is development only, the names are plain. */
+/** cmux_build_space::BuildSpace::parse's grammar. */
+export const BUILD_SPACE = /^dev:[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/
+
 export function refusal(opts: Options): string | undefined {
   if (opts.origin !== DEV_PLATFORM) return `origin must be ${DEV_PLATFORM}`
   if (!NAME.test(opts.name)) return "name must be 1-63 letters, digits, dot, underscore or dash"
@@ -373,6 +381,7 @@ export function refusal(opts: Options): string | undefined {
   if (!opts.acpmux.startsWith("/")) return "acpmux must be an absolute path"
   if (!opts.evidence.startsWith("/")) return "evidence must be an absolute path"
   if (opts.bench && (!opts.bench.startsWith("/") || opts.bench.includes(".."))) return "bench must be an absolute path"
+  if (opts.buildSpace && !BUILD_SPACE.test(opts.buildSpace)) return "build space must be dev:<slug>"
   if (opts.share) {
     const sh = opts.share
     if (sh.hub !== DEV_DEVICE_HUB) return `device hub must be ${DEV_DEVICE_HUB}`
@@ -532,11 +541,13 @@ export async function runE2E(
   }
 
   const childEnv = { PATH: CHILD_PATH }
+  const spaceEnv = opts.buildSpace ? [`CMUX_BUILD_SPACE=${opts.buildSpace}`] : []
   // Everything runs as the disposable user, reads included: a path that user controls (a symlink, say)
   // reaches nothing beyond what that user could read anyway. Nothing here runs as root.
   const asUserTool = (args: string[]) => [
     "sudo", "-n", "-u", opts.user, "--", "/usr/bin/env", "-i", "-C", opts.home,
     `HOME=${opts.home}`, `USER=${opts.user}`, `LOGNAME=${opts.user}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8",
+    ...spaceEnv,
     ...args
   ]
   const asUser = (args: string[]) => asUserTool([opts.acpmux, ...args])
@@ -886,6 +897,7 @@ export async function runE2E(
   const asViewerIn = (sh: NonNullable<Options["share"]>, home: string, args: string[]) => [
     "sudo", "-n", "-u", sh.viewerUser, "--", "/usr/bin/env", "-i", "-C", home,
     `HOME=${home}`, `USER=${sh.viewerUser}`, `LOGNAME=${sh.viewerUser}`, `PATH=${CHILD_PATH}`, "LANG=C.UTF-8", `DISPLAY=${VIEWER_DISPLAY}`,
+    ...spaceEnv,
     ...args
   ]
   /** `cmux-rd view --list` as one account (its access token on stdin only), from `home`. */
@@ -941,7 +953,7 @@ export async function runE2E(
     }
     viewerStarted = true
     // The viewer's own display.
-    const socket = `/tmp/.X11-unix/X${VIEWER_DISPLAY.slice(1)}`
+    const socket = join("/tmp", ".X11-unix", `X${VIEWER_DISPLAY.slice(1)}`)
     const isSocket = async () => (await deps.run(asViewerIn(sh, sh.viewerHome, ["test", "-S", socket]), { env: childEnv, timeoutMs: 10_000 })).code === 0
     if (await isSocket()) throw new Failed(`share: the display ${VIEWER_DISPLAY} is already taken`)
     live()
@@ -1144,6 +1156,25 @@ export async function runE2E(
           const journal = await deps.run(asHost(["journalctl", "--user", "-u", "cmux-screen-host.service", "-o", "cat", "--no-pager", "-n", "60"]), { env: childEnv, timeoutMs: 15_000 })
           childText.push(journal.stdout, journal.stderr)
           for (const line of journal.stdout.split("\n").filter((l) => l.trim()).slice(-40)) shareLog.push(`host: ${cleanLine(line)}`)
+          // The unit as the user manager runs it: its files (base unit and drop-ins, the build space and config
+          // directory enable pinned), its resolved environment, and the manager's own CMUX/XDG variables. A dev
+          // build space's host answered "device hub 401 bad_signature: unknown device" (runs 46717996638,
+          // 46839896162) while the same join's daemon registered the device in that space: which space the host
+          // calls in is here. No secret: a unit holds paths and the space name.
+          const unit = await deps.run(asHost(["systemctl", "--user", "cat", "cmux-screen-host.service"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(unit.stdout, unit.stderr)
+          for (const line of unit.stdout.split("\n").filter((l) => l.trim()).slice(0, 60)) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const shown = await deps.run(
+            asHost(["systemctl", "--user", "show", "cmux-screen-host.service", "-p", "Environment", "-p", "FragmentPath", "-p", "DropInPaths", "-p", "MainPID"]),
+            { env: childEnv, timeoutMs: 15_000 }
+          )
+          childText.push(shown.stdout, shown.stderr)
+          for (const line of shown.stdout.split("\n").filter((l) => l.trim())) shareLog.push(`host unit: ${cleanLine(line)}`)
+          const managerEnv = await deps.run(asHost(["systemctl", "--user", "show-environment"]), { env: childEnv, timeoutMs: 15_000 })
+          childText.push(managerEnv.stdout, managerEnv.stderr)
+          for (const line of managerEnv.stdout.split("\n").filter((l) => /^(CMUX_|XDG_|HOME=)/.test(l))) shareLog.push(`host manager env: ${cleanLine(line)}`)
+          const passwd = await deps.run(asHost(["getent", "passwd", opts.user]), { env: childEnv, timeoutMs: 5_000 })
+          shareLog.push(`host user: ${cleanLine(passwd.stdout.trim().split(":").slice(5, 6).join(""))} (passwd home), ${opts.home} (the join's HOME)`)
         } catch {
           // Only a log.
         }
@@ -1156,6 +1187,7 @@ export async function runE2E(
   try {
     const why = refusal(opts)
     if (why) throw new Refused(why)
+    if (opts.buildSpace) say(`build space ${opts.buildSpace}: the join, the daemon, its share host and the viewers name it to the hub`)
     const email = env.CMUX_UITEST_STACK_EMAIL ?? ""
     const password = env.CMUX_UITEST_STACK_PASSWORD ?? ""
     if (!email || !password) throw new Refused("CMUX_UITEST_STACK_EMAIL and CMUX_UITEST_STACK_PASSWORD must be set")
@@ -1501,6 +1533,7 @@ export function parseArgs(argv: string[]): Options {
     runId: value("--run"),
     sha: value("--sha"),
     bench: value("--bench"),
+    ...(argv.includes("--build-space") ? { buildSpace: value("--build-space") } : {}),
     ...(argv.includes("--share-cmux-rd")
       ? {
           share: {

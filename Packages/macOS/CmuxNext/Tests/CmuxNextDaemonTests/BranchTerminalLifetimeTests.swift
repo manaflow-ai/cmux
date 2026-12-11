@@ -11,7 +11,7 @@ struct BranchTerminalLifetimeTests {
     /// Every placement starts its shell with `CMUX_SURFACE_ID` naming the
     /// terminal the reply returns, and the tab lands in the target pane.
     @Test func placementsNameTheirTerminalInTheShell() async throws {
-        try await BranchDaemonHarness.with { h in
+        try await BranchDaemonHarness.with(daemonEnvironment: TerminalHosts.daemonEnvironment()) { h in
             let (key, pane, _) = try await h.workspaceWithTerminal("placement")
             let options = SpawnOptions(cwd: h.root.path, workspace: key)
             let spawned = [
@@ -37,7 +37,7 @@ struct BranchTerminalLifetimeTests {
     /// Reopening a closed tab within the grace period shows the same live
     /// terminal (scrollback intact); once it ended, projection fails.
     @Test func closedTabsTerminalCanBeProjectedBack() async throws {
-        try await BranchDaemonHarness.with { h in
+        try await BranchDaemonHarness.with(daemonEnvironment: TerminalHosts.daemonEnvironment()) { h in
             let (key, pane, _) = try await h.workspaceWithTerminal("reopen")
             let created = try await h.connection.newTab(in: pane, options: SpawnOptions(cwd: h.root.path, workspace: key))
             _ = try await h.run("echo reopen-$((40+2))", in: created.surface, until: "reopen-42")
@@ -79,7 +79,7 @@ struct BranchTerminalLifetimeTests {
     /// The owner the app ensures reaps: a closed tab's terminal ends once
     /// the grace elapses (here 1 s), and the tab left open keeps its own.
     @Test func closedTabsTerminalEndsAfterTheReapGrace() async throws {
-        try await BranchDaemonHarness.with(terminalReapGraceSeconds: 1) { h in
+        try await BranchDaemonHarness.with(daemonEnvironment: TerminalHosts.daemonEnvironment(), terminalReapGraceSeconds: 1) { h in
             let (key, pane, _) = try await h.workspaceWithTerminal("reap")
             let state = h.root.appendingPathComponent("state")
             let before = TerminalHosts.terminals(daemon: h.identity.pid, state: state)
@@ -98,7 +98,7 @@ struct BranchTerminalLifetimeTests {
 
     /// A kept terminal survives `set-terminal-keep` round trips by surface.
     @Test func keepIsSettableBySurface() async throws {
-        try await BranchDaemonHarness.with { h in
+        try await BranchDaemonHarness.with(daemonEnvironment: TerminalHosts.daemonEnvironment()) { h in
             let (_, pane, _) = try await h.workspaceWithTerminal("keep")
             let created = try await h.connection.newTab(in: pane, options: SpawnOptions(keep: true))
             let off = try await h.connection.setTerminalKeep(.surface(created.surface), keep: false)

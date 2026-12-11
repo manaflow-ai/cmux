@@ -10,7 +10,6 @@ import { join, relative } from "node:path";
 const ROOT = import.meta.dir;
 
 const BARE_SPINNER_OK: Record<string, string> = {
-  "PaneLoadingMark.tsx": "already delayed: shows only past 600 ms (cmux#48720)",
   "autoSession/AutoSessionBanner.tsx": "already delayed with useAfterDelay",
   "composer/pasteLoading.tsx": "already delayed: shows only past 400 ms",
   "conversation/DelayedSpinner.tsx": "the Cloud start delay itself (cmux#55978)",
@@ -23,7 +22,6 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "conversation/BackgroundTurnLine.tsx": "running work: a background turn",
   "conversation/CapacityWaitCard.tsx": "a long queue wait with its own card",
   "conversation/Thinking.tsx": "running work: the turn's start mark",
-  "conversation/VersionSwitcher.tsx": "running work: the shown version still streams",
   "session-info/ChildSessionRows.tsx": "running work: a child session working",
   "session-info/WorkflowTasks.tsx": "running work: a workflow task",
   "shell/ShellRow.tsx": "running work: a shell command",
@@ -37,7 +35,6 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "summary/WorkflowSummary.tsx": "running work: a workflow",
   "toolCards/ToolCards.tsx": "running work: a tool card",
   "worktreeSetup.tsx": "running work: a setup step",
-  "MoveToAutoCloud.tsx": "running work: a chat being moved (cmux#54507)",
   "composer/attachmentIntake.tsx": "running work: an original still uploading (cmux#51599)",
 };
 
@@ -46,7 +43,7 @@ function* sources(dir: string): Generator<string> {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       if (name !== "node_modules" && name !== "generated") yield* sources(path);
-    } else if (/\.tsx$/.test(name) && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
+    } else if (name.endsWith(".tsx") && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
   }
 }
 

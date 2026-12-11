@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::{MessageWriter, Mux, PageParams, Refusal, attach, refuse};
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 pub const AGENT_SESSION_OBSERVE_CAPABILITY: &str = "agent-session-observe-v1";
 
@@ -44,5 +45,6 @@ pub(super) fn try_handle(
     let Some(socket) = sessions.socket() else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };
+    let socket = super::AcpmuxSocket::for_client(mux, client, socket);
     Some(attach(mux, client, id, socket, params, true, author, pinned, writer))
 }

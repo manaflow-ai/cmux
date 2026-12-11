@@ -7,6 +7,8 @@ use super::conversation_tabs_wire::ConversationTabSplitParams;
 use super::*;
 use crate::Actor;
 use crate::mux::tab_strip::tab_place::{CreateRequest, TabPlaceRequest};
+#[cfg(test)]
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 /// Opaque per-tab session history (back/forward entries, scroll) for
 /// frontend-rendered browsers: `set-frontend-browser-history` and
@@ -18,6 +20,12 @@ pub const FRONTEND_BROWSER_HISTORY_CAPABILITY: &str = "frontend-browser-history-
 /// id and position. The hosting app re-creates the page in the new
 /// profile's store (cookies, storage, cache), which reloads it.
 pub const FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY: &str = "frontend-browser-tab-profile-v1";
+
+/// `engine` on `update-frontend-browser-tab`: move the tab to the other
+/// engine (`webkit` or `cef`) in place, keeping its surface, tab id,
+/// position, URL and profile. The hosting app re-makes the page on the new
+/// engine (a Chromium tab whose protected media cannot play moves to WebKit).
+pub const FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY: &str = "frontend-browser-tab-engine-v1";
 
 /// `new-frontend-browser-tab {pane, split}`: the tab is created in a new pane
 /// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
@@ -132,6 +140,12 @@ pub(crate) struct NewTabParams {
     /// `workspace` or `split`.
     #[serde(default)]
     transaction: Option<String>,
+}
+
+impl NewTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
 }
 
 const fn activate_by_default() -> bool {
@@ -250,6 +264,9 @@ pub(super) struct UpdateTabParams {
     profile_id: Option<Option<String>>,
     #[serde(default)]
     owner: Option<String>,
+    /// `frontend-browser-tab-engine-v1`: `webkit` or `cef`.
+    #[serde(default)]
+    engine: Option<String>,
 }
 
 /// `set-frontend-browser-history`: store a frontend-rendered browser's
@@ -268,8 +285,15 @@ pub(super) struct GetParams {
 }
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
-    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner } = params;
-    let (record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
+    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine } = params;
+    // An engine is checked before anything is written, and moved after the
+    // location: a bad request changes nothing.
+    if let Some(engine) = &engine
+        && !matches!(engine.as_str(), "webkit" | "cef")
+    {
+        anyhow::bail!("bad request: engine must be \"webkit\" or \"cef\", not {engine:?}");
+    }
+    let (mut record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
         actor,
         surface,
         url,
@@ -278,14 +302,23 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         profile_id,
         owner,
     )?;
+    let moved = match engine {
+        Some(engine) => {
+            let (moved_record, moved) = mux.set_frontend_browser_engine(surface, &engine)?;
+            record.engine = moved_record.engine;
+            moved
+        }
+        None => false,
+    };
     Ok(json!({
         "surface": surface,
         "url": record.url,
         "title": record.title,
         "favicon_url": record.favicon_url,
         "profile_id": record.profile_id,
+        "engine": record.engine,
         "owner": record.owner,
-        "changed": changed,
+        "changed": changed || moved,
     }))
 }
 

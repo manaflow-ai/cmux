@@ -39,12 +39,12 @@ struct NewTabContextPartsTests {
         page.startsRemote = true
         page.inputToken = "input-token"
         page.focusesField = true
-        page.openTabs = [tab]
         page.history = true
         page.harnessHintDismissed = true
         page.privateChatLists = true
         page.allChats = true
         page.start = AgentPaneNewTabStart(cwd: "/project", chooseFolder: true)
+        page.startAs = AgentChatStartPick(harness: "harness", model: "model", effort: "high", place: .cloud)
         return page
     }
 

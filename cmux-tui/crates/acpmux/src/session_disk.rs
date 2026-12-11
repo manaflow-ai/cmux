@@ -19,7 +19,7 @@
 //! - A scope over its budget is warned once in its chat, and a chat once for all its scopes
 //!   (each background command is a scope of its own), again only when a scope's use doubles
 //!   the last one it was told about (`Watch::warned`). One over its budget while the home
-//!   filesystem's free space is under the host's floor (registry `lanes.free_gb_floor`, else
+//!   filesystem's free space is under the host's floor (registry floor `placement::disk_floor`: `lanes.min_free_gb`, `lane_place.min_free_gb`, else
 //!   10 GB) has its top writer's process group stopped (SIGSTOP: throttled, not killed), unless
 //!   that group is one of the scope's own (`Known::protected`: the groups it held when the
 //!   watcher first saw it, the harness or a task's runner): then it is only
@@ -83,7 +83,16 @@ pub(crate) struct Known {
     pub protected: Vec<i32>,
     /// The scope's lifetime write total at points in time, oldest first ([`Known::recent`]).
     pub marks: std::collections::VecDeque<(std::time::Instant, u64)>,
+    /// The last reading of `tmp` and when it was made ([`TMP_REUSE`]).
+    pub tmp_read: Option<(std::time::Instant, u64, bool)>,
 }
+
+/// How long a reading of a temporary directory under [`TMP_SMALL`] is reused. A writer is seen
+/// at once by its process's `/proc/<pid>/io` (`Sample::used` is the larger of the two), so a
+/// small folder need not be walked every [`TICK`].
+pub(crate) const TMP_REUSE: Duration = Duration::from_secs(60);
+/// A reading at or over this is walked every tick, as before.
+pub(crate) const TMP_SMALL: u64 = 64 << 20;
 
 impl Known {
     /// Of the scope's lifetime write total `total` at `now`, what it wrote over the last
@@ -344,6 +353,8 @@ pub(crate) fn dir_size(dir: &std::path::Path, max: usize) -> (u64, bool) {
 pub(crate) fn scan(manager: &str, known: &mut BTreeMap<String, Known>) -> (Vec<Sample>, bool) {
     let read = |p: &str| std::fs::read_to_string(p).ok();
     let (mut samples, mut pids_read, mut truncated) = (Vec::new(), 0usize, false);
+    let mut walked: std::collections::HashMap<String, (u64, bool)> =
+        std::collections::HashMap::new();
     let mut slices: Vec<String> =
         [crate::session_scope::SESSIONS_SLICE, crate::agent_host::scope::HOST_SLICE]
             .into_iter()
@@ -412,8 +423,26 @@ pub(crate) fn scan(manager: &str, known: &mut BTreeMap<String, Known>) -> (Vec<S
             s.written = known.recent(std::time::Instant::now(), s.lifetime);
             s.protected = known.protected.clone();
             s.session = known.session.clone();
-            if let Some(tmp) = &known.tmp {
-                (s.tmp, s.tmp_partial) = dir_size(std::path::Path::new(tmp), MAX_TMP_ENTRIES);
+            if let Some(tmp) = known.tmp.clone() {
+                let now = std::time::Instant::now();
+                // Scopes of one session share its folder: walk it once a tick. A small folder
+                // is walked again after TMP_REUSE, not every tick.
+                let reused = known
+                    .tmp_read
+                    .filter(|(at, bytes, partial)| {
+                        !*partial
+                            && *bytes < TMP_SMALL
+                            && now.saturating_duration_since(*at) < TMP_REUSE
+                    })
+                    .map(|(_, bytes, partial)| (bytes, partial));
+                let read = reused
+                    .or_else(|| walked.get(&tmp).copied())
+                    .unwrap_or_else(|| dir_size(std::path::Path::new(&tmp), MAX_TMP_ENTRIES));
+                if reused.is_none() {
+                    known.tmp_read = Some((now, read.0, read.1));
+                }
+                walked.insert(tmp, read);
+                (s.tmp, s.tmp_partial) = read;
             }
             s.memory = read(&format!("{dir}/memory.current"))
                 .and_then(|v| v.trim().parse().ok())

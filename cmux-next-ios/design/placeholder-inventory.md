@@ -1,6 +1,6 @@
 # iPhone app loading placeholders: inventory
 
-Leo, 2026-11-24: "holy shit this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
+Leo, 2026-11-24: "wow this is a huge problem in ios... wer need to chase all these placeholders doen and prevent them".
 Also (ask-6e4dab7cf1): "the loading has layout shifts and placeholder states that likely dont need to be so placeholder and better diffed".
 
 The rule: a screen the phone has seen before draws what it last had (cached rows, the last transcript, the last frame) and updates in place.
@@ -81,12 +81,6 @@ A real wait keeps its indicator with `placeholder-ok: <why nothing cached can st
 | Where | Shows | Owner | Stand-in |
 |---|---|---|---|
 | `CmuxMobileWorkspaces/AgentChooser.swift:50` | spinner 'Loading agents…' | none | draw last-known agents list |
-
-### Task composer
-
-| Where | Shows | Owner | Stand-in |
-|---|---|---|---|
-| `CmuxMobileWorkspaces/TaskComposerScreen.swift:365` | disabled 'Loading agents…' menu button | none | reuse last agents list |
 
 ### Cloud automations
 
@@ -174,4 +168,4 @@ The other spinners are mostly in-flight actions the person started (send, connec
 
 ## Proof
 
-Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/try.sh PR` on the phone, screen-recorded from launch and from a workspace switch).
+Done when the screens in Leo's 2026-11-24 13:13 photos load with no placeholder frame on a real-device recording (`cmux-next-ios/scripts/review.sh --tag <task-slug>` on the phone, screen-recorded from launch and from a workspace switch).

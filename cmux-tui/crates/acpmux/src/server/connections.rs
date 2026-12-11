@@ -1169,7 +1169,11 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
-const NATIVE_SIGN_INS: [(Agent, &str, &str); 3] = [
+/// Antigravity before Gemini CLI: both keep their Google sign-in under `~/.gemini`, and Antigravity
+/// replaced Gemini CLI (Leo, 2026-11-30), so a Mac signed in to Antigravity lists Antigravity only
+/// ([`include_native_sign_ins`] drops the Gemini CLI row then).
+const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
+    (Agent::Antigravity, "antigravity-login", "Antigravity"),
     (Agent::Gemini, "gemini-login", "Gemini CLI"),
     (Agent::Grok, "grok-native-login", "Grok Build"),
     (Agent::Cursor, "cursor-native-login", "Cursor"),
@@ -1185,7 +1189,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         provider: agent.name().into(),
         families: vec![agent.name().into()],
         label: label.into(),
-        email: None,
+        email: cli.stored_sign_in_email(agent),
         plan: None,
         signed_in: true,
         sign_in_reason: None,
@@ -1203,6 +1207,15 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
     })
 }
 
+/// The native rows without Gemini CLI's when Antigravity's is there: one Google sign-in, named
+/// for the CLI that runs it now.
+fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
+    if rows.iter().any(|row| row.id == "antigravity-login") {
+        rows.retain(|row| row.id != "gemini-login");
+    }
+    rows
+}
+
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
@@ -1210,13 +1223,15 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let config = hub.config.read().await.clone();
     if let Ok((rows, claude_available)) = blocking(move || {
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = NATIVE_SIGN_INS
-            .into_iter()
-            .filter_map(|(agent, id, label)| {
-                let cli = super::agent_login::cli_for(&config, agent, None)?;
-                native_sign_in(agent, id, label, &cli)
-            })
-            .collect::<Vec<_>>();
+        let rows = superseded_gemini(
+            NATIVE_SIGN_INS
+                .into_iter()
+                .filter_map(|(agent, id, label)| {
+                    let cli = super::agent_login::cli_for(&config, agent, None)?;
+                    native_sign_in(agent, id, label, &cli)
+                })
+                .collect::<Vec<_>>(),
+        );
         (rows, claude_available)
     })
     .await
@@ -1293,7 +1308,7 @@ async fn places(hub: &Hub) -> (Option<PathBuf>, PathBuf, ProfileSources) {
     (dir, home, config.profile_sources.clone())
 }
 
-pub(super) async fn handle(
+pub(crate) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
     m: &str,
@@ -1336,7 +1351,7 @@ pub(super) async fn handle(
             let state =
                 blocking(move || set_order(dir.as_deref(), &home, &ids, &sources)).await??;
             announce_later(hub);
-            Ok(state)
+            Ok(include_native_sign_ins(hub, state).await)
         }
         method::MUX_CONNECTIONS_SPREAD_SET => {
             let on = params
@@ -1345,7 +1360,7 @@ pub(super) async fn handle(
                 .ok_or_else(|| RpcError::invalid_params("on is required (true or false)"))?;
             let state = blocking(move || set_spread(dir.as_deref(), &home, on, &sources)).await??;
             announce_later(hub);
-            Ok(state)
+            Ok(include_native_sign_ins(hub, state).await)
         }
         method::MUX_CONNECTIONS_KEY_ADD => {
             let provider = need("provider")?;
@@ -1380,7 +1395,7 @@ pub(super) async fn handle(
             })
             .await??;
             announce_later(hub);
-            Ok(state)
+            Ok(include_native_sign_ins(hub, state).await)
         }
         method::MUX_CONNECTIONS_KEY_CHECK => {
             let provider = need("provider")?;
@@ -1435,82 +1450,125 @@ pub(super) async fn handle(
         }
         method::MUX_CONNECTIONS_REMOVE => {
             let id = need("id")?;
-            let instance = need("instance")?;
+            let instance = text("instance").map(str::to_owned);
+            if id == routes::CODEX_LOGIN_ROUTE_ID || id == CLAUDE_LOGIN_ID {
+                return Err(RpcError::invalid_params(format!(
+                    "{id} is the CLI's own login: sign out in the CLI, or turn it off"
+                )));
+            }
             let (d, h, i) = (dir.clone(), home.clone(), id.clone());
-            let found = blocking(move || {
-                list(d.as_deref(), &h, &routes::bindings(&h), &ProfileSources::none())
-                    .into_iter()
-                    .find(|c| c.id == i)
+            // Read-only lookup: never call `list()` here, which mutates route files by
+            // minting a fresh `credential_instance` UUID before removal checks it.
+            let (found, was_default_families) = blocking(move || {
+                let route = routes::find(d.as_deref(), &i).map_err(|e| match e {
+                    routes::RouteError::NotFound(_) => {
+                        RpcError::not_found(format!("no connection {i:?}"))
+                    }
+                    other => route_error(&other),
+                })?;
+                let defaults = accounts::default_families_for(d.as_deref(), &h, &i);
+                Ok::<_, RpcError>((route, defaults))
             })
-            .await?
-            .ok_or_else(|| RpcError::not_found(format!("no connection {id:?}")))?;
-            if let Some(provider) = crate::routes::RouteKind::parse(found.kind)
-                .and_then(crate::subscriptions::Provider::for_kind)
-            {
+            .await??;
+            if let Some(provider) = crate::subscriptions::Provider::for_kind(found.file.kind) {
+                let instance =
+                    instance.ok_or_else(|| RpcError::invalid_params("instance is required"))?;
                 hub.subscriptions
                     .remove(
                         provider,
                         chatgpt::Places { routes: dir.clone(), home: home.clone() },
-                        id,
+                        id.clone(),
                         instance,
                     )
                     .await
                     .map_err(subscription_failure)?;
+                for family in was_default_families {
+                    super::account_sign_in::fallback_default_after_disable_or_remove(
+                        hub, &family, &id,
+                    )
+                    .await;
+                }
                 let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
                 announce_later(hub);
                 return Ok(include_native_sign_ins(hub, state).await);
             }
-            match found.kind {
-                "codex-login" | "claude-login" => {
-                    return Err(RpcError::invalid_params(format!(
-                        "{id} is the CLI's own login: sign out in the CLI, or turn it off"
-                    )));
+            if found.file.kind == RouteKind::ChatgptPlan {
+                let instance =
+                    instance.ok_or_else(|| RpcError::invalid_params("instance is required"))?;
+                hub.chatgpt
+                    .remove(
+                        &chatgpt::Places { routes: dir.clone(), home: home.clone() },
+                        &id,
+                        &instance,
+                    )
+                    .await
+                    .map_err(failure)?;
+                for family in was_default_families {
+                    super::account_sign_in::fallback_default_after_disable_or_remove(
+                        hub, &family, &id,
+                    )
+                    .await;
                 }
-                "chatgpt-plan" => {
-                    hub.chatgpt
-                        .remove(
-                            &chatgpt::Places { routes: dir.clone(), home: home.clone() },
-                            &id,
-                            &instance,
-                        )
-                        .await
-                        .map_err(failure)?;
-                    let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
-                    announce_later(hub);
-                    return Ok(state);
-                }
-                _ => {}
+                let state = blocking(move || state(dir.as_deref(), &home, &sources)).await?;
+                announce_later(hub);
+                return Ok(include_native_sign_ins(hub, state).await);
             }
-            let state = blocking(move || {
-                let (_, legacy) = routes::remove_with(
-                    dir.as_deref(),
-                    &home,
-                    &id,
-                    Some(&instance),
+            let expected_instance = if found.file.kind == RouteKind::DirectSubscription {
+                instance
+            } else {
+                Some(instance.ok_or_else(|| RpcError::invalid_params("instance is required"))?)
+            };
+            let (d, h, i) = (dir.clone(), home.clone(), id.clone());
+            let removed_secret = blocking(move || {
+                let (_, removed_secret) = routes::remove_with(
+                    d.as_deref(),
+                    &h,
+                    &i,
+                    expected_instance.as_deref(),
                     |route| {
-                        Ok(route
-                            .file
-                            .secret
-                            .clone()
-                            .filter(|_| route.file.kind == RouteKind::ClaudeToken))
+                        let prefix = match route.file.kind {
+                            RouteKind::ClaudeToken => {
+                                Some(format!("keychain:{}/claude-token-", store::SERVICE))
+                            }
+                            RouteKind::DirectApiKey => Some(format!(
+                                "keychain:{}/{}-",
+                                store::SERVICE,
+                                route.file.provider()
+                            )),
+                            _ => None,
+                        };
+                        Ok(prefix.and_then(|prefix| {
+                            route
+                                .file
+                                .secret
+                                .clone()
+                                .filter(|reference| reference.starts_with(&prefix))
+                        }))
                     },
                     |e| route_error(&e),
                 )?;
+                Ok::<_, RpcError>(removed_secret)
+            })
+            .await??;
+            for family in was_default_families {
+                super::account_sign_in::fallback_default_after_disable_or_remove(hub, &family, &id)
+                    .await;
+            }
+            let state = blocking(move || {
                 let mut result = state(dir.as_deref(), &home, &sources);
-                if let Some(reference) = legacy.filter(|reference| {
-                    reference.starts_with("keychain:cmux-model-key/claude-token-")
-                        && !routes::load(dir.as_deref())
-                            .0
-                            .iter()
-                            .any(|route| route.file.secret.as_ref() == Some(reference))
+                if let Some(reference) = removed_secret.filter(|reference| {
+                    !routes::load(dir.as_deref())
+                        .0
+                        .iter()
+                        .any(|route| route.file.secret.as_ref() == Some(reference))
                 }) {
                     result["replaced_secret"] = json!(reference);
                 }
-                Ok::<_, RpcError>(result)
+                result
             })
-            .await??;
+            .await?;
             announce_later(hub);
-            Ok(state)
+            Ok(include_native_sign_ins(hub, state).await)
         }
         method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN => {
             let name = need("provider")?;
@@ -1644,6 +1702,9 @@ pub(super) async fn handle(
         method::MUX_CONNECTIONS_CLAUDE_TOKEN_ADD => {
             let secret = need("secret")?;
             let label = text("label").map(str::to_owned);
+            // The token itself is refused as `add` refuses it (route.secret_inline), before it is
+            // read: since cmux#57418 the read below came first and said secret_unresolved.
+            routes::reference_check(&secret).map_err(|e| route_error(&e))?;
             // Asked of Anthropic before it is saved, so Settings never says Connected for Cloud on a
             // token every Cloud chat then fails on (cmux#57418). Anthropic not answering saves anyway.
             let reference = secret.clone();
@@ -1652,7 +1713,13 @@ pub(super) async fn handle(
                 blocking(move || resolve("the token", &reference)).await??,
             ));
             claude_token_refusal(
-                &key_check::check("anthropic", &token, None, key_check::CHECK_TIMEOUT).await,
+                &key_check::check(
+                    "anthropic",
+                    &token,
+                    key_check::ci_anthropic_check_base().as_deref(),
+                    key_check::CHECK_TIMEOUT,
+                )
+                .await,
             )?;
             let state = blocking(move || {
                 let added = routes::add_claude_token(dir.as_deref(), &secret, label.as_deref())
@@ -1664,7 +1731,7 @@ pub(super) async fn handle(
             })
             .await??;
             announce_later(hub);
-            Ok(state)
+            Ok(include_native_sign_ins(hub, state).await)
         }
         method::MUX_CONNECTIONS_CLAUDE_TOKEN_BEGIN => {
             let label = text("label").map(str::to_owned);

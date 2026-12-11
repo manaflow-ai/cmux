@@ -10,7 +10,8 @@ import type { HarnessesState, ProviderAccount } from "./ops";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { HarnessesCard } = await import("./components/HarnessesCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="harnesses"]')!;
 
@@ -58,7 +59,7 @@ const accounts: ProviderAccount[] = [
 ];
 
 async function withAccounts(extra: Partial<HarnessesState> = {}) {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   await act(async () => page.provider.setHarnesses({ ...page.provider.harnesses, accounts, ...extra }));
   await settle();
@@ -71,9 +72,8 @@ test("a provider row says whose login it uses and its plan; each account shows w
   expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
   const rows = [...codex.querySelectorAll<HTMLElement>("[data-account]")];
   expect(rows.map((row) => row.dataset.account)).toEqual(["codex-login", "codex-2"]);
-  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe(
-    "Authenticated as alex@example.com · ChatGPT Pro",
-  );
+  expect(rows[0]!.querySelector(".harness-account-name")?.textContent).toContain("alex@example.com");
+  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
   expect(rows[0]!.querySelector("[data-account-folder]")?.textContent).toBe("Login folder ~/.codex");
   // A shadow home names the folder whose settings and chats it shares (here by the account's id).
   expect(rows[1]!.querySelector("[data-account-folder]")?.textContent).toBe(
@@ -249,7 +249,7 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 test("a daemon without accounts keeps today's card: no account lines, lists or Add account", async () => {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   expect(page.provider.harnesses.accounts).toBeUndefined();
   expect(card(page.container).querySelector("[data-harness-account-auth]")).toBeNull();
@@ -269,6 +269,10 @@ test("the header says when acpmux last checked", async () => {
 test("plans read as their product names, other text as given; under a minute is just now", () => {
   expect(planName("codex", "pro")).toBe("ChatGPT Pro");
   expect(planName("claude", "max")).toBe("Claude Max");
+  expect(planName("claude", "max_5x")).toBe("Claude Max");
+  expect(planName("claude", "ultra")).toBe("Claude Ultra");
+  expect(planName("claude", "max_20x")).toBe("Claude Ultra");
+  expect(planName("claude", "default_claude_max_20x")).toBe("Claude Ultra");
   expect(planName("codex", "ChatGPT Pro 20x")).toBe("ChatGPT Pro 20x");
   expect(planName("codex", null)).toBeNull();
   expect(agoText(1_000_000, 1_030_000, "en")).toBeNull();

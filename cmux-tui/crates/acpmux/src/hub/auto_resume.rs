@@ -184,14 +184,17 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 /// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
 /// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
-/// transport error keeps its configured attempts. Off (`[]`) stays off.
+/// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
+/// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
+/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
+/// other transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
         RetryReason::Transport => {
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
+                || super::turn_errors::is_route_account_signed_out(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };
@@ -376,6 +379,8 @@ pub(super) struct CutTurn<'a> {
     pub prompt_id: &'a str,
     pub turn_id: &'a str,
     pub control: Control,
+    /// The phone served as the app that sent its Local prompt, whose continuation it is; else None.
+    pub device: Option<&'a str>,
     pub trust_gate: bool,
     pub error: &'a str,
     pub not_before: Option<u64>,
@@ -517,7 +522,11 @@ impl Pending {
 
     /// Whether a fired task's generation `fired_gen` is still the current one.
     pub(super) fn current(&self, fired_gen: u64) -> bool {
-        self.generation.load(std::sync::atomic::Ordering::SeqCst) == fired_gen
+        self.generation() == fired_gen
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Run a synchronous operation while fencing the mark against a concurrent Stop.
@@ -893,7 +902,7 @@ impl Hub {
         // to continue (`restart_resume.rs`), and Quit Everything continues nothing.
         let cut = cut.filter(|_| !self.shutting_down());
         // Read before the mark's lock: the chat's meta is never taken under it.
-        let cause = cut.as_ref().and_then(|c| super::goal_watch::cut_cause(session, c.error));
+        let (cause, once) = super::goal_watch::cut_plan(session, cut.as_ref().map(|c| c.error));
         let compaction = Self::take_compaction(session, turn_id);
         let mut pending = session.auto_resume.lock();
         let ending = match pending.as_ref() {
@@ -963,13 +972,13 @@ impl Hub {
         let (root, turn_id, error) =
             (root.to_owned(), cut.turn_id.to_owned(), cut.error.to_owned());
         let (control, trust_gate, not_before) = (cut.control, cut.trust_gate, cut.not_before);
-        let from = cut.from.map(str::to_owned);
+        let (from, device) = (cut.from.map(str::to_owned), cut.device.map(str::to_owned));
         let slash = cut.slash.map(str::to_owned);
         let (hub, session) = (self.clone(), session.clone());
         // Off the turn's path: the turn lock is still held here.
         tokio::spawn(async move {
             let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = effective_delays(configured);
+            let delays = super::goal_watch::once_capped(once, effective_delays(configured));
             // A chat past its context window goes on only once compacted, and at once.
             let context = reason == RetryReason::Context;
             if context && !hub.can_compact(&session).await {
@@ -1034,6 +1043,7 @@ impl Hub {
             msg.set("delayMs", json!(delay));
             msg.set("error", json!(error));
             msg.set("control", json!(control.as_str()));
+            msg.set("phoneAsApp", hub.phone_record(control, device.as_deref()));
             msg.set("trustGate", json!(trust_gate));
             msg.set("notBefore", json!(not_before));
             if parked {
@@ -1067,28 +1077,18 @@ impl Hub {
                 return;
             };
             if set {
-                // Its wait may shorten the chat's idle period (`idle_governor.rs`): the reaper
-                // takes the new deadline.
+                // Its wait may shorten the chat's idle period: the reaper takes the new deadline
+                // (`idle_governor.rs`). Its phone's Full access ending ends it (`phone_sweep.rs`).
                 hub.idle_wake.notify_one();
+                hub.phone_wait(&session, control, device.as_deref(), &wake);
                 hub.wait_retry(&session, &turn_id, reason, next_at, &wake).await;
-                let cut = CutTurn {
-                    from: from.as_deref(),
-                    prompt_id: &root,
-                    turn_id: &turn_id,
-                    control,
-                    trust_gate,
-                    error: &error,
-                    not_before: None,
-                    slash: slash.as_deref(),
-                };
-                hub.resume_or_compact(&session, cut, attempt, Some((wake, reason))).await;
-                return;
             }
             let cut = CutTurn {
                 from: from.as_deref(),
                 prompt_id: &root,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref(),
                 trust_gate,
                 error: &error,
                 not_before: None,
@@ -1860,6 +1860,10 @@ impl Hub {
                 self.lift_rate_hold(session, why);
             }
         };
+        // Again: a compaction's continuation comes here straight, and nothing awaits to the fold.
+        if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
+            return self.phone_continuation_ended(session, &cut, attempt, &e, rate);
+        }
         let fired_gen = match self.fire_pending(session, cut_turn) {
             Ok(fired_gen) => fired_gen,
             // Stop or close took it, or a newer turn replaced it.
@@ -1879,8 +1883,17 @@ impl Hub {
             return;
         }
         // A sustained overload: this attempt runs on a smaller model (`capacity_failover.rs`).
+        // Serialize the model change with the prompt that can supersede this attempt.
         if reason == "capacity" {
-            self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            let _turn = session.turn_lock.lock().await;
+            if session.auto_resume.current(fired_gen)
+                && still_cut_by(session, cut_turn, rate)
+                && session.status() != SessionStatus::Closed
+                && session.moving().is_none()
+                && !self.shutting_down()
+            {
+                self.fail_over_on_capacity(session, root, attempt, cut.error).await;
+            }
         }
         let held = self.held_by(session, root, cut_turn);
         // At a rate limit's reset, what queued meanwhile goes in as the one next turn, carrying
@@ -1910,6 +1923,7 @@ impl Hub {
             resend: true,
             control: cut.control,
             trust_gate: cut.trust_gate,
+            full_access_device: cut.device.map(str::to_owned),
             provenance: Some(provenance),
             after_turn: Some(cut_turn.to_owned()),
             fired: Some(fired_gen),
@@ -1987,7 +2001,7 @@ impl Hub {
     /// A prompt can finish after its session was replaced. Serialize its terminal records
     /// and held-queue release with replacement's Stop, just like a waiting timer's records.
     fn finish_auto_resume(
-        &self,
+        self: &Arc<Self>,
         session: &Arc<Session>,
         cut: &CutTurn<'_>,
         attempt: usize,
@@ -2028,6 +2042,12 @@ impl Hub {
                 // A failure that is itself a transient error scheduled the next attempt.
                 _ => tracing::warn!(session = %session.id, attempt, "auto resume: {}", e.message),
             },
+        }
+        drop(_pending);
+        // A refused retry never reached turn completion. Its model still needs to go back
+        // if the retry already installed a provider-requested fallback.
+        if !accepted {
+            self.restore_capacity_for_generation(session, false, fired_gen);
         }
     }
 

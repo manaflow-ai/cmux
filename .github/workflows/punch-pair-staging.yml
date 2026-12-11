@@ -31,13 +31,21 @@ env:
 
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: punch-pair-staging
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   pair:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next'
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || fromJSON(vars.RUNNER_POOLS).macos_26) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 75
+    needs: ci-infra-overlay
     steps:
       # A reused self-hosted workspace can hold an earlier job's read-only Go module cache, and actions/checkout
       # then fails to clean or recreate it (EACCES unlink .build/go-path/pkg/mod/golang.org/toolchain@.../LICENSE,
@@ -55,15 +63,25 @@ jobs:
       # acpmux links libghostty-vt: ghostty-vt-sys runs `zig build` in ghostty-next.
       # With no submodule, run 46424760821 panicked at ghostty-vt-sys build.rs:
       # "the ghostty-next submodule is empty". Only that submodule, and its own Zig.
+      # Its own install root: install-zig-ci.sh defaults to "$RUNNER_TEMP/zig-<os>-<version>", the very path
+      # mlugg/setup-zig below downloads its tarball to, and run 46534133633 failed "Install zig" with
+      # EISDIR copyfile onto this install.
       - name: Fetch ghostty-next and its Zig
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 ghostty-next
-          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
+          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG \
+            ZIG_INSTALL_ROOT="$RUNNER_TEMP/cmux-vt-zig" ./scripts/install-zig-ci.sh
 
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # acpmux --features hub-carrier (#69636) links libghostty-vt, built with Zig from the ghostty-next
       # submodule (cmux-tui-build-package.yml's steps). Run 46424760821 failed without them:
       # "ghostty-next is missing build.zig".
@@ -72,20 +90,15 @@ jobs:
           bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
 
-      - name: Resolve Ghostty Zig version
-        id: ghostty-zig-version
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
+      # One Zig: "Fetch ghostty-next and its Zig" already installed ghostty-next's (with the std patch) as
+      # CMUX_VT_ZIG at $RUNNER_TEMP/zig-<arch>-<os>-<version>. A second install by mlugg/setup-zig
+      # (#69952 and #69956 each added one) unpacks to that same path and failed with EISDIR
+      # (run 46534133633). The cache steps below run a bare `zig`, so put that one on PATH.
+      - name: Put ghostty-next's Zig on PATH
         run: |
-          version="$(bash ./scripts/ghostty-zig-version.sh)"
-          [[ -n "$version" ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Install zig
-        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        with:
-          version: ${{ steps.ghostty-zig-version.outputs.version }}
-          use-cache: false
+          set -euo pipefail
+          test -x "$CMUX_VT_ZIG"
+          dirname "$CMUX_VT_ZIG" >> "$GITHUB_PATH"
 
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
@@ -149,3 +162,4 @@ jobs:
           path: |
             ${{ runner.temp }}/punch-pair/punch-pair.json
             ${{ runner.temp }}/punch-pair/punch-lines.txt
+          retention-days: 3  # retention-class: report

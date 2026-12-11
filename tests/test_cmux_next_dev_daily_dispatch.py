@@ -48,7 +48,10 @@ handoff_body = handoff_job.group(1) if handoff_job else ""
 # The shared GITHUB_TOKEN budget was spent when every DEV compile finished on
 # 2026-10-26, so the handoff failed and the dispatcher published 12-46 minutes
 # later. The App token has its own budget; GITHUB_TOKEN waits through a limit.
-check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+# #63691 mints as cmux-bot when CMUX_BOT_APP_ID is set, the manaflow-glaeda-route App otherwise.
+check(("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+       or "private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}"
+       in handoff_body)
       and "permission-actions: write" in handoff_body,
       "the handoff must dispatch with the manaflow-glaeda-route App token, not only the shared GITHUB_TOKEN")
 app_step = re.search(r"- name: Dispatch the exact source run to the publisher\n(.*?)\n        run:", handoff_body, re.DOTALL)
@@ -90,10 +93,22 @@ check("run.conclusion === 'success'" in text and "run.status" in text,
 publish_text = PUBLISH_WORKFLOW.read_text()
 verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTILINE | re.DOTALL)
 verify_text = verify.group(1) if verify else ""
-check("needs: [sign, runner, sign-blacksmith]" in verify_text,
-      "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text,
-      "DEV verify must prefer the picked owned Mac and fall back to cmux-mac behind vars.CI_OVERFLOW_MAC")
+if "needs: [sign, runner, sign-blacksmith]" in verify_text:
+    selected_on_first_attempt = (
+        "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+        "github.run_attempt == 1 && needs.runner.outputs.label || 'cmux-mac' }}" in verify_text
+    )
+    overflow_after_picker = (
+        "needs.runner.outputs.label" in verify_text
+        and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text
+    )
+    check(selected_on_first_attempt or overflow_after_picker,
+          "DEV verify must use the selected Mac with the cmux-mac fallback")
+else:
+    check("needs: [sign, sign-blacksmith]" in verify_text and "needs.runner" not in verify_text,
+          "DEV verify must wait for both sign jobs with controller placement")
+    check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}" in verify_text,
+          "DEV verify must run on the controller's owned Mac label")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,
@@ -153,7 +168,7 @@ def run(source_runs, jobs, publish_runs=()):
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS.replace("SCRIPT", script_body()))
         result = subprocess.run(["node", str(Path(tmp) / "run.js"), str(Path(tmp) / "fixture.json")],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
     if result.returncode != 0:
         failures.append(f"the script failed:\n{result.stderr}")
         return []
