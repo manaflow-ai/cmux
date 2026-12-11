@@ -1072,9 +1072,14 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         guard let hub else { return }
         let session = JSONValue.string(sessionID)
         if case .prompt(let text, let attachments, let steer, let promptID, let resend) = intent {
-            // A message that will wait (the link is down, or the chat this phone just started has
-            // no records yet) shows at once, not after its upload or the attach (I62).
-            if !hub.isReady || !attached && isStarting { show(text: text, attachments: attachments, promptID: promptID) }
+            // Every message shows at once, where the Mac's record of it will draw (Aziz, 2026-12-11:
+            // "I want to see my message appear in the gui instantly", not once the Mac has answered):
+            // the chat's new turn, a steer in the running turn, or a row of its queue. The Mac's own
+            // record takes its place in one change (``swapShown``); one that never goes comes back to
+            // the composer (``giveBack``). Before, only a message that would wait showed (the link
+            // down, or a chat this phone just started: I62), and one sent on a live link drew nothing
+            // until the Mac's record came back over the link.
+            show(text: text, attachments: attachments, promptID: promptID, steer: steer)
             // Messages reach the Mac in the order they were sent: each waits for the one before
             // it to be written (or held) before its own goes (an upload can take a while).
             let sentAt = now()
@@ -1369,8 +1374,11 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var attachments: [AgentAttachment]
         var promptID: String
         var at: Date
-        /// The chat's newest turn; false: it waits in the queue under a running turn.
+        /// The chat's newest turn; false: it waits in the queue under a running turn, or steers it.
         var asTurn: Bool
+        /// The running turn it steers (drawn in that turn, where the Mac's record of a steer draws);
+        /// nil: a turn of its own or a queue row.
+        var steers: String? = nil
         var turnID: String { AcpmuxSessionSource.shownTurnID(promptID) }
     }
 
@@ -1380,12 +1388,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     nonisolated static func shownTurnID(_ promptID: String) -> String { "held-\(promptID)" }
 
-    private func show(text: String, attachments: [AgentAttachment], promptID: String) {
+    private func show(text: String, attachments: [AgentAttachment], promptID: String, steer: Bool = false) {
         guard !shown.contains(where: { $0.promptID == promptID }) else { return }
         // A message sent again whose first send the Mac recorded shows as that record already.
         guard !replay.events.contains(where: { Self.promptID(of: $0) == promptID }) else { return }
-        let prompt = ShownPrompt(text: text, attachments: attachments, promptID: promptID, at: Date(),
-                                 asTurn: shown.isEmpty && !turnOpen)
+        let open = openTurnID
+        var prompt = ShownPrompt(text: text, attachments: attachments, promptID: promptID, at: Date(),
+                                 asTurn: shown.isEmpty && open == nil)
+        // A steer of the Mac's running turn draws in it, as the Mac's record of one will. Behind
+        // a message still waiting it would run after that one: it waits in the queue row instead.
+        if steer, shown.isEmpty, let open, hub?.isReady == true { prompt.steers = open }
         shown.append(prompt)
         let events = shownEvents(prompt, at: shown.count - 1)
         for continuation in continuations.values { continuation.yield(.batch(events)) }
@@ -1393,6 +1405,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// What shows `prompt`, the `index`th message waiting.
     private func shownEvents(_ prompt: ShownPrompt, at index: Int) -> [AgentSessionEvent] {
+        if let turn = prompt.steers {
+            // The store draws a message for a running turn under another prompt id as a steer.
+            return [.userMessage(text: prompt.text, promptId: prompt.promptID, turnId: turn, attachments: prompt.attachments, at: prompt.at)]
+        }
         guard prompt.asTurn else { return [.queued(text: prompt.text, promptId: prompt.promptID, position: index)] }
         return [
             .userMessage(text: prompt.text, promptId: prompt.promptID, turnId: prompt.turnID, attachments: prompt.attachments, at: prompt.at),
@@ -1415,15 +1431,19 @@ public final class AcpmuxSessionSource: AgentSessionSource {
 
     /// The Mac's record of the newest turn says it is still running (a message then steers or
     /// queues; it is not a turn of its own).
-    private var turnOpen: Bool {
+    private var turnOpen: Bool { openTurnID != nil }
+
+    /// The Mac's running turn, by its record (nil: the newest turn ended, or there is none).
+    private var openTurnID: String? {
         for event in replay.events.reversed() {
             switch event {
-            case .turnResult: return false
-            case .userMessage, .turnStarted: return true
+            case .turnResult: return nil
+            case .userMessage(_, _, let turnId, _, _): return turnId
+            case .turnStarted(let turnId, _): return turnId
             default: continue
             }
         }
-        return false
+        return nil
     }
 
     /// The prompt a record of the Mac's shows: its turn's message or its queue row.
@@ -1455,9 +1475,16 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     }
 
     /// The event that takes `promptID`'s shown turn or queue row away, if it is shown.
-    private func unshow(_ promptID: String) -> AgentSessionEvent? {
+    /// - Parameter replaced: the Mac's record of it follows in the same change.
+    private func unshow(_ promptID: String, replaced: Bool = false) -> AgentSessionEvent? {
         guard let index = shown.firstIndex(where: { $0.promptID == promptID }) else { return nil }
         let prompt = shown.remove(at: index)
+        if prompt.steers != nil {
+            // A steer drawn in the running turn stays where it is when the Mac's record of it comes
+            // (the store keeps one steer per prompt id, so the record adds none): taken out and put
+            // back it would move under what the agent wrote meanwhile. One that never went leaves.
+            return replaced ? .batch([]) : .steerWithdrawn(promptId: promptID)
+        }
         return .startWithdrawn(turnId: prompt.turnID, promptIDs: [promptID])
     }
 
@@ -2978,7 +3005,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         }
         journal.record(record)
         let mapped = records.map(record)
-        if !shown.isEmpty, let promptID = mapped.lazy.compactMap(Self.promptID(of:)).first, let gone = unshow(promptID) {
+        if !shown.isEmpty, let promptID = mapped.lazy.compactMap(Self.promptID(of:)).first, let gone = unshow(promptID, replaced: true) {
             swapShown(gone, for: mapped)
             return
         }

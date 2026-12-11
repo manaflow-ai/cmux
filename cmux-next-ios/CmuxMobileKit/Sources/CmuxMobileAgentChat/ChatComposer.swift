@@ -59,6 +59,8 @@ struct ChatComposer: View {
     @State private var sendCount = 0
     /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
     @Environment(\.chatPromptSent) private var promptSent
+    /// Where the draft is drawn, read as it is sent: the message flies from there (`ChatSendMotion`).
+    @State private var fieldProbe = ChatComposerFieldProbe()
     @State private var planMode = false
     /// Accessibility sizes give the model pill its own row (`card`).
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -271,7 +273,7 @@ struct ChatComposer: View {
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments)
+                                  onPasteAttachments: pasteAttachments, probe: fieldProbe)
                     // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
                     // text 16 pt in (ChatComposerMetrics).
                     .padding(.horizontal, ChatComposerMetrics.textInset)
@@ -781,11 +783,20 @@ struct ChatComposer: View {
             }
             return
         }
-        store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
+        // Read before the field empties: where the message's text is drawn, and whether it starts a
+        // turn (a message for a running turn steers it or waits in the queue).
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let origin = fieldProbe.textOrigin()
+        let opensTurn = !store.isRunningSteady && store.turns.last?.status != .running
+        let hadAttachments = !attachments.isEmpty
+        let promptID = store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
         text = ""
         attachments = []
         sendCount += 1
-        promptSent.run()
+        promptSent.run(promptID.map {
+            ChatSentPrompt(promptID: $0, text: trimmed, hasAttachments: hadAttachments, textOrigin: origin,
+                           opensTurn: opensTurn, at: CACurrentMediaTime())
+        })
         if CmuxMobilePreferences.dismissKeyboardAfterSend() { focus.wrappedValue = false }
     }
 
@@ -1177,10 +1188,11 @@ extension ComposerVoiceStyle {
 /// What the chat does once the composer sends a prompt (`AgentChatBottomStack` sets it): a reader
 /// scrolled up is brought to the prompt (I57; the Mac's `scrollToBottomOnSend`).
 struct ChatPromptSentAction {
-    let run: @MainActor () -> Void
+    /// The message as the composer sent it; nil when nothing went (an empty draft).
+    let run: @MainActor (ChatSentPrompt?) -> Void
 }
 
 extension EnvironmentValues {
-    @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+    @Entry var chatPromptSent = ChatPromptSentAction(run: { _ in })
 }
 #endif
