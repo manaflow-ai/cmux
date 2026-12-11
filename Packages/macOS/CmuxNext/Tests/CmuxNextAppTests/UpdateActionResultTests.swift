@@ -85,6 +85,7 @@ import Testing
             """
             let updater = Self.updater(xml, feedURL: feedURL)
             _ = try await Self.run("palette.checkForUpdates", updater).get()
+            _ = updater.settledFlowMoves()
             try #require(updater.cardPresentation?.actions.contains(.releaseNotes) == true)
 
             let registry = ActionRegistry(catalog: ActionCatalog.all, aliases: ActionCatalog.legacyAliases)
