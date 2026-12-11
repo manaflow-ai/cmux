@@ -38,6 +38,11 @@ thread keeps the `approvalPolicy` that `thread/start`, `thread/resume`, `turn/st
 (not refused as unknown), and each `thread/start` makes a thread of its own (fake-thread-PID-N). A
 "perm-probe" turn runs `npm test`: under "never" it runs unasked, under any other policy it
 sends `item/commandExecution/requestApproval` and ends the turn with the decision it gets.
+
+A prompt with "codex-hold" starts its turn, says "holding " and never ends it: the turn is at
+work until something ends the process. FAKE_CODEX_PID=<path> gets a line with the pid of the
+process holding such a turn, and SIGTERM then ends a process with exit code 0, as Codex ends on one
+(tests/hub_integration/codex_exit_resume.rs).
 """
 import json
 import os
@@ -55,6 +60,10 @@ if sys.argv[1:3] == ["login", "status"]:
 if os.environ.get("FAKE_CODEX_ARGS"):
     with open(os.environ["FAKE_CODEX_ARGS"], "a") as f:
         f.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_CODEX_PID"):
+    import signal
+
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
 args = sys.argv[1:]
 profile = None
 # Global options before the subcommand, as codex takes them (`-m <model> app-server`).
@@ -274,6 +283,12 @@ for line in sys.stdin:
         reply({"method": "turn/started", "params": {"threadId": thread, "turn": {"id": turn, "status": "inProgress", "items": []}}})
         if APPROVALS:
             keep_policy(params)
+        if "codex-hold" in text:
+            if os.environ.get("FAKE_CODEX_PID"):
+                with open(os.environ["FAKE_CODEX_PID"], "a") as f:
+                    f.write("%d\n" % os.getpid())
+            reply({"method": "item/agentMessage/delta", "params": {"threadId": thread, "turnId": turn, "itemId": "m1", "delta": "holding "}})
+            continue
         if APPROVALS and text.strip() == "perm-probe":
             policy = policies.get(thread, "on-request")
             if policy == "never":

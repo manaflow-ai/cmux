@@ -38,7 +38,7 @@
 
   // Cards for the sidebar sections, panes floating on the glass.
   "sidebar.sectionLook": "card",
-  "appearance.chromeStyle": "floating",
+  "appearance.chromeStyle": "shell",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.statusIndicator.style": "arc",
   "appearance.statusIndicator.color": "#67e8f9",

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "pricing.tagline.pro": {
+      "comment": "Cloud pricing card: one-line summary for Pro tier",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Larger repos, parallel builds, and faster agents."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مستودعات أكبر وبناءات متوازية ووكلاء أسرع."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Veći repozitoriji, paralelne izgradnje i brži agenti."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Større repos, parallelle builds og hurtigere agenter."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Größere Repos, parallele Builds und schnellere Agents."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repos más grandes, compilaciones paralelas y agentes más rápidos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dépôts plus grands, builds parallèles et agents plus rapides."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repo più grandi, build parallele e agenti più veloci."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大規模リポジトリ、並列ビルド、より高速なエージェント。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ឃ្លាំងកូដធំជាងមុន ការបង្កើតស្របគ្នា និងភ្នាក់ងារលឿនជាងមុន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "더 큰 저장소, 병렬 빌드, 더 빠른 에이전트."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Større repoer, parallelle bygg og raskere agenter."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Większe repozytoria, równoległe budowanie i szybsi agenci."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Repositórios maiores, builds paralelos e agentes mais rápidos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Крупные репозитории, параллельные сборки и быстрые агенты."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "รีโปขนาดใหญ่ บิลด์แบบขนาน และเอเจนต์ที่เร็วขึ้น"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daha büyük depolar, paralel derlemeler ve daha hızlı ajanlar."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Більші репозиторії, паралельні збірки та швидші агенти."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kho mã lớn hơn, biên dịch song song và tác nhân nhanh hơn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更大仓库、并行构建以及更快的代理。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更大儲存庫、並行建置與更快的代理。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

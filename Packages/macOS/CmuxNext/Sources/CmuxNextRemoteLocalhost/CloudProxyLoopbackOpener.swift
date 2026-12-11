@@ -68,18 +68,18 @@ public struct CloudProxyLoopbackOpener: LoopbackTunnelOpening {
                     // Nothing listens on the proxy's port: the bridge's proxy process ended. The machine may be fine.
                     throw LoopbackTunnelFailure.linkDown
                 }
-                let authority = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]:\(port)" : "\(host):\(port)"
+                let bracketed: Bool = host.contains(":") && !host.hasPrefix("[")
+                let authority: String = bracketed ? "[\(host)]:\(port)" : "\(host):\(port)"
                 let nonce = ProxyCredential.randomToken(bytes: 32)
                 let clientProof = Self.authenticationCode(
                     secret: credential.password,
                     message: "cmux-client-v1\n\(nonce)\n\(authority)"
                 )
-                let request = Data((
-                    "CONNECT \(authority) HTTP/1.1\r\n"
-                        + "Host: \(authority)\r\n"
-                        + "Proxy-Authorization: CMUX \(credential.username):\(nonce):\(clientProof)\r\n"
-                        + "Connection: close\r\n\r\n"
-                ).utf8)
+                var requestText: String = "CONNECT \(authority) HTTP/1.1\r\n"
+                requestText += "Host: \(authority)\r\n"
+                requestText += "Proxy-Authorization: CMUX \(credential.username):\(nonce):\(clientProof)\r\n"
+                requestText += "Connection: close\r\n\r\n"
+                let request = Data(requestText.utf8)
                 try await connection.sendAll(request)
                 let (head, rest) = try await handshakeResponse(from: connection)
                 if let failure = Self.refusal(head) {

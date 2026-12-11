@@ -178,6 +178,50 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
 
+    def test_a_host_marked_no_slots_takes_no_slot_and_the_take_moves_on(self) -> None:
+        # A host its operator took out of ios-live (IOS_LIVE_ROOT/no-slots), still named in a pool list: the take goes
+        # on to the next host and says why, as for a controller member's Mac.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        (self.tmp / "bin" / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="busy,other")
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "busy/1")
+        (hosts / "busy" / "ios-live" / "no-slots").write_text("")
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "other/1")
+        self.assertIn("this host takes no ios-live work", r.stderr)
+
+    def test_a_controller_member_host_takes_no_slot_and_runs_nothing(self) -> None:
+        # A signing-only Mac that holds a build controller member's secrets, still named in ios-live's pool list: a take
+        # could build and run any agent's patch beside those secrets. host.sh sees the member's directory
+        # (IOS_LIVE_MEMBER_DIR here) and takes no slot, starts no test run and warms nothing; the take goes on to the
+        # next host and says why.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        (self.tmp / "bin" / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" IOS_LIVE_MEMBER_DIR="$FAKE_HOSTS/$h.member" '
+            'CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="member,other")
+        # Before: with no member directory the first host serves a slot.
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "member/1")
+        (hosts / "member.member").mkdir()
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "other/1")
+        self.assertIn("ios-live: member: signing_only: a build controller member holds its secrets here", r.stderr)
+        self.assertNotIn("every slot is held", r.stderr)
+        # The holder there runs no test, and her next take moves her to the next host.
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("signing_only: a build controller member holds its secrets here", r.stderr)
+        self.assertIn("no test run here", r.stderr)
+        self.assertFalse((hosts / "member" / "ios-live" / "slots" / "1" / "tests").exists())
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "other/2")
+
     # A slot test run that ends with no result. aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free, the run
     # died, and writing tests/ID/rc failed too ("No space left on device"), so `ios-live test` polled for 30-60 min. Each
     # of these hung the client before (or read a run that never tested as a test result); now the client stops with

@@ -17,8 +17,10 @@
 //!   round trip. A retransmission clears them (Karn).
 //! - The base delay is the minimum sample over the last few minutes
 //!   (LEDBAT's base history: [`BASE_BUCKETS`] minutes in one-minute
-//!   buckets), so it follows a route change within minutes but a standing
-//!   queue cannot raise it within one.
+//!   buckets), so a standing queue cannot raise it within one. A route
+//!   change the carrier reports starts the history and the window over
+//!   ([`DelayWindow::path_changed`]); one it does not report is followed
+//!   within minutes.
 //! - The window is set about once every two round trips. A round's samples
 //!   are only those of segments sent after the last change (the ACKs of
 //!   segments already in flight describe the old window); it ends one round
@@ -291,6 +293,19 @@ impl DelayWindow {
     pub(crate) fn restart(&mut self) {
         let base = std::mem::take(&mut self.base);
         *self = Self { base, ..Self::default() };
+    }
+
+    /// The tunnel moved to another route: the base delay was the old
+    /// route's. Kept, a move from a short route to a longer
+    /// one (Wi-Fi to a relay or a cell network: 2 ms to 40 ms) read every
+    /// sample as a standing queue of the difference, and the window sat at
+    /// [`MIN_WINDOW`] until the history forgot the short route, minutes
+    /// later: four segments a round trip, a tenth of a megabit on a route
+    /// that carried a hundred times that. The window starts over as a new
+    /// connection's does, so one sized for the old route (megabytes on a
+    /// LAN) is not put on the new one either.
+    pub(crate) fn path_changed(&mut self) {
+        *self = Self::default();
     }
 
     fn note_base(&mut self, sample: Duration, now: Instant) {

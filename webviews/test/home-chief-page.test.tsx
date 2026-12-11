@@ -252,6 +252,7 @@ test("New Chief draws as a page on Home's right side, never a dialog", async () 
     ready: true,
     capabilities: { start: true, invite: true, chiefs: true },
     chiefGrants: true,
+    canCreateChief: true,
     chiefs: new Map([[CHIEF.id, CHIEF]]),
     pictures: new Map(),
   };
@@ -279,9 +280,8 @@ test("the Backend picker sends harness, model and effort, after the harness's ch
   const { service, calls, checks } = fakeService();
   await mount(container, service, CHIEF);
   const picker = byLabel<HTMLSelectElement>(container, t("chief.backend.title"));
-  expect(picker.value).toBe("");
+  expect(picker.value).toBe("claude");
   expect([...picker.options].map((option) => option.textContent)).toEqual([
-    t("chief.backend.default"),
     "Claude Code",
     "Codex",
     "OpenCode",
@@ -299,26 +299,26 @@ test("the Backend picker sends harness, model and effort, after the harness's ch
 
   await choose(byLabel<HTMLSelectElement>(container, t("chief.backend.model")), "gpt-6-astra");
   const effort = byLabel<HTMLSelectElement>(container, t("chief.backend.effort"));
-  // Effort options from the harness's capabilities (the picked model's efforts).
-  expect([...effort.options].map((option) => option.value)).toEqual(["", "low", "medium", "high"]);
+  // Effort options match the picked model's exact capabilities (no bogus Default option).
+  expect([...effort.options].map((option) => option.value)).toEqual(["low", "medium", "high"]);
   await choose(effort, "high");
   await save(container);
   expect(lastSave(calls)?.engine).toEqual({ harness: "codex", model: "gpt-6-astra", effort: "high" });
 });
 
-test("Default (Chief's usual) clears the backend without a check", async () => {
+test("changing model or effort on the current backend saves without running a backend check", async () => {
   const container = installDom();
   const { service, calls } = fakeService();
   await mount(container, service, {
     ...CHIEF,
-    engine: { harness: "claude", model: "claude-opus-5-5", effort: "high" },
+    engine: { harness: "codex", model: "gpt-6-astra", effort: "high" },
   });
   const picker = byLabel<HTMLSelectElement>(container, t("chief.backend.title"));
-  expect(picker.value).toBe("claude");
-  await choose(picker, "");
+  expect(picker.value).toBe("codex");
+  await choose(byLabel<HTMLSelectElement>(container, t("chief.backend.effort")), "low");
   expect(calls.some((call) => call.op === "checkBackend")).toBe(false);
   await save(container);
-  expect(lastSave(calls)?.engine).toEqual({ harness: "", model: "", effort: "" });
+  expect(lastSave(calls)?.engine).toEqual({ effort: "low" });
 });
 
 async function openBringYourOwn(container: HTMLElement) {
@@ -362,7 +362,7 @@ test("Bring your own sends the key to the host once, keeps no copy, and saves on
   // The host's hello turn runs; until it passes the Chief's backend stays as it was.
   expect(calls.filter((call) => call.op === "checkBackend").map((call) => call.args[0])).toEqual(["acme"]);
   expect(container.textContent).toContain(t("chief.backend.checking"));
-  expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).value).toBe("");
+  expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).value).toBe("claude");
   await act(async () => checks[0]!.answer({ ok: true, steps: [{ name: "prompt", ok: true }] }));
   await flush();
   expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).value).toBe("acme");
@@ -391,7 +391,7 @@ test("a failed check shows the failing step and its fix, and the backend is not 
   await flush();
   expect(container.textContent).toContain(strings.format("chief.backend.failed", "prompt"));
   expect(container.textContent).toContain(strings.format("chief.backend.fix", "Check the API key."));
-  expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).value).toBe("");
+  expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).value).toBe("claude");
   await save(container);
   expect(lastSave(calls)?.engine).toBeUndefined();
   expect(keyAnywhere(container)).toBe(false);
@@ -545,63 +545,22 @@ test("Bring your own: an OpenAI-compatible endpoint's Chief saves the model id t
   expect(lastSave(calls)!.engine).toEqual({ harness: "acme", model: "byo/acme-1" });
 });
 
-test("the lock switch sends locked, and only when it changed", async () => {
+test("Edit Chief omits lock, history, and agent harnesses, and defaults an empty name avatar to CH", async () => {
   const container = installDom();
-  const { service, calls } = fakeService();
+  const { service } = fakeService();
   await mount(container, service, CHIEF);
-  // The lock is an animated switch (role switch, aria-checked), not a checkbox (#47688).
-  const lock = container.querySelector<HTMLElement>('[role="switch"][data-chief-lock]')!;
-  expect(lock.getAttribute("aria-label")).toBe(t("chief.lock.title"));
-  expect(lock.getAttribute("aria-checked")).toBe("false");
-  await save(container);
-  expect(lastSave(calls)?.locked).toBeUndefined();
-  await click(lock);
-  expect(lock.getAttribute("aria-checked")).toBe("true");
-  await save(container);
-  expect(lastSave(calls)?.locked).toBe(true);
+  expect(container.querySelector('[role="switch"][data-chief-lock]')).toBeNull();
+  expect(container.querySelector("[data-chief-history]")).toBeNull();
+  expect(container.querySelector('[aria-label="claude"]')).toBeNull();
+  await type(byLabel(container, t("chief.field.name")), "");
+  expect(container.querySelector(".ce-picture .hc-avatar")?.textContent).toBe("CH");
 });
 
-test("History lists each revision with when, who and what changed", async () => {
-  const container = installDom();
-  const { service, calls } = fakeService();
-  await mount(container, service, CHIEF);
-  expect(calls.find((call) => call.op === "history")?.args).toEqual([CHIEF.id]);
-  const rows = [...container.querySelectorAll<HTMLElement>("[data-chief-history] .ce-history-row")];
-  expect(rows.map((row) => row.dataset.rev)).toEqual(["3", "2", "1"]);
-  expect(rows[0]!.querySelector(".ce-history-what")!.textContent).toBe(t("chief.change.instructions"));
-  expect(rows[0]!.querySelector(".ce-history-who")!.textContent).toBe("Chief");
-  expect(rows[0]!.textContent).toContain(t("chief.history.current"));
-  expect(rows[1]!.querySelector(".ce-history-what")!.textContent).toBe(t("chief.change.name"));
-  expect(rows[1]!.querySelector(".ce-history-who")!.textContent).toBe(t("chief.history.you"));
-  expect(rows[2]!.querySelector(".ce-history-what")!.textContent).toBe(t("chief.history.created"));
-  expect(rows[2]!.querySelector("time")!.getAttribute("dateTime")).toBe("2026-10-10T09:00:00Z");
-});
-
-test("Undo Last Change and Restore This Version send chief.profile.undo, and the fields follow", async () => {
-  const container = installDom();
-  const { service, calls } = fakeService();
-  await mount(container, service, CHIEF);
-  await click(button(container, t("chief.history.undo")));
-  expect(calls.filter((call) => call.op === "undo").map((call) => call.args)).toEqual([[CHIEF.id, undefined]]);
-  expect(byLabel<HTMLTextAreaElement>(container, t("chief.field.instructions")).value).toBe("");
-
-  const restore = container.querySelector<HTMLElement>('[data-chief-history] [data-rev="1"] button')!;
-  expect(restore.textContent).toBe(t("chief.history.restore"));
-  await click(restore);
-  expect(calls.filter((call) => call.op === "undo").map((call) => call.args)).toEqual([
-    [CHIEF.id, undefined],
-    [CHIEF.id, 1],
-  ]);
-  expect(byLabel<HTMLInputElement>(container, t("chief.field.name")).value).toBe("Boss");
-});
-
-test("without the host's relay the gesture fields, the backend and the lock show read-only", async () => {
+test("without the host's relay the gesture fields and backend show read-only", async () => {
   const container = installDom();
   const { service } = fakeService(false);
   await mount(container, service, CHIEF);
   expect(byLabel<HTMLSelectElement>(container, t("chief.backend.title")).disabled).toBe(true);
-  const lock = container.querySelector<HTMLButtonElement>('[role="switch"][data-chief-lock]')!;
-  expect(lock.disabled || lock.getAttribute("aria-disabled") === "true").toBe(true);
-  expect(button(container, t("chief.history.undo")).disabled).toBe(true);
+  expect(container.querySelector<HTMLFieldSetElement>("fieldset.ce-grant")!.disabled).toBe(true);
   expect(byLabel<HTMLInputElement>(container, t("chief.field.name")).disabled).toBe(false);
 });

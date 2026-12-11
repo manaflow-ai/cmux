@@ -593,6 +593,13 @@ public struct AgentChatTranscript: View {
     var placement: ChatDockPlacement
     var onUserScroll: ((CGFloat) -> Void)?
     @State private var warningTrigger = 0
+    /// The transcript is on screen (not left, nor under a page pushed over it).
+    @State private var onScreen = false
+    /// This view's part in ``AgentChatStore/reading``.
+    @State private var reader = ChatReader()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.chatFaceHidden) private var faceHidden
+    @Environment(\.chatPageAway) private var pageAway
     @AppStorage(DevSwitch.chatTelegram.key) private var chatTelegram = "off"
     /// A file the agent named (a link in an answer, a tool call's path, a diff's
     /// file), previewed full screen from the Mac.
@@ -625,6 +632,19 @@ public struct AgentChatTranscript: View {
         self.placement = placement
         self.topInset = topInset
         self.onUserScroll = onUserScroll
+    }
+
+    /// Tells the store whether the person reads the chat in this view now.
+    private func updateReading(onScreen: Bool) {
+        reader.show(store, reading: ChatReader.reads(onScreen: onScreen, active: scenePhase == .active,
+                                                     following: surface.following, faceHidden: faceHidden,
+                                                     pageAway: pageAway, covered: covered))
+    }
+
+    /// A sheet or a full-screen preview this transcript presents covers it.
+    private var covered: Bool {
+        filePreview != nil || surface.showArtifacts || surface.showStatus || surface.showCopyChoices
+            || surface.showDisplaySettings || surface.editingEarlier != nil
     }
 
     public var body: some View {
@@ -717,6 +737,18 @@ public struct AgentChatTranscript: View {
         // The chat left the screen (not a page pushed over it, such as Session Info): what it
         // was reading stops.
         .onDisappear { if surface.parityRoute == nil { ChatReadAloud.shared.stopIfReading(chat: store.summary.id) } }
+        // The person reads the chat while it shows, the app is active and the view is at its
+        // newest row: the Mac hears it was seen (`AgentChatStore.reading`), as from its own page.
+        .onAppear { onScreen = true; updateReading(onScreen: true) }
+        .onDisappear { onScreen = false; updateReading(onScreen: false) }
+        .onChange(of: scenePhase) { updateReading(onScreen: onScreen) }
+        .onChange(of: surface.following) { updateReading(onScreen: onScreen) }
+        .onChange(of: faceHidden) { updateReading(onScreen: onScreen) }
+        .onChange(of: pageAway) { updateReading(onScreen: onScreen) }
+        .onChange(of: covered) { updateReading(onScreen: onScreen) }
+        // A chat that started here is rebuilt on its session's own store (StartOnSendAgentSource),
+        // and a terminal's chat face can move to another session: the old store stops reading.
+        .onChange(of: ObjectIdentifier(store)) { updateReading(onScreen: onScreen) }
         .sheet(item: $surface.editingEarlier) { edit in
             if let actions = surface.tabActions {
                 EarlierPromptEditSheet(edit: edit, actions: actions)
@@ -1069,6 +1101,9 @@ struct UserBubble: View {
     let attachments: [AgentAttachment]
     /// The transcript's key for Show more (`PromptFold`); nil never folds.
     var foldKey: String?
+    /// The bubble's menu on a hold (the person's own message in a transcript, Aziz 2026-12-10);
+    /// nil: a hold selects its text.
+    var menu: UserBubbleMenu?
     @State private var localOpen = false
     @Environment(\.chatDisclosures) private var disclosures
     @Environment(\.transcriptFoldHold) private var holdFold
@@ -1088,7 +1123,7 @@ struct UserBubble: View {
             .padding(.vertical, 11)
             .foregroundStyle(Color.cmuxMobileChatBubbleText.map(AnyShapeStyle.init) ?? AnyShapeStyle(.primary))
             .background(Color.cmuxMobileChatBubble, in: .rect(cornerRadius: 20, style: .continuous))
-            .textSelection(.enabled)
+            .modifier(UserBubbleHold(menu: menu))
         }
         .horizontalContainerRelativeFrame(alignment: .trailing) { Self.maxWidth(in: $0) }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -1123,6 +1158,61 @@ struct UserBubble: View {
     /// 80% of the column, at most 560 pt: on an unfolded foldable's wide screen 80% would
     /// run a prompt's lines across most of it. The native row measures with the same rule.
     nonisolated static func maxWidth(in column: CGFloat) -> CGFloat { min(column * 0.8, 560) }
+}
+
+/// A hold on the bubble: its menu when it has one (the bubble lifts as the preview), else the
+/// system's text selection.
+private struct UserBubbleHold: ViewModifier {
+    let menu: UserBubbleMenu?
+
+    func body(content: Content) -> some View {
+        if let menu {
+            content
+                .contentShape(.contextMenuPreview, .rect(cornerRadius: 20, style: .continuous))
+                .contextMenu { UserBubbleMenuItems(menu: menu) }
+        } else {
+            content.textSelection(.enabled)
+        }
+    }
+}
+
+/// The person's message's menu as the SwiftUI bubble shows it (every bubble at accessibility
+/// sizes, one with attachments or a reply's quote): the native row's rows
+/// (`ChatNativeRowActions.messageMenu`). Select Text opens the text in a sheet here; the native
+/// bubble selects it in place.
+struct UserBubbleMenu {
+    let text: String
+    let at: Date
+    /// The prompt's turn (Edit and Resend, Bookmark, Read Aloud); nil for a steered message.
+    var turnID: String?
+    var isLast = false
+    let context: ChatRowContext
+}
+
+private struct UserBubbleMenuItems: View {
+    let menu: UserBubbleMenu
+
+    var body: some View {
+        Section(AgentTurn.menuTimestamp(menu.at)) {
+            Button(PromptMenuText.copy, systemImage: "doc.on.doc") { UIPasteboard.general.string = menu.text }
+            Button(PromptMenuText.selectText, systemImage: "selection.pin.in.out") {
+                SelectableTextView(menu.text, identifier: "chat.selectText.sheet").present()
+            }
+        }
+        Section {
+            if let turnID = menu.turnID {
+                if menu.isLast {
+                    Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editAndResend(turnID: turnID) }
+                } else if menu.context.canEditEarlier(turnID: turnID) {
+                    Button(PromptMenuText.editAndResend, systemImage: "pencil") { menu.context.editEarlier(turnID: turnID) }
+                }
+            }
+            Button(PromptMenuText.share, systemImage: "square.and.arrow.up") { ChatShare.present(menu.text) }
+        }
+        if let turnID = menu.turnID {
+            Section { ChatPolishMenuButtons(store: menu.context.store, turnID: turnID, prompt: menu.text) }
+        }
+    }
 }
 
 extension UserBubble {

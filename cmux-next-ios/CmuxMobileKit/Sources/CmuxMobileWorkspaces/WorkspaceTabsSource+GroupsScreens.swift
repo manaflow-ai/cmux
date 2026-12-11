@@ -48,7 +48,8 @@ extension WorkspaceTabsSource {
 
     // MARK: Screens
 
-    /// The page menu's Screens row: the workspace's screens on the Mac, pushed.
+    /// The Screens page's menu row: the workspace's screens on the Mac, pushed. In no menu for now:
+    /// hidden until the page is redesigned (Aziz, 2026-12-06); `route = .screens` still opens it.
     func screensItems(_ tab: WorkspaceTab) -> [TabsKitMenuItem] {
         guard canEditTabs, let screens = workspace?.screens, !screens.isEmpty else { return [] }
         let title = screens.count > 1 ? "Screens (\(screens.count))" : "Screens"
@@ -191,7 +192,7 @@ struct PageToast: View {
         ZStack {
             if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(CmuxMobileTheme.standard.type.meta.weight(.semibold))

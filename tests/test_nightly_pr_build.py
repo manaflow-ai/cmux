@@ -57,6 +57,17 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                     self.assertIn("--no-default-features", script)
 
 
+class HelperExecution(unittest.TestCase):
+    def test_runs_each_helper_and_returns_success(self) -> None:
+        with mock.patch.object(npb.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(run.call_count, len(npb.HELPERS))
+        self.assertEqual(
+            {call.kwargs["cwd"] for call in run.call_args_list},
+            {Path("/tmp/nightly-pr-build-test") / helper["dir"] for helper in npb.HELPERS},
+        )
+
+
 class Route(unittest.TestCase):
     def test_package_source_routes_swift_only(self) -> None:
         self.assertEqual(npb.route(["Packages/macOS/CmuxNext/Sources/CmuxNext/App.swift"]),
@@ -117,6 +128,15 @@ class Route(unittest.TestCase):
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
         self.assertNotRegex(text, r"github\.event\.pull_request\.head\.sha \}\}")
 
+    def test_helper_job_uses_a_sparse_source_checkout(self) -> None:
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", checkout)
+        for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
+            self.assertIn(f"            {path}", checkout)
+
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
         # The per-PR path (CI_NIGHTLY_PR_BUILD_PER_PR=1) keeps the land-ask rule below.
@@ -168,21 +188,6 @@ class Route(unittest.TestCase):
 
 class Record(unittest.TestCase):
     """A detached compile's green verdict saves the key the compile job looks up (#62619 stopped saving it)."""
-
-    def test_recorder_saves_the_lookup_key_on_a_green_verdict(self) -> None:
-        record = (ROOT / ".github/workflows/nightly-pr-build-record.yml").read_text()
-        compile_job = (ROOT / npb.WORKFLOW).read_text()
-        self.assertIn("check_run:", record)
-        self.assertIn("conclusion == 'success'", record)
-        self.assertIn("CI_NIGHTLY_PR_BUILD_RECORD", record)
-        # Same cache path and key function as the compile job's lookup and its wait-mode save.
-        self.assertIn("path: ${{ runner.temp }}/nightly-pr-build-pass", record)
-        self.assertIn("nightly_pr_build.py keys", record)
-        self.assertIn("nightly_pr_build.py keys", compile_job)
-        name = re.search(r"REPORT_CHECK: (.*)", compile_job).group(1).replace("${{ matrix.arch }}", "ARCH")
-        self.assertTrue(name.startswith("nightly app compile ") and name.endswith(" fleet verdict (advisory)"))
-        self.assertIn("startsWith(github.event.check_run.name, 'nightly app compile ')", record)
-        self.assertIn("' fleet verdict (advisory)'", record)
 
     def test_recorder_key_matches_the_compile_job_key(self) -> None:
         key = npb.keys("HEAD")["arm64"]

@@ -216,18 +216,18 @@ impl Client {
     }
 
     async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::hub::VERSION}});
+        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to
         // the socket of the daemon that issued it (never to another daemon,
         // or whatever listens on a path the agent pointed the CLI at).
         let caller = |k: &str| crate::tool_env::var(k).filter(|v| !v.is_empty());
-        let issuer = caller(crate::hub::person::CALLER_SOCKET_ENV);
+        let issuer = caller(crate::person_tokens::CALLER_SOCKET_ENV);
         let mut meta = serde_json::Map::new();
         if include_caller
             && let (Some(id), Some(token), true) = (
                 caller("ACPMUX_SESSION_ID"),
-                caller(crate::hub::person::CALLER_TOKEN_ENV),
+                caller(crate::person_tokens::CALLER_TOKEN_ENV),
                 issuer.is_some_and(|socket| Path::new(&socket) == self.socket),
             )
         {
@@ -481,7 +481,7 @@ impl Client {
         }
         // A peer may return the same raw id as a local session. Keep the owner
         // namespace on the tag request just like prompts and lifecycle calls.
-        let Some(id) = crate::cli::resolve::routed_id(reply).ok() else { return };
+        let Some(id) = crate::session_identity::routed_id(reply).ok() else { return };
         let set = json!({ crate::meta_fields::SPAWNED_BY_TAG: parent });
         let _ = self.send_request(method::MUX_TAG, json!({"sessionId": id, "set": set})).await;
     }
@@ -755,8 +755,8 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
     let panic = recent_panic(&crate::config::panic_log_path(), now_ms, pid);
     let (cause, why) = closed_cause(pid, alive, socket, panic.as_ref());
     let build = match daemon_build {
-        Some(b) if b != crate::hub::build() => {
-            format!(" It ran build {b}; this command is build {}.", crate::hub::build())
+        Some(b) if b != crate::build_info::build() => {
+            format!(" It ran build {b}; this command is build {}.", crate::build_info::build())
         }
         _ => String::new(),
     };

@@ -1,0 +1,425 @@
+/* Settings > Cloud (V1 Paged Card — Ultra-Lean Monochrome Phase 1).
+   Inherits every surface, ink, hairline, control and motion token from Settings Phase 1 (look.css / refined.css). */
+
+:root[data-settings-look="refined"] .settings .cloud-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-sec-head .group-title {
+  margin: 0;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-sec-meta {
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-ext-ico {
+  width: 12px;
+  height: 12px;
+  opacity: 0.72;
+  flex: none;
+}
+
+/* Monochrome 4px progress bar (Compute pool & Machine disk) */
+:root[data-settings-look="refined"] .settings .cloud-meter-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-meter-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-meter-fig {
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-meter-track {
+  position: relative;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 9%, transparent);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--polish-ink) 72%, transparent);
+  transition: width 200ms ease-out;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-meter-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Machines V1 Paged Card: concentric 6px inset search toolbar */
+:root[data-settings-look="refined"] .settings .cloud-toolbar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 14px 6px 6px;
+  flex-wrap: wrap;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-inline-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 210px;
+  max-width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-inline-search-ico {
+  position: absolute;
+  left: 9px;
+  width: 13px;
+  height: 13px;
+  color: var(--polish-placeholder);
+  pointer-events: none;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-inline-search input {
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 28px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
+  color: var(--polish-ink);
+  font-size: var(--text-detail, 12px);
+  outline: none;
+  transition: box-shadow var(--polish-duration, 120ms) ease-out;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-inline-search input::placeholder {
+  color: var(--polish-placeholder);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-inline-search input:focus {
+  box-shadow: inset 0 0 0 1px var(--look-control-line);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-text-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-tfilter {
+  all: unset;
+  box-sizing: border-box;
+  position: relative;
+  padding: 4px 0;
+  font-size: var(--text-detail, 12px);
+  font-weight: 450;
+  color: var(--polish-muted);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  transition: color var(--polish-duration, 120ms) ease-out;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-tfilter-cnt {
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .cloud-tfilter:hover {
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .cloud-tfilter[aria-pressed="true"] {
+  color: var(--polish-ink);
+  box-shadow: inset 0 -1.5px 0 var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-tfilter[aria-pressed="true"] .cloud-tfilter-cnt {
+  color: var(--polish-muted);
+}
+
+/* Machine rows & concentric monochrome drawer */
+:root[data-settings-look="refined"] .settings .cloud-machines-body > * + *,
+:root[data-settings-look="refined"] .settings .cloud-toolbar-row + .cloud-machines-body {
+  box-shadow: inset 0 1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-item + .cloud-m-item {
+  box-shadow: inset 0 1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-row {
+  padding: 11px var(--look-row-pad-x);
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  transition: background-color 110ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .cloud-m-row:hover {
+    background: color-mix(in srgb, var(--polish-ink) 2.5%, transparent);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-item.is-open > .cloud-m-row {
+  background: color-mix(in srgb, var(--polish-ink) 2.5%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-rate {
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+  min-width: 54px;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--polish-placeholder);
+  flex: none;
+  transition: transform 150ms ease-out;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-chev.is-open {
+  transform: rotate(90deg);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-m-drawer {
+  margin: 0;
+  padding: 12px var(--look-row-pad-x) 14px;
+  border-top: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-drawer-note {
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+  line-height: 1.42;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-disk-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-disk-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-detail, 12px);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-disk-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-drawer-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-drawer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-kv-inline {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-kv-title {
+  font-size: var(--text-body, 13px);
+  font-weight: 450;
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-kv-count {
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-placeholder);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-snap-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-snap-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid var(--look-line);
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-snap-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-snap-line:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-link-btn {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-detail, 12px);
+  font-weight: 450;
+  color: var(--polish-muted);
+  padding: 2px 6px;
+  border-radius: var(--ds-radius-control);
+  transition: color 120ms ease-out, background-color 120ms ease-out;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .cloud-link-btn:hover:not(:disabled) {
+    color: var(--polish-ink);
+    background: var(--polish-hover);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .cloud-link-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-drawer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--look-line);
+}
+
+/* Paged footer */
+:root[data-settings-look="refined"] .settings .cloud-pager-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px var(--look-row-pad-x);
+  box-shadow: inset 0 1px 0 var(--look-line);
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-pager-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-pager-page {
+  min-width: 44px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--polish-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signed-out callout */
+:root[data-settings-look="refined"] .settings .cloud-signedout-callout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-signedout-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-signedout-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .cloud-signedout-body {
+  font-size: var(--text-detail, 12px);
+  line-height: 1.45;
+  color: var(--polish-muted);
+  max-width: 56ch;
+}
+
+:root[data-settings-look="refined"] .settings .cloud-signedout-foot {
+  margin-top: 10px;
+  padding: 0 2px;
+  font-size: var(--text-detail, 12px);
+  color: var(--polish-placeholder);
+}

@@ -14,6 +14,8 @@ The case-insensitive filesystem is simulated, so the test bites on Linux too.
 from __future__ import annotations
 
 import importlib.util
+import io
+import json
 import os
 import sys
 import tempfile
@@ -172,6 +174,177 @@ class GlobReadsCase(unittest.TestCase):
 
     def test_a_pattern_literal_is_a_pattern_read(self):
         self.assertEqual(self.graph.literal_reads(self.tests), ["webviews/src/pages/*/main.tsx"])
+
+
+class DroppedTargetCase(unittest.TestCase):
+    """A dump that lacks a target the manifest still declares writes nothing (exit 3).
+
+    The base autofix at 22c399fcf71e (0355502c4020) wrote a graph from a dump of another manifest:
+    CmuxNextFeedbackTests left the graph while Package.swift kept it, and no check ran its tests.
+    """
+
+    MANIFEST = (
+        'let package = Package(\n'
+        '    name: "CmuxNext",\n'
+        '    targets: [\n'
+        '        .target(name: "Core"),\n'
+        '        .target(\n'
+        '            name: "Feedback",\n'
+        '            dependencies: ["Core"]\n'
+        '        ),\n'
+        '        .testTarget(\n'
+        '            // Help > Send Feedback\n'
+        '            name: "FeedbackTests",\n'
+        '            dependencies: ["Feedback"]\n'
+        '        ),\n'
+        '    ]\n'
+        ')\n'
+    )
+
+    def setUp(self):
+        self.graph = load_graph_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.package = self.root / "Packages" / "macOS" / "CmuxNext"
+        (self.package / "Tests" / "FeedbackTests").mkdir(parents=True)
+        (self.package / "Package.swift").write_text(self.MANIFEST, encoding="utf-8")
+        self.path = self.package / "ci-target-graph.json"
+        for name, value in (("ROOT", self.root), ("PACKAGE", self.package), ("GRAPH", self.path)):
+            patcher = mock.patch.object(self.graph, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        full = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                         ("FeedbackTests", "test", ["Feedback"]), ("Removed", "regular", []))
+        self.assertEqual(self.graph.main(["--dump", str(full)]), 0)
+        self.committed = self.path.read_text(encoding="utf-8")
+
+    def dump(self, *targets) -> Path:
+        manifest = {"dependencies": [], "targets": [
+            {"name": name, "type": kind, "dependencies": [{"byName": [d, None]} for d in deps]}
+            for name, kind, deps in targets
+        ]}
+        path = self.root / f"dump-{len(targets)}-{targets[-1][0]}.json"
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        return path
+
+    def test_a_dump_without_a_declared_target_writes_nothing(self):
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("FeedbackTests", err.getvalue())
+        self.assertNotIn("Removed", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_a_target_the_manifest_no_longer_declares_leaves_the_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]), ("FeedbackTests", "test", ["Feedback"]))
+        self.assertEqual(self.graph.main(["--dump", str(current)]), 0)
+        targets = json.loads(self.path.read_text(encoding="utf-8"))["targets"]
+        self.assertEqual(sorted(targets), ["Core", "Feedback", "FeedbackTests"])
+
+    def test_every_target_call_counts_as_a_declaration(self):
+        text = (
+            '.target(name: "A") .testTarget(\n /* why */ name: "B") .plugin(name: "C", capability: .buildTool())\n'
+            '.executableTarget(name: "D") .binaryTarget(name: "E", path: "e") .systemLibrary(name: "F")\n'
+            'let appleOnly: Set<String> = ["G"]\n'
+        )
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text),
+                         ["A", "B", "C", "D", "E", "F"])
+
+    def test_a_commented_out_target_is_not_declared(self):
+        text = (
+            '// .testTarget(name: "Line"),\n'
+            '/* .target(\n    name: "Block") */\n'
+            '.target(name: "Kept", url: "https://example.com/x") // .target(name: "Trailing")\n'
+        )
+        self.assertEqual(self.graph.missing_declared({"targets": {}}, text), ["Kept"])
+
+    def test_a_new_target_missing_from_dump_is_refused(self):
+        manifest = self.MANIFEST + '\nlet leaf = Target.target(name: "NewLeaf")\n'
+        (self.package / "Package.swift").write_text(manifest, encoding="utf-8")
+        stale = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                          ("FeedbackTests", "test", ["Feedback"]))
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--reach", "--dump", str(stale)]), self.graph.REFUSED)
+        self.assertIn("NewLeaf", err.getvalue())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+        self.path.unlink()
+        with mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
+        self.assertFalse(self.path.exists())
+
+    def test_linux_only_ffi_is_not_required_in_apple_graph(self):
+        manifest = '.binaryTarget(name: "CCmuxAppFFI")\n.systemLibrary(name: "CCmuxAppFFILinux")'
+        self.assertEqual(self.graph.missing_declared({"targets": {"CCmuxAppFFI": {}}}, manifest), [])
+
+    def test_dump_package_ignores_ambient_linux_target_selection(self):
+        with mock.patch.dict(self.graph.os.environ, {"CMUX_SWIFTPM_TARGET_LINUX": "1"}):
+            with mock.patch.object(self.graph.subprocess, "run", return_value=mock.Mock(stdout='{"targets": []}')) as run:
+                self.assertEqual(self.graph.dump_package(None), {"targets": []})
+            self.assertNotIn("CMUX_SWIFTPM_TARGET_LINUX", run.call_args.kwargs["env"])
+            self.assertEqual(self.graph.os.environ["CMUX_SWIFTPM_TARGET_LINUX"], "1")
+
+    def test_reach_uses_the_supplied_dump_without_writing_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]))
+        files = ["Packages/macOS/CmuxNext/Sources/Core/a.swift",
+                 "Packages/macOS/CmuxNext/Sources/Feedback/b.swift",
+                 "Packages/macOS/CmuxNext/Tests/FeedbackTests/test.swift"]
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=files):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--reach", "--dump", str(current)]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["targets"][0]["target"], "Core")
+        self.assertEqual(report["targets"][0]["reachable_swift_files"], 2)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_the_refusal_is_not_argparse_usage_status(self):
+        self.assertNotEqual(self.graph.REFUSED, 2)
+
+
+class SourceReachCase(unittest.TestCase):
+    def test_diamond_counts_files_once_and_excludes_tests_and_plugins(self):
+        graph = {"targets": {
+            "Base": {"kind": "regular", "path": "Sources/Base", "targets": []},
+            "Left": {"kind": "regular", "path": "Sources/Left", "targets": ["Base"]},
+            "Right": {"kind": "regular", "path": "Sources/Right", "targets": ["Base"]},
+            "App": {"kind": "executable", "path": "Sources/App", "targets": ["Left", "Right"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["Base"]},
+            "Plugin": {"kind": "plugin", "path": "Plugins/Plugin", "targets": ["Base"]},
+        }}
+        files = [
+            "Sources/Base/a.swift", "Sources/Base/nested/b.swift",
+            "Sources/Left/c.swift", "Sources/Right/d.swift", "Sources/App/e.swift",
+            "Sources/Alone/f.swift", "Tests/Tests/t.swift", "Plugins/Plugin/p.swift",
+            "Sources/Base/README.md", "Sources/BaseExtra/stray.swift",
+        ]
+        report = load_graph_module().source_reach(graph, files + files)
+        rows = {row["target"]: row for row in report["targets"]}
+        self.assertEqual(report["total_unique_swift_files"], 6)
+        self.assertEqual(set(rows), {"Base", "Left", "Right", "App", "Alone"})
+        self.assertEqual(report["targets"][0]["target"], "Base")
+        self.assertEqual(rows["Base"]["own_swift_files"], 2)
+        self.assertEqual(rows["Base"]["direct_dependents"], ["Left", "Right"])
+        self.assertEqual(rows["Base"]["reachable_targets"], ["App", "Base", "Left", "Right"])
+        self.assertEqual(rows["Base"]["reachable_swift_files"], 5)
+        self.assertEqual(rows["Left"]["reachable_swift_files"], 2)
+        self.assertEqual(rows["App"]["reachable_swift_files"], 1)
+        self.assertEqual(rows["Alone"]["reachable_swift_files"], 1)
+
+    def test_empty_and_overlapping_source_directories(self):
+        module = load_graph_module()
+        self.assertEqual(module.source_reach({"targets": {}}, [])["total_unique_swift_files"], 0)
+        graph = {"targets": {
+            "A": {"kind": "regular", "path": "Sources/A", "targets": []},
+            "B": {"kind": "regular", "path": "Sources/A/B", "targets": ["A"]},
+        }}
+        result = module.source_reach(graph, ["Sources/A/a.swift", "Sources/A/B/b.swift"])
+        self.assertEqual(result["total_unique_swift_files"], 2)
+        self.assertEqual(result["targets"][0]["reachable_swift_files"], 2)
 
 
 if __name__ == "__main__":

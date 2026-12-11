@@ -303,7 +303,8 @@ a.table-row:hover, .table-row.on { background: var(--surface); }
 .chip-thumb { width: 18px; height: 18px; object-fit: cover; vertical-align: middle; margin-right: 6px; }
 .msg.user .attached-image { display: block; max-width: 320px; max-height: 240px; margin: 0 0 6px auto; }
 .tool-output.term { white-space: pre-wrap; }
-.gh-card { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; margin-bottom: 8px; border: 1px solid var(--line); }
-.gh-card .toolbar { flex: 1 1 320px; margin: 0; }
+.gh-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; margin-bottom: 8px; border: 1px solid var(--line); }
+.gh-card-primary { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gh-card .toolbar { width: 100%; margin: 0; }
 .build-log { margin: 0 0 8px; padding: 10px 12px; max-height: 260px; overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; background: color-mix(in srgb, currentColor 5%, transparent); border: 1px solid var(--line); border-top: 0; }
 .sub-head { font-size: 13px; font-weight: 600; margin: 16px 0 8px; }
