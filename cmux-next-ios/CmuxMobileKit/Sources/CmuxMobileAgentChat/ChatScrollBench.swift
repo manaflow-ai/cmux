@@ -391,9 +391,9 @@ final class ChatScrollBench: NSObject {
             stats.seedMissKinds["r " + detail, default: 0] += 1
             runMissKinds["r " + detail, default: 0] += 1
         }
-        if name == "chat.sizedOffWindowMiss", runMissKinds.count < 60 {
-            stats.seedMissKinds["offWindow " + detail, default: 0] += 1
-            runMissKinds["offWindow " + detail, default: 0] += 1
+        if name == "chat.fitMiss", runMissKinds.count < 60 {
+            stats.seedMissKinds["fit " + detail, default: 0] += 1
+            runMissKinds["fit " + detail, default: 0] += 1
         }
         if name == "chat.shift" || name == "chat.shift.anim" {
             let text = (name == "chat.shift" ? "" : "anim ") + detail
@@ -1029,7 +1029,7 @@ final class ChatScrollBench: NSObject {
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
-            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "seedCheck": ChatListEngine.checksInWindow ? "window" : "first",
+            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content",
             "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
             "truth": ChatShiftRecorder.isWanted,
         ]

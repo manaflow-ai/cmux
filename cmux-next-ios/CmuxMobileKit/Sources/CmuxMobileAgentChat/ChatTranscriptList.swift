@@ -638,16 +638,8 @@ final class ChatRowCell: UICollectionViewCell {
     #endif
 
     #if DEBUG
-    /// A sizing pass came while the cell was in no window and was not taken (`chat.seedCheck` at
-    /// `window`): the cell sizes itself once it is in one.
-    private var owesSizing = false
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        guard owesSizing, window != nil else { return }
-        owesSizing = false
-        invalidateIntrinsicContentSize()
-    }
+    /// Sizing passes this cell has measured in (`chat.fitMiss` says which was its first).
+    private var fits = 0
     #endif
 
     override func preferredLayoutAttributesFitting(_ attributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutAttributes {
@@ -656,22 +648,26 @@ final class ChatRowCell: UICollectionViewCell {
             self.known = nil
             if abs(known.width - attributes.size.width) < 0.5, abs(known.height - attributes.size.height) < 0.5 { return attributes }
         }
-        // A cell the list made ahead is sized before it is in a window. A SwiftUI row that sizes itself
-        // against its container (a steered message's bubble is 80% of it) has none there: it measured
-        // one letter wide, 359 to 1,885 pt tall for a bubble of 43 to 97 pt, the row took that height,
-        // and the cell measured again in its window 1 to 195 ms later put it back (every one of the 13
-        // first-show misses on two iPhones in five days, 2026-12-07 to 12-11). With `chat.seedCheck` at
-        // `window` the height the row was laid out at stands until the cell can measure itself where it
-        // draws; `chat.sizedOffWindow` counts the passes taken with no window.
+        // A cell just made has not been laid out: its content view is not the cell's width yet. A SwiftUI
+        // row that sizes itself against its container (a steered message's bubble is 80% of it) wraps
+        // one letter wide there: 577 pt for a bubble of 43 pt, 2,326 pt for one of 116 pt (the scroll
+        // bench, 2026-12-11), 359 to 1,885 pt on two iPhones (every one of their 13 first-show misses in
+        // five days). The row took that height, and the cell's next measure, laid out by then, put it
+        // back. The off-screen measure lays its cell out first (`ChatSteadyHeights.measure`), so the
+        // height the row went in at was right both times. `chat.cellFit` at `cell` does the same here.
         #if DEBUG
-        if window == nil {
-            if ChatListEngine.checksInWindow {
-                owesSizing = true
-                ChatPerfSignal.count("chat.sizedOffWindowSkipped")
-                return attributes
+        let contentWidth = contentView.bounds.width
+        if abs(contentWidth - attributes.size.width) > 0.5 {
+            ChatPerfSignal.count("chat.sizedUnlaid")
+            if ChatListEngine.fitsCell {
+                setNeedsLayout()
+                layoutIfNeeded()
+                if abs(contentView.bounds.width - attributes.size.width) > 0.5 {
+                    contentView.frame = CGRect(x: 0, y: 0, width: attributes.size.width, height: attributes.size.height)
+                }
             }
-            ChatPerfSignal.count("chat.sizedOffWindow")
         }
+        fits += 1
         #endif
         // The hosted view applies a new configuration, and a disclosure change its views read
         // themselves, in its own layout pass. Measured before it (the sizing pass right after a
@@ -690,9 +686,11 @@ final class ChatRowCell: UICollectionViewCell {
         fitted.size = CGSize(width: attributes.size.width, height: max(1, ceil(size.height)))
         (fitted as? ChatRowAttributes)?.shown = shown
         #if DEBUG
-        // Sized with no window, to another height than the row was laid out at.
-        if window == nil, abs(fitted.size.height - attributes.size.height) > 0.5 {
-            ChatPerfSignal.event("chat.sizedOffWindowMiss", String(format: "%@ %.0f->%.0f", costKind, Double(attributes.size.height), Double(fitted.size.height)))
+        // Measured to another height than the row was laid out at: what the cell was when it measured.
+        if abs(fitted.size.height - attributes.size.height) > 0.5 {
+            ChatPerfSignal.event("chat.fitMiss", String(format: "%@ fit%d content %.0f of %.0f win%d %.0f->%.0f", costKind, fits, Double(contentWidth),
+                                                        Double(attributes.size.width), window == nil ? 0 : 1, Double(attributes.size.height),
+                                                        Double(fitted.size.height)))
         }
         #endif
         return fitted

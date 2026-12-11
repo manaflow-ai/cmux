@@ -63,6 +63,8 @@ final class ChatShiftRecorder {
     static let eventsPerSecond = 6
     /// A run of shift frames is sent once it is this long, without waiting for its end.
     static let runFrames = 8
+    /// An event's detail, as long as the dashboard keeps (`PerfDashboardCore`, the Mac's collector).
+    static let detailLength = 200
 
     /// `CMUX_MOBILE_CHAT_SHIFTS=0` or `1` says it for one launch; otherwise on while the dashboard's
     /// sampler, the performance monitor or the scroll bench runs.
@@ -136,6 +138,8 @@ final class ChatShiftRecorder {
 
     private struct Run {
         var began: CFTimeInterval
+        /// When its last frame was taken.
+        var ended: CFTimeInterval = 0
         var state: String
         var row: String
         var y: CGFloat
@@ -211,8 +215,8 @@ final class ChatShiftRecorder {
     private func note(_ text: String, readerAsked: Bool) {
         let now = CACurrentMediaTime()
         if readerAsked { askedUntil = now + 0.6 }
-        causes.append((now, String(text.prefix(40))))
-        if causes.count > 12 { causes.removeFirst(causes.count - 12) }
+        causes.append((now, String(text.prefix(48))))
+        if causes.count > 16 { causes.removeFirst(causes.count - 16) }
     }
 
     /// A layout pass ended: what it leaves is the next frame, unless another pass follows first.
@@ -355,9 +359,9 @@ final class ChatShiftRecorder {
             guard let first = seen.first(where: { $0.top - before.offset >= before.bandTop - 0.5 }) ?? seen.first, !frame.rows.isEmpty,
                   mode == nil, !following, driven == nil, !frame.tracking, !frame.decelerating else { return flush() }
             flush()
-            run = Run(began: before.time, state: "rest", row: String(first.id.prefix(2)), y: first.top - before.offset - before.bandTop,
-                      frames: 1, offsetDelta: frame.offset - before.offset, heightDelta: frame.contentHeight - before.contentHeight,
-                      roomDelta: frame.roomBefore - before.roomBefore, cut: true)
+            run = Run(began: before.time, ended: frame.time, state: "rest", row: String(first.id.prefix(2)),
+                      y: first.top - before.offset - before.bandTop, frames: 1, offsetDelta: frame.offset - before.offset,
+                      heightDelta: frame.contentHeight - before.contentHeight, roomDelta: frame.roomBefore - before.roomBefore, cut: true)
             ChatPerfSignal.count("chat.shift.frames")
             flush()
             return
@@ -467,6 +471,7 @@ final class ChatShiftRecorder {
         if let run, run.state != state { flush() }
         var open = run ?? Run(began: before.time, state: state, row: String(row.id.prefix(2)), y: wasY - before.bandTop)
         open.frames += 1
+        open.ended = frame.time
         open.pt += shift
         if abs(shift) > abs(open.worst) { open.worst = shift }
         if abs(within) > abs(open.within) { open.within = within }
@@ -507,8 +512,9 @@ final class ChatShiftRecorder {
     private func finishDrawn() {
         guard let done = drawn else { return }
         drawn = nil
-        send("chat.shift.anim", String(format: "pt=%.0f n=%d step=%.0f st=%@ row=%@", Double(done.pt), done.frames, Double(done.worst),
-                                       done.state, String(done.row.prefix(2))) + why(since: done.began))
+        let text = String(format: "pt=%.0f n=%d step=%.0f st=%@ row=%@", Double(done.pt), done.frames, Double(done.worst),
+                          done.state, String(done.row.prefix(2)))
+        send("chat.shift.anim", text + why(from: done.began, to: CACurrentMediaTime(), room: Self.detailLength - text.count))
     }
 
     // MARK: Events
@@ -526,15 +532,20 @@ final class ChatShiftRecorder {
         if abs(done.roomDelta) > 0.5 { text += String(format: " room=%.0f", Double(done.roomDelta)) }
         if abs(done.insetDelta) > 0.5 { text += String(format: " ins=%.0f", Double(done.insetDelta)) }
         if done.over > 0.5 { text += String(format: " over=%.0f", Double(done.over)) }
-        send("chat.shift", text + why(since: done.began))
+        send("chat.shift", text + why(from: done.began, to: done.ended, room: Self.detailLength - text.count))
     }
 
-    /// What the list did from just before `time` on, oldest first.
-    private func why(since time: CFTimeInterval) -> String {
-        let recent = causes.filter { $0.time >= time - 0.05 }.map(\.text)
-        guard !recent.isEmpty else { return "" }
+    /// What the list and the controller did in the frames from `from` to `to`, newest first, as many
+    /// as fit in `room` characters (the dashboard keeps ``detailLength`` of an event's detail).
+    private func why(from: CFTimeInterval, to: CFTimeInterval, room: Int) -> String {
+        var out = " why="
         var seen: Set<String> = []
-        return " why=" + recent.filter { seen.insert($0).inserted }.suffix(4).joined(separator: ",")
+        for cause in causes.reversed() where cause.time >= from - 0.05 && cause.time <= to + 0.002 && seen.insert(cause.text).inserted {
+            let next = (seen.count == 1 ? "" : ",") + cause.text
+            guard out.count + next.count <= room else { break }
+            out += next
+        }
+        return seen.isEmpty || out.count <= 5 ? "" : out
     }
 
     private func send(_ name: String, _ detail: String) {

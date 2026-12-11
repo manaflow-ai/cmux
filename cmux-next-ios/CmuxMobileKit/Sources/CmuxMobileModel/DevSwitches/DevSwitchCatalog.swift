@@ -63,6 +63,6 @@ extension DevSwitches {
         .workspacesOmitEmpty,
         .workspacesSlim,
         .chatRoomEdge,
-        .chatSeedCheck,
+        .chatCellFit,
     ]
 }

@@ -28,13 +28,13 @@ enum ChatListEngine {
         UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
     }
 
-    /// `chat.seedCheck` at `window`: a SwiftUI row's cell sizes itself only once it is in a window
+    /// `chat.cellFit` at `cell`: a SwiftUI row's cell is laid out before it measures itself
     /// (`ChatRowCell.preferredLayoutAttributesFitting`). Developer builds only, read once a launch
-    /// (a cell's sizing pass asks); `CMUX_MOBILE_CHAT_SEED_CHECK` says it for one launch.
-    static let checksInWindow: Bool = {
+    /// (every sizing pass asks); `CMUX_MOBILE_CHAT_CELL_FIT` says it for one launch.
+    static let fitsCell: Bool = {
         #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SEED_CHECK"] { return asked == "window" }
-        return DevSwitch.chatSeedCheck.current() == "window"
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_CELL_FIT"] { return asked == "cell" }
+        return DevSwitch.chatCellFit.current() == "cell"
         #else
         return false
         #endif
