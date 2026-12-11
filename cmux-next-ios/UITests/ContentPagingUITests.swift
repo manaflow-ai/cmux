@@ -27,7 +27,7 @@ import XCTest
 /// each swipe in the run's recording.
 ///
 ///     scripts/ios-live/ios-live test test ui=ContentPagingUITests video
-final class ContentPagingUITests: XCTestCase {
+class ContentPagingUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait

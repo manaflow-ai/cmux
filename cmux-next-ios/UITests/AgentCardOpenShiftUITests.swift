@@ -7,7 +7,7 @@ import XCTest
 /// the tap, for the video and the PR, and a message's place in each frame, which must not move
 /// as the card opens; the per-row numbers come from `AgentCardOpenGeometryTests` (kit tests),
 /// which measure the same layout by row id.
-final class AgentCardOpenShiftUITests: XCTestCase {
+class AgentCardOpenShiftUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }

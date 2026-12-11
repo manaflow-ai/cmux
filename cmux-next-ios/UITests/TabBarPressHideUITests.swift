@@ -14,7 +14,7 @@ import XCTest
 /// restore can. `openprompt`: then the system's camera prompt comes up; `openaway`: then the app
 /// leaves the screen (the Settings app), cancelling the touch. The check: each item's ink (the pixels unlike its pill) in a screenshot against the
 /// same item at rest; the tab bar probe (`shell.tabbar.probe`) says whether the bar is drawn.
-final class TabBarPressHideUITests: XCTestCase {
+class TabBarPressHideUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
     }
