@@ -10,7 +10,7 @@ docs/handbook/overlaid-script-test-version-skew.md. Its twin for cmux-owned test
 cmux-infra cmux/tests/test_script_readers_are_guards.py (each such test is a ci-stable guard, or on its shrink-only list).
 
 This guard refuses:
-- a ci-infra-overlay.yml fetch job that uploads scripts/ci with no ci-infra-tests-NAME upload of the same tree's tests;
+- a ci-infra-overlay.yml fetch job that uploads scripts/ci with no ci-infra-tests-run upload of the same tree's tests;
 - a job that runs changed tests (changed_test_files.py --run) with no "Lay ci-stable copied tests" step after its last
   checkout and its last scripts/ci lay.
 """
@@ -46,9 +46,9 @@ def overlay_misses(doc: dict) -> list[str]:
     for name, job in (doc.get("jobs") or {}).items():
         ups = [u for u in (uploads(s) for s in job.get("steps") or []) if u]
         scripts = [u for u in ups if u[0].startswith("ci-infra-overlay-")]
-        tests = [u for u in ups if u[0].startswith("ci-infra-tests-") and u[0].endswith("${{ inputs.name }}")]
+        tests = [u for u in ups if u[0] == "ci-infra-tests-run"]
         if scripts and not tests:
-            out.append(f"{name}: uploads {scripts[0][0]} with no ci-infra-tests-${{{{ inputs.name }}}} upload")
+            out.append(f"{name}: uploads {scripts[0][0]} with no ci-infra-tests-run upload")
         for (_, spath) in scripts:
             root = spath.rsplit("/scripts/ci", 1)[0]
             if tests and not any(t[1] in (f"{root}/tests", f"{root}/cmux/tests") or t[1] == spath.replace("scripts/ci", "tests") for t in tests):
@@ -100,11 +100,11 @@ class ChangedTestsLayCopiedTests(unittest.TestCase):
         for bad in ([checkout, lay_s, run], [checkout, lay_t, lay_s, run], [lay_t, checkout, lay_s, run],
                     [checkout, lay_s, dict(lay_t, **{"with": {"pattern": "ci-infra-overlay-*", "path": "tests"}}), run]):
             self.assertEqual(len(run_misses({"jobs": {"j": {"steps": bad}}}, "w")), 1, bad)
-        up_s = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-overlay-${{ inputs.name }}", "path": "${{ runner.temp }}/ci-infra/scripts/ci"}}
-        up_t = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-tests-${{ inputs.name }}", "path": "${{ runner.temp }}/ci-infra/tests"}}
+        up_s = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-overlay-run", "path": "${{ runner.temp }}/ci-infra/scripts/ci"}}
+        up_t = {"uses": "actions/upload-artifact@y", "with": {"name": "ci-infra-tests-run", "path": "${{ runner.temp }}/ci-infra/tests"}}
         self.assertEqual(overlay_misses({"jobs": {"f": {"steps": [up_s, up_t]}}}), [])
         self.assertEqual(len(overlay_misses({"jobs": {"f": {"steps": [up_s]}}})), 1)
-        other = dict(up_t, **{"with": {"name": "ci-infra-tests-${{ inputs.name }}", "path": "/elsewhere/tests"}})
+        other = dict(up_t, **{"with": {"name": "ci-infra-tests-run", "path": "/elsewhere/tests"}})
         self.assertEqual(len(overlay_misses({"jobs": {"f": {"steps": [up_s, other]}}})), 1)
 
 
