@@ -24,6 +24,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     }
 
     private static func approval(_ states: String) -> [String] { ["-cmux-mobile-setup-approval", states] }
+    /// One of setup's passing states, held on screen for a capture (`OnboardingCapture`).
+    private static func moment(_ name: String) -> [String] { ["-cmux-mobile-setup-moment", name] }
 
     // MARK: - Behavior
 
@@ -378,6 +380,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                     { C.wait(app.tabBars.firstMatch, "Chief tab bar") },
                 ])
             },
+            // Setup's two moments, held (`-cmux-mobile-setup-moment`): the arrival after a sign-in,
+            // and the finish, with the Mac that allowed the phone and without one.
+            Scene(group: g, id: "moment-arrival", args: Self.firstRun + Self.moment("arrival"), env: Self.mock, signedIn: false, settle: 3) { app in
+                C.wait(app.buttons["setup.intro.continue"], "intro under the arrival")
+            },
+            Scene(group: g, id: "moment-arrival-ax-text", args: Self.firstRun + Self.moment("arrival") + Self.axText, env: Self.mock,
+                  signedIn: false, settle: 3) { app in
+                C.wait(app.buttons["setup.intro.continue"], "intro under the arrival")
+            },
+            Scene(group: g, id: "moment-finish-mac", args: Self.at("pairMac", Self.approval("allowed") + Self.moment("finish")), env: Self.mock,
+                  signedIn: false, settle: 3),
+            Scene(group: g, id: "moment-finish-no-mac", args: Self.at("notifications", Self.moment("finish")), env: Self.mock,
+                  signedIn: false, settle: 3),
             Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.tap(C.any(app, "setup.sign-out"), "setup sign-out")
             },
@@ -451,6 +466,14 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         capture([
             Scene(group: g, id: "notifications-real", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.notifications.shot"), "real notifications screenshot")
+            },
+            // Allowed: the button's place says "Notifications on" before the page leaves (held here).
+            Scene(group: g, id: "notifications-on", args: Self.at("notifications", Self.moment("notifications-on")), env: Self.mock,
+                  signedIn: false, settle: 2) { app in
+                C.steps([
+                    { C.tap(app.buttons["setup.notifications.allow"], "Turn on notifications") },
+                    { C.wait(C.any(app, "setup.notifications.confirmed"), "Notifications on") },
+                ])
             },
             Scene(group: g, id: "notifications-large-text", args: Self.at("notifications", Self.largeText), env: Self.mock, signedIn: false, settle: 3),
             Scene(group: g, id: "notifications-ax-text", args: Self.at("notifications", Self.axText), env: Self.mock, signedIn: false, settle: 3),

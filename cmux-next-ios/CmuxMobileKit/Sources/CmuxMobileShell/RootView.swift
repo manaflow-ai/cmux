@@ -45,6 +45,11 @@ public struct RootView: View {
     /// Setup's steps, fixed once the team list has loaded so a Mac appearing
     /// mid-setup does not swap the page under the user.
     @State private var setupPlan: [SetupFlow.Step]?
+    /// This launch showed Welcome (it started signed out, or the person signed out): the setup
+    /// that follows a sign-in opens on its arrival moment (`SetupFlow.greets`). A launch that
+    /// resumes setup with a restored session does not greet. Set before the sign-in, so setup
+    /// reads it on its first frame.
+    @State private var sawWelcome = false
     /// Whether setup asks for notifications (a push build the system has not
     /// asked yet); nil until known.
     @State private var asksNotifications: Bool?
@@ -161,6 +166,7 @@ public struct RootView: View {
                     case .setup:
                         SetupFlow(
                             steps: setupSteps, auth: auth, store: store,
+                            greets: sawWelcome,
                             signOut: { Task { await auth.signOut() } },
                             teamPicked: { _ in live?.activeTeamChanged() },
                             personalPicked: { live?.selectPersonal() },
@@ -243,6 +249,7 @@ public struct RootView: View {
                 cut.disablesAnimations = true
                 withTransaction(cut) {
                     welcomeCut = true
+                    sawWelcome = true
                     launchFinished = true
                 }
             } else {
@@ -589,6 +596,8 @@ public struct RootView: View {
     /// same account signs in again (verify/persistence.md). Removing it from
     /// the Macs is its own action (Settings → Devices).
     private func signedOut() {
+        // Welcome comes next: the sign-in after it is greeted (`sawWelcome`).
+        sawWelcome = true
         // Unexpected session loss (without the manual sign-out hook) also
         // makes queued notifications inert on this device.
         if !auth.isMock { PushActiveAccountMirror.shared.update(userID: nil) }

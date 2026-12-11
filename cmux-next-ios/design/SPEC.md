@@ -719,21 +719,52 @@ and code boxes would vanish:
 Each step is a full-screen page in a `NavigationStack` with a back circle; progress is implicit
 (no dots). Skippable steps have a "Not now" `TextCTA` under the primary.
 
-1. Intro, with no page title: a horizontally paged strip of real cmux screenshots (light
+One stage (Aziz 2026-12-10: setup at the polish of the best first runs, in cmux's own look):
+
+- Heading (`OnboardingHeading`): the title in `welcomeTitle` (SF Pro semibold, never a serif), one
+  line under it in `rowSubtitle` `label2`, centered, at most 340 pt wide, at the top of the page.
+  The intro, the space choice, Connect your Mac and notifications all use it, so the pages read as
+  one flow. The hero sits in the middle of the room under it.
+- Entrance (`onboardingReveal`): a page's parts arrive in order (heading, hero, content), 70 ms
+  apart, each fading in, sharpening (blur 6 to 0) and rising 10 pt on `gentle`. The actions are on
+  screen from the first frame: a tap never waits on the entrance. Reduce Motion: one `snap`
+  crossfade.
+- Colour: the pages stay `bg`, `label` and the neutral capsule. The app icon's ramp (cyan
+  `#06CDFE` to indigo `#5170F3`) is the one colour, as a soft light behind the intro's strip
+  (`OnboardingAura`, 34% in dark, 20% in light) and in the two moments' chevron.
+- Arrival moment (`OnboardingMoment`, after a sign-in in this launch, not when a launch resumes
+  setup): the chevron (the launch mark, 56 pt), "Welcome, <first name>." (or "Welcome to cmux."
+  for an account with no name) and "Signed in as <address>", on `bg`, over the first page. It
+  stays 1.45 s, then lifts over 0.5 s (fading, the mark growing 4%) while the page under it starts
+  its entrance. Touches pass through it from the first frame; VoiceOver hears its title.
+- Finish moment (after the last planned page): the chevron blooms (0.6 to 1, `springBack`) with
+  one ring in the ramp leaving it, "You're all set." and "<Mac> is connected." (or "Connect a Mac
+  any time from Workspaces." when setup ended with none). It stays 1.25 s, then Home fades in
+  over it (`gentle`). Reduce Motion: no bloom, no ring, 0.9 s.
+- A choice is seen to land: after Allow on the notifications prompt the primary's place shows
+  "Notifications on" with a `success` check (`OnboardingConfirmed`) for 0.9 s before the page
+  leaves; Not now and a refusal leave at once.
+
+1. Intro: a horizontally paged strip of real cmux screenshots (light
    and dark, from `OnboardingTourShotsUITests` on mock data; never a drawing), one per thing the
    phone does on the Mac: its terminals, its agent sessions, Chief and its browser. Each page is
-   the screenshot (radius 26 continuous, hairline `separator` stroke) over one short line in
-   `rowTitle`, `label` ("Type, scroll back, stop a process."; Aziz 2026-12-01: a title and a
-   line were excessive). The next page peeks in at the edge; dots under the strip mark the page
-   and move to it on a tap. The current page's line is the page's heading for VoiceOver, said
-   with the page's name ("Your terminals. Type, scroll back, stop a process."; Aziz 2026-11-30:
-   a title over the strip was redundant). Primary "Continue" moves to the next page (VoiceOver
+   the screenshot (radius 26 continuous, hairline `separator` stroke) under its own heading: the
+   page's name and one short line ("Your terminals", "Type, scroll back, stop a process."). The
+   heading changes with the page, one leaving as the next arrives (a crossfade that sharpens,
+   6 pt of travel); it is not a fixed title over the strip (Aziz 2026-11-30: that was redundant),
+   and it replaces the caption under the strip (Aziz 2026-12-10). The screenshot in the middle
+   stands forward; its neighbours peek in at the edges 7% smaller and at half strength, and come
+   forward under the finger (Reduce Motion: dimmer only). Marks under the strip show the page (a
+   20 pt bar for the current one, 7 pt dots for the others) and move to a page on a tap. The
+   current page's heading is one element for VoiceOver, said with the page's name ("Your
+   terminals. Type, scroll back, stop a process."). Primary "Continue" moves to the next page (VoiceOver
    hears its line) and leaves the strip from the last one; "Skip" in the navigation bar
    (trailing) leaves it from any other page for the next planned step (Aziz 2026-12-01). At
    accessibility sizes the page scrolls and the screenshots keep a readable height.
-2. Team (only if the user has 2+ teams and none chosen): list of `SidebarTeamRow`s, tap to pick.
+2. Team (only if the user has 2+ teams and none chosen): the heading "Choose a space", then a list of `SidebarTeamRow`s, tap to pick.
    Zero teams: "Create your team" with a name field and the color/emoji editor inline.
-3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone): the welcome
+3. "Connect your Mac" (until a Mac in the chosen space has allowed this iPhone), with the line
+   "No pairing code. Your Mac asks, you allow.": the welcome
    art waiting, three numbered steps (sign in to cmux on the Mac with this account; turn on
    Settings → Mobile → Allow iPhone Connections; click Allow when the Mac asks), then one status
    row per online Mac in the space that the phone dials (at most `MacLinkPolicy.maxLinks`), each
@@ -751,7 +782,8 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    three cmux notifications in Notification Center (`OnboardingPushes`, from
    `OnboardingPushShotUITests` on a simulator; never a drawing), radius 28 continuous, clipped,
    hairline `separator` stroke. Title "See what needs you, as it happens",
-   one line under it. Primary "Turn on notifications" (system prompt), "Not now".
+   one line under it. Primary "Turn on notifications" (system prompt), "Not now". Allowed: the
+   primary's place says "Notifications on" for 0.9 s, then the page leaves.
 5. Plans (only on a build that sells plans, for an account on Free that can buy in the app):
    title "Keep agents running with your Mac closed" and one line, then a segmented Pro / Max
    switcher (Pro picked; Go is retired and never offered), Yearly and Monthly cards side by side
@@ -760,8 +792,8 @@ Each step is a full-screen page in a `NavigationStack` with a back circle; progr
    disclosure. One primary "Subscribe to <plan>" with the charge under it; "Not now" in the
    navigation bar. No trial toggle (App Review 3.1.2). At accessibility sizes the primary scrolls
    with the page.
-After the last planned page: Shell, Home tab, with a one-time crossfade (`gentle`). There is no
-"first agent" page (Aziz 2026-11-28: redundant).
+After the last planned page: the finish moment, then Shell, Home tab, with a one-time crossfade
+(`gentle`). There is no "first agent" page (Aziz 2026-11-28: redundant).
 
 ### 5.6 Pairing a Mac (Codex flow, `chatgpt-05` to `chatgpt-11`)
 

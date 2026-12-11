@@ -12,7 +12,9 @@ private let theme = CmuxMobileTheme.standard
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "shell")
 
 /// First-run setup after sign-in (SPEC 5.5). Each step is a full page pushed in
-/// a `NavigationStack`; progress is implicit.
+/// a `NavigationStack`; progress is implicit. Two moments frame it (`OnboardingMoment`):
+/// after a sign-in, the chevron and the person's name over the first page, lifting by
+/// itself; after the last page, the chevron once more, then Home.
 public struct SetupFlow: View {
     /// A setup step. `createTeam` is pushed from the space choice, never planned.
     /// `intro` (the screenshot strip) opens setup whenever setup has
@@ -69,9 +71,23 @@ public struct SetupFlow: View {
     /// The page whose Sign out asked to confirm: its footer's button anchors the
     /// confirmation (a dialog on the whole stack floated mid-page, Aziz 2026-11-18).
     @State private var signOutFrom: String?
+    /// The arrival moment (after a sign-in in this launch): up, lifting, or gone.
+    @State private var arrival: Arrival
+    /// The finish moment is up: setup's last page is done, and Home comes next.
+    @State private var finishCopy: OnboardingMomentCopy?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum Arrival { case showing, leaving, gone }
+
+    /// How long the arrival moment stays before it lifts, and how long it takes to lift.
+    static let arrivalHold: Duration = .milliseconds(1450)
+    static let arrivalLift: Duration = .milliseconds(500)
+    /// How long the finish moment stays before Home fades in over it.
+    static let finishHold: Duration = .milliseconds(1250)
 
     public init(
         steps: [Step], auth: CmuxMobileAuthModel, store: AppStore,
+        greets: Bool = false,
         signOut: @escaping () -> Void = {},
         teamPicked: @escaping (String) -> Void = { _ in },
         personalPicked: @escaping () -> Void = {},
@@ -85,6 +101,13 @@ public struct SetupFlow: View {
         finish: @escaping () -> Void
     ) {
         self.planPage = planPage
+        // `greets`: the person signed in during this launch, so setup opens on the arrival
+        // moment. A launch that resumes setup (already signed in) opens on its page.
+        var greets = greets
+        #if DEBUG
+        if Self.heldMoment == "arrival" { greets = true }
+        #endif
+        _arrival = State(initialValue: greets ? .showing : .gone)
         self.steps = steps
         self.auth = auth
         self.store = store
@@ -136,6 +159,34 @@ public struct SetupFlow: View {
             }
         }
         .tint(theme.colors.label.color)
+        // The first page holds its entrance until the arrival moment lifts.
+        .environment(\.onboardingStageHeld, arrival == .showing)
+        .overlay {
+            if arrival != .gone {
+                OnboardingMoment(kind: .arrival,
+                                 copy: .arrival(name: auth.user?.name, email: auth.user?.email),
+                                 leaving: arrival == .leaving)
+                    .accessibilityIdentifier("setup.arrival")
+            }
+        }
+        .overlay {
+            if let finishCopy {
+                OnboardingMoment(kind: .finish, copy: finishCopy)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("setup.finish")
+            }
+        }
+        .task {
+            #if DEBUG
+            // A held moment (captures) stays up: the arrival never lifts, the finish never ends setup.
+            if Self.heldMoment == "arrival" { return }
+            if Self.heldMoment == "finish" {
+                finishCopy = .finish(readyMac: approvals().filter { $0.state == .allowed }.map(\.name).min())
+                return
+            }
+            #endif
+            await liftArrival()
+        }
         .onChange(of: steps, initial: true) { _, steps in plan = steps }
         #if DEBUG
         .onChange(of: DemoDirector.shared.serial) {
@@ -160,7 +211,34 @@ public struct SetupFlow: View {
         #endif
     }
 
+    /// The arrival moment stays `arrivalHold`, then lifts over `arrivalLift` while the page
+    /// under it starts its entrance. The waits are the moment's own length, not synchronization.
+    private func liftArrival() async {
+        guard arrival == .showing else { return }
+        try? await Task.sleep(for: reduceMotion ? .milliseconds(1100) : Self.arrivalHold)
+        guard !Task.isCancelled else { return }
+        withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.gentle.animation) { arrival = .leaving }
+        try? await Task.sleep(for: Self.arrivalLift)
+        arrival = .gone
+    }
+
+    /// Setup's last page is done: the finish moment comes up over it, stays `finishHold`, and
+    /// then setup ends (the root fades Home in over the moment). A second call changes nothing.
+    private func finishWithMoment() {
+        guard finishCopy == nil else { return }
+        let ready = approvals().filter { $0.state == .allowed }.map(\.name).min()
+        withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.smooth.animation) {
+            finishCopy = .finish(readyMac: ready)
+        }
+        Task {
+            try? await Task.sleep(for: reduceMotion ? .milliseconds(900) : Self.finishHold)
+            finish()
+        }
+    }
+
     #if DEBUG
+    private static var heldMoment: String? { OnboardingCapture.held }
+
     private static var launchDemoName: String? {
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "-CmuxMobileDemo"), arguments.indices.contains(index + 1) { return arguments[index + 1] }
@@ -240,13 +318,15 @@ public struct SetupFlow: View {
         // Only the page on top moves on: a second tap mid-push, or a demo command a page under
         // the top one also hears, would push the next page twice.
         guard (path.last ?? steps.first) == step || (step == .team && path.last == .createTeam) else { return }
+        // Setup is ending: its last page takes no second tap.
+        guard finishCopy == nil else { return }
         let steps = plan ?? self.steps
         var next = Self.step(after: step, in: steps)
         if next == .plan, planPage?.skips() ?? true { next = Self.step(after: .plan, in: steps) }
         let said = "setup: after \(step), \(next.map { "\($0)" } ?? "done") (plan \(steps))"
         log.info("\(said, privacy: .public)")
         guard let next else {
-            finish()
+            finishWithMoment()
             return
         }
         path.append(next)
@@ -305,40 +385,82 @@ public struct SetupFlow: View {
     }
 }
 
-/// A setup page (design spec, section 8): a 40 pt symbol or the welcome's art,
-/// a `title2` semibold title, the content, then the actions 24 pt above the
-/// account footer.
+/// A setup page (SPEC 5.5, "One stage"). Two shapes:
+/// - a symbol page (the default): a 40 pt symbol, the title under it, the content, all
+///   centered as one block;
+/// - a hero page (`subtitle` given, or `heroPage`): the heading at the top (`OnboardingHeading`),
+///   then the hero and the content centered in the room under it, as on the tour.
+/// The actions sit 24 pt above the account footer on both. The page arrives in order:
+/// heading, hero, content (`onboardingReveal`); the actions are there from the first frame, so a
+/// tap never waits on the entrance.
 struct SetupPage<Header: View, Content: View, Actions: View>: View {
     let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
+    var heroPage = false
     @ViewBuilder let header: () -> Header
     @ViewBuilder let content: () -> Content
     @ViewBuilder let actions: () -> Actions
+    @State private var shown = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header().frame(maxWidth: .infinity)
-                    Text(title)
-                        .font(theme.type.sidebarTitle)
-                        .foregroundStyle(theme.colors.label)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 20)
-                    content()
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 24)
-                }
-                .padding(.top, 24)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center, for: .alignment)
+            if heroPage || subtitle != nil { hero } else { symbol }
             VStack(spacing: 10) { actions() }
                 .padding(.top, 12)
                 .padding(.bottom, 24)
         }
         .padding(.horizontal, theme.metrics.sideMargin)
         .background(theme.colors.bg.color.ignoresSafeArea())
+        .onboardingEntrance($shown)
+    }
+
+    private var symbol: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header().frame(maxWidth: .infinity)
+                    .onboardingReveal(0, shown: shown)
+                Text(title)
+                    .font(theme.type.sidebarTitle)
+                    .foregroundStyle(theme.colors.label)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 20)
+                    .onboardingReveal(1, shown: shown)
+                content()
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 24)
+                    .onboardingReveal(2, shown: shown)
+            }
+            .padding(.top, 24)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center, for: .alignment)
+    }
+
+    private var hero: some View {
+        GeometryReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    OnboardingHeading(Text(title), subtitle: subtitle.map { Text($0) })
+                        .padding(.top, 4)
+                        .onboardingReveal(0, shown: shown)
+                    // The hero and the content sit in the middle of the room under the heading;
+                    // a page too tall for the screen scrolls, the gaps at their least.
+                    Spacer(minLength: 24)
+                    header().frame(maxWidth: .infinity)
+                        .onboardingReveal(2, shown: shown)
+                    if Content.self != EmptyView.self {
+                        content()
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 24)
+                            .onboardingReveal(3, shown: shown)
+                    }
+                    Spacer(minLength: 16)
+                }
+                .frame(minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }
 
@@ -375,6 +497,8 @@ private struct TeamStep: View {
     /// "Create a team" arrives 0.1 s after the team rows (its own fade: a
     /// nested transition would not run inside the rows' insertion).
     @State private var showsCreate = false
+    /// The page's entrance has started (`onboardingEntrance`).
+    @State private var shown = false
 
     private enum Phase: Hashable { case loading, failed, loaded }
 
@@ -392,19 +516,11 @@ private struct TeamStep: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Choose a space")
-                        .font(theme.type.sidebarTitle)
-                        .foregroundStyle(theme.colors.label)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("Your Macs appear in their signed-in space.")
-                        .font(theme.type.rowSubtitle)
-                        .foregroundStyle(theme.colors.label2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.horizontal, theme.metrics.sideMargin)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
+                OnboardingHeading(Text("Choose a space"), subtitle: Text("Your Macs appear in their signed-in space."))
+                    .padding(.horizontal, theme.metrics.sideMargin)
+                    .padding(.top, 4)
+                    .padding(.bottom, 24)
+                    .onboardingReveal(0, shown: shown)
                 VStack(spacing: 0) {
                     row(action: pickPersonal) { personalRow }
                         .accessibilityIdentifier("setup.teams.personal")
@@ -441,8 +557,10 @@ private struct TeamStep: View {
                     }
                 }
                 .animation(theme.motion.smooth.animation.unlessReduceMotion, value: phase)
+                .onboardingReveal(2, shown: shown)
             }
         }
+        .onboardingEntrance($shown)
         .onChange(of: phase, initial: true) { _, phase in
             guard phase == .loaded else {
                 showsCreate = false
@@ -653,7 +771,7 @@ private struct PairMacStep: View {
         // Read here, so the page follows each Mac's answer (live state is observable).
         let approvals = approvals()
         let ready = MacApproval.anyAllowed(approvals)
-        SetupPage(title: "Connect your Mac") {
+        SetupPage(title: "Connect your Mac", subtitle: "No pairing code. Your Mac asks, you allow.") {
             art(ready: ready)
         } content: {
             ConnectMacSteps(email: email, onlineMac: approvals.first?.name,
@@ -771,37 +889,85 @@ private struct PairMacCTAStyle: ButtonStyle {
 /// Notification priming before the system prompt: real cmux notifications
 /// (`NotificationsShot`), what they are for, and the ask. Planned for builds
 /// that can receive pushes (and DEBUG builds), while the system has not asked yet.
+/// Allowed: the button becomes "Notifications on" for a beat, so the choice is
+/// seen to land, then setup moves on. Refused, or Not now: setup moves on at once.
 private struct NotificationsStep: View {
     let next: () -> Void
+    /// The person allowed notifications: the confirmation shows, then the page leaves.
+    @State private var confirmed = false
+    /// The system prompt is up (or the confirmation shows): the page takes no second ask.
+    @State private var asking = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// How long "Notifications on" shows before setup moves on.
+    static let confirmedHold: Duration = .milliseconds(900)
 
     var body: some View {
-        SetupPage(title: "See what needs you, as it happens") {
+        SetupPage(title: "See what needs you, as it happens",
+                  subtitle: "A request to approve, a finished task, a word from Chief. Press and hold one to answer it.") {
             NotificationsShot()
         } content: {
-            Text("A request to approve, a finished task, a word from Chief. Press and hold one to answer it without opening cmux.")
-                .font(theme.type.rowSubtitle)
-                .foregroundStyle(theme.colors.label2)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 340)
+            EmptyView()
         } actions: { actions }
             #if DEBUG
-            .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupNotNow { next() } }
+            .onChange(of: DemoDirector.shared.serial) {
+                if DemoDirector.shared.command == .setupNotNow { next() }
+            }
             #endif
     }
 
     @ViewBuilder private var actions: some View {
-        PrimaryCapsule("Turn on notifications") {
-            Task {
-                let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
-                // The token goes to the service once this phone is registered with its team.
-                if granted, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
-                next()
+        ZStack {
+            PrimaryCapsule("Turn on notifications", action: ask)
+                .accessibilityIdentifier("setup.notifications.allow")
+                .opacity(confirmed ? 0 : 1)
+                .allowsHitTesting(!asking)
+                .accessibilityHidden(confirmed)
+            if confirmed {
+                OnboardingConfirmed(title: "Notifications on")
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    .accessibilityIdentifier("setup.notifications.confirmed")
             }
         }
-        .accessibilityIdentifier("setup.notifications.allow")
+        // Kept in place, unseen, once the choice is made: the button above never moves.
         TextCTA("Not now", action: next)
             .accessibilityIdentifier("setup.notifications.not-now")
+            .opacity(confirmed ? 0 : 1)
+            .disabled(asking)
+            .accessibilityHidden(confirmed)
+    }
+
+    private func ask() {
+        guard !asking else { return }
+        asking = true
+        Task {
+            #if DEBUG
+            // `-cmux-mobile-setup-notifications-granted` (captures and UI tests): the person's
+            // Allow, without the system prompt, which no test can answer in the app's own process.
+            if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-setup-notifications-granted") || OnboardingCapture.held == "notifications-on" {
+                await allowed()
+                return
+            }
+            #endif
+            let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false
+            // The token goes to the service once this phone is registered with its team.
+            if granted, BuildCapabilities.current.push { UIApplication.shared.registerForRemoteNotifications() }
+            if granted { await allowed() } else { next() }
+        }
+    }
+
+    /// The confirmation, held for `confirmedHold` (its own length, not synchronization), then on.
+    private func allowed() async {
+        asking = true
+        theme.haptics.success()
+        withAnimation(reduceMotion ? theme.motion.snap.animation : theme.motion.snappy.animation) { confirmed = true }
+        AccessibilityNotification.Announcement(String(localized: "Notifications on")).post()
+        #if DEBUG
+        // A held moment (captures) stays on the confirmation.
+        if OnboardingCapture.held == "notifications-on" { return }
+        #endif
+        try? await Task.sleep(for: Self.confirmedHold)
+        next()
     }
 }
 #endif

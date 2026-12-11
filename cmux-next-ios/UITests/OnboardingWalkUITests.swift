@@ -1,8 +1,9 @@
 import XCTest
 
 /// The whole first run in one launch, paced for a recording (`simctl io recordVideo`):
-/// Welcome, sign-in, the intro's strip (a swipe, then Continue page by page), the space choice, Connect your
-/// Mac (the Mac asks, then allows this iPhone), notifications, then the Chief tab. Dark, then light.
+/// Welcome, sign-in, the arrival moment, the intro's strip (a swipe, then Continue page by page), the space
+/// choice, Connect your Mac (the Mac asks, then allows this iPhone), notifications (Not now in dark; allowed in
+/// light, where the button's place says "Notifications on"), the finish moment, then the Chief tab. Dark, then light.
 /// Each stop is attached as `walk~~<look>~~<step>`.
 final class OnboardingWalkUITests: XCTestCase {
     override func setUp() {
@@ -22,6 +23,8 @@ final class OnboardingWalkUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
                                 "-cmux-mobile-setup-approval", "demo", "-cmuxMobile.settings.appearance", look]
+        // Light: Turn on notifications is taken as allowed (no system prompt, which no test can answer).
+        if !dark { app.launchArguments.append("-cmux-mobile-setup-notifications-granted") }
         app.launch()
         defer { app.terminate() }
         func shot(_ step: String) {
@@ -37,9 +40,12 @@ final class OnboardingWalkUITests: XCTestCase {
         shot("01-welcome")
         google.tap()
 
+        // The arrival moment is up over the intro for about 1.5 s, then lifts by itself.
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro\n\(app.debugDescription)")
-        pause(1.8)
+        pause(0.7)
+        shot("02-arrival")
+        pause(2.6)
         shot("02-intro-terminal")
         // A swipe to the second page, then Continue page by page; Continue on the last page
         // (where Skip hides) leaves the strip.
@@ -77,12 +83,23 @@ final class OnboardingWalkUITests: XCTestCase {
         if notNow.waitForExistence(timeout: 6) {
             pause(1.8)
             shot("10-notifications")
-            notNow.tap()
+            if dark {
+                notNow.tap()
+            } else {
+                app.buttons["setup.notifications.allow"].tap()
+                pause(0.5)
+                shot("10-notifications-on")
+            }
+        }
+        // The finish moment is up for about 1.25 s before Home fades in over it.
+        if app.descendants(matching: .any)["setup.finish"].waitForExistence(timeout: 4) {
+            pause(0.6)
+            shot("11-finish")
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 15), "setup ends on the Chief tab\n\(app.debugDescription)")
         XCTAssertFalse(label(app, "Start your first agent").exists, "no first agent page")
         pause(2.5)
-        shot("11-home")
+        shot("12-home")
     }
 
     private func label(_ app: XCUIApplication, _ text: String) -> XCUIElement {

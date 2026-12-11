@@ -9,16 +9,22 @@ private let theme = CmuxMobileTheme.standard
 /// 2026-11-28: "screenshot previews in an inline paged scroll ... with concise
 /// text"), one per thing the phone does on the Mac: its terminals, its agent
 /// sessions, Chief and its browser. Each page is a screenshot of the app itself
-/// and one short line (Aziz 2026-12-01: two lines were excessive). No page
-/// title over the strip (Aziz 2026-11-30: the header was redundant). The next
-/// page peeks in at the edge so the strip reads as one to swipe; the dots under
-/// it say where you are and move there on a tap. Continue moves to the next
-/// page and leaves the strip from the last one; Skip, in the navigation bar,
-/// leaves it from any other page for the next thing setup asks (Aziz
-/// 2026-12-01). The welcome before sign-in stays free of feature copy (SPEC 5.2).
+/// under its own heading: the page's name and one short line (Aziz 2026-12-10:
+/// the heading every setup page shares, in place of a caption under the strip;
+/// it changes with the page, so it is not the fixed header Aziz found redundant
+/// on 2026-11-30). The current screenshot stands forward over the chevron's
+/// colours and its neighbours peek in, smaller and dimmer, so the strip reads as
+/// one to swipe; the marks under it say where you are and move there on a tap.
+/// Continue moves to the next page and leaves the strip from the last one; Skip,
+/// in the navigation bar, leaves it from any other page for the next thing setup
+/// asks (Aziz 2026-12-01). The page arrives in order: heading, strip, marks.
+/// The welcome before sign-in stays free of feature copy (SPEC 5.2).
 struct IntroStep: View {
     let next: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The page's entrance has started (`onboardingEntrance`).
+    @State private var shown = false
     /// The strip always opens on its first page. Pages move only after the strip is laid out
     /// (Continue, a swipe, a dot): a page set before its first layout was not reliably applied,
     /// so the line and dot could name a page the strip was not showing (round 7, fleet captures).
@@ -51,6 +57,7 @@ struct IntroStep: View {
                 .padding(.bottom, 24)
         }
         .background(theme.colors.bg.color.ignoresSafeArea())
+        .onboardingEntrance($shown)
         .toolbar {
             // Hidden on the last page, where Continue already leaves. The item stays in the bar,
             // unseen and without its glass: a bar left with no item collapsed and the strip jumped
@@ -90,21 +97,32 @@ struct IntroStep: View {
             attributes: [.accessibilitySpeechAnnouncementPriority: UIAccessibilityPriority.high]))
     }
 
-    /// The strip, the current page's line and the dots. `shotHeight`: a fixed screenshot
+    /// The current page's heading, the strip and the marks. `shotHeight`: a fixed screenshot
     /// height (accessibility sizes), else the screenshots fit the height the strip is given.
     private func tour(shotHeight: CGFloat?) -> some View {
         VStack(spacing: 0) {
+            heading
+                .onboardingReveal(0, shown: shown)
             GeometryReader { proxy in
                 // The next page peeks in: each page is the width less a margin on both sides.
                 let peek: CGFloat = min(56, proxy.size.width * 0.14)
+                let still = reduceMotion
                 ScrollView(.horizontal) {
-                    // Not lazy: four fixed pages, all laid out, so a dot can jump to any page, the
+                    // Not lazy: four fixed pages, all laid out, so a mark can jump to any page, the
                     // last one included, and land on it exactly.
                     HStack(alignment: .top, spacing: 12) {
                         // visible-only: four fixed pages (IntroTourPage.all), never a growing list.
                         ForEach(IntroTourPage.all) { item in
                             IntroTourShot(page: item)
                                 .frame(width: max(proxy.size.width - peek * 2, 1), height: proxy.size.height)
+                                // The page in the middle stands forward; its neighbours sit back,
+                                // smaller and dimmer, and come forward under the finger. Reduce
+                                // Motion keeps the size and only dims.
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    content
+                                        .scaleEffect(still ? 1 : 1 - 0.07 * abs(phase.value))
+                                        .opacity(1 - 0.5 * abs(phase.value))
+                                }
                                 .id(item.id)
                         }
                     }
@@ -117,40 +135,53 @@ struct IntroStep: View {
                 .scrollPosition(id: $page)
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
+                .background {
+                    OnboardingAura(lean: lean)
+                        .animation(theme.motion.gentle.animation.unlessReduceMotion, value: page)
+                }
             }
             .frame(height: shotHeight)
             .accessibilityIdentifier("setup.intro.tour")
-            caption
-                .padding(.top, 18)
+            .padding(.top, 22)
+            .onboardingReveal(2, shown: shown)
             dots
-                .padding(.top, 8)
+                .padding(.top, 10)
+                .onboardingReveal(3, shown: shown)
         }
-        .padding(.top, 24)
+        .padding(.top, 4)
     }
 
-    /// The current page's line, under the strip. Every page's line is laid out in one place
+    /// Where the current page sits in the strip, -1 (first) … 1 (last): the light behind the
+    /// strip leans with it.
+    private var lean: Double {
+        let pages = IntroTourPage.all
+        guard pages.count > 1, let index = pages.firstIndex(where: { $0.id == page }) else { return -1 }
+        return Double(index) / Double(pages.count - 1) * 2 - 1
+    }
+
+    /// The current page's heading, over the strip. Every page's heading is laid out in one place
     /// and only the current one shows, so a swipe never changes the page's height, and a
-    /// neighbour's line never peeks in at the edges.
-    private var caption: some View {
+    /// neighbour's heading never peeks in at the edges. One page's heading leaves as the next
+    /// arrives: a crossfade that sharpens, 6 pt of travel.
+    private var heading: some View {
         ZStack(alignment: .top) {
             ForEach(IntroTourPage.all) { item in
-                Text(item.detail)
-                    .font(theme.type.rowTitle)
-                    .foregroundStyle(theme.colors.label)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .opacity(page == item.id ? 1 : 0)
-                    // With no page title, the current page's line is the page's heading;
-                    // VoiceOver hears the page's name with it.
+                let current = page == item.id
+                OnboardingHeading(Text(item.title), subtitle: Text(item.detail))
+                    .opacity(current ? 1 : 0)
+                    .blur(radius: current || reduceMotion ? 0 : 5)
+                    .offset(y: current || reduceMotion ? 0 : 6)
+                    // The current page's heading is the page's heading; VoiceOver hears the
+                    // page's name and its line as one.
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel(item.spoken)
                     .accessibilityAddTraits(.isHeader)
-                    .accessibilityHidden(page != item.id)
+                    .accessibilityHidden(!current)
                     .accessibilityIdentifier("setup.intro.caption.\(item.id)")
             }
         }
-        .frame(maxWidth: 360)
         .padding(.horizontal, theme.metrics.sideMargin)
-        .animation(theme.motion.snappy.animation.unlessReduceMotion, value: page)
+        .cmuxMobileAnimation(theme.motion.snappy, value: page)
     }
 
     private var dots: some View {
@@ -159,17 +190,15 @@ struct IntroStep: View {
                 Button {
                     withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { page = item.id }
                 } label: {
-                    Circle()
-                        .fill(page == item.id ? theme.colors.label.color : theme.colors.label3.color)
-                        .frame(width: 7, height: 7)
-                        // A 28 pt target around each 7 pt dot.
-                        .frame(width: 28, height: 28)
+                    OnboardingPageMark(isCurrent: page == item.id)
+                        // A 28 pt target around each mark.
+                        .frame(minWidth: 28, minHeight: 28)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel(Text(item.title))
                 .accessibilityValue(Text("\(index + 1) of \(IntroTourPage.all.count)"))
-                // The current page's dot is the chosen one, as in a page control: VoiceOver says
+                // The current page's mark is the chosen one, as in a page control: VoiceOver says
                 // "Selected", and tapping it again changes nothing on purpose.
                 .accessibilityAddTraits(page == item.id ? .isSelected : [])
                 .accessibilityIdentifier("setup.intro.dot.\(item.id)")
@@ -185,9 +214,9 @@ struct IntroTourPage: Identifiable, Sendable {
     let id: String
     /// The image set in the module's asset catalog (any and dark appearances).
     let image: String
-    /// The page's name: the dots' VoiceOver label, and said before the line.
+    /// The page's name: its heading's title, and the marks' VoiceOver label.
     let title: LocalizedStringResource
-    /// The line under the screenshot.
+    /// The line under the title.
     let detail: LocalizedStringResource
     /// What the screenshot shows, for VoiceOver.
     let shows: LocalizedStringResource
@@ -234,7 +263,7 @@ private struct IntroTourShot: View {
             .scaledToFit()
             .clipShape(shape)
             .overlay(shape.strokeBorder(theme.colors.separator.color, lineWidth: 0.5))
-            .shadow(color: .black.opacity(0.14), radius: 14, y: 6)
+            .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityElement()
             .accessibilityLabel(Text(page.shows))
