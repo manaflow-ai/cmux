@@ -53,33 +53,22 @@ def from_api(path: str) -> list[dict]:
              "merge": len(c.get("parents") or []) > 1} for c in pages]
 
 
-def parent_counts(shas: list[str]) -> dict[str, int]:
-    """Each commit's parents as its object names them. `git log %P` reads a shallow checkout's grafts,
-    so the depth-2 checkout's HEAD^2 (a lander update-branch merge) shows no parent at all and passed
-    for an authored bot commit (cmux#79369, cmux#78761, 2026-12-10); the object keeps both parent lines."""
-    if not shas:
-        return {}
-    out = subprocess.run(["git", "cat-file", "--batch"], input="\n".join(shas) + "\n", check=True,
-                         capture_output=True, text=True).stdout
-    counts, lines, i = {}, out.split("\n"), 0
-    while i < len(lines) and lines[i]:
-        sha, _kind, size = lines[i].split()
-        body, taken, i = [], 0, i + 1
-        while taken < int(size):
-            body.append(lines[i])
-            taken += len(lines[i].encode()) + 1
-            i += 1
-        header = body[:body.index("")] if "" in body else body
-        counts[sha] = sum(1 for h in header if h.startswith("parent "))
-    return counts
-
-
 def from_git(rng: str) -> list[dict]:
-    out = subprocess.run(["git", "log", "--format=%H%x00%an%x00%ae", rng], check=True,
+    out = subprocess.run(["git", "log", "--format=%H%x00%an%x00%ae%x00%P", rng], check=True,
                          capture_output=True, text=True).stdout
-    rows = [line.split("\0") for line in out.splitlines()]
-    parents = parent_counts([sha for sha, _, _ in rows])
-    return [{"sha": sha, "name": name, "email": email, "merge": parents.get(sha, 0) > 1} for sha, name, email in rows]
+    commits = []
+    for line in out.splitlines():
+        sha, name, email, _ = line.split("\0")
+        commits.append({"sha": sha, "name": name, "email": email, "merge": parent_count(sha) > 1})
+    return commits
+
+
+def parent_count(sha: str) -> int:
+    """The parents the commit object names. %P reads none for a commit at a shallow clone's boundary, so the depth-2
+    checkout's PR head, the lander's merge of the base, read as a bot's own commit (cmux#79529, run 48643143791, when
+    the commits API was rate-limited); the raw object keeps its parent lines."""
+    raw = subprocess.run(["git", "cat-file", "commit", sha], check=True, capture_output=True, text=True).stdout
+    return sum(1 for line in raw.split("\n\n", 1)[0].splitlines() if line.startswith("parent "))
 
 
 def main(argv=None) -> int:
