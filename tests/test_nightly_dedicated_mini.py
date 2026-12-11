@@ -19,11 +19,12 @@ LABEL = "glaeda-nightly-only-m4pro"
 VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
 BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
-EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
-# The routing-key controls and Ghostty helper lookup stay on the isolated nightly pool. The cmux-tui
-# client's first attempt still takes the GCP nightly pool, then falls back to the isolated pool.
-RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner", "resolve-nightly-ghostty-cli-helper")
-LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client",)
+EARLY = ("build-nightly-ghostty-cli-helper",)
+# Portable routing controls use the isolated Linux pool. The cmux-tui client's first attempt
+# still takes the reserved nightly Linux label, then falls back to the isolated pool.
+RESERVED_CONTROLS = ()
+LINUX_CONTROLS = ("build-nightly-inputs", "find-nightly-next-recovery", "pick-nightly-build-runner",
+                  "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client")
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 
 
