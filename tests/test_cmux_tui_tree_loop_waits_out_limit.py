@@ -44,7 +44,7 @@ class TreeLoopWaitsOutTheLimit(unittest.TestCase):
         self.assertGreaterEqual(every, 300)
         script = str(build["run"])
         self.assertIn("STATUS_EVERY_S", script)
-        status_line = next(l for l in script.splitlines() if "actions/runs/$run" in l)
+        status_line = next(l for l in script.splitlines() if 'gh api "repos/$REPO/actions/runs/$run"' in l)
         self.assertIn("last_status", status_line)
 
 
