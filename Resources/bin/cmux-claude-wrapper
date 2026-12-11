@@ -347,31 +347,51 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
                 # spawn, so a bare `process.platform` mention elsewhere (a log
                 # line) is not the boundary. The platform binary form
                 # `spawnSync(binPath, { env: { ...process.env } })` has no
-                # `process.env` right after the call's opening parenthesis and
-                # stays non-shim. Whitespace is stripped before the match so a
+                # `process.env` in the call's first argument and stays
+                # non-shim. Whitespace is stripped before the match so a
                 # space or newline after that parenthesis cannot hide the lookup;
                 # `[^()]*` keeps the match on the call's own parenthesis, so an
-                # unrelated `log(process.env)` line does not match.
+                # unrelated `log(process.env)` line does not match; one nested
+                # paren pair is allowed inside the first argument so
+                # `spawnSync(resolveTarget() || process.env.AGENT, ...)` still
+                # matches while a comma before the lookup keeps the platform
+                # options form out.
                 local env_lookup_spawn=false
-                local launcher_flat="${launcher_text//[[:space:]]/}"
-                /usr/bin/grep -Eq '(spawn|exec)[^()]*\(process\.env' <<< "$launcher_flat" && env_lookup_spawn=true
+                local launcher_flat
+                launcher_flat="$(tr -d '[:space:]' < "$target" 2>/dev/null || true)"
+                /usr/bin/grep -Eq '(spawn|exec)[^()]*\([^()]*(\([^()]*\))?[^(),]*process\.env' <<< "$launcher_flat" && env_lookup_spawn=true
                 # The lookup can be assigned to a name first (`const target =
-                # process.env.AGENT; spawnSync(target, ...)`) and still resolve
-                # the shim through PATH, so such an assignment plus any
-                # spawn/exec call is an env-lookup target too. The assignment
-                # must name `process.env.X` directly on the right side, so a
-                # platform binary launcher (`const bin = path.join(...)` with
-                # `process.platform`) stays non-shim.
-                if /usr/bin/grep -Eq '[[:alnum:]_]+=process\.env\.[[:alnum:]_]+' <<< "$launcher_flat"; then
-                    /usr/bin/grep -Eq '(spawn|exec)' <<< "$launcher_flat" && env_lookup_spawn=true
-                fi
+                # process.env.AGENT; spawnSync(target, ...)`) or destructured
+                # (`const { AGENT } = process.env`) and still resolve the shim
+                # through PATH. Only an assignment whose own name is the spawn's
+                # target counts, so a platform binary launcher that just reads
+                # an unrelated env var (`const verbose =
+                # process.env.CMUX_LAUNCHER_VERBOSE` with `spawnSync(bin, ...)`)
+                # stays non-shim.
+                # Whitespace is already stripped, so a keyword declaration
+                # (`const target =` flattens to `consttarget=`) merges the
+                # keyword into the extracted name; the keyword-stripped name
+                # is checked too so both spellings find their spawn target,
+                # and a name that genuinely begins with a keyword still
+                # matches by its full spelling.
+                local env_assignment_match assigned_name spawn_name
+                while IFS= read -r env_assignment_match; do
+                    [[ -n "$env_assignment_match" ]] || continue
+                    assigned_name="${env_assignment_match%%=*}"
+                    assigned_name="${assigned_name%\}}"
+                    [[ -n "$assigned_name" ]] || continue
+                    for spawn_name in "$assigned_name" "${assigned_name#const}" "${assigned_name#let}" "${assigned_name#var}"; do
+                        [[ -n "$spawn_name" ]] || continue
+                        /usr/bin/grep -Eq "(spawn|exec)[^()]*\(${spawn_name}([^[:alnum:]_]|$)" <<< "$launcher_flat" && env_lookup_spawn=true && break
+                    done
+                done <<< "$(/usr/bin/grep -Eo '[[:alnum:]_}]+=process\.env\.?[[:alnum:]_]*' <<< "$launcher_flat")"
                 # The lookup keeps the shim classification wherever it sits in
                 # the file: the launcher-line checks below read only the first
                 # 160 lines (snippet) and must not downgrade a launcher whose
                 # full text shows an env lookup.
                 [[ "$env_lookup_spawn" == true ]] && return 0
-                [[ "$launcher_text" =~ $bare_claude ||
-                   "$launcher_text" != *'process.platform'* ]] || return 1
+                [[ "$launcher_text" =~ $bare_claude ]] && return 0
+                [[ "$launcher_text" != *'process.platform'* ]] || return 1
                 ;;
         esac
         local launcher_line
