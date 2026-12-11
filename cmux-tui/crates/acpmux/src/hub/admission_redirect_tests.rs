@@ -5,6 +5,7 @@ fn ask(redirect: bool, person: bool, local: bool, peers: bool) -> Ask<'static> {
         force: false,
         can_force: true,
         person,
+        chief: false,
         name: None,
         who: "test",
         local,

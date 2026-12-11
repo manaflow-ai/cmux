@@ -4,7 +4,7 @@
 Leo, 2026-11-19: "why are there even 20,000? What are the 20,000 [jobs] doing?" At 20:12Z 28,318 cmux jobs
 were queued, 12,848 of them for commits a newer push on the same branch had already replaced. The janitors
 that should shed them run on Blacksmith labels and queue behind what they would cancel, and
-scripts/ci/queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
+cmux main's queue_janitor.py reads 300 runs per status per sweep, so it never sees a backlog of thousands.
 
 One sweep (.github/workflows/ci-shed-superseded-runs.yml, every 10 minutes on an owned runner):
   1. one `git ls-remote --heads` for every branch tip,
@@ -70,7 +70,7 @@ MAX_DEPTH = 16
 
 PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
-    r"nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
+    r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
 # need an extra fix forward on 5%, that's ok"). At 11:52Z on 2026-11-20, 2,921 queued Linux jobs sat on
 # feat-cmux-next push runs a newer push had replaced. Only push runs: a base issue_comment, workflow_run, schedule

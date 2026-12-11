@@ -31,7 +31,7 @@ class ClipClockReadsTheTourCap(unittest.TestCase):
     def test_the_step_reads_the_cap_the_job_sets(self):
         job_cap = yaml.safe_load(WORKFLOW.read_text())["jobs"]["tour"]["timeout-minutes"]
         script = cap_lines(clip_step_run()) + 'echo "$cap"\n'
-        done = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, check=True)
+        done = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.stdout.strip().splitlines()[-1], str(job_cap))
         self.assertNotIn("::warning", done.stdout)
 
@@ -41,7 +41,7 @@ class ClipClockReadsTheTourCap(unittest.TestCase):
     def test_a_missing_cap_says_so(self):
         lines = cap_lines(clip_step_run()).replace(".github/workflows/cmux-next-media.yml", "/dev/null")
         done = subprocess.run(["bash", "-c", lines + 'echo "$cap"\n'], cwd=ROOT, capture_output=True, text=True,
-                              check=True)
+                              check=True, stdin=subprocess.DEVNULL)
         self.assertIn("::warning", done.stdout)
         self.assertEqual(done.stdout.strip().splitlines()[-1], "120")
 

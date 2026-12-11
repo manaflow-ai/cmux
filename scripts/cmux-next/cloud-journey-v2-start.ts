@@ -63,14 +63,14 @@ export type V2Standby = { machineId: string | null; state: string; waited_ms: nu
  * Asks for the standby and asks again (each ask also keeps it, STANDBY_MS) until it answers ready or the bound runs
  * out. Outside the create -> first text window, as the app's prewarm is: it is sent when a draft opens.
  */
-export async function v2Prewarm(call: V2Call, o: { agent: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
+export async function v2Prewarm(call: V2Call, o: { agent: string; size?: string; waitMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Standby> {
   const now = o.now ?? Date.now;
   const pause = o.pause ?? sleep;
   const t0 = now();
   let asks = 0;
   for (;;) {
     asks++;
-    const a = await call("POST", route("/v1/prewarm"), { size: V2_SIZE, agent: o.agent }, 30_000);
+    const a = await call("POST", route("/v1/prewarm"), { size: o.size ?? V2_SIZE, agent: o.agent }, 30_000);
     const no = refusedBy(a, "POST /v1/prewarm");
     if (no) throw no;
     const state = String(a.body?.state ?? "");
@@ -88,6 +88,17 @@ export async function v2CreateThread(call: V2Call, req: Record<string, unknown>)
   const t = a.body?.thread;
   if (!t?.id) throw new V2Refused(`POST /v1/threads: no thread in ${short(a.body)}`);
   return t as V2Thread;
+}
+
+/**
+ * The claimed thread with its machine ready: the POST's own answer when it already says so (a ready standby is placed
+ * before POST /v1/threads answers: run 48254714492's server marks read machine_ready 101 ms into a 579 ms POST), else
+ * read until it does. `readback` says which: the GET it skips was 350 ms of that run's first-text clock.
+ */
+export async function v2ClaimReady(call: V2Call, claim: V2Thread, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ thread: V2Thread; readback: boolean }> {
+  const ready = (t: V2Thread) => Boolean(t.machineId) && t.marks?.machine_ready !== undefined;
+  if (ready(claim)) return { thread: claim, readback: false };
+  return { thread: await v2WaitThread(call, claim.id, ready, o), readback: true };
 }
 
 /** Reads the thread until `done` holds; an errored thread, or the bound, ends it. */

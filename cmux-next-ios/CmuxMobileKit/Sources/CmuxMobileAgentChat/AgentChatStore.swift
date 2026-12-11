@@ -27,6 +27,9 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var errorText: String?
+    /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+    /// the fold says "You stopped after" only for `person` (``MacTurnFold/label(_:_:calls:cause:)``).
+    public var stopCause: String?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
@@ -1232,12 +1235,13 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
-        case .turnResult(let turnId, let status, let errorText, let at):
+        case .turnResult(let turnId, let status, let errorText, let at, let stopCause):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
                 turn.status = status
                 turn.endedAt = at
                 turn.errorText = errorText
+                turn.stopCause = stopCause
                 for index in turn.items.indices {
                     switch turn.items[index] {
                     case .tool(var call) where call.isRunning:
@@ -1633,7 +1637,7 @@ public final class AgentChatStore {
         case .userMessage(_, _, let turnId, _, _):
             inSpilledTurn = spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
             return inSpilledTurn
-        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
+        case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _, _), .turnSeq(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _), .backgroundEnd(let turnId, _):
             return spilledTurnIDs.contains(turnId) || newerSpilledIDs.contains(turnId)
         case .update:

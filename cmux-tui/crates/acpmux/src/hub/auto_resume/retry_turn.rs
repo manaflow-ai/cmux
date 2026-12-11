@@ -267,6 +267,7 @@ impl Hub {
                     "control": by.control.as_str(),
                     "trustGate": by.trust_gate,
                     "fullAccessDevice": by.full_access_device.clone(),
+                    "phoneAsApp": self.phone_record(by.control, by.full_access_device.as_deref()),
                     "from": by.from.clone(),
                     "person": by.person,
                     "why": "manual",
@@ -391,7 +392,8 @@ impl Hub {
     ///   sent the whole context once a minute (2026-11-18).
     /// - Taken back: its waiting continuation runs now, compacted first past the line, with what
     ///   queued. With none waiting the hold ends: what queued goes on as the next turn, carrying
-    ///   the continuation's words, else this retry runs as on any chat.
+    ///   the continuation's words unless it was refused unsent ("the queue"), else this retry
+    ///   runs as on any chat.
     /// - Held: refused until the reset, whoever asks.
     pub(in crate::hub) fn retry_rate_gate(
         &self,
@@ -407,8 +409,10 @@ impl Hub {
             Some(Unparked::Continues(cut_turn)) => {
                 return Ok(Some(answer(format!("{cut_turn} (rate-limit continuation)"), None)));
             }
-            Some(Unparked::Queue) => {
-                return Ok(Some(answer("the queue (rate-limit continuation)".into(), None)));
+            Some(Unparked::Queue { words }) => {
+                // Without the words of a continuation refused unsent (`rate_hold.rs`).
+                let what = if words { "the queue (rate-limit continuation)" } else { "the queue" };
+                return Ok(Some(answer(what.into(), None)));
             }
             Some(Unparked::Released) | None => {}
         }
