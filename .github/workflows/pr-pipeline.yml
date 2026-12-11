@@ -114,7 +114,7 @@ jobs:
     # set flips with one variable (ios and its picker never run on a pull request, #72470). Forks and bases other than
     # feat-cmux-next still run on every push.
     if: ${{ (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'linux')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # A fixed ceiling, not a sum: ci/run bounds every step by its own `timeout` in ci/steps.toml and setup and the tool
     # downloads by theirs, so a slow step is reported by the runner, not cut here. A new `alone` step no longer edits
     # this line (every concurrent one did, and conflicted: #64705, #64732). PipelineTest checks the table still fits.
@@ -226,6 +226,20 @@ jobs:
           path: .base-red-verdict/tooling-tests.json
           key: base-red-v1-cmux-next-guards-tooling-tests-none
           restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Tooling tests red on the base right now?
         id: tooling-tests-base-red
         if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
@@ -346,7 +360,7 @@ jobs:
     # runs this job only once it is handed to land (`ready-to-land` or `full-ci`), not on every push; then the label guard.
     # Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time, period."
     if: ${{ !inputs.defer_web_browser && (inputs.jobs == '' || contains(fromJSON(inputs.jobs), 'web-browser')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (format('{0}', vars.CI_PR_FULL_AT_LAND) != '1' || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Setup (10 min), the tool downloads (3 min), the web-browser steps two at once, each wave as long as its slowest
     # step, then each `alone` step (tests/test_ci_step_table.py holds this).
     timeout-minutes: 88
@@ -434,6 +448,20 @@ jobs:
           else
             echo "::notice::No merge commit to diff: every web-browser step runs."
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A green receipt (scripts/ci/pr_receipt.py): an earlier run of this pull request's branch or of its base passed
       # these same inputs (the web-browser steps' inputs, the change's diff in them and the table, runner and workflow),
       # so the steps report that pass, its run linked here, and do not run again. 825 job-minutes in two days
@@ -611,6 +639,18 @@ jobs:
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # GitHub 403s anonymous fetches from the office Macs' address; xcodebuild's SwiftPM clones send the job token.
       - name: Authenticate github.com fetches with the job token
         continue-on-error: true
@@ -760,6 +800,18 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Plan the changed iOS targets
         id: plan
         env:
@@ -972,6 +1024,18 @@ jobs:
       # owned_pool_rescue.py reads this step by name.
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A hosted Mac (the picker's fallback when every owned simulator Mac is busy, or a fork) has no warm
       # xcframework and no build fleet client, so scripts/ci/ios_link_ffi.sh built the FFI here: 286 s of the 645 s
       # build on cmux#61812 (2026-11-27, blacksmith-6vcpu-macos-26). ios-link-ffi-cache-seed.yml saves that framework
@@ -1159,6 +1223,18 @@ jobs:
           else
             echo "::notice::No merge commit to diff: every mac step runs."
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Route the Mac tiers
         id: tiers
         env:

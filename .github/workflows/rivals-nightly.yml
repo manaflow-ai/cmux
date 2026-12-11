@@ -110,6 +110,7 @@ jobs:
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -165,6 +166,13 @@ jobs:
             # A detached submit exits 0 at once; a controller without check runs waited here instead, so 0 means
             # queued only when no results came back.
             if [[ $status == 0 ]] && grep -q 'detached; check run' "$out/step.log"; then status=75; fi
+          fi
+          # The controller refused the step because no registered worker carries its labels: fail here, naming the
+          # refusal as an infra error, so the red reads as the fleet's and not as one against $GITHUB_SHA (before,
+          # this step passed and "Render the page" went red with "returned no results.json").
+          if [[ $status != 0 ]] && refusal="$(grep -m1 -o 'no registered worker can run this job[^"]*' "$out/step.log")"; then
+            echo "::error::cmux-ci infra error: $refusal"
+            exit 1
           fi
           # Detached (75 above), exit 75 (a queue wait), 2 (wait's timeout) or 3 (controller unreachable): the step
           # keeps its place; the next push re-attaches.

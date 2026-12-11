@@ -365,7 +365,7 @@ import Testing
         #expect(browser.reloadButton.isEnabled, "a browser tab keeps reload enabled")
         #expect(OmnibarRowMorph(from: browser, to: page.chrome) == nil, "both rows show navigation, so switching does not shift")
 
-        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _ in }, focusPage: {})
+        let own = NewTabOmnibarRow.paneField(key: "t2", cardClip: NSView(), suggestions: { _ in OmniboxSuggestionEngine() }, history: nil, open: { _, _ in }, focusPage: {})
         #expect(!own.chrome.showsNavigation && own.chrome.navigationGroup.isHidden)
         #expect((own.chrome.addressBar.pill.layer?.backgroundColor?.alpha ?? 0) > 0, "compact pane field keeps its pill fill")
     }

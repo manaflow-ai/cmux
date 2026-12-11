@@ -15,6 +15,7 @@ import React, {
 } from "react";
 import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
+import { agentKey } from "../shared/agentKey";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
 import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
@@ -80,8 +81,10 @@ import {
   includedOffers,
   includedPick,
   includedRowName,
+  isLocalCmuxId,
   useCloudInference,
   withCloudSwitchEntries,
+  withLocalCmuxEntry,
   withIncludedEntries,
   type IncludedOffer,
 } from "./cloudV2Inference";
@@ -159,6 +162,7 @@ import { MenuWindowRows } from "../../ui/MenuWindowRows";
 import { PLAN_TOGGLE_OPENER } from "./composerControls";
 import { SHORTCUT_ACTIONS, tooltipProps, useShortcut } from "./shortcuts";
 import { experimentArm } from "../../experiments/experiment";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { contextRingLook } from "./contextRingLook.experiment";
 import { contextRingMotion } from "./contextRingMotion.experiment";
 import "./contextRingMotion.css";
@@ -370,8 +374,10 @@ export function ComposerPickers({
     [sendOption],
   );
   const cloudSetup = useContext(CloudServedContext);
+  const cloudOn = useReleaseFlag("cloudRelease");
   const cloudServed = cloudSetup?.served;
-  const cloudSwitch = (onCloud || v2Chat) && locked && !forks;
+  // cmux Cloud off by release flag: a pick never opens a new Cloud chat.
+  const cloudSwitch = cloudOn && (onCloud || v2Chat) && locked && !forks;
   // On Cloud, never this Mac's list: no listed machine agents leaves the picker empty.
   // Cloud v2 on (cloudV2.ts): its bridge harness is no agent to pick, on Cloud or on this Mac. A Cloud picker then lists the machine's agents, each pickable (v2's machines carry them; this Cloud's connections say nothing about v2), and a chat already on v2 lists its own entry under its agent's name.
   const v2 = cloudV2On(snapshot.catalog);
@@ -389,6 +395,9 @@ export function ComposerPickers({
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
+  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
+  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
   // Short beside the name ("Included · ZDR"), whole in its tooltip.
   const includedNote = (tier: "zdr" | "retained", more?: number) =>
     more
@@ -406,10 +415,13 @@ export function ComposerPickers({
       cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
       offers,
       includedNote,
-      t("cloudIncluded.account"),
+      includedAccount,
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
+  const localCmuxEntries = (entries: typeof allEntries) =>
+    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -420,13 +432,14 @@ export function ComposerPickers({
             includedAll,
             v2Agent,
             v2Model ? cloudV2ModelId(v2Model) : undefined,
+            includedNote,
           )
-        : v2Entries
+        : localCmuxEntries(v2Entries)
     : legacyCloud
       ? cloudPickerEntries(allEntries)
       : onCloud && cloudServed
         ? cloudServedEntries(allEntries, cloudServed)
-        : allEntries;
+        : localCmuxEntries(allEntries);
   // Installed launch configurations are separate from route-backed accounts in the model menu; Cloud has none.
   // A Cloud v2 chat has none either: the bridge's own launch profile ("Cloud V2") is no setup the person made.
   const profiles =
@@ -785,7 +798,13 @@ export function ComposerPickers({
     } else if (
       targetEffort &&
       targetEffort !== runningEffort &&
-      (effort ? effortTakes(targetEffort, efforts.map((choice) => choice.id), hasUltracode) : presession)
+      (effort
+        ? effortTakes(
+            targetEffort,
+            efforts.map((choice) => choice.id),
+            hasUltracode,
+          )
+        : presession)
     )
       pickEffort(targetEffort);
   };
@@ -1085,13 +1104,15 @@ export function ComposerPickers({
         ? cloudV2ModelName(model.id, model.name, undefined, () => "") || undefined
         : model.name
       : undefined;
-  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, or a started
-  // Cloud v2 chat's model (`claude/particle-ai/particle-1`).
+  // The plan's included model this chat runs or starts on, if it is one: a new Cloud chat's pick, a started
+  // Cloud v2 chat's model (`claude/particle-ai/particle-1`), or a local cmux-models chat.
   const includedShown = !shown
     ? undefined
     : isCloudV2Chat(summary)
       ? includedOfferFor(includedAll, cloudV2Agent(shown), cloudV2ModelId(shown))
-      : includedOfferFor(included, harness, shown);
+      : isLocalCmuxId(harness)
+        ? includedAll.find((offer) => offer.model === shown)
+        : includedOfferFor(included, harness, shown);
   const reportedName = shown
     ? includedShown
       ? // The plan's included model is named as the backend names it ("Particle-1"), never read off its id.
@@ -1261,7 +1282,9 @@ export function ComposerPickers({
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
   // kind, as the menu's other models list it).
   const heldUltracode = pickerEntries.some(
-    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+    (entry) =>
+      entry.kind === CLAUDE_STDIO_KIND &&
+      (entry.id === chipHarness || ("acpmuxHarness" in entry && entry.acpmuxHarness === chipHarness)),
   );
   const baseHeldLevels =
     !reported && effortAwaited
@@ -1674,17 +1697,30 @@ export function ComposerPickers({
             ...(reasoningSlider ? { slider: true, sliderStyle: reasoningSliderStyle } : {}),
           }
         : undefined;
-  // Accounts are this Mac's acpmux routes: another machine's chat has none here.
+  // Accounts are this Mac's acpmux routes: another machine's chat or a Cloud chat has none here.
+  // Before a session starts (New Tab / fresh chat), `listFamily` / `add` still let the picker list,
+  // switch, and add family accounts without colliding on existing route ids.
+  const quickAccountFamily =
+    chipFamily ??
+    chipEntry?.family ??
+    snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
+    (chipHarness ? agentKey(chipHarness) : undefined);
   const quickAccount: QuickMenuExtras["account"] =
     menuAccountRow &&
     chatAccounts &&
-    summary?.sessionId &&
-    !summary.host &&
-    summary.hostKind !== "cloud" &&
+    !summary?.host &&
+    summary?.hostKind !== "cloud" &&
     !onCloud &&
+    snapshot.origin !== "remote" &&
+    snapshot.origin !== "peer" &&
     // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary)
-      ? { sessionId: summary.sessionId, accounts: chatAccounts }
+    !isCloudV2Chat(summary) &&
+    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
+      ? {
+          ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
+          ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
+          accounts: chatAccounts,
+        }
       : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
   // at the first tier.
@@ -1872,7 +1908,12 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          {...(signIn ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn } : {})}
+          {...(signIn
+            ? {
+                signedOut: pickableSignedOut(signIn.signedOut, summary, signIn.activeFamilyRoutes, pickerEntries),
+                onLogIn: signIn.logIn,
+              }
+            : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }
@@ -3148,15 +3189,30 @@ export const SlashIcon = () => (
 );
 
 /// Level names the pane writes itself ("Xhigh" reads Extra High).
-/// Signed-out harnesses the picker blocks, never a started chat's own: its session already signed in, and a stale health row must not lock the person out.
+/// Signed-out harnesses the picker blocks, never a started chat's own or any harness whose family
+/// already has an enabled bound route (`activeFamilyRoutes`): a signed-out built-in CLI must not
+/// lock out models served by an added account route.
 function pickableSignedOut(
   signedOut: Readonly<Record<string, string>>,
   summary: AcpmuxSnapshot["summary"],
+  activeFamilyRoutes?: ReadonlySet<string>,
+  catalog?: readonly { id: string; family?: string; acpmuxHarness?: string }[],
 ): Readonly<Record<string, string>> {
   const running = summary?.sessionId ? summary.harness : undefined;
-  if (!running || !(running in signedOut)) return signedOut;
-  const { [running]: _running, ...rest } = signedOut;
-  return rest;
+  let next: Record<string, string> | undefined;
+  for (const harnessId of Object.keys(signedOut)) {
+    const entry = catalog?.find((item) => item.id === harnessId || item.acpmuxHarness === harnessId);
+    const family = entry?.family ?? agentKey(harnessId);
+    const cleared =
+      harnessId === running ||
+      Boolean(activeFamilyRoutes?.has(harnessId)) ||
+      Boolean(family && activeFamilyRoutes?.has(family));
+    if (cleared) {
+      if (!next) next = { ...signedOut };
+      delete next[harnessId];
+    }
+  }
+  return next ?? signedOut;
 }
 
 /// A level's short name in a narrow row: "Med" for Medium.

@@ -25,7 +25,6 @@ struct AppEnvironment: Sendable {
     /// The immersive onboarding opens at launch: a DEBUG `--immersive-onboarding`, or this channel's first launch of
     /// cmux 2.0 (``openFirstLaunchOnboarding(screenReader:defaults:)``).
     var immersiveOnboarding = false
-    var immersiveOnboardingDevBar = false
     /// DEBUG-only auth capture fixture. This composes isolated, offline auth
     /// dependencies for fleet captures; it is never enabled in release builds.
     let authCaptureFixture: Bool
@@ -47,9 +46,10 @@ struct AppEnvironment: Sendable {
     /// This launch is the relaunch into an update nobody clicked, in an app the user was not in
     /// (`UpdateRelaunchFocus`): it starts behind the user's app (`InputVerificationService.startNoActivateGuard`). Only the
     /// real app process reads it.
-    var relaunchBehind: UpdateRelaunchFocus?
+    var relaunchBehind: UpdateRelaunchFocus?; var relaunchToFront = false // foreground update relaunch (`UpdateRelaunchFront`)
     /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` beside a running copy (`SingleInstanceGuard`'s `.launchBeside`): no Chromium, an attached acpmux.
     var secondCopy = false
+    var output = OutputLines() // this app's lines for standard error (launch, notification notes, workspace changes, dialog confirmations): one writer off the main thread (`OutputLines`), the same in every copy of this value
     /// What every local terminal of this app gets on top of its filtered
     /// login environment: the launch identity (`LaunchIdentity`) and the
     /// terminal identity Ghostty gives its shells (`TerminalEnvironment.instance.ghostty`),
@@ -119,17 +119,16 @@ struct AppEnvironment: Sendable {
         let showcase = environment["CMUX_NEXT_SHOWCASE"] == "1" || arguments.contains("--showcase")
         let authCaptureFixture = environment["CMUX_NEXT_AUTH_CAPTURE_FIXTURE"] == "1" || arguments.contains("--auth-capture-fixture")
         let immersiveOnboarding = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING"] == "1" || arguments.contains("--immersive-onboarding")
-        let immersiveOnboardingDevBar = environment["CMUX_NEXT_IMMERSIVE_ONBOARDING_DEV"] == "1" || arguments.contains("--immersive-onboarding-dev")
 #else
         let (showcase, authCaptureFixture) = (false, false)
-        let (immersiveOnboarding, immersiveOnboardingDevBar) = (false, false)
+        let immersiveOnboarding = false
 #endif
         let launch = LaunchIdentity.current()
         return AppEnvironment(
             launch: launch,
             noActivate: noActivate,
             showcase: showcase, launchSteps: OnboardingWindowPresenter.LaunchSteps(environment: environment, arguments: arguments, showcase: showcase),
-            immersiveOnboarding: immersiveOnboarding, immersiveOnboardingDevBar: immersiveOnboardingDevBar,
+            immersiveOnboarding: immersiveOnboarding,
             authCaptureFixture: authCaptureFixture,
             captureShellHome: captureShellHome(environment),
             testWindow: TestWindowPlacement.parse(environment, noActivate: noActivate),
@@ -153,11 +152,10 @@ struct AppEnvironment: Sendable {
         if FirstLaunchOnboarding.opensAtLaunch(facts) { immersiveOnboarding = true }
     }
 
-    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115).
-    /// NIGHTLY (also cmux NEXT's `.cmux-next`, whose bundle id carries a tag too), RC, staging and
-    /// release keep the usual placement unless the variable asks.
-    nonisolated static func launchDisplay(_ environment: [String: String], build: BuildIdentity) -> LaunchDisplay? {
-        LaunchDisplay.parse(environment[LaunchDisplay.environmentKey], isDevBuild: build.kind == .dev && build.tag != nil)
+    /// `CMUX_NEXT_LAUNCH_DISPLAY` for `build`: a tagged DEV build defaults to the built-in display (#51115)
+    /// except on an update relaunch; NIGHTLY, RC, staging and release keep the usual placement unless set.
+    nonisolated static func launchDisplay(_ environment: [String: String], build: BuildIdentity, isUpdateRelaunch: Bool = false) -> LaunchDisplay? {
+        LaunchDisplay.parse(environment[LaunchDisplay.environmentKey], isDevBuild: build.kind == .dev && build.tag != nil, isUpdateRelaunch: isUpdateRelaunch)
     }
 
     /// The per-terminal `env` provider every local spawn path uses (daemon

@@ -1,26 +1,80 @@
 #!/usr/bin/env python3
-"""Confirm the resolved NEXT build source is current in every required appcast."""
+"""Confirm the resolved NEXT build source is current in every required appcast.
+
+With --or-ancestor, a source that is an ancestor of what every required appcast
+already offers also counts: publishing it could only put an older commit over a
+newer one, so building it is a proven useless build (Leo, 2026-12-09: "we can
+always do it if it's proven useless builds")."""
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import re
+import subprocess
 
 from nightly_version import Refused, SOURCE, published_source
+
+
+def is_ancestor(sha, published, *, run=subprocess.run):
+    """True only when GitHub's compare proves `sha` is strictly behind `published`.
+
+    compare/{published}...{sha} reports "behind" when sha is an ancestor of
+    published. Any read failure, a diverged history or a missing token is no
+    proof, so the caller builds."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not (os.environ.get("GH_TOKEN") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo)):
+        return False
+    try:
+        result = run(
+            ["gh", "api", f"repos/{repo}/compare/{published}...{sha}?per_page=1",
+             "--jq", "{status: .status, behind_by: .behind_by, ahead_by: .ahead_by}"],
+            check=True, capture_output=True, text=True, timeout=20,
+            env={**os.environ, "GH_BUDGET_WAIT_MAX_SECONDS": "0"},
+        )
+        data = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    return (
+        isinstance(data, dict) and data.get("status") == "behind"
+        and data.get("ahead_by") == 0 and isinstance(data.get("behind_by"), int) and data["behind_by"] > 0
+    )
+
+
+def covered(sha, base, feeds, *, or_ancestor=False, ancestor=is_ancestor):
+    """"published", "ancestor" or "" (no proof) for `sha` against every feed."""
+    reasons = set()
+    for feed in feeds:
+        published = published_source(f"{base}/{feed}")
+        if published == sha:
+            reasons.add("published")
+        elif or_ancestor and SOURCE.fullmatch(published or "") and ancestor(sha, published):
+            reasons.add("ancestor")
+        else:
+            return ""
+    return "ancestor" if "ancestor" in reasons else "published"
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha")
+    parser.add_argument("--or-ancestor", action="store_true",
+                        help="also succeed when the source is an ancestor of every feed's published source")
     args = parser.parse_args()
     base = os.environ.get("NIGHTLY_NEXT_FEED_BASE", "").rstrip("/")
     feeds = os.environ.get("NIGHTLY_FEEDS", "").split()
     if not (SOURCE.fullmatch(args.sha) and base and feeds):
         return 1
     try:
-        return 0 if all(published_source(f"{base}/{feed}") == args.sha for feed in feeds) else 1
+        reason = covered(args.sha, base, feeds, or_ancestor=args.or_ancestor)
     except (Refused, ValueError):
         # No proof of publication. The original build or retry can proceed.
         return 1
+    if not reason:
+        return 1
+    if args.or_ancestor:
+        print(reason)
+    return 0
 
 
 if __name__ == "__main__":

@@ -17,7 +17,6 @@
 //! its folder was made always did.
 
 use super::*;
-use std::os::unix::fs::MetadataExt as _;
 
 /// What a move made on the target before the freeze, and the source state it was made from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +74,31 @@ pub(super) fn head_of(top: &Path) -> Option<String> {
     git(top, &["rev-parse", "HEAD"])
 }
 
+/// An entry's mode, size and modified time, as a print row carries them.
+#[cfg(unix)]
+fn stamp(meta: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt as _;
+    format!("{:o}\0{}\0{}.{}", meta.mode(), meta.len(), meta.mtime(), meta.mtime_nsec())
+}
+
+/// Windows has no mode bits: the read-only flag stands in, and the modified time is read
+/// through std.
+#[cfg(not(unix))]
+fn stamp(meta: &std::fs::Metadata) -> String {
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    format!(
+        "{}\0{}\0{}.{}",
+        u8::from(meta.permissions().readonly()),
+        meta.len(),
+        modified.as_secs(),
+        modified.subsec_nanos()
+    )
+}
+
 /// The tree under `dir`, one line per entry: its path, mode, size, modification time and (a
 /// symlink) where it points. Two reads that print the same found the same files to pack. `None`:
 /// an entry did not read, or the tree has more than [`MAX_ENTRIES`].
@@ -92,13 +116,7 @@ pub(super) fn files_print(dir: &Path) -> Option<String> {
             } else {
                 String::new()
             };
-            rows.push(format!(
-                "{name}\0{:o}\0{}\0{}.{}\0{link}",
-                meta.mode(),
-                meta.len(),
-                meta.mtime(),
-                meta.mtime_nsec()
-            ));
+            rows.push(format!("{name}\0{}\0{link}", stamp(&meta)));
             if rows.len() > MAX_ENTRIES {
                 return None;
             }
@@ -165,14 +183,14 @@ fn run_update(host: &str, script: &str, input: &[u8]) -> Result<String> {
     let out = if host.is_empty() {
         run_here(script, input)?
     } else {
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(host), script, Some(input))?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(input))?
     };
     if !out.ok {
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
         bail!("the folder made before the freeze was not brought up to date: {last}");
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("the target answered no plain folder path for the chat");
     }
     Ok(path)

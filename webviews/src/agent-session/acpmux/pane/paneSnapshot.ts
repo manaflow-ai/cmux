@@ -28,7 +28,6 @@ import { setDeviceChats } from "../newtab/deviceChats";
 import { setRecentlyClosed } from "../newtab/recentlyClosed";
 import { setNowPlaying } from "../newtab/nowPlaying";
 import { setAttentionTabs } from "../needsYou/attentionTabs";
-import { openHarnessesPage } from "../harnesses/harnessesPage";
 import { type useEarlyNewTabContext, type useLostSharedPart, withHandshakeNewTab } from "../newtab/adoption";
 import { markMockPage, publishSessions } from "../newtab/chatStore";
 import { markDocumentBecameChat } from "../newtab/bootHandoff";
@@ -135,7 +134,7 @@ import { actOnReportedImage } from "../conversation/imageMenuActions";
 import { callChipHost } from "../chips/host";
 import { forkAnchor } from "../conversation/branches";
 import { readShortcuts } from "../shortcuts";
-import { FALLBACK_LINK_SCHEME, setLinkScheme } from "../links";
+import { FALLBACK_LINK_SCHEME, setLinkScheme, openAppLink, settingsLink } from "../links";
 import { lastCodeBlock } from "../conversation/lastCodeBlock";
 import { transcriptSelectionAttachment } from "../transcriptSelection";
 import { setHeaderState } from "../header/headerState";
@@ -240,6 +239,7 @@ import { readWake } from "./wake";
 import { CLOUD_V2_TOOL_COMMANDS, cloudV2ToolCommand } from "../cloudV2";
 import { togglePlace, togglePromptRow } from "../conversation/togglePlace";
 import { putToggleDraft, takeToggleDraft, toggleDraft } from "../conversation/toggleDraft";
+import { pickOffers } from "../pickRule";
 
 /// What the chat-list stores read of a snapshot (newtab/chatStore.ts `publishSessions`,
 /// newtab/warmSnapshot.ts `publishWarmNewTab`, newtab/recentProject.ts `rememberRecentFolders`),
@@ -723,8 +723,11 @@ export function paneSnapshotEffect({
       if (name === "openModelPicker") openPicker(translate(PICKER_LABELS.model));
       // Other composer bar controls (composerControls.ts) open as a click does.
       if (name.startsWith("composer.")) openComposerControl(name.slice("composer.".length), translate);
-      // Integrate a Harness… (palette or File menu) on New Tab: opens the Harnesses page in place.
-      if (name === "showHarnesses") openHarnessesPage();
+      // Legacy showHarnesses bridge command: redirect live tabs to Settings > Models, keeping gallery verification intact.
+      if (name === "showHarnesses") {
+        if (galleryHost) setHarnessesOpen(true);
+        else openAppLink(settingsLink("models"));
+      }
       // A chat just opened from Fork Conversation: the composer takes the keyboard.
       if (name === "focusComposer") focusRoute(composerHandle.current, "system", "the host's focusComposer");
       // Files another app sent (Send to cmux Chat, image opened with cmux): the composer takes them as
@@ -1143,6 +1146,7 @@ export function paneSnapshotEffect({
   /// The last handshake named a socket this page opens itself (`acpmux-websocket`), which the browser
   /// holds back after many failed opens: no quick asks (hostRetry.ts `quickRetry`).
   let browserSocket = false;
+  let galleryHost = false;
   /// When the last client connected: its loss restarts the backoff only if it stayed up
   /// (hostRetry.ts `lostRetryDelay`).
   let connectedAt = 0;
@@ -1458,8 +1462,12 @@ export function paneSnapshotEffect({
       // A chat opened from another tab starts with its inherited draft (#16620). Swift hands it out once, so a retried `ready` after a failed connect has none and keeps this one.
       const seeded = composerDraft(host.draft);
       if (seeded) setDraft(seeded);
-      // Integrate a Harness… from the palette or menu opened this tab (cx-uj5g8).
-      if (host.harnesses === true) setHarnessesOpen(true);
+      // Integrate a Harness… redirects live tabs to Settings > Models instead of the legacy Harnesses screen.
+      galleryHost = host.transport === "mock" || host.transport === "preview";
+      if (host.harnesses === true) {
+        if (galleryHost) setHarnessesOpen(true);
+        else openAppLink(settingsLink("models"));
+      }
       // New Cloud Chat from the palette opened this tab: it picks Cloud, like the Where menu's Cloud row.
       if (host.pickCloud === true) setCloudPickRequest((count) => count + 1);
       pendingPrompt = composerDraft(host.prompt) ?? pendingPrompt;
@@ -3205,6 +3213,8 @@ export function paneSnapshotEffect({
       switchPort = {
         turnRunning: () => client.turnRunning(),
         shown: () => client.shownSession(),
+        // The picker's rule is acpmux's, over its own catalog (pickRule.ts).
+        nextPick: (current, change) => client.nextPick(current, change, pickOffers(snapshotRef.current?.catalog ?? [])),
         create: async (harness, cwd, model, noProject) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).

@@ -258,17 +258,6 @@
       "title" : "Chat Header",
       "type" : "string"
     },
-    "agentPane.display.layout.messages" : {
-      "default" : "bubbles",
-      "description" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-      "enum" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "title" : "Message Layout",
-      "type" : "string"
-    },
     "agentPane.display.liveLineTokens" : {
       "default" : "off",
       "description" : "Show how many tokens a running turn has written so far, after its time.",
@@ -285,7 +274,6 @@
       "description" : "What runs down the chat's edge.",
       "enum" : [
         "compact",
-        "full",
         "off"
       ],
       "title" : "Chat Minimap",
@@ -4360,6 +4348,12 @@
       "title" : "Developer Tools for cmux Pages",
       "type" : "boolean"
     },
+    "developerTools.pointAtElement" : {
+      "default" : false,
+      "description" : "Adds Point at Element… to right-click menus.",
+      "title" : "Point at Element in Menus",
+      "type" : "boolean"
+    },
     "deviceHub.url" : {
       "default" : "",
       "description" : "The device hub for Mac Screen sharing. Empty uses the built-in one.",
@@ -5420,37 +5414,6 @@
       "title" : "Floating Chief Style",
       "type" : "string"
     },
-    "home.chiefPetEnabled" : {
-      "default" : false,
-      "description" : "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box.",
-      "title" : "Show Chief Pet",
-      "type" : "boolean"
-    },
-    "home.chiefPetMascot" : {
-      "default" : "orb",
-      "description" : "Character",
-      "enum" : [
-        "fox",
-        "machine",
-        "machine-cyan",
-        "machine-blue",
-        "moon",
-        "moon-blue",
-        "mochi",
-        "captain",
-        "sprout",
-        "bolt",
-        "fox-arctic",
-        "machine-violet",
-        "machine-gold",
-        "moon-rose",
-        "orb",
-        "orb-spark",
-        "orb-hood"
-      ],
-      "title" : "Character",
-      "type" : "string"
-    },
     "home.clipboardHistory" : {
       "default" : true,
       "description" : "The Chief's + menu lists text and images you copied recently, so you can add one with a click. The list stays in memory on this Mac and skips passwords. When off, cmux doesn't read your clipboard for it.",
@@ -5533,7 +5496,7 @@
       "type" : "boolean"
     },
     "labs.hostsSidebar" : {
-      "default" : false,
+      "default" : true,
       "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
       "title" : "Hosts Sidebar",
       "type" : "boolean"
@@ -7258,7 +7221,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"

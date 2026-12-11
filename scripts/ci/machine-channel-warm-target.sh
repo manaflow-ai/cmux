@@ -57,8 +57,8 @@
 # dependency save), and record's removal left them a dangling link, so the darwin leg saved
 # neither (job 140189679068, 2026-11-26: "pool tree removed after record", then "cargo delta:
 # no cmux-tui/target ...; nothing packed" and "r2-cache: cmux-tui/target does not exist").
-# On a pool tree's first job the workflow's R2 restore has filled cmux-tui/target; restore
-# moves it into the empty tree instead of refusing, so the tree starts from R2 (kept only
+# After a pool probe misses, the workflow's R2 restore may fill cmux-tui/target; restore
+# replaces the missed tree with that checkout instead of refusing, so later jobs warm up (kept only
 # when MACHINE_CHANNEL_WARM_SEED_EXACT=true says the restore was an exact, same-stamp hit).
 # `probe` prints hit when DISK holds a recorded tree built with the current toolchain stamp
 # (the workflow skips the R2 restore then), else miss.
@@ -74,15 +74,57 @@ set -euo pipefail
 # script under their host's own name and every slot's .env sets the job-done
 # hook below. Keyed on the name alone, the aarch64-apple-darwin leg of Chip run 46640264235 (2026-12-01, on an
 # owned server) found no warm target and rebuilt every workspace crate: 65 min.
+# An owned elastic runner (cmux-ci tools/owned-runners/tools/owned_elastic_runners.py) is one systemd unit per job,
+# cmux-el-<host>-el-<hex> (or a persistent cmux-elp-<host>-el-pN), and every unit on a host shares HOME
+# (CMUX_RUNNER_HOME), which outlives them. Its job-done hook is /opt/cmux-elastic/job-completed.sh, so the check
+# above said no, and its name is new each job, so a tree keyed by it would never be found again: the owned
+# aarch64-apple-darwin leg built cold, 40+ min for the build step (run 48157395094, 2026-12-08, a hosted runner),
+# where Blacksmith's sticky disk hit and built in about 7. claim_tree below hands it the tree a finished unit left.
+elastic_runner() { [[ "$RUNNER_NAME" == *-el-* && -n "${CMUX_RUNNER_HOME:-}" && "$CMUX_RUNNER_HOME" == "$HOME" ]]; }
 pool_runner() {
   [[ "${RUNNER_NAME:-}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "${HOME:-}" == /* ]] || return 1
-  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]]
+  [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]] \
+    || elastic_runner
 }
-pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
+pool_namespace="${MACHINE_CHANNEL_WARM_POOL_NAMESPACE:-fat}"
+[[ "$pool_namespace" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid pool namespace: $pool_namespace" >&2; exit 2; }
+pool_root() {
+  local base="$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"
+  # Keep the historical fat path stable; new namespaces (thin) get an isolated tree.
+  if [[ "$pool_namespace" == fat ]]; then printf '%s' "$base"; else printf '%s/%s' "$base" "$pool_namespace"; fi
+}
+
+# A unit is gone only when systemd says so for both names it can have ("inactive" or "failed"); no systemctl, or
+# an answer it cannot give, keeps the tree where it is: a cold build, never a tree pulled from under a live job.
+unit_gone() {
+  local u state
+  for u in "cmux-el-$1.service" "cmux-elp-$1.service"; do
+    state="$(systemctl show -p ActiveState --value "$u" 2>/dev/null)" || return 1
+    [[ "$state" == inactive || "$state" == failed ]] || return 1
+  done
+}
+# The newest tree a gone elastic unit left for TRIPLE moves (one rename, so two jobs never get the same one) to
+# this unit's own path; pool_disk and the rest key on RUNNER_NAME as for any pool slot.
+claim_tree() {
+  local mine cand owner
+  mine="$(pool_root)/$RUNNER_NAME/$1"
+  [[ ! -e "$mine" ]] && elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
+  while IFS= read -r cand; do
+    owner="$(basename "$(dirname "$cand")")"
+    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+    mkdir -p "$(dirname "$mine")"
+    if mv -T "$cand" "$mine" 2>/dev/null; then
+      rmdir "$(dirname "$cand")" 2>/dev/null || true
+      echo "pool warm target: claimed the tree $owner left" >&2
+      return 0
+    fi
+  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+}
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
   [[ "$2" =~ ^[a-z0-9_]+-[a-z0-9_-]+$ ]] || { echo "invalid triple: $2" >&2; exit 2; }
   pool_runner || exit 0
+  claim_tree "$2"
   printf '%s/%s/%s\n' "$(pool_root)" "$RUNNER_NAME" "$2"
   exit 0
 fi
@@ -157,8 +199,10 @@ restore() {
     return 0
   fi
   pool_room || { echo "warm target: cold build"; return 0; }
-  # A pool tree's first job: the R2 restore filled cmux-tui/target; it seeds the empty tree.
-  if pool_disk && [[ -d "$link" && ! -L "$link" ]] && [[ ! -e "$target" || -z "$(ls -A "$target")" ]]; then
+  # A probe miss can leave a nonempty tree (an old toolchain or an interrupted record).
+  # Prefer the fallback restored into this checkout, then link and record it normally.
+  # Returning early because both exist would leave every later job cold as well.
+  if pool_disk && [[ -d "$link" && ! -L "$link" ]]; then
     rm -rf "$target"
     mv "$link" "$target"
     # An exact R2 hit's key carries this toolchain stamp, so its objects are this toolchain's;

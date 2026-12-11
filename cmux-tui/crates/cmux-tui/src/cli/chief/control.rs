@@ -64,13 +64,25 @@ fn stop(link: &mut Link, name: Option<&str>, chief: Option<&str>) -> Result<bool
     Ok(result.pointer("/value/stopped").and_then(Value::as_bool).unwrap_or(false))
 }
 
-/// One line for an engine report: `harness · model · effort`.
+/// One line for an engine report: `harness · model · effort`. An unset model names the model the
+/// default runs (the "default" entry's `resolvedModel`, from acpmux), as the pickers do; "default"
+/// only when the report names none (an older acpmux).
 pub(super) fn engine_line(report: &Value) -> String {
     let engine = report.get("engine").unwrap_or(report);
-    let text = |key: &str| {
-        engine.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("default")
-    };
-    let mut line = format!("{} · {} · {}", text("harness"), text("model"), text("effort"));
+    fn field(value: Option<&Value>) -> Option<&str> {
+        value.and_then(Value::as_str).filter(|s| !s.is_empty() && *s != "default")
+    }
+    let text = |key: &str| field(engine.get(key)).unwrap_or("default");
+    let model = field(engine.get("model"))
+        .or_else(|| {
+            let models = report.pointer("/offered/models").and_then(Value::as_array)?;
+            let entry = models
+                .iter()
+                .find(|model| model.get("id").and_then(Value::as_str) == Some("default"))?;
+            field(entry.get("resolvedModel"))
+        })
+        .unwrap_or("default");
+    let mut line = format!("{} · {} · {}", text("harness"), model, text("effort"));
     if engine.get("speed").and_then(Value::as_str) == Some("fast") {
         line.push_str(" · fast");
     }

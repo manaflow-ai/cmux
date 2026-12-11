@@ -90,6 +90,7 @@ on:
       - "cmux-tui/crates/cmux-screen-stream/**"
       - "cmux-tui/crates/cmux-focus-core/**"
       - "cmux-tui/crates/cmux-imessage/**"
+      - "cmux-tui/crates/cmux-launch-draft/**"
       - "cmux-tui/crates/cmux-keymap/**"
       - "schemas/keymap/key-styles.json"
       - "cmux-tui/crates/cmux-launch-record/**"
@@ -111,6 +112,7 @@ on:
       - "cmux-tui/crates/cmux-rd-ffi/**"
       - "cmux-tui/crates/cmux-sdk-ffi/**"
       - "cmux-tui/crates/cmux-sign-clone-sweep/**"
+      - "cmux-tui/crates/cmux-signed-envelope/**"
       - "cmux-tui/crates/cmux-app-feed/**"
       - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
@@ -154,6 +156,8 @@ on:
       # cmux-cloud-start-core's client_ops_catalog_tests.rs names "/tests/" (a path filter), which check-app-ffi-pin.sh
       # --list-excluded reads as naming its tests/ (app_ffi_pin.py not_built), so that directory stays an input.
       - "cmux-tui/crates/cmux-cloud-start-core/tests/**"
+      # cmux-signed-envelope's hybrid_tests.rs includes tests/fixtures/production_ml_dsa_87_partner.json.
+      - "cmux-tui/crates/cmux-signed-envelope/tests/**"
   workflow_dispatch:
     inputs:
       rescue:
@@ -439,7 +443,14 @@ jobs:
     # A bot's re-run past attempt 2 (the owned-pool rescue's move) leaves the slot for the routes below, so the
     # rescue cannot loop on the minis (tests/test_seed_derived_data.py); a person's re-run keeps it.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.rescue == 'blacksmith' && needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_12_jobs, ' app-ffi-build ') && fromJSON(vars.RUNNER_POOLS).macos_26_large || inputs.rescue == 'blacksmith' && needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_6_jobs, ' app-ffi-build ') && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.rescue != '' && inputs.rescue_pool == 'side' && vars.CI_SIDE_LANE_RUNNER || (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && 'mac-nightly' || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.placement.outputs.promote_runner != '' && needs.placement.outputs.promote_runner || vars.CI_SIDE_LANE_RUNNER || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_12_jobs, ' app-ffi-build ') && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26_large) || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_6_jobs, ' app-ffi-build ') && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.MACOS_RUNNER_26 || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 45
+    # 55, not 45 (2026-12-09): the universal build (UNIVERSAL above) made the step itself about 24 min
+    # (23.6 in job 148722519024), and the treeless github.com checkout took 6.5 to 12 min, workflow-delta 1.5
+    # to 3.6 and Rust setup 0.5 to 1.5. Job 148765584672 (f88ab645, run 48432464967) spent 17 min before the
+    # build step and was cancelled at 45 min mid-build. No later FFI push came for 2 h 25 min, so the ffi-pin
+    # lag passed its 120 min bound. The host mirror checkout below takes the checkout off github.com. The
+    # ceiling is the re-pin hold (60) plus this timeout, which must stay under the pin's stale grace (120,
+    # tests/test_app_ffi_release_workflow.py test_the_re_pin_hold_ends_inside_the_pin_grace).
+    timeout-minutes: 55
     # A newer push or dispatch on the same ref waits for this build, never
     # cancels it; a still newer one replaces it while it waits. A build that has
     # not started on a runner is cancelled by a newer run's placement instead
@@ -471,8 +482,43 @@ jobs:
             echo "reused shallow checkout: removing its .git so the checkout fetches fresh"
             rm -rf "$GITHUB_WORKSPACE/.git"
           fi
+          # A store an earlier job left borrowing the host mirror (its always() drop did not run).
+          if grep -qs 'cmux.git/objects' "$GITHUB_WORKSPACE/.git/objects/info/alternates"; then
+            echo "reused mirror-borrowing checkout: removing its .git"
+            rm -rf "$GITHUB_WORKSPACE/.git"
+          fi
 
+      # HOST MIRROR CHECKOUT (2026-12-09): the treeless github.com checkout below, full history for
+      # workflow-delta, took 6.5 to 12 min of this job (jobs 148722519024, 148765584672). The owned Macs'
+      # glaeda mirror serves the same full history with no github.com fetch: a .git that borrows the mirror's
+      # objects, with its branches and tags as origin's refs (.github/actions/mirror-checkout). A mirror that
+      # lacks this commit, or any failure, leaves served unset and actions/checkout runs as before.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -611,6 +657,13 @@ jobs:
           retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
+      - name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # MACOS-CROSS-COMPILE-ON-LINUX shadow, compare-only. Builds the same
   # CCmuxAppFFI slices on Linux (no Apple SDK; Apple's open-source ld64 from a
@@ -696,7 +749,7 @@ jobs:
     # !cancelled(): the placement is an ancestor, and a failed placement must
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     continue-on-error: true
     permissions:
@@ -715,8 +768,15 @@ jobs:
 
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev
+          need=(clang-19 lld-19 llvm-19 llvm-19-dev cmake ninja-build libblocksruntime-dev)
+          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
+            echo "${need[*]}: already installed"
+          elif sudo -n true 2>/dev/null; then
+            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
+          else
+            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
+            exit 1
+          fi
 
       - name: Init ghostty submodule
         run: git submodule update --init --depth 1 ghostty-next

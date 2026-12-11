@@ -292,6 +292,7 @@ async fn single_flight_concurrent_hub_reads_share_one_send() {
         let mut caller = Box::pin(read_shared(
             &b,
             loopback.clone(),
+            false,
             "machine-b",
             "shared-read",
             method::MUX_INFO,
@@ -404,7 +405,7 @@ async fn a_chat_detail_of_any_size_reads_through_the_hub_in_one_round_trip() {
         info["omitted"]["fields"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(omitted.contains(&"availableCommands"), "{omitted:?}");
     // `acpmux last`'s id: what it reads from the detail is whole.
-    assert_eq!(crate::cli::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
+    assert_eq!(crate::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
 }
 
 /// The queue an `_acpmux/info` through the hub carries is its next [`HUB_QUEUE_KEEP`] prompts
@@ -2178,7 +2179,7 @@ async fn last_reads_a_long_turns_reply_through_the_hub_in_one_round_trip() {
     let key = format!("machine-b/{session}");
 
     // Before: the pages `acpmux last` read from a daemon without `_acpmux/last`.
-    let mut pages = crate::cli::last_reply::Pages::new(1);
+    let mut pages = crate::last_reply::Pages::new(1);
     while let Some(query) = pages.next_query(&key) {
         pages.take(&call(&a, method::MUX_EVENTS, query).await);
     }
@@ -2345,4 +2346,171 @@ async fn a_wait_on_a_chat_only_the_hub_reaches_is_held_there_in_bounded_slices()
     assert_eq!(params["timeoutMs"], json!(hub_wait::SLICE.as_millis()));
     assert_eq!(params["sessions"], json!([session]));
     assert_eq!(params["afterSeq"], json!({session.as_str(): 4}));
+}
+
+/// The app's pane reads a hub chat's open permission asks beside its page: the read runs there,
+/// never `no session` or "does not carry" here. Leo, 2026-12-08: a Codex lane on another machine drew "Still
+/// trying to read this chat's permission requests" under its question and never filled in.
+#[tokio::test]
+async fn a_hub_chats_permission_asks_read_through_the_hub() {
+    let b = machine_b();
+    let meta = json!({"acpmux": {"harness": "fake", "name": "asks-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Loopback::new(&b, dir.path(), "person-1");
+    let groups =
+        read(&hub, "machine-b", &session, method::MUX_PERMISSION_GROUPS, &json!({})).await.unwrap();
+    assert_eq!(groups["peer"], "machine-b", "{groups}");
+    assert_eq!(groups["via"], "hub", "{groups}");
+    assert!(groups.get("groups").is_some_and(Value::is_array), "{groups}");
+    b.shutdown_all().await;
+}
+
+/// B's machine-call service answering carrier reads from machine `from`, as
+/// `machine_call_service.rs` does for a circuit whose Noise key proved `from`: the near end of an
+/// in-process stream stands for the carrier's.
+#[cfg(feature = "hub-carrier")]
+fn carrier_to(b: &Arc<Hub>, from: &'static str) -> tokio::io::DuplexStream {
+    let (near, far) = tokio::io::duplex(1 << 20);
+    let hub = b.clone();
+    tokio::spawn(crate::machine_call_service::serve(far, move |method, params| {
+        let hub = hub.clone();
+        async move {
+            assert_eq!(method, MESH_READ);
+            run_from(&hub, from, &params).await
+        }
+    }));
+    near
+}
+
+/// A read of a chat on a machine only the hub listed goes on the person's own carrier circuit:
+/// one request, one answer, the page whole however large, the same answer and refusals as the
+/// hub message. Leo, 2026-12-08, on a Codex lane on another machine: "it's very hard to read
+/// the remote subagents' stuf bc it loads really slow or maybe not at all" (each hub read took
+/// about 4 s, and a 256 KiB first page 9 to 24 s in 45 KiB parts).
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_read_on_the_carrier_comes_whole_in_one_round_trip_and_is_granted_as_a_hub_read() {
+    let b = machine_b();
+    b.config.write().await.mesh_relay = Some(
+        serde_json::from_value(json!({
+            "url": "https://hub.invalid",
+            "controlFrom": [{"daemonId": "daemon-a", "ops": ["read"]}],
+        }))
+        .unwrap(),
+    );
+    b.set_mesh_book_machines(
+        [("daemon-a".to_owned(), "machine-a".to_owned()), ("daemon-z".to_owned(), "z".to_owned())]
+            .into_iter()
+            .collect(),
+    );
+    let meta = json!({"acpmux": {"harness": "fake", "name": "carrier-e2e"}});
+    let made = call(
+        &b,
+        "session/new",
+        json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": meta}),
+    )
+    .await;
+    let session = made["sessionId"].as_str().unwrap().to_owned();
+    // A turn whose page is past a hub message's 64 KiB.
+    let long = "x".repeat(120 * 1024);
+    call(
+        &b,
+        method::SESSION_PROMPT,
+        json!({"sessionId": session, "prompt": [{"type": "text", "text": long}]}),
+    )
+    .await;
+
+    // The pane's first page: 256 KiB asked, one answer, no parts.
+    let page = json!({"limit": 400, "maxBytes": 256 * 1024, "beforeSeq": u64::MAX});
+    let started = std::time::Instant::now();
+    let read = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        &session,
+        &body(method::MUX_EVENTS, &page),
+    )
+    .await
+    .expect("the carrier answered")
+    .expect("the read ran");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "one round trip took {took:?}");
+    assert_eq!((read["peer"].as_str(), read["via"].as_str()), (Some("machine-b"), Some("hub")));
+    assert!(
+        read.to_string().len() > MAX_READ_RESULT_BYTES,
+        "the page came cut: {}",
+        read.to_string().len()
+    );
+    assert!(read.to_string().contains("echo: xxxx"), "the turn's reply is on the page");
+
+    // The chat's detail and its permission asks read the same way.
+    let info = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        "carrier-e2e",
+        &body(method::MUX_INFO, &json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(info["sessionId"].as_str(), Some(session.as_str()));
+
+    // A session B does not have is `no session`, as through the hub.
+    let missing = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        "nobody",
+        &body(method::MUX_INFO, &json!({})),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(missing.code, RpcError::not_found("").code, "{missing:?}");
+
+    // Never a change: a rename is refused there, even to a machine granted reads.
+    let renamed = ask_direct(
+        carrier_to(&b, "daemon-a"),
+        "machine-b",
+        &session,
+        &body(method::MUX_RENAME, &json!({"newName": "taken"})),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert!(renamed.message.contains("mesh.control_not_allowed"), "{renamed:?}");
+
+    // A machine B's book lists but its controlFrom grants no read, and one its book does not
+    // list, are refused by B: no answer to use, so the hub message takes the read (and B's hub
+    // gate refuses it there too).
+    for from in ["daemon-z", "daemon-unlisted"] {
+        let refused = ask_direct(
+            carrier_to(&b, from),
+            "machine-b",
+            &session,
+            &body(method::MUX_INFO, &json!({})),
+        )
+        .await;
+        assert!(refused.is_none(), "{from}: {refused:?}");
+    }
+    b.shutdown_all().await;
+}
+
+/// A machine whose carrier read failed is read through the hub alone for a while, then tried on
+/// its carrier again.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test(start_paused = true)]
+async fn a_failed_carrier_read_waits_before_its_machine_is_tried_directly_again() {
+    let reads = Reads::default();
+    assert!(reads.direct_may("daemon-a"));
+    reads.direct_failed("daemon-a");
+    assert!(!reads.direct_may("daemon-a"));
+    assert!(reads.direct_may("daemon-b"));
+    tokio::time::advance(DIRECT_RETRY_AFTER + Duration::from_millis(1)).await;
+    assert!(reads.direct_may("daemon-a"));
 }

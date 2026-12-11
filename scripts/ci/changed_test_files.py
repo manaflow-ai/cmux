@@ -116,7 +116,10 @@ def _ran_before(path: str, read):
 ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
 
 KINDS = {
-    "py": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.py$"),
+    # Match every conventional Python test basename.  Keep the prefix form broad enough for CI helpers such as
+    # ``scripts/ci/test_compile_carry.py``; the previous alternation could silently miss that path in a merged
+    # checkout even though the basename is an ordinary ``test_*.py`` test.
+    "py": re.compile(r"(^|/)(test[^/]*|[^/]+[-_]test)\.py$"),
     "sh": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.(sh|bash|zsh)$"),
     "go": re.compile(r"_test\.go$"),
     "rust": re.compile(r"(^|/)tests/[^/]+\.rs$"),
