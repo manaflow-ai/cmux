@@ -754,6 +754,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
         made={made}
         artifacts={artifacts}
         documents={documents}
+        links={links}
         rows={sectionRows}
         outputFiles={outputFiles}
         produced={produced}
