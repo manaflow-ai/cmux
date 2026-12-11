@@ -826,6 +826,10 @@ path = "tests/test_ci_mobile_old_phones.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_model_contract_inputs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_motion_frames_dispatch.py"
 lane = "linux-guard"
 
