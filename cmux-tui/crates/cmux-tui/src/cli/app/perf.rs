@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{perf_doctor, AppCommand, GlobalArgs, Options, UsageError};
+use super::{AppCommand, GlobalArgs, Options, UsageError, perf_doctor};
 
 mod ab;
 mod compare;
@@ -121,33 +121,19 @@ fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageErro
 pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
     let usage = || UsageError::new(messages.usage);
-    let Some((verb, rest)) = args.split_first() else {
-        return Err(usage());
-    };
+    let Some((verb, rest)) = args.split_first() else { return Err(usage()) };
     match verb.as_str() {
         "compare" => {
-            let [before, after] = rest else {
-                return Err(usage());
-            };
+            let [before, after] = rest else { return Err(usage()) };
             if before.starts_with("--") || after.starts_with("--") {
                 return Err(usage());
             }
-            Ok(Command::Compare {
-                before: before.into(),
-                after: after.into(),
-            })
+            Ok(Command::Compare { before: before.into(), after: after.into() })
         }
         "ab" => {
             let options = Options::parse(
                 rest,
-                &[
-                    "patch",
-                    "seconds",
-                    "out-dir",
-                    "repo",
-                    "parts",
-                    "probe-samples",
-                ],
+                &["patch", "seconds", "out-dir", "repo", "parts", "probe-samples"],
                 &["rollback", "probe", "unsigned-daemon", "allow-partial"],
             )?;
             let Some(patch) = options.value("patch").filter(|patch| !patch.is_empty()) else {
@@ -172,24 +158,12 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
         "sim" => {
             let options = Options::parse(
                 rest,
-                &[
-                    "profile",
-                    "seconds",
-                    "build-seconds",
-                    "events",
-                    "shape",
-                    "scale",
-                ],
+                &["profile", "seconds", "build-seconds", "events", "shape", "scale"],
                 &[],
             )?;
-            let profile = options
-                .value("profile")
-                .unwrap_or(sim::DEFAULT_PROFILE)
-                .to_owned();
+            let profile = options.value("profile").unwrap_or(sim::DEFAULT_PROFILE).to_owned();
             if options.value("shape").is_none() && !sim::is_known_profile(&profile) {
-                return Err(UsageError::new(
-                    messages.unknown_profile.replace("{name}", &profile),
-                ));
+                return Err(UsageError::new(messages.unknown_profile.replace("{name}", &profile)));
             }
             let events = match options.value("events") {
                 None => None,
@@ -272,11 +246,9 @@ pub(super) fn call(stream: &mut UnixStream, method: &str, params: Value) -> Opti
 
 /// `{name}` placeholders filled from `pairs`.
 pub(super) fn fill(template: &str, pairs: &[(&str, String)]) -> String {
-    pairs
-        .iter()
-        .fold(template.to_owned(), |text, (name, value)| {
-            text.replace(&format!("{{{name}}}"), value)
-        })
+    pairs.iter().fold(template.to_owned(), |text, (name, value)| {
+        text.replace(&format!("{{{name}}}"), value)
+    })
 }
 
 fn local_error(code: &str, message: String) -> Value {
