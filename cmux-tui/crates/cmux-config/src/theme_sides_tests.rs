@@ -86,6 +86,14 @@ fn every_shipped_theme_has_a_side_and_both_sides_have_many() {
     let light = parsed["light"].as_array().unwrap().len();
     let dark = parsed["dark"].as_array().unwrap().len();
     assert!(light >= 50 && dark >= 300, "light {light}, dark {dark}");
+    let files = std::fs::read_dir(themes_dir())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry.path().is_file() && !entry.file_name().to_string_lossy().starts_with('.')
+        })
+        .count();
+    assert_eq!(light + dark, files, "a shipped theme file names no background or foreground");
 }
 
 #[test]
