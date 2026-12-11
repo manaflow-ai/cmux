@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock
 
 HERE = Path(__file__).resolve().parent
 SPEC = importlib.util.spec_from_file_location("cloud_chat_matrix", HERE / "cloud-chat-matrix.py")
@@ -193,6 +194,14 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(env, {"CMUX_NEXT_SOCKET_PATH": "/tmp/s.sock", "PATH": "/usr/bin"})
 
 
+def quiet_child():
+    """A child process that exits 0 with no output: launch() now reads its streams through _run()."""
+    child = MagicMock()
+    child.communicate.return_value = ("", "")
+    child.returncode = 0
+    return child
+
+
 class GrantTests(unittest.TestCase):
     APP = ["--app", "/Applications/cmux.app", "--cloud-backend", "staging",
            "--expected-api-origin", "https://example.invalid", "--out", "/tmp/x"]
@@ -228,7 +237,7 @@ class GrantTests(unittest.TestCase):
                    ("app", "call", "cloud.machines", "--json"): {"last_error": "machines read: 503", "link_route": None}}
         clock = [0.0]
         with patch.object(m, "cmux", side_effect=lambda *w, timeout: (0, json.dumps({"result": answers[w]}), "")), \
-                patch("subprocess.Popen"), patch("time.monotonic", side_effect=lambda: clock[0]), \
+                patch("subprocess.Popen", return_value=quiet_child()), patch("time.monotonic", side_effect=lambda: clock[0]), \
                 patch("time.sleep", side_effect=lambda s: clock.__setitem__(0, clock[0] + s)), \
                 patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")):
             why = m.launch()
@@ -267,7 +276,7 @@ class GrantTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, out, "")
 
         with patch.object(m, "cmux", return_value=(0, json.dumps({"result": status}), "")), \
-                patch("subprocess.Popen"), patch("subprocess.run", side_effect=run):
+                patch("subprocess.Popen", return_value=quiet_child()), patch("subprocess.run", side_effect=run):
             self.assertEqual(m.launch(), "")
             entries = [matrix.claude_login_cache.name("stack-user-1", "team-1"),
                        matrix.claude_login_cache.name("stack-user-1", None)]
