@@ -17,6 +17,7 @@ async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
     r.c.request(method::MUX_BG_OUTPUT, params).await.unwrap()
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
@@ -54,6 +55,7 @@ async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
     assert_eq!(after["text"], "finished", "{after}");
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn bg_wait_command_supervisor_bounds_the_task() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;

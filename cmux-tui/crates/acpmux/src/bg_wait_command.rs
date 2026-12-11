@@ -81,14 +81,14 @@ fn polling_refusal(script: &str) -> Option<String> {
             match condition {
                 ["!", condition @ ..] => until_wait(condition),
                 ["kill", "-0", pid] if pid.parse::<u32>().is_ok_and(|pid| pid > 0) => {
-                    Some(format!("wait_for pid {pid} --timeout 10m"))
+                    Some(wait_line(&format!("pid {pid}"), ""))
                 }
                 _ => None,
             }
         };
         return Some(match replacement {
             Some(command) => format!("This background command polls with sleep. Start this bounded event wait instead: {command}"),
-            None => "This background command polls with sleep. Use a bounded event wait: `wait_for file PATH --timeout 10m`, `wait_for pid PID --timeout 10m`, or `wait_for time WHEN --timeout 10m`. For an Actions run or pull request, use run_wait.".to_owned(),
+            None => "This background command polls with sleep. Use a bounded wait for the condition: `cmux-gh wait file PATH --timeout 600 --max 600`, `cmux-gh wait pid PID --timeout 600 --max 600`, or `cmux-gh wait until WHEN --timeout 600`. For a background task, Actions run or pull request, use run_wait.".to_owned(),
         });
     }
     None
@@ -140,23 +140,34 @@ fn file_wait(condition: &[&str]) -> Option<String> {
         ["[", flag @ ("-e" | "-s"), path, "]"] | ["test", flag @ ("-e" | "-s"), path]
             if safe_operand(path) =>
         {
-            let mode = if *flag == "-s" { "--nonempty" } else { "--exists" };
-            Some(format!("wait_for file {} {mode} --timeout 10m", shell_quote(path)))
+            let args = format!("file {}", shell_quote(path));
+            Some(if *flag == "-s" {
+                wait_line(&args, " --nonempty")
+            } else {
+                wait_line(&format!("{args} --exists"), "")
+            })
         }
         ["grep", "-q", pattern, path] if safe_operand(path) && safe_operand(pattern) => {
             // Only suggest exact equivalents for simple strings. grep and wait_for use
             // different regex dialects.
             let literal = pattern.chars().all(|c| c.is_ascii_alphanumeric() || " _-".contains(c));
             literal.then(|| {
-                format!(
-                    "wait_for file {} --contains {} --timeout 10m",
-                    shell_quote(path),
-                    shell_quote(pattern)
+                wait_line(
+                    &format!("file {} --contains {}", shell_quote(path), shell_quote(pattern)),
+                    "",
                 )
             })
         }
         _ => None,
     }
+}
+
+/// Prefer the kernel-backed listener where installed. cmux-gh's local waits
+/// are available on hosts that install the GitHub tooling alone.
+fn wait_line(args: &str, wait_for_only: &str) -> String {
+    format!(
+        "if command -v wait_for >/dev/null 2>&1; then wait_for {args}{wait_for_only} --timeout 10m; else cmux-gh wait {args} --timeout 600 --max 600; fi"
+    )
 }
 
 fn safe_operand(word: &str) -> bool {
@@ -186,6 +197,8 @@ mod tests {
             for fragment in fragments {
                 assert!(reason.contains(fragment), "{reason}");
             }
+            assert!(reason.contains("cmux-gh wait"), "{reason}");
+            assert!(reason.contains("--timeout 600 --max 600"), "{reason}");
         }
     }
 

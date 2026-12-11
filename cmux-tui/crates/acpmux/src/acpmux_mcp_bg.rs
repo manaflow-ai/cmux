@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use wait_for with a deadline; for GitHub checks use run_wait."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use a bounded wait (wait_for if installed, otherwise cmux-gh wait). Use run_wait for task completion or GitHub checks."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
                 "description": {"type": "string", "description": "Short task title for listings, output and completion."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},

@@ -45,8 +45,8 @@
 //!
 //! So a task runs while anything it started still holds its output, a daemon that left its group
 //! (`setsid cmd &`) included: that output is still the task's, and the task shows as running
-//! until it ends or a stop ends the wait. This is on purpose, never a timer: a task has no
-//! deadline (a dev server runs for days).
+//! until it ends or a stop ends the wait. Ordinary jobs such as dev servers have no deadline.
+//! A bounded wait carries its own deadline in the runner spec.
 
 #[path = "bg_wait_command.rs"]
 pub(crate) mod wait_command;
