@@ -755,10 +755,8 @@ jobs:
           if [ "$how" = ci-infra/stable ] && [[ "${CI_INFRA_RUN_REF:-}" =~ ^[0-9a-f]{40}$ ]]; then
             ref=$CI_INFRA_RUN_REF how="ci-infra/stable as decide resolved it for this run"
           fi
-          # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
           fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-cleanup-waits.md
           cleanup() {
             local rc=$? i
             for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$work" 2>/dev/null && exit "$rc"; sleep 1; done
@@ -766,61 +764,47 @@ jobs:
             exit "$rc"
           }
           trap cleanup EXIT
-          # Why: docs/ci/nightly-workflow-notes/find-github-workspace-maxdepth-4-type-d-path-scr.md
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
             > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
           if [ ! -s "$work/checkouts" ]; then
             echo "cmux-infra overlay: no scripts/ci checkout yet"
             exit 0
           fi
-          # Why: docs/ci/nightly-workflow-notes/t-work-tree.md
-          t="$work/tree"
-          mkdir -p "$t" || fail "no room for the cmux-infra tree"
-          g() { git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
-          # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
+          t="$work/tree"; mkdir -p "$t" || fail "no room for the cmux-infra tree"
+          g() { git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false "$@"; }
           what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
           missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
-          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-pin-missing-takes-stable.md
           unpin() {
             echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
             ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)" want=
             what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
             missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
           }
-          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md
-          run_to() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
+          run_to() { perl -e '$t=shift;defined($p=fork) or die;if(!$p){setpgrp;exec @ARGV or die}$SIG{$_}=sub{kill KILL=>-$p,$p;exit 142}for qw(ALRM INT TERM HUP);alarm $t;waitpid $p,0;exit($?&127?128+($?&127):$?>>8)' "$@"; }
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want= got= try=0
           for m in "${CMUX_GIT_MIRROR_LINUX:-/var/lib/cmux-git/cmux.git}" "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
-            if git -c safe.directory="$m" --git-dir="$m" cat-file -e "${ref}^{tree}" 2>/dev/null \
-              && git -c safe.directory="$m" --git-dir="$m" archive "$ref" scripts/ci .cmux-infra-sha 2>/dev/null | tar -x -C "$t" \
-              && [ -d "$t/scripts/ci" ] && [ -f "$t/.cmux-infra-sha" ]; then
-              want=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify -q "${ref}^{commit}" 2>/dev/null) || want=
+            { [ -e "$m/cmux-ready" ] && [ ! -e "${m%/*}/repair" ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
+            gm() { git -c safe.directory="$m" --git-dir="$m" "$@"; }
+            if gm cat-file -e "${ref}^{tree}" 2>/dev/null && gm archive "$ref" scripts/ci .cmux-infra-sha 2>/dev/null | tar -x -C "$t" 2>/dev/null && [ -d "$t/scripts/ci" ] && [ -f "$t/.cmux-infra-sha" ]; then
+              want=$(gm rev-parse --verify -q "${ref}^{commit}" 2>/dev/null) || want=
               got=mirror; break
             fi
             rm -rf "$t/scripts" "$t/.cmux-infra-sha"
           done
           if [ -z "$got" ]; then
             if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
-            else
-              want=$(run_to 20 git -c http.extraheader= ls-remote \
-                https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
-            fi
+            else want=$(run_to 20 git -c http.extraheader= ls-remote https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR==1{print $1}') || want=; fi
             if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
-              t="$cache/$want" got=cache
-              touch "$t/.complete" 2>/dev/null || true
+              t="$cache/$want" got=cache; touch "$t/.complete" 2>/dev/null || true
             fi
           fi
-          if [ -z "$got" ]; then
-            git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
-              && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
-          fi
+          [ -n "$got" ] || { git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"; }
           while [ -z "$got" ] && [ "$try" -lt 2 ]; do
-            try=$((try + 1))
-            if run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" 2> "$work/fetch.err" \
-              && run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 checkout -q --detach FETCH_HEAD 2>> "$work/fetch.err"; then
-              got=git; break
+            try=$((try + 1)); rm -f "$t/.git/index.lock"
+            if run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 --filter=blob:none origin "$ref" 2> "$work/fetch.err"; then
+              if run_to 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false checkout -q --detach FETCH_HEAD 2>> "$work/fetch.err"; then
+                got=git; break
+              fi
             fi
             sed 's/^/  git: /' "$work/fetch.err" >&2 || true
             if grep -qiE "couldn't find remote ref|not our ref|unadvertised object" "$work/fetch.err"; then
@@ -859,7 +843,6 @@ jobs:
           echo "CI_INFRA_REF_SHA=$ref_sha" >> "$GITHUB_ENV"
           echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
           n=0
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
           while IFS= read -r d; do
             hit=
             for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done

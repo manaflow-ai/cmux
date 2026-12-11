@@ -72,7 +72,9 @@ class CiScriptsFetchFallback(unittest.TestCase):
             f.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(ws),
                "RUNNER_TEMP": str(tmp / "rt"), "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
-               "CI_INFRA_PIN": pin}
+               "CI_INFRA_PIN": pin,
+               "GLAEDA_GIT_MIRROR_DIR": str(tmp / "no-mirror"),
+               "CMUX_GIT_MIRROR_LINUX": str(tmp / "no-linux-mirror")}
         done = subprocess.run(["bash", "-c", step_script()], env=env, capture_output=True, text=True, timeout=120)
         self._log = log.read_text() if log.exists() else ""
         return done.returncode, done.stdout + done.stderr, ws
