@@ -1271,6 +1271,8 @@ jobs:
           TARGET: prod
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
+          # cloud-journey-ci.sh sweeps the production probe account first (cloud-test-sweep.ts refuses it elsewhere).
+          CMUX_SWEEP_ENVIRONMENT: cmux-next-cloud-journey
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
         run: bash scripts/cmux-next/cloud-journey-ci.sh
 
