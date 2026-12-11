@@ -2,7 +2,7 @@
 //! `SidebarDocProjection`, moved here with its tests).
 
 use super::project::{Node, ProjectedSection, Projection, project};
-use super::view::{LiveWorkspace, Row, ViewRequest, view};
+use super::view::{LiveWorkspace, Row, ViewRequest, WindowFilter, view};
 use super::*;
 use serde_json::json;
 
@@ -384,7 +384,7 @@ fn titleless_app_sections_respect_room_and_text_filters() {
     app.room = Some("work".into());
     let doc = Doc::from_parts(1, vec![app.clone()], vec![]);
     let request = |room: &str, filter: Option<&str>| ViewRequest {
-        window: super::view::WindowFilter { room: Some(room.into()), sessions: None },
+        window: WindowFilter { room: Some(room.into()), sessions: None },
         filter: filter.map(str::to_string),
         ..Default::default()
     };
