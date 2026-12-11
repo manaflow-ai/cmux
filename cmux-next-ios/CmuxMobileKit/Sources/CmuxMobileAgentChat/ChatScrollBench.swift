@@ -139,7 +139,8 @@ final class ChatScrollBench: NSObject {
     /// system log's copy was in no saved run.
     static func logCrashes() {
         NSSetUncaughtExceptionHandler { exception in
-            let said = ["crash": exception.name.rawValue + ": " + String((exception.reason ?? "").prefix(900))]
+            let said = ["crash": exception.name.rawValue + ": " + String((exception.reason ?? "").prefix(900)),
+                        "lastReconfigure": ChatScrollBench.lastReconfigure]
             let json = (try? JSONSerialization.data(withJSONObject: said, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
             let line = "CHATBENCH " + json
             NSLog("%@", line)
@@ -152,6 +153,8 @@ final class ChatScrollBench: NSObject {
     }
     /// The run's log, for the exception handler (a C function: it captures nothing).
     nonisolated(unsafe) private static var crashLogPath: String?
+    /// The pool probe's last reconfigure (`ChatHostedRegistrations.probe`), said with a trap.
+    nonisolated(unsafe) static var lastReconfigure = ""
 
     /// A line of the run's log from outside the bench (the list's probes); the system log alone with no run.
     static func say(_ text: String) {
@@ -550,7 +553,7 @@ final class ChatScrollBench: NSObject {
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
     private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked",
-                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.poolNoRecord", "chat.snapshots", "chat.foldSpring"]
+                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.poolNoRecord", "chat.poolOtherRow", "chat.poolMoved", "chat.poolUnseen", "chat.snapshots", "chat.foldSpring"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -2838,6 +2841,8 @@ final class ChatScrollBench: NSObject {
                                         "planted": num(runCounts["poolPlanted"] ?? 0, 0), "mode": ChatHostedRegistrations.probes,
                                         "redrawOther": num(runCounts["poolRedrawOther"] ?? 0, 0), "warmOther": num(runCounts["poolWarmOther"] ?? 0, 0),
                                         "noRecord": num(runCounts["poolNoRecord"] ?? 0, 0), "snapshots": num(runCounts["snapshots"] ?? 0, 0),
+                                        "otherRow": num(runCounts["poolOtherRow"] ?? 0, 0), "moved": num(runCounts["poolMoved"] ?? 0, 0),
+                                        "unseen": num(runCounts["poolUnseen"] ?? 0, 0),
                                         "foldSprings": num(runCounts["foldSpring"] ?? 0, 0), "kept": ChatTranscriptList.keepsCellPool]
             summary["poolProbe"] = probe
         }

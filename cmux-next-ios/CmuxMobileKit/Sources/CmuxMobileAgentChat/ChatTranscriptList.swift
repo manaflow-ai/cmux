@@ -3463,6 +3463,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let probeWas = (cells.classified, cells.reconfiguring, cells.applying)
         cells.classified = classified
         cells.reconfiguring = []
+        if ChatHostedRegistrations.probes > 0 {
+            cells.wasAt = Dictionary(shownIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            cells.nowAt = cells.wasAt
+        }
         defer { (cells.classified, cells.reconfiguring, cells.applying) = probeWas }
         #endif
         // The list's rows with this reload's: the tail path's `ids` are the last turn's, after the
@@ -3541,6 +3545,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             snapshot.reloadItems(reloadIDs.filter { both.contains($0) })
             #if DEBUG
             cells.reconfiguring = Set(reconfigure.filter { both.contains($0) })
+            if ChatHostedRegistrations.probes > 0 {
+                cells.nowAt = Dictionary(shownIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            }
             #endif
             // Rows the reader sees go away while others they see stay (a turn finished and its
             // tool calls fold into "Worked for 5s"): the rows below travel to their new places
@@ -4433,7 +4440,7 @@ final class ChatHostedRegistrations {
             cell = view.dequeueConfiguredReusableCell(using: registrations[key] ?? fallback, for: indexPath, item: id)
         }
         #if DEBUG
-        if Self.probes > 0 { stamps.setObject((pool + "\t" + id) as NSString, forKey: cell) }
+        if Self.probes > 0 { note(cell, pool, id, view, indexPath) }
         #endif
         return cell
     }
@@ -4496,21 +4503,64 @@ final class ChatHostedRegistrations {
         }
     }
 
+    /// Each row's place in the list before the running reload and after it (the probe's lines).
+    var wasAt: [String: Int] = [:]
+    var nowAt: [String: Int] = [:]
+    /// Each pool's reuse identifier, said once: a trap's reason names the two identifiers.
+    private var reuses: [String: String] = [:]
+    private var others = 0
+
+    /// After a dequeue: the pool's reuse identifier when it is new, and, in a reconfigure, the cell that came
+    /// back when it was dequeued for another row (`chat.poolOtherRow`): the collection view reconfigures the
+    /// cell it holds for the path, and that cell is then not this row's.
+    private func note(_ cell: UICollectionViewCell, _ pool: String, _ id: String, _ view: UICollectionView, _ indexPath: IndexPath) {
+        if let reuse = cell.reuseIdentifier, reuses[reuse] == nil {
+            reuses[reuse] = pool
+            ChatScrollBench.say("{\"poolReuse\":{\"pool\":\"\(pool)\",\"reuse\":\"\(reuse)\"}}")
+        }
+        if reconfiguring.contains(id), let was = stamp(of: cell), was.id != id {
+            others += 1
+            ChatPerfSignal.count("chat.poolOtherRow")
+            if others <= 60 {
+                let said: [String: Any] = [
+                    "id": String(id.prefix(48)), "kind": lookup.rows[id]?.costKind ?? "gone", "pool": pool, "at": indexPath.item, "was": wasAt[id] ?? -1,
+                    "cellFor": String(was.id.prefix(48)), "cellKind": lookup.rows[was.id]?.costKind ?? "gone", "cellPool": was.pool,
+                    "cellWas": wasAt[was.id] ?? -1, "cellNow": nowAt[was.id] ?? -1, "visible": view.visibleCells.contains { $0 === cell },
+                    "cellAt": view.indexPath(for: cell)?.item ?? -1, "y": Double(cell.frame.minY), "h": Double(cell.frame.height),
+                    "hidden": cell.isHidden, "apply": applying, "nth": others,
+                ]
+                if let data = try? JSONSerialization.data(withJSONObject: ["poolOther": said], options: [.sortedKeys]),
+                   let text = String(data: data, encoding: .utf8) {
+                    ChatScrollBench.say(text)
+                }
+            }
+        }
+        stamps.setObject((pool + "\t" + id) as NSString, forKey: cell)
+    }
+
     private func probe(_ view: UICollectionView, _ indexPath: IndexPath, _ id: String, _ pool: String) -> String {
         guard Self.probes > 0, reconfiguring.contains(id) else { return pool }
         probed += 1
         ChatPerfSignal.count("chat.poolProbed")
         if probed % 200 == 0 { ChatScrollBench.say("{\"poolProbe\":{\"probed\":\(probed),\"mismatched\":\(mismatched)}}") }
-        // The cell the collection view holds at the path, when it was dequeued for this row (inside an
-        // update the path can still be another row's); else the pool the row's last dequeue came from.
-        let held = view.cellForItem(at: indexPath).flatMap { stamp(of: $0) }
-        let stamp: String? = held.flatMap { $0.id == id ? $0.pool : nil }
-        guard let have = stamp ?? made[id], have != pool else { return pool }
+        // The cell the collection view shows at the path, and the row it was dequeued for: a reconfigure hands
+        // that cell back, whichever row it was made for. With none shown, the row's last dequeue is all there
+        // is to go by (the collection view still holds a cell for the path, one made ahead or kept).
+        let held = view.cellForItem(at: indexPath).flatMap { self.stamp(of: $0) }
+        let shown: String? = held?.pool
+        let was = wasAt[id] ?? -1
+        if was != indexPath.item { ChatPerfSignal.count("chat.poolMoved") }
+        if held == nil { ChatPerfSignal.count("chat.poolUnseen") }
+        let row = lookup.rows[id]
+        // What the exception handler says with a trap (it captures nothing): the reconfigure it came in.
+        let heldSaid = held.map { $0.pool + " for " + String($0.id.prefix(40)) } ?? "none"
+        ChatScrollBench.lastReconfigure = "\(id.prefix(40)) \(row?.costKind ?? "gone") asked=\(pool) made=\(made[id] ?? "none") "
+            + "held=\(heldSaid) at=\(indexPath.item) was=\(was) apply=\(applying) nth=\(probed)"
+        guard let have = shown ?? made[id], have != pool else { return pool }
         mismatched += 1
         ChatPerfSignal.count("chat.poolMismatch")
-        let row = lookup.rows[id]
         let said: [String: Any] = [
-            "id": String(id.prefix(48)), "kind": row?.costKind ?? "gone", "asked": pool, "cell": stamp ?? "unseen",
+            "id": String(id.prefix(48)), "kind": row?.costKind ?? "gone", "asked": pool, "cell": shown ?? "unseen", "at": indexPath.item, "was": was,
             "made": made[id] ?? "none", "drew": lookup.shownPool[id] ?? "none", "classified": classified[id] ?? "none",
             "now": name(lookup.pool(for: id)), "pinned": pinned[id] != nil, "apply": applying, "stale": lookup.stale.contains(id),
             "eligible": row.map { lookup.eligible($0) } ?? false, "shownNative": lookup.shownNative[id].map { $0 ? "true" : "false" } ?? "none",
