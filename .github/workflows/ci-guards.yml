@@ -526,9 +526,9 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_cli_lane_in_admission.py
 
-      # scripts/ci/workloads/ci-guard.sh on main names these two, but the ci-infra/stable overlay lays its own
-      # ci-guard.sh (written for feat-cmux-next, where neither test exists) over scripts/ci, so the profile
-      # step below never runs them on main. Run them here, where the overlay cannot drop them.
+      # Main-only guards. The ci-infra/stable overlay lays its own scripts/ci/workloads/ci-guard.sh (written
+      # for feat-cmux-next, where neither test exists) over scripts/ci, so the profile step below cannot be
+      # what runs them on main. These steps are their only runner; ci-guard.sh does not name them.
       - name: Validate every workflow main dispatches by file name resolves on main
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_dispatch_targets_on_main.py
