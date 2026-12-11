@@ -191,8 +191,12 @@ struct WorkspaceTabPage: View {
 }
 
 /// `devswitch.tabs.pageInsets` `settled`: a tab's page whose body runs when what it is laid out from
-/// changes (its tab and the context's values), not each time the tabs screen's own body runs. The
-/// context's closures are not compared: they do the same thing each time the tabs screen makes them.
+/// changes (its tab and the context's values), not each time the tabs screen's own body runs.
+/// Every stored value of the context is compared (`Inputs`: the page size, the insets and its
+/// eight flags). Its three closures cannot be: under this switch the tabs kit makes them call the
+/// tabs screen's newest ones (`PageActions`), so the context this page keeps from an older run does
+/// what a new one would (the page itself calls only `reportScroll`; the address field and the
+/// page menu are opened from the tab's accessory, which is never held back).
 /// What the page reads from the source and the store still runs it again (Observation).
 struct SettledTabPage: View, Equatable {
     let source: WorkspaceTabsSource
@@ -217,8 +221,46 @@ struct SettledTabPage: View, Equatable {
         a.source === b.source && a.tabID == b.tabID && a.inputs == b.inputs
     }
 
+    /// `devswitch.tabs.pageBuild` `next`, read once a launch (`with`, today's, by default).
+    static let buildsNextFrame = DevSwitch.tabsPageBuild.current() == "next"
+    /// The page's own views are built: from this view's first frame, or under `next` from the one
+    /// after it. The frame that starts a push then builds the tabs screen's bars and the composer,
+    /// and the next one the page (a chat's list and rows), instead of one frame for both.
+    @State private var built = !SettledTabPage.buildsNextFrame
+
     var body: some View {
-        WorkspaceTabPage(source: source, tabID: tabID, context: context)
+        if built {
+            WorkspaceTabPage(source: source, tabID: tabID, context: context)
+        } else {
+            // The page's background shows through for the one frame.
+            Color.clear.onAppear { NextFrame.run { built = true } }
+        }
+    }
+}
+
+/// Runs an action once, at the next display frame.
+@MainActor
+private final class NextFrame: NSObject {
+    private var link: CADisplayLink?
+    private var action: (() -> Void)?
+    private static var waiting: Set<NextFrame> = []
+
+    static func run(_ action: @escaping () -> Void) {
+        let frame = NextFrame()
+        frame.action = action
+        let link = CADisplayLink(target: frame, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        frame.link = link
+        waiting.insert(frame)
+    }
+
+    @objc private func step() {
+        link?.invalidate()
+        link = nil
+        Self.waiting.remove(self)
+        let action = action
+        self.action = nil
+        action?()
     }
 }
 #endif

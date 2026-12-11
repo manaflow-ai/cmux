@@ -97,5 +97,6 @@ extension DevSwitches {
         .chatTailPicture,
         .chatHostedWarm,
         .chatSendSwap,
+        .tabsPageBuild,
     ]
 }

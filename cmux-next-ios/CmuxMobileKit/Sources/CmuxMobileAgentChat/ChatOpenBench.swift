@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): what the main thread does while a chat opens.
 #if DEBUG && os(iOS)
+import CmuxMobileDesign
 import Darwin
 import Foundation
 import QuartzCore
@@ -99,6 +100,10 @@ public final class ChatOpenBench: NSObject {
         warm["done"] = ChatOpenWarmUp.isDone
         warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
         warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
+        // The launch, for a warm-up that must not slow it: each mark's wall ms since the process
+        // started and the main thread's CPU ms by then.
+        warm["launch"] = Dictionary(LaunchMarks.shared.marks.map { ($0.name, Self.round($0.ms)) }, uniquingKeysWith: { first, _ in first })
+        warm["launchCpu"] = LaunchMarks.shared.mainCPU.mapValues(Self.round)
         emit("warm " + Self.line(warm))
         for cycle in 0..<Self.cycles {
             var before = await quiet()
