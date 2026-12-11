@@ -2446,6 +2446,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             "if [ \"$1 $2 $3\" = 'x vp check' ] && [ -f vite.config.ts ] && [ ! -f ../config/vite-plus/check.ts ]; then\n"
             "  echo \"[UNRESOLVED_IMPORT] Could not resolve '../config/vite-plus/check' in $PWD/vite.config.ts\"; exit 1\n"
             "fi\n"
+            "if [ \"$1\" = install ] && [ -f INSTALL_NOTE ]; then echo \"Resolved, downloaded and extracted [2] from $PWD/package.json\"; fi\n"
             "if [ \"$1 $2 $3\" = 'x vp check' ] && ls BAD*.tsx >/dev/null 2>&1; then echo 'error: Formatting issues found'; for f in BAD*.tsx; do echo \"$PWD/$f\"; done; exit 1; fi\n"
         )
         bun.chmod(0o755)
@@ -2729,6 +2730,17 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
             self.assertIn("base", result.stderr)
+
+    def test_bun_install_output_is_not_blamed_on_the_pr_on_a_red_base(self):
+        # cmux#79487 (2026-12-10): the merged tree's output held bun install's lines as well as vp check's, the
+        # base's held only vp check's, so a "package.json" bun install printed counted as a new vp red.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(
+                directory, {"webviews/Good.tsx": "x\n"},
+                base_files={"webviews/BAD.tsx": "x\n", "webviews/INSTALL_NOTE": "x\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertNotIn("not on the base", result.stderr)
 
     def test_a_new_vp_check_failure_on_a_red_base_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
