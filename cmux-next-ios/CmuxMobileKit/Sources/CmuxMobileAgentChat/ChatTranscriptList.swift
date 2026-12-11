@@ -1465,6 +1465,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     static let plantAt = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_PLANT"] ?? "") ?? 0
     private var tailReloads = 0
     private var checkPlanted: String?
+    /// `CMUX_MOBILE_CHAT_RELOAD_PLANT_KIND=context`: the planted difference is a wrong fact given to the
+    /// last turn's build (whether the turn before it ended in its actions row), not a wrong row.
+    static let plantsContext = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_PLANT_KIND"] == "context"
+    /// The rows the last tail reload built for the last turn, and what the check's own build of that
+    /// turn from nothing found apart from them.
+    private var checkTailRows: [ChatRow]?
+    private var checkRowsApart: String?
+    private var checkForced = 0
     #endif
     /// Counts the store's changes the list was told of (`observe`): from any thread, as the
     /// observation calls back.
@@ -1551,11 +1559,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let base = tailBase
         let rowsWere = rows
         builder.debugBuilt = []
+        checkForced = 0
+        checkRowsApart = nil
         reloadNow(tails: false, checking: true)
         let rebuilt = builder.debugBuilt ?? []
         builder.debugBuilt = nil
         var wrong: [String] = []
-        if builder.turnBuilds != builds { wrong.append("builds") }
+        // (The check's own build of the last turn is one more.)
+        if builder.turnBuilds != builds + checkForced { wrong.append("builds") }
+        if checkRowsApart != nil { wrong.append("rows") }
         if rowsWeighed != weighed { wrong.append("weighed") }
         if shownIDs != ids { wrong.append("ids") }
         if layout.items != items { wrong.append("items") }
@@ -1595,6 +1607,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             var state = "whole path built \(rebuilt.count) turns [\(builtNote)] first \(base?.prefixRows ?? -1) running \(store.isRunning) following \(surface.following)"
             if let checkPlanted { state += " planted \(checkPlanted)" }
             ChatPerfSignal.event("chat.mismatchDetail", tag + state)
+            if let checkRowsApart { ChatPerfSignal.event("chat.mismatchDetail", tag + "built again from nothing: " + checkRowsApart) }
             ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the reload's ask: " + (checkRelease ?? "let nothing go"))
             let again: String = Self.checkAsksPaceAgain ? "second ask gave the same turn" : "not asked again"
             ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the check: " + (checkSecond ?? again))
@@ -2522,6 +2535,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let tailFrom = tailBase
         tailBase = nil
         tailed = false
+        #if DEBUG
+        if !checking { checkTailRows = nil }
+        #endif
         lateRows = 0
         if waitsForWidth, lookup.layouts.environment == nil { return }
         // Steady: no row has a height before the list has a width.
@@ -2629,7 +2645,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The last turn alone (`reloadsTail`): `turns` stay the store's, and no other turn is read.
         var tail: TailPlan?
         builder.keepsTail = (tails || checking) && steady != nil
+        #if DEBUG
+        builder.debugPlantContext = Self.plantsContext && Self.plantAt > 0 && tailReloads + 1 == Self.plantAt && tails
+        #endif
         if tails, disclosuresSame, let tailFrom { tail = tailPlan(tailFrom, turns: turns, shownLast: shownLast, wrap: wrap) }
+        #if DEBUG
+        builder.debugPlantContext = false
+        #endif
         #if DEBUG
         // A disclosure changed (a tapped "Worked for" line, a tool row): this reload is whole.
         if tails, !disclosuresSame, tailFrom != nil { ChatPerfSignal.count("chat.tailFoldWhole") }
@@ -2650,12 +2672,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             #if DEBUG
             if Self.plantAt > 0 {
                 tailReloads += 1
-                if tailReloads == Self.plantAt, let at = built[0].rows.indices.last {
+                if tailReloads == Self.plantAt, Self.plantsContext {
+                    checkPlanted = "a wrong fact about the turn before"
+                    ChatPerfSignal.count("chat.reloadPlanted")
+                } else if tailReloads == Self.plantAt, let at = built[0].rows.indices.last {
                     built[0].rows[at].kind = .working(label: "planted", since: nil)
                     checkPlanted = built[0].rows[at].id
                     ChatPerfSignal.count("chat.reloadPlanted")
                 }
             }
+            if Self.checksReload > 0 { checkTailRows = built[0].rows }
             #endif
         } else {
             built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
@@ -2664,6 +2690,34 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
                                   startLabels: store.startLabels, stamp: builder.keepsTail ? disclosures : nil,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+            #if DEBUG
+            if checking, let was = checkTailRows, let lastID = turns.last?.id {
+                // The check's own build of the last turn from nothing, with the whole path's arguments: its
+                // rows against the rows the tail reload built, by value. (The list keeps a turn's rows while
+                // its build's generation stands, so a wrong row at the same generation went unseen.)
+                builder.debugForget(lastID)
+                let fresh: [ChatTurnRows] = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
+                                  askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
+                                  permissionBarHidden: surface.permissionBarHidden,
+                                  earlierHistory: source.pagesHistory && store.hasEarlierHistory,
+                                  startLabels: store.startLabels, stamp: builder.keepsTail ? disclosures : nil,
+                                  folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+                checkForced = 1
+                ChatPerfSignal.count("chat.reloadRowsChecked")
+                let now: [ChatRow] = fresh.last?.rows ?? []
+                if now != was {
+                    let at: Int = was.indices.first { $0 >= now.count || was[$0] != now[$0] } ?? min(was.count, now.count)
+                    let wasRow: ChatRow? = at < was.count ? was[at] : nil
+                    let nowRow: ChatRow? = at < now.count ? now[at] : nil
+                    let wasKind: String = wasRow?.costKind ?? "none"
+                    let nowKind: String = nowRow?.costKind ?? "none"
+                    let wasSize: Int = wasRow.map { String(describing: $0.kind).count } ?? -1
+                    let nowSize: Int = nowRow.map { String(describing: $0.kind).count } ?? -1
+                    let id: String = wasRow?.id ?? nowRow?.id ?? "?"
+                    checkRowsApart = "row \(at) of the last turn's \(was.count) (built again: \(now.count)) kind \(wasKind)->\(nowKind) size \(wasSize)->\(nowSize) id \(id)"
+                }
+            }
+            #endif
         }
         builtAtChange = observedAtChange == storeChanges.value ? observedAtChange : nil
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)

@@ -188,6 +188,10 @@ final class ChatTranscriptBuilder {
     #if DEBUG
     /// The turns built since this was set to an empty list (the reload check's log); nil: not kept.
     var debugBuilt: [String]?
+    /// The reload check builds a turn again from nothing: its kept rows go.
+    func debugForget(_ turnID: String) { memos[turnID] = nil }
+    /// The next `buildTail` is given one wrong fact about the turns before the last (the check must report it).
+    var debugPlantContext = false
     #endif
     /// Rows made for built turns (tests: a token makes the rows it changed, not its turn's).
     private(set) var rowsMade = 0
@@ -316,9 +320,15 @@ final class ChatTranscriptBuilder {
             let key = ChatRow.BackgroundLine.key(turnID: last.id)
             turnFolds[key] = folds(key)
         }
+        #if DEBUG
+        let follows = debugPlantContext ? !tailFollowsActions : tailFollowsActions
+        debugPlantContext = false
+        #else
+        let follows = tailFollowsActions
+        #endif
         // The last turn's context as `build` makes it: no next prompt, and no later turn completed.
         let context = ChatTurnContext(isFirst: index == 0, isLast: true, earlierHistory: index == 0 && earlierHistory,
-                                      followsActions: tailFollowsActions, askOpen: askOpen,
+                                      followsActions: follows, askOpen: askOpen,
                                       choicesFor: permissionBarHidden ? pendingPermission?.request.id : nil,
                                       nextPrompt: nil, senderTones: turnTones(last), folds: turnFolds, recovered: false,
                                       startLabel: startLabels[last.id])
