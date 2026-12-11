@@ -177,6 +177,7 @@ import { dismissNewTabBoot, markDocumentBecameChat } from "./newtab/bootHandoff"
 import { holdNewTabAttachments } from "./newtab/remoteAttachmentDraft";
 import { startNewTabTransition } from "./newtab/startTransition";
 import { useNewTabViewShown } from "./newtab/viewShown";
+import { shouldShowNewTab } from "./newTabVisibility";
 import { PendingPaneDraw } from "./paneSnapshotLane";
 import {
   chatFolders,
@@ -10494,18 +10495,24 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const renameFromTitle = quick ? undefined : held("title.rename", () => runHeaderAction(HEADER_ACTIONS.rename));
   // Before the handshake the New Tab frame shows (cx-0rpl.10), unless the host failed: then the
   // chat view's error card with Retry shows.
-  const showNewTab =
-    newTab !== undefined &&
+  const showNewTab = shouldShowNewTab({
+    hasNewTab: newTab !== undefined,
     // The tab's Sandboxed result shows in the chat view (SandboxRunView), as does a draft a Sandboxed
     // refusal moved from the New Tab page to the composer (going back would remount the page without it).
     // An unreadable host leaves the page and its draft alone: Sandboxed isn't offered until a read
     // answers, and the chat view offers Check again.
-    sandboxView === undefined &&
-    !sandboxDraftMoved &&
-    cloudLeftPage !== newTabGeneration &&
-    (newTabStartPage === newTabGeneration ||
-      ((sessionSelection?.state === "pending" || !snapshot.sessionId) && snapshot.rows.length === 0)) &&
-    (handshaken || hostError === undefined);
+    hasSandboxView: sandboxView !== undefined,
+    sandboxDraftMoved,
+    cloudLeftPage,
+    newTabGeneration,
+    newTabStartPage,
+    sessionSelectionState: sessionSelection?.state,
+    sessionId: snapshot.sessionId,
+    rowCount: snapshot.rows.length,
+    deferredSwitch: switchView.intent?.shown === false,
+    handshaken,
+    hostError,
+  });
   useNewTabViewShown(showNewTab);
   // If `#nt-boot` was shown at parse time but this page ended up rendering a chat, host error,
   // history view, or classic template instead of minimal `NewTabScreen`, dismiss `#nt-boot` so it
