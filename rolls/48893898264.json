@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48893898264",
+  "recorded_at": "2026-12-11T23:11:23Z",
+  "reason": "cmux-tui ffe30b8d9568 changes the image's cmux-tui (pinned 9e589336fe67)",
+  "dry_run": false,
+  "cmux_tui": "ffe30b8d95683a2b0f05dc8eb895c0a1483c6090",
+  "fixes": [
+    {
+      "sha": "ffe30b8d95683a2b0f05dc8eb895c0a1483c6090",
+      "mergedAt": "2026-12-11T22:37:09Z",
+      "subject": "Cloud VM image: bake the pi adapter so pi chats start on Cloud machines (hq#11225) (#43657)"
+    },
+    {
+      "sha": "36f2ec299b1a5973852514889f3adbcfc6b7e912",
+      "mergedAt": "2026-12-11T22:24:19Z",
+      "subject": "fix(acpmux): settled view key test follows the open page size (#75544 base red) (#80935)"
+    },
+    {
+      "sha": "ce45f99fa4590eeaa2c4573d7dc6808c70e46797",
+      "mergedAt": "2026-12-11T22:15:42Z",
+      "subject": "sidebar_caps test: a coarse wall-time backstop beside the work bound (#40730)"
+    },
+    {
+      "sha": "243c894a61c3724db197923c9365d0d773403899",
+      "mergedAt": "2026-12-11T22:15:23Z",
+      "subject": "fix(acpmux): pin the macOS remote-chain profile identity #78608 moved (base red) (#80928)"
+    },
+    {
+      "sha": "51b66ced6971f057452266a2c5c9bf72e699d421",
+      "mergedAt": "2026-12-11T22:12:31Z",
+      "subject": "fix(acpmux): this week's home writers go through home_fs (home_writers base red) (#80936)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T23:11:23Z",
+    "snapshot_id": "sh-84884fc0c06046afb33c245b19dde900",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48893898264): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "ecebe4e51c3b6f5de40af69f45132c497e4f7d10",
+    "image": "cloud-native-auto-ffe30b8d-48893898264-1",
+    "revision": "ci-48893898264-1",
+    "at": "2026-12-11T23:11:23Z"
+  },
+  "rolled_back": false
+}
