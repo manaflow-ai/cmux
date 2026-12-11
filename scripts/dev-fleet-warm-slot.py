@@ -1311,6 +1311,7 @@ def run_native(
     preemptible: bool,
     low_priority: bool,
     preempt_fd: int | None = None,
+    inflight_ready_fd: int | None = None,
     cold_task_generation_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute one native build with durable launch and event-driven cancellation."""
@@ -1394,6 +1395,7 @@ def run_native(
                 native_process_group=proc.pid,
                 native_launch_guard="pipe_v1",
             )
+            notify_ready(inflight_ready_fd)
         except BaseException:
             os.close(guard_w)
             try:
@@ -1660,7 +1662,7 @@ def warm(args: argparse.Namespace) -> dict[str, Any]:
                 receipt.update(run_native(
                     layout, checkout, argv, env,
                     layout.logs / f"warm-{int(time.time())}-{log_token(args.target)}.log",
-                    "warm", True, True, preempt_fd,
+                    "warm", True, True, preempt_fd, args.inflight_ready_fd,
                 ))
                 if before_bytes is not None:
                     receipt["disk_bytes_before"] = before_bytes
@@ -2209,6 +2211,7 @@ def make_parser() -> argparse.ArgumentParser:
     p.add_argument("--owner", default="main-warmer")
     p.add_argument("--tag")
     p.add_argument("--ready-fd", type=int)
+    p.add_argument("--inflight-ready-fd", type=int)
     p.add_argument(
         "--measure-disk",
         action="store_true",

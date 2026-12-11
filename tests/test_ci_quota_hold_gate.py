@@ -44,6 +44,7 @@ HOLD_GATED = (
     "ci-failure-attribution.yml",
     "dogfood-artifact-publish.yml",
     "pr-media.yml",
+    "pr-media-ready.yml",
 )
 
 DELIVERY = re.compile(r"^(nightly.*|cmux-next-dev-daily.*|.*promote.*|release)\.ya?ml$")

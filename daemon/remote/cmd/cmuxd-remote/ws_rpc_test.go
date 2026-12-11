@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http/httptest"
 	"strconv"
@@ -247,6 +248,127 @@ func TestWebSocketRPCPTYResizeNotificationDoesNotEmitResponse(t *testing.T) {
 	})
 	if ping["ok"] != true {
 		t.Fatalf("ping failed after pty.resize notification: %v", ping)
+	}
+}
+
+func TestWebSocketRPCSessionScopedLeaseBlocksCrossSessionPTYOperations(t *testing.T) {
+	hub := newWebSocketPTYHub(wsPTYServerConfig{Shell: "/bin/sh", SessionIdleTTL: time.Hour}, io.Discard)
+	t.Cleanup(hub.closeAll)
+
+	alphaAttachment, _, _, err := hub.attachRPC(
+		context.Background(), "alpha", "alpha-att", 80, 24, "sleep 60", "alpha-token", false, false,
+	)
+	if err != nil {
+		t.Fatalf("seed alpha PTY session: %v", err)
+	}
+	betaAttachment, _, _, err := hub.attachRPC(
+		context.Background(), "beta", "beta-att", 80, 24, "sleep 60", "beta-token", false, false,
+	)
+	if err != nil {
+		t.Fatalf("seed beta PTY session: %v", err)
+	}
+
+	leasePath := t.TempDir() + "/rpc-lease.json"
+	writeTestLease(t, leasePath, "alpha-rpc-token", "alpha", false, time.Now().Add(time.Minute))
+	server := httptest.NewServer(newWebSocketPTYHandler(wsPTYServerConfig{
+		PTYAuthLeaseFile: t.TempDir() + "/pty-lease.json",
+		RPCAuthLeaseFile: leasePath,
+		Shell:            "/bin/sh",
+		PTYHub:           hub,
+	}, nil))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn := dialRPC(t, ctx, server.URL)
+	defer conn.Close(websocket.StatusNormalClosure, "done")
+	sendRPCAuth(t, ctx, conn, "alpha-rpc-token", "alpha")
+	if ready := readWSRPCFrame(t, ctx, conn); ready["type"] != "ready" {
+		t.Fatalf("expected ready frame, got %v", ready)
+	}
+
+	list := rpcCall(t, ctx, conn, rpcRequest{ID: 1, Method: "pty.list", Params: map[string]any{}})
+	if !list["ok"].(bool) {
+		t.Fatalf("scoped pty.list failed: %v", list)
+	}
+	listResult, _ := list["result"].(map[string]any)
+	sessions, _ := listResult["sessions"].([]any)
+	if len(sessions) != 1 {
+		t.Fatalf("scoped pty.list sessions = %v, want one", listResult["sessions"])
+	}
+	session, _ := sessions[0].(map[string]any)
+	if session["session_id"] != "alpha" {
+		t.Fatalf("scoped pty.list session_id = %v, want alpha", session["session_id"])
+	}
+
+	requests := []rpcRequest{
+		{ID: 2, Method: "pty.attach", Params: map[string]any{
+			"session_id": "beta", "attachment_id": "blocked", "client_attachment_token": "blocked-token",
+			"cols": 80, "rows": 24, "require_existing": true,
+		}},
+		{ID: 3, Method: "pty.write", Params: map[string]any{
+			"session_id": "beta", "attachment_id": betaAttachment.id, "client_attachment_token": betaAttachment.clientToken,
+			"data_base64": base64.StdEncoding.EncodeToString([]byte("blocked")),
+		}},
+		{ID: 4, Method: "pty.resize", Params: map[string]any{
+			"session_id": "beta", "attachment_id": betaAttachment.id, "client_attachment_token": betaAttachment.clientToken,
+			"cols": 100, "rows": 30,
+		}},
+		{ID: 5, Method: "pty.detach", Params: map[string]any{
+			"session_id": "beta", "attachment_id": betaAttachment.id, "client_attachment_token": betaAttachment.clientToken,
+		}},
+		{ID: 6, Method: "pty.close", Params: map[string]any{"session_id": "beta"}},
+	}
+	for _, req := range requests {
+		resp := rpcCall(t, ctx, conn, req)
+		if resp["ok"] == true {
+			t.Fatalf("cross-session %s unexpectedly succeeded: %v", req.Method, resp)
+		}
+		errorObject, _ := resp["error"].(map[string]any)
+		if errorObject["code"] != "forbidden" {
+			t.Fatalf("cross-session %s error = %v, want forbidden", req.Method, resp)
+		}
+	}
+
+	notifications := []struct {
+		method string
+		params map[string]any
+	}{
+		{method: "pty.write", params: map[string]any{
+			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
+			"client_attachment_token": betaAttachment.clientToken,
+			"data_base64":             base64.StdEncoding.EncodeToString([]byte("blocked-notification")),
+		}},
+		{method: "pty.resize", params: map[string]any{
+			"session_id": betaAttachment.sessionKey.sessionID, "attachment_id": betaAttachment.id,
+			"client_attachment_token": betaAttachment.clientToken,
+			"cols":                    100, "rows": 30,
+		}},
+	}
+	for _, notification := range notifications {
+		payload, err := json.Marshal(map[string]any{
+			"method": notification.method,
+			"params": notification.params,
+		})
+		if err != nil {
+			t.Fatalf("marshal %s notification: %v", notification.method, err)
+		}
+		if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
+			t.Fatalf("write %s notification: %v", notification.method, err)
+		}
+		event := readWSRPCFrame(t, ctx, conn)
+		if _, hasID := event["id"]; hasID {
+			t.Fatalf("%s notification returned a response: %v", notification.method, event)
+		}
+		if event["event"] != "pty.error" || event["error"] != "PTY session is outside the RPC lease scope" {
+			t.Fatalf("%s notification event = %v, want scoped pty.error", notification.method, event)
+		}
+	}
+	if hub.attachmentByID("beta", betaAttachment.id, betaAttachment.clientToken) == nil {
+		t.Fatal("cross-session operations changed the beta attachment")
+	}
+	if hub.attachmentByID("alpha", alphaAttachment.id, alphaAttachment.clientToken) == nil {
+		t.Fatal("cross-session operations changed the alpha attachment")
 	}
 }
 

@@ -1,10 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const languages = {
-  en: { title: "cmux - The terminal built for multitasking", heading: "Features" },
-  ko: { title: "cmux — 멀티태스킹을 위해 만든 터미널", heading: "기능" },
-  ja: { title: "cmux - マルチタスクのために作られたターミナル", heading: "機能" },
-  ar: { title: "cmux — المحطة الطرفية المصممة لتعدد المهام", heading: "الميزات" },
+  en: {
+    title: "cmux — the open-source multiplexer for agentic work",
+    heading: "The open-source multiplexer for agentic work.",
+  },
+  ko: {
+    title: "cmux — 에이전트 작업을 위한 오픈 소스 멀티플렉서",
+    heading: "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
+  },
+  ja: {
+    title: "cmux — エージェントワークのためのOSSマルチプレクサ",
+    heading: "エージェントワークのための、オープンソースのマルチプレクサ。",
+  },
+  ar: {
+    title: "cmux — المُضاعِف مفتوح المصدر للعمل مع الوكلاء",
+    heading: "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
+  },
 } as const;
 
 type TestLocale = keyof typeof languages;
@@ -19,7 +31,7 @@ async function expectHomeLocale(page: Page, locale: TestLocale, checkCookie = tr
   await expect(page).toHaveTitle(languages[locale].title);
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-  await expect(page.getByRole("heading", { name: languages[locale].heading, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: languages[locale].heading, exact: true })).toBeVisible();
   await page.waitForLoadState("load");
   if (checkCookie) {
     await expect.poll(async () => (await page.context().cookies(page.url()))

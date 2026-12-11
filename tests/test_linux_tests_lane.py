@@ -77,7 +77,7 @@ class WorkflowTests(unittest.TestCase):
         inputs = self.workflow[True]["workflow_dispatch"]["inputs"]
         self.assertTrue(inputs["ref"]["required"])
         self.assertTrue(inputs["files"]["required"])
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", inputs["runner"]["options"])
+        self.assertIn("cmux-linux", inputs["runner"]["options"])
 
     def test_no_input_is_spliced_into_a_script(self) -> None:
         for job in self.workflow["jobs"].values():

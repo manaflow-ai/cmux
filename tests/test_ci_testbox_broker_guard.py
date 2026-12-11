@@ -33,6 +33,16 @@ def load_job() -> dict:
     return document, document["jobs"][JOB]
 
 
+def assert_literal_sticky_disk_keys(document: dict, path) -> None:
+    # Workflows put steps in jobs and composite actions put them in runs.
+    for container in [*document.get("jobs", {}).values(), document.get("runs", {})]:
+        for step in container.get("steps", []):
+            if str(step.get("uses", "")).startswith("useblacksmith/stickydisk@"):
+                key = step.get("with", {}).get("key")
+                if not isinstance(key, str) or not key or "${{" in key:
+                    raise AssertionError(f"{path} gives a sticky disk a missing or computed key")
+
+
 class TestboxBrokerGuardTests(unittest.TestCase):
     def setUp(self) -> None:
         self.document, self.job = load_job()
@@ -148,12 +158,22 @@ class TestboxBrokerGuardTests(unittest.TestCase):
             )
             # A computed key could still resolve to the Testbox key, so any
             # other sticky disk must use a literal key.
-            for match in re.finditer(r"useblacksmith/stickydisk@[^\n]*\n((?:\s+.*\n)*)", text):
-                self.assertNotRegex(
-                    match.group(1),
-                    r"key:\s*[^\n]*\$\{\{",
-                    f"{path.relative_to(ROOT)} gives a sticky disk a computed key",
-                )
+            if "useblacksmith/stickydisk@" in text:
+                assert_literal_sticky_disk_keys(yaml.safe_load(text), path.relative_to(ROOT))
+
+    def test_computed_keys_are_checked_on_the_action_that_uses_them(self) -> None:
+        disk = {"uses": "useblacksmith/stickydisk@sha", "with": {"key": "fast-checks"}}
+        cache = {"uses": "actions/cache@sha", "with": {"key": "deps-${{ runner.os }}"}}
+        for document in (
+            {"jobs": {"test": {"steps": [disk, cache]}}},
+            {"runs": {"using": "composite", "steps": [disk, cache]}},
+        ):
+            with self.subTest(document=document):
+                disk["with"]["key"] = "fast-checks"
+                assert_literal_sticky_disk_keys(document, "fixture")
+                disk["with"]["key"] = "${{ inputs.disk }}"
+                with self.assertRaisesRegex(AssertionError, "computed key"):
+                    assert_literal_sticky_disk_keys(document, "fixture")
 
     def test_diagnostic_guard_uses_runner_python_without_setup_action(self) -> None:
         document = yaml.safe_load(GUARD_WORKFLOW.read_text(encoding="utf-8"))
@@ -171,6 +191,26 @@ class TestboxBrokerGuardTests(unittest.TestCase):
             if step.get("name") == "Validate Blacksmith Testbox broker trust boundary"
         )
         self.assertIn("$TESTBOX_GUARD_PYTHON", validate["run"])
+
+    def test_every_begin_testbox_job_runs_on_a_blacksmith_label(self) -> None:
+        # begin-testbox reads metadata_port from a Blacksmith VM's kernel command line; any other runner fails
+        # it at "Discover metadata service". Twice on 2026-12-09 (runs 48287716188, 48335697124) the warmup
+        # took cmux-linux-32vcpu, a non-Blacksmith runner served it, and main went red until #78644.
+        offenders = []
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+            jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                steps = job.get("steps") or []
+                if not any(str(step.get("uses", "")).startswith(BEGIN_TESTBOX + "@") for step in steps):
+                    continue
+                label = job.get("runs-on")
+                if not (isinstance(label, str) and label.startswith("blacksmith-")):
+                    offenders.append(f"{path.name}:{name}: runs-on {label!r}")
+                for step in steps:
+                    runner_label = (step.get("env") or {}).get("RUNNER_LABEL")
+                    if runner_label is not None and runner_label != label:
+                        offenders.append(f"{path.name}:{name}: RUNNER_LABEL {runner_label!r} != runs-on {label!r}")
+        self.assertEqual(offenders, [], "a begin-testbox job runs only on a Blacksmith runner")
 
     def test_the_runner_label_is_declared_for_actionlint(self) -> None:
         label = self.job["runs-on"]

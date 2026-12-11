@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { NextRequest } from "next/server";
 
 import middleware from "../proxy";
+import PrivacyPolicyPage from "../app/[locale]/(legal)/privacy-policy/page";
 import {
   privacyPolicyContent,
   type PrivacyPolicyContent,
@@ -44,12 +45,22 @@ describe("privacy policy localization", () => {
     }
   });
 
+  test("shows each locale's own lastUpdated line on the page", async () => {
+    // The page once kept a second copy of this date, so editing the content
+    // file left the live page showing a stale "Last updated" line.
+    for (const locale of locales) {
+      const tree = await PrivacyPolicyPage({ params: Promise.resolve({ locale }) });
+      const [, dateLine] = tree.props.children as [unknown, { props: { children: unknown } }];
+      expect(dateLine.props.children).toBe(privacyPolicyContent[locale].lastUpdated);
+    }
+  });
+
   test("emits a current localized sitemap entry for every policy route", () => {
     const policyEntries = sitemap().filter((entry) =>
       entry.url.endsWith("/privacy-policy"),
     );
     expect(policyEntries).toHaveLength(locales.length);
-    expect(policyEntries.every((entry) => entry.lastModified === "2026-07-10")).toBe(true);
+    expect(policyEntries.every((entry) => entry.lastModified === "2026-11-17")).toBe(true);
   });
 
   test("serves every localized policy route without an English redirect", () => {

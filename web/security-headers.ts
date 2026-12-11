@@ -8,6 +8,16 @@ export const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
 ];
 
+/**
+ * cmux.com/next's live demo frames its agent chat (public/next/live/chat, the app's agent pane):
+ * this site, and only this site, may frame those files. The rule comes after the every-route one,
+ * so its two keys replace that rule's for these paths.
+ */
+export const sameSiteFrameHeaders = [
+  { key: "Content-Security-Policy", value: "base-uri 'self'; object-src 'none'; frame-ancestors 'self'" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+];
+
 export const publicMarketingCacheHeaders = [
   {
     key: "Cache-Control",
@@ -36,6 +46,10 @@ export const securityHeaderRules = [
   {
     source: "/:path*",
     headers: securityHeaders,
+  },
+  {
+    source: "/next/live/chat/:path*",
+    headers: sameSiteFrameHeaders,
   },
   ...publicMarketingSources.map((source) => ({
     source,

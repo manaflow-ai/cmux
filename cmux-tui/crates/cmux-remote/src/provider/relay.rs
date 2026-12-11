@@ -392,6 +392,7 @@ impl TransportProvider for RelayProvider {
             credentials: self.credentials.clone(),
             control: Mutex::new(Some(control)),
             closed: AtomicBool::new(false),
+            allocation_retry_budget: RELAY_ALLOCATION_RETRY_BUDGET,
         }))
     }
 }
@@ -409,6 +410,10 @@ struct RelayLinkGroup {
     // remains empty, so a later attempt cannot consume a stale response.
     control: Mutex<Option<RelaySocket>>,
     closed: AtomicBool,
+    // How long `open` keeps retrying an allocation the relay refused as
+    // retryable (daemon-offline, slot-circuit-capacity, ...) or lost to a
+    // carrier failure before it gives up.
+    allocation_retry_budget: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -834,6 +839,127 @@ fn ensure_relay_frame_size(actual: usize, maximum: usize) -> Result<(), LinkErro
     if actual > maximum { Err(LinkError::FrameTooLarge { actual, maximum }) } else { Ok(()) }
 }
 
+/// Total time one `open` spends retrying a retryable allocation refusal.
+/// A relay answers `daemon-offline` while the target daemon re-registers its
+/// slot (a restart, a move's return leg) and `slot-circuit-capacity` while a
+/// burst of circuits drains; both clear in seconds, and a single immediate
+/// retry turned them into a failed move.
+const RELAY_ALLOCATION_RETRY_BUDGET: Duration = Duration::from_secs(20);
+const RELAY_ALLOCATION_RETRY_FIRST_DELAY: Duration = Duration::from_millis(100);
+const RELAY_ALLOCATION_RETRY_MAX_DELAY: Duration = Duration::from_secs(2);
+
+impl RelayLinkGroup {
+    fn closed_error(&self) -> Option<ProviderError> {
+        self.closed
+            .load(Ordering::Acquire)
+            .then(|| ProviderError::Transport("relay connection group is closed".into()))
+    }
+
+    async fn allocate(
+        &self,
+        stored_control: &mut Option<RelaySocket>,
+        lane: &LaneToken,
+        generation: u64,
+    ) -> Result<(CircuitId, String), ProviderError> {
+        if let Some(error) = self.closed_error() {
+            return Err(error);
+        }
+        let deadline = tokio::time::Instant::now() + self.allocation_retry_budget;
+        let mut delay = Duration::ZERO;
+        let mut next_delay = RELAY_ALLOCATION_RETRY_FIRST_DELAY;
+        let mut retried_authentication = false;
+        let mut last_error: Option<ProviderError> = None;
+        loop {
+            let mut control = match stored_control.take() {
+                Some(control) => control,
+                None => match connect_provider_control(&self.endpoint, &self.credentials).await {
+                    Ok(control) => control,
+                    Err(connect_error) => {
+                        let error = match &last_error {
+                            Some(previous) => relay_reconnect_error(previous, connect_error),
+                            None => connect_error,
+                        };
+                        if !error.is_retryable_carrier_failure()
+                            || tokio::time::Instant::now() >= deadline
+                        {
+                            return Err(error);
+                        }
+                        last_error = Some(error);
+                        if let Some(error) =
+                            self.retry_pause(deadline, &mut delay, &mut next_delay).await
+                        {
+                            return Err(error);
+                        }
+                        continue;
+                    }
+                },
+            };
+            match request_allocation(
+                &mut control,
+                &self.config,
+                &self.credentials,
+                lane,
+                generation,
+            )
+            .await
+            {
+                Ok(allocation) => {
+                    *stored_control = Some(control);
+                    return Ok(allocation);
+                }
+                Err(AllocationError::Terminal(error)) => {
+                    *stored_control = Some(control);
+                    return Err(error);
+                }
+                Err(AllocationError::Authentication(error)) => {
+                    // A fresh socket refetches the credential; a second
+                    // authentication refusal in a row is final.
+                    drop(control);
+                    if retried_authentication {
+                        return Err(error);
+                    }
+                    retried_authentication = true;
+                    last_error = Some(error);
+                    if let Some(error) = self.closed_error() {
+                        return Err(error);
+                    }
+                }
+                Err(AllocationError::Reconnect(error)) => {
+                    drop(control);
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(error);
+                    }
+                    last_error = Some(error);
+                    if let Some(error) =
+                        self.retry_pause(deadline, &mut delay, &mut next_delay).await
+                    {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sleep before the next allocation attempt: the first retry is
+    /// immediate (a stale control socket), later ones back off exponentially,
+    /// never past the budget's deadline.
+    async fn retry_pause(
+        &self,
+        deadline: tokio::time::Instant,
+        delay: &mut Duration,
+        next_delay: &mut Duration,
+    ) -> Option<ProviderError> {
+        let now = tokio::time::Instant::now();
+        let pause = (*delay).min(deadline.saturating_duration_since(now));
+        if !pause.is_zero() {
+            tokio::time::sleep(pause).await;
+        }
+        *delay = *next_delay;
+        *next_delay = (*next_delay * 2).min(RELAY_ALLOCATION_RETRY_MAX_DELAY);
+        self.closed_error()
+    }
+}
+
 #[async_trait]
 impl LinkGroup for RelayLinkGroup {
     fn description(&self) -> &str {
@@ -867,65 +993,7 @@ impl LinkGroup for RelayLinkGroup {
         let lane = LaneToken(random_capability()?);
         let allocation = {
             let mut stored_control = self.control.lock().await;
-            if self.closed.load(Ordering::Acquire) {
-                return Err(ProviderError::Transport("relay connection group is closed".into()));
-            }
-            let mut control = match stored_control.take() {
-                Some(control) => control,
-                None => connect_provider_control(&self.endpoint, &self.credentials).await?,
-            };
-            match request_allocation(
-                &mut control,
-                &self.config,
-                &self.credentials,
-                &lane,
-                request.generation,
-            )
-            .await
-            {
-                Ok(allocation) => {
-                    *stored_control = Some(control);
-                    allocation
-                }
-                Err(AllocationError::Terminal(error)) => {
-                    *stored_control = Some(control);
-                    return Err(error);
-                }
-                Err(
-                    error @ (AllocationError::Reconnect(_) | AllocationError::Authentication(_)),
-                ) => {
-                    let control_error = error.into_provider_error();
-                    drop(control);
-                    if self.closed.load(Ordering::Acquire) {
-                        return Err(ProviderError::Transport(
-                            "relay connection group is closed".into(),
-                        ));
-                    }
-                    let mut replacement =
-                        connect_provider_control(&self.endpoint, &self.credentials)
-                            .await
-                            .map_err(|error| relay_reconnect_error(&control_error, error))?;
-                    match request_allocation(
-                        &mut replacement,
-                        &self.config,
-                        &self.credentials,
-                        &lane,
-                        request.generation,
-                    )
-                    .await
-                    {
-                        Ok(allocation) => {
-                            *stored_control = Some(replacement);
-                            allocation
-                        }
-                        Err(AllocationError::Terminal(error)) => {
-                            *stored_control = Some(replacement);
-                            return Err(error);
-                        }
-                        Err(error) => return Err(error.into_provider_error()),
-                    }
-                }
-            }
+            self.allocate(&mut stored_control, &lane, request.generation).await?
         };
         join_circuit(
             &self.endpoint,
@@ -1008,13 +1076,13 @@ async fn read_until_allocation(
             {
                 return Ok((circuit, join_ticket));
             }
-            RelayControl::Error { code, retryable, .. } => {
+            RelayControl::Error { code, message, retryable } => {
                 return Err(if relay_authentication_error(&code) {
                     AllocationError::Authentication(relay_rejection())
                 } else if retryable {
-                    AllocationError::Reconnect(relay_carrier_error(
-                        "relay allocation is temporarily unavailable",
-                    ))
+                    AllocationError::Reconnect(relay_carrier_error(format!(
+                        "relay allocation is temporarily unavailable ({code}: {message})"
+                    )))
                 } else {
                     AllocationError::Terminal(relay_rejection())
                 });
@@ -1898,6 +1966,126 @@ mod tests {
                 "{route}"
             );
         }
+    }
+
+    fn test_link_group(endpoint: Url, budget: Duration) -> RelayLinkGroup {
+        RelayLinkGroup {
+            description: "test relay".into(),
+            evidence: CarrierEvidence::Relay { provider: "test".into() },
+            route: "test relay".into(),
+            endpoint,
+            framing: RelayCircuitFraming::Single,
+            config: RelayClientConfig {
+                slot: "test-slot".into(),
+                ticket: "provider-ticket".into(),
+                maximum_frame_bytes: 64,
+                control_timeout: Duration::from_secs(2),
+            },
+            credentials: RelayCredentialSource::static_ticket("provider-ticket").unwrap(),
+            control: Mutex::new(None),
+            closed: AtomicBool::new(false),
+            allocation_retry_budget: budget,
+        }
+    }
+
+    async fn refuse_allocation(socket: &mut WebSocketStream<TcpStream>, code: &str) {
+        let RelayControl::Connect { .. } = receive_test_control(socket).await else {
+            panic!("expected an allocation request");
+        };
+        send_test_control(
+            socket,
+            &RelayControl::Error {
+                code: code.into(),
+                message: "try again shortly".into(),
+                retryable: true,
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn relay_allocation_retries_retryable_refusals_with_backoff() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let server = tokio::spawn(async move {
+            // The target daemon is still re-registering its slot: the relay
+            // refuses three allocations before it can route one.
+            for code in ["daemon-offline", "daemon-offline", "slot-circuit-capacity"] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                refuse_allocation(&mut socket, code).await;
+            }
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut control = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let RelayControl::Connect { lane, generation, .. } =
+                receive_test_control(&mut control).await
+            else {
+                panic!("expected an allocation request");
+            };
+            let circuit = CircuitId("retried-circuit".into());
+            send_test_control(
+                &mut control,
+                &RelayControl::Allocated {
+                    circuit: circuit.clone(),
+                    lane: lane.clone(),
+                    generation,
+                    join_ticket: "join-ticket".into(),
+                },
+            )
+            .await;
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut join = tokio_tungstenite::accept_async(stream).await.unwrap();
+            let RelayControl::Join { .. } = receive_test_control(&mut join).await else {
+                panic!("expected a circuit join");
+            };
+            send_test_control(&mut join, &RelayControl::Ready { circuit, lane, generation }).await;
+            (control, join)
+        });
+
+        let group = test_link_group(endpoint, Duration::from_secs(10));
+        let started = tokio::time::Instant::now();
+        let link = group.open(LinkRequest { lane: Lane::Interactive, generation: 7 }).await;
+        assert!(
+            link.is_ok(),
+            "allocation was not retried: {:?}",
+            link.err().map(|e| e.to_string())
+        );
+        // Immediate first retry, then 100 ms and 200 ms pauses.
+        assert!(started.elapsed() >= Duration::from_millis(300), "retries did not back off");
+        let _sockets = server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn relay_allocation_gives_up_at_its_budget_and_names_the_relay_code() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let counted = attempts.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                counted.fetch_add(1, AtomicOrdering::SeqCst);
+                refuse_allocation(&mut socket, "slot-circuit-capacity").await;
+            }
+        });
+
+        let group = test_link_group(endpoint, Duration::from_millis(400));
+        let started = tokio::time::Instant::now();
+        let error = match group.open(LinkRequest { lane: Lane::Interactive, generation: 3 }).await {
+            Ok(_) => panic!("a relay that always refuses produced a link"),
+            Err(error) => error,
+        };
+        let elapsed = started.elapsed();
+        server.abort();
+        let text = error.to_string();
+        assert!(text.contains("slot-circuit-capacity"), "relay code was dropped: {text}");
+        assert!(error.is_retryable_carrier_failure(), "capacity refusal must stay retryable");
+        assert!(attempts.load(AtomicOrdering::SeqCst) >= 3, "allocation gave up early");
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "allocation retried past its budget: {elapsed:?}"
+        );
     }
 
     #[tokio::test]

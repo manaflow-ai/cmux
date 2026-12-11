@@ -118,5 +118,7 @@ describe("mutation continuations and live reads", () => {
     }
     expect(continuations.running).toBe(0);
     expect(fetches.filter((entry) => entry.method === "POST" && entry.path.endsWith("/pause"))).toHaveLength(20);
-  });
+    // 60 live-runtime reads plus 20 pauses: bun's 5 s default timed out on a
+    // loaded shared runner (cmux main run 48163257847, 5047 ms).
+  }, 30_000);
 });

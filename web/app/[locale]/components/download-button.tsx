@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Link, usePathname } from "../../../i18n/navigation";
 import {
   BROWSER_NIGHTLY_PAGE,
+  CMUX_RELEASE_PAGE_URLS,
   DOWNLOAD_CONFIRMATION_HREF,
   DOWNLOAD_CONFIRMATION_PATH,
   DOWNLOAD_PLATFORMS,
@@ -17,6 +18,7 @@ import {
 } from "../../lib/download";
 import { ctaButtonStyle } from "./cta-styles";
 import { PlatformIcon } from "./platform-icons";
+import type { SiteEdition } from "./site-hrefs";
 import { WaitlistDialog } from "./waitlist-dialog";
 
 // Per-size pill padding in px. downloadRight = gap LEFT of the divider,
@@ -33,16 +35,20 @@ export function DownloadButton({
   size = "default",
   location = "hero",
   className,
+  edition,
 }: {
   size?: "default" | "sm";
   location?: string;
   className?: string;
+  /** On an edition landing page, link to that edition's GitHub release. */
+  edition?: SiteEdition;
 }) {
   const t = useTranslations("common");
   const tp = useTranslations("platforms");
   const tb = useTranslations("browserDownloads");
   const tf = useTranslations("footer");
   const tw = useTranslations("waitlist");
+  const tn = useTranslations("next");
   const pathname = usePathname();
   const isSmall = size === "sm";
   const [waitlistPlatform, setWaitlistPlatform] =
@@ -61,7 +67,10 @@ export function DownloadButton({
   // straight at the asset there so it still works as a retry; everywhere else
   // it navigates same-tab to the confirmation page (no popup, no new tab).
   const onConfirmationPage = pathname === DOWNLOAD_CONFIRMATION_PATH;
-  const macHref = onConfirmationPage ? DOWNLOAD_URL : DOWNLOAD_CONFIRMATION_HREF;
+  const macHref = edition
+    ? CMUX_RELEASE_PAGE_URLS[edition]
+    : onConfirmationPage ? DOWNLOAD_URL : DOWNLOAD_CONFIRMATION_HREF;
+  const plainMacLink = onConfirmationPage || edition != null;
 
   // Resolve padding from the per-size config; applied inline so odd px render
   // exactly.
@@ -151,15 +160,16 @@ export function DownloadButton({
         }`}
         style={ctaButtonStyle}
       >
-        {onConfirmationPage ? (
+        {plainMacLink ? (
           <a
             href={macHref}
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </a>
         ) : (
           <Link
@@ -167,9 +177,10 @@ export function DownloadButton({
             onClick={captureMac}
             className={downloadZone}
             style={downloadStyle}
+            aria-label={t("downloadAccessibleName")}
           >
             {macIcon}
-            {t("downloadForMac")}
+            {t("download")}
           </Link>
         )}
 
@@ -188,7 +199,7 @@ export function DownloadButton({
               <Menu.Popup className="z-[1000] min-w-52 origin-[var(--transform-origin)] rounded-lg border border-border bg-background p-1.5 text-foreground shadow-xl shadow-black/10 outline-none transition duration-150 ease-out data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0">
                 <Menu.Item
                   render={
-                    onConfirmationPage ? (
+                    plainMacLink ? (
                       // biome-ignore lint/a11y/useAnchorContent: Base UI injects the Menu.Item children into this anchor.
                       <a href={macHref} />
                     ) : (
@@ -202,33 +213,50 @@ export function DownloadButton({
                   <span className="flex-1 text-left">{tp("macos")}</span>
                 </Menu.Item>
                 <Menu.Item
-                  render={<Link href="/ios" target="_blank" rel="noreferrer" />}
+                  render={<Link href="/next" />}
                   onClick={() =>
                     posthog.capture("cmuxterm_download_clicked", {
                       location,
-                      platform: "ios",
+                      platform: "next",
                     })
                   }
                   className={menuItemClass}
                 >
-                  <PlatformIcon name="ios" />
-                  <span className="flex-1 text-left">{tp("ios")}</span>
-                  <ExternalLinkIcon />
+                  <NextIcon />
+                  <span className="flex-1 text-left">{tn("title")}</span>
                 </Menu.Item>
-                <Menu.Item
-                  render={<Link href={BROWSER_NIGHTLY_PAGE} />}
-                  onClick={() =>
-                    posthog.capture("cmux_browser_nightly_page_clicked", {
-                      location,
-                    })
-                  }
-                  className={menuItemClass}
-                >
-                  <BrowserIcon />
-                  <span className="flex-1 text-left">
-                    {tb("eyebrow")} {tf("nightly")}
-                  </span>
-                </Menu.Item>
+                {edition !== "next" && (
+                  <>
+                    <Menu.Item
+                      render={<Link href="/ios" target="_blank" rel="noreferrer" />}
+                      onClick={() =>
+                        posthog.capture("cmuxterm_download_clicked", {
+                          location,
+                          platform: "ios",
+                        })
+                      }
+                      className={menuItemClass}
+                    >
+                      <PlatformIcon name="ios" />
+                      <span className="flex-1 text-left">{tp("ios")}</span>
+                      <ExternalLinkIcon />
+                    </Menu.Item>
+                    <Menu.Item
+                      render={<Link href={BROWSER_NIGHTLY_PAGE} />}
+                      onClick={() =>
+                        posthog.capture("cmux_browser_nightly_page_clicked", {
+                          location,
+                        })
+                      }
+                      className={menuItemClass}
+                    >
+                      <BrowserIcon />
+                      <span className="flex-1 text-left">
+                        {tb("eyebrow")} {tf("nightly")}
+                      </span>
+                    </Menu.Item>
+                  </>
+                )}
                 {DOWNLOAD_PLATFORMS.map((platform) => (
                   <Menu.Item
                     key={platform}
@@ -306,6 +334,20 @@ function ExternalLinkIcon() {
       <path d="M9.5 3.5h3v3" />
       <path d="m12.5 3.5-5 5" />
     </svg>
+  );
+}
+
+/** cmux NEXT's own app icon, at the menu's 16 px glyph size. */
+function NextIcon() {
+  return (
+    <img
+      src="/next/icon-96.webp"
+      alt=""
+      width={16}
+      height={16}
+      className="rounded-[4px]"
+      aria-hidden="true"
+    />
   );
 }
 

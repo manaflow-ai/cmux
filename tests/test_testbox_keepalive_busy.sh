@@ -48,7 +48,7 @@ if "$busy" "$work/checkout" "$keepalive"; then
 fi
 
 # A process outside the checkout is not use of the box.
-(cd "$work/elsewhere" && exec sleep 60) &
+(cd "$work/elsewhere" && exec sleep 600) &
 pids+=("$!")
 wait_for_cwd "$!" "$work/elsewhere"
 if "$busy" "$work/checkout" "$keepalive"; then
@@ -57,12 +57,18 @@ if "$busy" "$work/checkout" "$keepalive"; then
 fi
 
 # A long command inside the checkout (cargo test in cmux-tui/) is use.
-(cd "$work/checkout/cmux-tui" && exec sleep 60) &
+(cd "$work/checkout/cmux-tui" && exec sleep 600) &
 worker="$!"
 pids+=("$worker")
 wait_for_cwd "$worker" "$work/checkout/cmux-tui"
-if ! "$busy" "$work/checkout" "$keepalive"; then
+if ! holder="$("$busy" "$work/checkout" "$keepalive")"; then
   echo "FAIL: a process working in the checkout did not count as busy" >&2
+  exit 1
+fi
+# The keepalive logs this line, so a box held for hours names its holder
+# (warmup run 46352962834 held its runner 240 min and its log could not say why).
+if [[ "$holder" != "pid $worker (sleep) in $work/checkout/cmux-tui" ]]; then
+  echo "FAIL: the busy check did not name its holder: '$holder'" >&2
   exit 1
 fi
 kill "$worker"
