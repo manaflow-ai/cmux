@@ -64,6 +64,26 @@ enum ChatListEngine {
         return false
         #endif
     }()
+
+    /// `chat.openEmpty` at `known`: a chat its source knows to have no turn does not rest its composer for the
+    /// load (`AgentChatStore.opensEmpty`). Read once a launch; `CMUX_MOBILE_CHAT_OPEN_EMPTY` says it for one
+    /// DEBUG launch.
+    static let knowsEmptyAtOpen: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_EMPTY"] { return asked == "known" }
+        #endif
+        return DevSwitch.chatOpenEmpty.current() == "known"
+    }()
+
+    /// `chat.openArrival` at `rise`: a turn that begins under rows already drawn, inside the open window, is
+    /// risen to (`ChatTranscriptController.follow`). Read once a launch; `CMUX_MOBILE_CHAT_OPEN_ARRIVAL` says it
+    /// for one DEBUG launch.
+    static let risesToOpenArrival: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_ARRIVAL"] { return asked == "rise" }
+        #endif
+        return DevSwitch.chatOpenArrival.current() == "rise"
+    }()
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads

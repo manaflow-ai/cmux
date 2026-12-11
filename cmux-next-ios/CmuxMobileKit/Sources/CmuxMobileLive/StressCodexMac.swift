@@ -58,6 +58,8 @@ public actor StressCodexMac {
         var sizes: [Int] = []
         /// Turns this chat ran live (a fixed-seed run names them by this count).
         var liveTurns = 0
+        /// Turns in `records` (`turn_started`): the row's `turnCount`, as acpmux lists a chat.
+        var turnsBegun = 0
     }
 
     /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
@@ -793,6 +795,7 @@ public actor StressCodexMac {
         fields["at"] = .number(at ?? Date().timeIntervalSince1970 * 1000)
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
+        if fields["kind"]?.stringValue == "turn_started" { session.turnsBegun += 1 }
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
         session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
@@ -829,6 +832,8 @@ public actor StressCodexMac {
             "cwd": .string(session.cwd), "status": .string(session.status),
             "pendingPermissions": .number(session.ask == nil ? 0 : 1), "lastSeq": .number(Double(session.seq)),
             "updatedAt": .number(session.updatedAt),
+            // The history is written at the first attach (`writeHistory`): until then, the turns it will have.
+            "turnCount": .number(Double(session.records.isEmpty ? (history ?? 2) : session.turnsBegun)),
         ]
         if !session.title.isEmpty {
             fields["title"] = .string(session.title)
