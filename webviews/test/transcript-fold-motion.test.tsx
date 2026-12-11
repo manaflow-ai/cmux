@@ -278,6 +278,7 @@ test("a group toggle tells the transcript whether it is opening or closing", () 
     <ToolGroupRow
       kind="commands"
       disclosureKey="group:commands:event-detail"
+      folded
       items={[tool("event-detail", { kind: "execute", title: "bun test", command: "bun test" })]}
     />,
   );
