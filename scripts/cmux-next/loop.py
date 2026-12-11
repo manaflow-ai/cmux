@@ -1202,7 +1202,7 @@ def sync_submodules(p) -> None:
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
         upstream = git(p, "config", "-f", ".gitmodules", f"submodule.{name}.url", check=False)
         if mirror.is_dir() and not has_commit(mirror, pin) and upstream:
-            run(["git", "-C", str(mirror), "fetch", "--no-recurse-submodules", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
+            run(["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
             if has_commit(mirror, pin):
                 run(["git", "-C", str(mirror), "update-ref", f"refs/pins/{pin}", pin], check=False)
         if mirror.is_dir() and has_commit(mirror, pin):
