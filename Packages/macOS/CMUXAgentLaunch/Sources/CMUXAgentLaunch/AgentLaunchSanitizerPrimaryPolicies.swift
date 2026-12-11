@@ -416,6 +416,7 @@ extension AgentLaunchSanitizer {
             "--add-dir",
             "--conversation",
             "--log-file",
+            "--model",
             "--print-timeout",
             "--prompt-interactive",
             "-i",

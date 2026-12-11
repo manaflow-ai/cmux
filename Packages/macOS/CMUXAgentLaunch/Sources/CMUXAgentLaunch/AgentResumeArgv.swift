@@ -477,12 +477,16 @@ public struct AgentResumeArgv: Sendable, Equatable {
     ///   - observedPermissionMode: the hook-observed Claude permission mode the session last ran
     ///     in, re-applied via ``claudeArgvApplyingObservedPermissionMode(_:observedPermissionMode:)``
     ///     for user-owned claude restore; ignored for every other kind.
+    ///   - observedModelName: the hook-observed Antigravity model the session last ran
+    ///     in, re-applied via ``antigravityArgvApplyingObservedModelName(_:observedModelName:)``
+    ///     as `--model` for antigravity restore; ignored for every other kind.
     public func builtInKind(
         kind: String,
         sessionId: String,
         executablePath: String?,
         arguments: [String],
-        observedPermissionMode: String? = nil
+        observedPermissionMode: String? = nil,
+        observedModelName: String? = nil
     ) -> [String]? {
         switch kind {
         case "claude":
@@ -529,7 +533,10 @@ public struct AgentResumeArgv: Sendable, Equatable {
             guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "kiro", args: parts.tail) else { return nil }
             return [parts.executable, "chat", "--resume-id", sessionId] + preserved
         case "antigravity":
-            return withOption("antigravity", executable: "agy", option: "--conversation", sessionId: sessionId, executablePath: executablePath, arguments: arguments)
+            return Self.antigravityArgvApplyingObservedModelName(
+                withOption("antigravity", executable: "agy", option: "--conversation", sessionId: sessionId, executablePath: executablePath, arguments: arguments),
+                observedModelName: observedModelName
+            )
         case "opencode":
             let parts = commandParts(executablePath: executablePath, arguments: arguments, fallbackExecutable: "opencode")
             guard let preserved = AgentLaunchSanitizer.preservedArguments(kind: "opencode", args: parts.tail) else { return nil }

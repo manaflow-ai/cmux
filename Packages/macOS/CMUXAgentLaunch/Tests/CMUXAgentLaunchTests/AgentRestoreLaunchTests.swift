@@ -764,17 +764,13 @@ import Testing
             observedPermissionMode: nil,
             observedModelName: "Gemini 4 Neon"
         )
-        let invocation = try #require(AgentRestorePlanner(
-            isExecutableFile: { $0 == "/usr/bin/agy" }
-        ).invocation(
+        let invocation = try #require(AgentRestorePlanner(isExecutableFile: { _ in false }).invocation(
             for: request,
-            ambientEnvironment: [
-                "PATH": "/usr/bin:/bin",
-            ]
+            ambientEnvironment: [:]
         ))
 
         #expect(invocation.arguments == [
-            "/usr/bin/agy", "--conversation", conversationID,
+            "agy", "--conversation", conversationID,
             "--model", "Gemini 4 Neon",
         ])
     }
@@ -796,17 +792,13 @@ import Testing
             observedPermissionMode: nil,
             observedModelName: "Gemini 4 Neon"
         )
-        let invocation = try #require(AgentRestorePlanner(
-            isExecutableFile: { $0 == "/usr/bin/agy" }
-        ).invocation(
+        let invocation = try #require(AgentRestorePlanner(isExecutableFile: { _ in false }).invocation(
             for: request,
-            ambientEnvironment: [
-                "PATH": "/usr/bin:/bin",
-            ]
+            ambientEnvironment: [:]
         ))
 
         #expect(invocation.arguments == [
-            "/usr/bin/agy", "--conversation", conversationID,
+            "agy", "--conversation", conversationID,
             "--model", "Gemini 4 Hydrogen",
         ])
     }
