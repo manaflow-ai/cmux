@@ -533,6 +533,37 @@ class SwiftLateTests(unittest.TestCase):
             self.assertEqual([s["kind"] for s in receipt["scenes"]], ["swift"])
             self.assertEqual(worker.follow_ups, [])
 
+    def test_a_new_swift_scene_shoots_after_only_when_the_base_host_is_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            calls = []
+
+            def swift_side(sha, scenes, branch=None):
+                calls.append((sha, tuple(scenes), branch))
+                if sha == BASE:
+                    raise w.LookError("cmux-ui-agentpane is not at this commit")
+                out = Path(tmp) / sha
+                out.mkdir(parents=True, exist_ok=True)
+                shots = {}
+                for scene in scenes:
+                    path = out / f"{scene}.png"
+                    path.write_bytes(b"png")
+                    shots[scene] = path
+                return shots
+
+            worker.swift_side = swift_side
+            stages = w.Stages()
+            run = w.SwiftRun(worker, request(), ["agentpane-native"], stages)
+            self.assertTrue(run.done.wait(2))
+            self.assertIsNone(run.error)
+            self.assertEqual(run.pairs[0][2], None)
+            self.assertTrue(run.pairs[0][3].is_file())
+            rows = worker.scene_rows("new-scene", run.pairs)
+            self.assertTrue(rows[0]["before_absent"])
+            self.assertEqual(calls, [(BASE, ("agentpane-native",), None),
+                                     (BASE, ("agentpane-native",), None),
+                                     (HEAD, ("agentpane-native",), "lane/x")])
+
 
 class SwiftPeerTests(unittest.TestCase):
     """serve --no-swift --swift-peer URL: a web worker on a broker VM hands its Swift scenes to a display Mac's serve

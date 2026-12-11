@@ -551,14 +551,40 @@ class SwiftRun:
                                        name=f"swift-{req['head_sha'][:8]}")
         self.thread.start()
 
+    @staticmethod
+    def _side(worker, sha: str, scenes: list[str], branch: str | None = None) -> tuple[dict, list[str]]:
+        """Shoot one commit's scenes, retrying missing scenes separately when a host rejects a group.
+
+        A scene can be introduced on the head while its base predates the host or scene. UiShellShootKit rejects
+        that whole product group, so the base side must not prevent the head side from running.
+        """
+        requested = list(dict.fromkeys(scenes))
+        shots: dict = {}
+        errors: list[str] = []
+        try:
+            shots.update(worker.swift_side(sha, requested, branch))
+        except LookError as err:
+            errors.append(str(err))
+        missing = [scene for scene in requested if scene not in shots]
+        for scene in missing:
+            try:
+                shots.update(worker.swift_side(sha, [scene], branch))
+            except LookError as err:
+                errors.append(f"{scene}: {err}")
+        if len(shots) == len(requested):
+            errors.clear()
+        return shots, errors
+
     def _run(self, worker, req, scenes, stages) -> None:
         try:
             with worker.swift_lock:
                 with stages("swift_before"):
-                    before = worker.swift_side(req["base_sha"], scenes)
+                    before, _ = self._side(worker, req["base_sha"], scenes)
                 with stages("swift_after"):
-                    after = worker.swift_side(req["head_sha"], scenes, req.get("branch"))
+                    after, after_errors = self._side(worker, req["head_sha"], scenes, req.get("branch"))
             self.pairs = [("swift", s, before.get(s), after.get(s)) for s in scenes]
+            if after_errors:
+                self.error = "; ".join(after_errors)
         except LookError as err:
             self.error = str(err)
         except Exception as err:  # a bug here must not leave the look waiting on done forever
@@ -2156,6 +2182,8 @@ class Worker:
                     diff = pixel_diff(before, after)
                     if diff:
                         row["diff"] = diff
+            if kind == "swift" and before is None and after is not None and after.is_file():
+                row["before_absent"] = True
             scenes.append(row)
         return scenes
 
