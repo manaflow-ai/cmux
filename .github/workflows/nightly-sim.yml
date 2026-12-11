@@ -59,6 +59,12 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
 
+      # This gate reuses the simulator for the expensive workflow graphs. Scope it to changed named workflows so
+      # an old finding in an untouched graph cannot hide a new regression in the pull request's graph.
+      - name: Gate changed expensive workflow graphs
+        timeout-minutes: 5
+        run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
+
       - name: Simulate every scenario
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v

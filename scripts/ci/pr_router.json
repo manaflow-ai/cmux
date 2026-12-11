@@ -359,6 +359,11 @@
     ".github/workflows/nightly-*.yml",
     ".github/workflows/nightly-sim.yml",
     ".github/workflows/cmux-tui-artifacts.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/cmux-next.yml",
+    ".github/workflows/private-names.yml",
+    ".github/workflows/pr-checks.yml",
+    ".github/workflows/pr-router.yml",
     ".github/actions/**",
     "scripts/ci/**",
     "scripts/nightly-sim/**",
@@ -369,7 +374,7 @@
     "!scripts/nightly-sim/**/*.md",
     "scripts/cmux-next/lib/origin-net.sh"
    ],
-   "paths_why": "The filter nightly-sim.yml's own pull_request trigger had: nightly.yml and its sibling workflows, cmux-tui-artifacts.yml (the RC Intel dry run chain runs it), the actions and scripts/ci they start, the simulator and its tests, the cmux-infra overlay (cmux#79754 broke decide through it) and origin-net.sh; the simulator's README is prose.",
+   "paths_why": "The filter nightly-sim.yml's own pull_request trigger had: nightly.yml and its sibling workflows, cmux-tui-artifacts.yml (the RC Intel dry run chain runs it), the workflows its expensive-graph gate (workflow_gate.py) simulates (ci.yml, cmux-next.yml, private-names.yml, pr-checks.yml, pr-router.yml), the actions and scripts/ci they start, the simulator and its tests, the cmux-infra overlay (cmux#79754 broke decide through it) and origin-net.sh; the simulator's README is prose.",
    "skip_docs_only": true
   },
   "cmux-next-compile-preflight.yml": {
