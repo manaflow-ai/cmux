@@ -102,6 +102,10 @@
       "after_minutes": 10,
       "note": "Kept in the maintainers' notes."
     },
+    "CI_LINUX_SPLIT": {
+      "fallback": "unset by default (the {} map), so each job falls through to CI_OVERFLOW_LINUX, then the cmux-linux literal; the HQ ci-overflow watchdog rewrites it every 5 min and sets only nscloud or cmux-linux",
+      "after_minutes": 5
+    },
     "CI_OVERFLOW_LINUX": {
       "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5

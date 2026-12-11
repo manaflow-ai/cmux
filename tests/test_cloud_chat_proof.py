@@ -56,7 +56,7 @@ class CloudChatProofTests(unittest.TestCase):
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
                   cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
                   owner_survives=False, model_stub=False, fixture_failure=False, cut_off_fixture=False,
-                  browser_events=None):
+                  browser_events=None, stub_log_rows=()):
         calls = []
         owners = list(owner_pids)
         signals = []
@@ -178,7 +178,10 @@ class CloudChatProofTests(unittest.TestCase):
                         stdout = "/home/cmux"
                     elif shell == proof_model_stub.LOG_COMMAND:
                         bearer = proof_model_stub.bearer(not codex, stub_codex_auth if codex else stub_claude_token)
-                        stdout = json.dumps({"method": "POST", "step": 0, "cred_sha256": hashlib.sha256(bearer.encode()).hexdigest()})
+                        stdout = "\n".join(json.dumps({
+                            "method": "POST", "step": index, "protocol": "openai" if codex else "anthropic",
+                            "cred_sha256": hashlib.sha256(bearer.encode()).hexdigest(), **row,
+                        }) for index, row in enumerate(stub_log_rows or ({},)))
                     elif "stub-ready" in shell:
                         fixture["installed"] = True
                         stdout = "stub-ready 4321"
@@ -472,6 +475,37 @@ class CloudChatProofTests(unittest.TestCase):
                              if step["step"] == "cloud browser event proof")
                 self.assertEqual(code == 0, passed)
                 self.assertEqual(proof["page_read_observed"], passed)
+
+    def test_codex_browser_title_can_use_its_model_stub_exit_receipt(self):
+        browser, other = "call_stub0100000001", "call_stub0000000002"
+        for status, output_id, data, receipt_id, exit_code, auth, passed in (
+            ("running", browser, "Example Domain\n", browser, 0, {}, True),
+            ("running", browser, "Example Domain\n", browser, 1, {}, False),
+            ("done", browser, "Example Domain\n", browser, 1, {}, False),
+            ("running", browser, "Example Domain\n", browser, None, {}, False),
+            ("running", browser, "Example Domain\n", other, 0, {}, False),
+            ("running", other, "Example Domain\n", browser, 0, {}, False),
+            ("running", browser, "no browser read the page\n", browser, 0, {}, False),
+            ("failed", browser, "Example Domain\n", browser, 0, {}, False),
+            ("running", browser, "Example Domain\n", browser, 0, {"cred_sha256": "other"}, False),
+        ):
+            with self.subTest(status=status, output_id=output_id, data=data, receipt_id=receipt_id,
+                              exit_code=exit_code, auth=auth):
+                def events(url):
+                    return [
+                        {"t": "tool", "id": browser, "status": status,
+                         "input": {"cmd": f"agent-browser open {url}"}},
+                        {"t": "tool_output", "id": output_id, "data": data},
+                    ]
+
+                rows = ({"issued_call_id": browser}, {"issued_call_id": other},
+                        {"exec_exits": [] if exit_code is None else [[receipt_id, exit_code]], **auth})
+                code, evidence, _ = self.run_proof(
+                    agent="codex", model_stub=True, from_folder=True, browser_events=events, stub_log_rows=rows,
+                    reply="Model metadata for the stub was missing.\nCLOUD_BROWSER_PROOF_OK title=Example Domain")
+                self.assertEqual(code == 0, passed, evidence)
+                step = next(s for s in evidence["steps"] if s["step"] == "cloud browser event proof")
+                self.assertEqual(step["browser_proof"]["page_read_observed"], passed)
 
     def assert_no_cloud_work(self, calls):
         self.assertFalse(any(words[:2] == ["vm", "token"] for words in calls))

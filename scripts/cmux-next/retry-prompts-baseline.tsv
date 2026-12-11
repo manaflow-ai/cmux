@@ -42,7 +42,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage+Screenshot.sw
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppBrowserPage.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+VMAgentKey.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Crash/CrashStrings.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/EmptyWorkspaceStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefInspectorHandlers.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ExtensionStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/MiscHandlerStrings.swift	2
@@ -76,6 +75,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/Conversations/HomeModelStrings
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/HomeCloudChiefs+Tab.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextIcons/IconName+Members.swift	1
+Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/EmptyPageStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenCardView.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenSetupChecklist.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostStrings.swift	1
@@ -177,7 +177,6 @@ cmux-tui/crates/acpmux/src/computer_use/client.rs	2
 cmux-tui/crates/acpmux/src/github_app_token.rs	1
 cmux-tui/crates/acpmux/src/hub/adoption.rs	1
 cmux-tui/crates/acpmux/src/hub/auto_resume/reset_hint.rs	1
-cmux-tui/crates/acpmux/src/hub/auto_resume/retry_turn.rs	2
 cmux-tui/crates/acpmux/src/hub/catalog_reload.rs	1
 cmux-tui/crates/acpmux/src/hub/cold_segments.rs	1
 cmux-tui/crates/acpmux/src/hub/forum_hosted.rs	2
