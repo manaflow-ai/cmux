@@ -1150,8 +1150,13 @@ jobs:
           head_log="$RUNNER_TEMP/acpmux-tests-head.log"
           suites=(--locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core
             -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
-            --test v2_gate_home --test v2_chat_recorded_stream --test permission_matrix
-            --test daemon_list_order_start --test durable_watch_lifecycle --test transfer_cli --no-fail-fast)
+            --test v2_gate_home --test v2_chat_recorded_stream --test transfer_cli --no-fail-fast)
+          # #77270 folded tests/permission_matrix.rs and tests/durable_watch_lifecycle.rs into the stand_in_tests
+          # binary and tests/daemon_list_order_start.rs into deny_tests (one binary per hermetic policy). Those
+          # binaries hold ~250 other modules, so only these three modules run here, by name: a `--test` naming an
+          # old target made cargo refuse the whole run ("no test target named `permission_matrix`").
+          module_targets=(--test stand_in_tests --test deny_tests)
+          module_filters=(permission_matrix:: durable_watch_lifecycle:: daemon_list_order_start::)
           # Probe commits can predate a workspace split (for example, acpmux-sandbox was added after several
           # historical batch reds).  Cargo rejects an absent -p selector before it runs any tests, so retain the
           # current package coverage while dropping only selectors that are not members of this checked-out tree.
@@ -1242,6 +1247,7 @@ jobs:
           # the integration tests print as they run and the libraries' log follows them.
           run_all() {
             bounded 60 cargo test "${suites[@]}" --no-run 2>&1 || return 1
+            bounded 60 cargo test "${pkgs[@]}" "${module_targets[@]}" --no-run 2>&1 || return 1
             local libs=0 tests=0
             # Each package's library binary runs at once with the others (RFD 0016, one shard per
             # workspace member group): `cargo test --lib` ran acpmux's (~431 s) and then
@@ -1250,6 +1256,8 @@ jobs:
               > "$RUNNER_TEMP/acpmux-tests-lib.log" 2>&1 &
             local lib_pid=$!
             bounded 60 cargo test "${pkgs[@]}" "${targets[@]}" --no-fail-fast -- "${skip[@]}" 2>&1 || tests=$?
+            bounded 60 cargo test "${pkgs[@]}" "${module_targets[@]}" --no-fail-fast -- "${module_filters[@]}" 2>&1 ||
+              tests=$?
             wait "$lib_pid" || libs=$?
             cat "$RUNNER_TEMP/acpmux-tests-lib.log"
             if (( libs == 124 || libs == 137 )); then
@@ -1301,7 +1309,8 @@ jobs:
           # Many failures at once are no flake: the retry runs only a few, alone.
           if (( ${#todo[@]} > 0 && ${#todo[@]} <= 30 )); then
             echo "::group::retry ${#todo[@]} failing test(s) alone on the head"
-            bounded 30 cargo test "${suites[@]}" -- --exact --test-threads=1 "${todo[@]}" > "$retry_log" 2>&1 || true
+            bounded 30 cargo test "${suites[@]}" "${module_targets[@]}" -- --exact --test-threads=1 "${todo[@]}" \
+              > "$retry_log" 2>&1 || true
             cat "$retry_log"
             echo "::endgroup::"
             # A test that passed alone is a flake already: only the rest need the merge parent.
