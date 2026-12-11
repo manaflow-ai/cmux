@@ -197,8 +197,18 @@ final class PerfStallSampler: Sendable {
             let answered = DispatchSemaphore(value: 0)
             let sent = DispatchTime.now().uptimeNanoseconds
             let cpuBefore = PerfReader.threadSeconds(Self.mainPort)
+            // A stack a signal left after its own hold ended is nobody's.
+            Self.captured = 0
             DispatchQueue.main.async { answered.signal() }
             var stacks: [[UnsafeMutableRawPointer]] = []
+            // The stack the handler left since the last look, if any.
+            func take() {
+                let count = Int(Self.captured)
+                guard count > 0 else { return }
+                let addresses = (0..<count).compactMap { Self.frames[$0] }
+                Self.captured = 0
+                if !addresses.isEmpty, stacks.count < Self.samplesKept { stacks.append(addresses) }
+            }
             var woke = sent
             var gap: UInt64 = 0
             while answered.wait(timeout: .now() + Self.sampleEvery) == .timedOut {
@@ -206,17 +216,20 @@ final class PerfStallSampler: Sendable {
                 gap = max(gap, now &- woke)
                 woke = now
                 guard stacks.count < Self.samplesKept, let main = Self.mainThread else { continue }
-                Self.captured = 0
-                pthread_kill(main, SIGUSR1)
+                // A thread waiting in the kernel where no signal reaches it (a read from the disk, a
+                // page coming in) takes the signal when it comes back, before it runs anything else:
+                // that stack, left since the last look, names the wait. Only with none is another sent.
+                if Self.captured == 0 { pthread_kill(main, SIGUSR1) }
                 // The handler runs on the main thread as soon as it is scheduled.
                 var waited = 0
                 while Self.captured == 0, waited < 40 {
                     usleep(250)
                     waited += 1
                 }
-                let addresses = (0..<Int(Self.captured)).compactMap { Self.frames[$0] }
-                if !addresses.isEmpty { stacks.append(addresses) }
+                take()
             }
+            // The same, for a signal taken between the last look and the answer.
+            take()
             let ended = DispatchTime.now().uptimeNanoseconds
             gap = max(gap, ended &- woke)
             let ms = Double(ended - sent) / 1_000_000
