@@ -66,10 +66,7 @@ export function ImmersiveAgentsList({
   // Not started: the immersive root already follows the host's stream; this store only carries the
   // card's gestures and holds the newest state for the sign-in controller's fallback.
   const store = useMemo(() => new OnboardingStore(client), [client]);
-  const shared = useMemo(
-    () => ({ ...(state as unknown as OnboardingState), agents }),
-    [agents, state],
-  );
+  const shared = useMemo(() => ({ ...(state as unknown as OnboardingState), agents }), [agents, state]);
   useEffect(() => {
     store.set(shared);
   }, [store, shared]);

@@ -905,7 +905,6 @@ function TourBottomHUD({
               </span>
             )}
           </Button>
-
         </div>
       )}
 
@@ -1141,8 +1140,7 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
 }
 
 function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const qrUrl =
-    state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
+  const qrUrl = state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
@@ -2070,7 +2068,12 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
           {ONBOARDING_PLANS.map((plan) => {
             const featured = featuredPlan === plan.id;
             return (
-              <article key={plan.id} className="imm-plan-tier" data-plan={plan.id} data-featured={featured ? "true" : undefined}>
+              <article
+                key={plan.id}
+                className="imm-plan-tier"
+                data-plan={plan.id}
+                data-featured={featured ? "true" : undefined}
+              >
                 <div className="imm-plan-tier-head">
                   <span className="imm-plan-tier-name">{plan.name.replace("cmux NEXT ", "")}</span>
                   {plan.id === "next_pro" && <span className="imm-plan-tier-badge">Popular</span>}
