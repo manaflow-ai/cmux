@@ -144,7 +144,8 @@ LANES = {
                   "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all",
                   "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
                   "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all",
-                  "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host"},
+                  "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host",
+                  "R11": "a window waiting in an empty Space of the host never shows a workspace of another Space (This Mac's)"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -610,9 +611,27 @@ def setup_and_terminal():
           follow=followed[:2], surface="bundled cmux CLI (room update/follow); no action binds a Space to a computer")
     act("space.switch", {"space": space})
     # The Space follows the host's session: entering it shows the host's workspaces (an empty host gets a new one).
-    focused = lambda: (rpc("snapshot.get").get("topology") or {}).get("focus", {}).get("workspace")  # noqa: E731
-    shown = wait(lambda: (lambda w: w if w and w in remote_workspace_ids() else None)(focused()), "a host workspace shown", 60)
-    check("terminal", "T2", bool(shown), focused=described([focused()]))
+    # Judged on the window that shows the Space (debug.windows), not on the app's focus, which can still be the
+    # previous Space's workspace right after the switch (rs-int-10: T2 passed on the Default Space's workspace). A
+    # window in the Space that selects a workspace of This Mac fails T2 (remote-spaces-DESIGN.md D3).
+    seen_here = []
+
+    def shown_in_space():
+        ws = workspaces()
+        by_key = {(w or {}).get("key"): wid for wid, w in ws.items()}
+        for w in rpc("debug.windows").get("windows") or []:
+            if w.get("space") != space or not w.get("selected"):
+                continue
+            wid = w["selected"] if w["selected"] in ws else by_key.get(w["selected"])
+            row = ws.get(wid) or {}
+            if not row.get("machine"):
+                seen_here.append({"window": w.get("id"), "selected": w.get("selected"), "workspace": wid})
+                continue
+            if row.get("session") == ((machine() or {}).get("session_id") or S.get("host_session_id")):
+                return {"window": w.get("id"), "workspace": wid, **described([wid])[wid]}
+        return None
+    shown = wait(shown_in_space, "a window in the Space shows a host workspace", 60)
+    check("terminal", "T2", bool(shown) and not seen_here, shown=shown, this_mac_selected_in_the_space=seen_here[:5])
     remote_before, local_before = remote_workspace_ids(), local_terminals()
     first = act("newTab", {"focus": True})
     if "not connected" in json.dumps(first):
@@ -1514,7 +1533,7 @@ def cut_loop(rounds=8):
         check("reconnect", "R10", not bad and len(loop_on_host) == presses and not loop_here, **evidence)
 
 
-@owns("R5")
+@owns("R5", "R11")
 def empty_space():
     """A second Space bound to the host that shows no workspace (it does not follow the host's session): a carrier
     loss, then entering it and Cmd-N at once. Every new workspace counts (two is the suspected double)."""
@@ -1532,10 +1551,12 @@ def empty_space():
     probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
     box = {}
+    log_from = len(app_log_lines())
 
     def enter_and_cmd_n():
         # Entering an empty Space makes its first workspace by itself (T2's rule); counted apart from Cmd-N's.
         switched = act("space.switch", {"space": space})
+        box["windows"] = [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == space]
         time.sleep(2)  # sleep-ok: an observation window, so the count after the switch is apart from Cmd-N's
         after_switch = sorted(set(workspaces()) - before)
         return {"switch": switched, "after_switch": after_switch, "newTab": act("newTab", {"focus": True})}
@@ -1550,6 +1571,18 @@ def empty_space():
     check("reconnect", "R5", len(by_cmd_n) == 1 and not here and len(by_switch) <= 1, count=len(on_host) + len(here),
           made_by_entering_the_space=sorted(by_switch), made_after_cmd_n=by_cmd_n, new_on_host=on_host,
           new_on_this_mac=here, replies={k: v for k, v in got.items() if k != "after_switch"}, carrier=sample)
+    # R11: while the window waits in the empty Space, its shown workspace never falls back to a member of another Space
+    # (the window's first workspace, This Mac's CLI workspace in the Default Space). The app's log names each change
+    # of a window's shown workspace and who made it (WindowState: "notification reveal ... via <who>").
+    ws = workspaces()
+    this_mac_keys = {(w or {}).get("key") for w in ws.values() if not (w or {}).get("machine")}
+    windows = box.get("windows") or []
+    fallbacks = [line for line in app_log_lines()[log_from:] if "via showWorkspace-fallback" in line
+                 and any(f"window {w} " in line for w in windows) and line.split(" -> ")[-1].split(" ")[0] in this_mac_keys]
+    if not windows:
+        record("reconnect", "R11", "UNVERIFIED", why="no window showed the empty Space after the switch")
+    else:
+        check("reconnect", "R11", not fallbacks, windows=windows, this_mac_fallbacks=fallbacks[:6], count=len(fallbacks))
     act("space.switch", {"space": S["space"]})
 
 
@@ -1573,6 +1606,13 @@ def press_made(got):
     """The workspace ids the press's own reply names as created (the CLI's text, or the action's `created`)."""
     text = (got.get("cli") or [0, ""])[1].split("idempotency_key")[0] + json.dumps((got.get("newTab") or {}).get("created") or [])
     return set(re.findall(r"ws_[0-9a-f]{32}", text))
+
+
+def app_log_lines():
+    try:
+        return open(os.path.join(opts.out, "app.log"), errors="replace").read().splitlines()
+    except OSError:
+        return []
 
 
 def shown_before_press(on_host, got):
