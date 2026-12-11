@@ -699,6 +699,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_checkout_widens_sparse.py
 
+      - name: Validate cone-mode sparse checkouts list directories, not patterns
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_sparse_checkout_cone_paths.py
+
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pool_token_pick.py
