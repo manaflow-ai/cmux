@@ -44,7 +44,7 @@ class DebugSlotGoesLive(unittest.TestCase):
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: list(self.changed.get((old, new), []))
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"
 
         def fake_build(p, state):
             self.builds.append(state.get("build"))
@@ -113,6 +113,21 @@ class DebugSlotGoesLive(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(out["rung"], "rebuild")
         self.assertEqual(self.builds, ["live"])
+
+
+    def test_a_shown_push_logs_one_ui_reading_and_a_rebuild_none(self):
+        ledger = Path(self.tmp.name) / "ui.jsonl"
+        saved, loop.UI_LEDGER = loop.UI_LEDGER, ledger
+        self.addCleanup(setattr, loop, "UI_LEDGER", saved)
+        self.apply("y1")  # the switch to live: a rebuild, nothing logged
+        self.assertFalse(ledger.exists())
+        self.changed[("y1", "y3")] = [("M", VIEW)]
+        code, out = self.apply("y3")
+        self.assertEqual(out["rung"], "swift-live")
+        rows = [json.loads(l) for l in ledger.read_text().splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["seconds"], round(out["total_s"], 3))
+        self.assertIn("swift-live", rows[0]["source"])
 
 
 if __name__ == "__main__":

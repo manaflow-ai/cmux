@@ -41,6 +41,17 @@ class OverlayTokenless(unittest.TestCase):
     def test_no_nightly_step_reads_the_infra_token(self) -> None:
         self.assertNotIn("CI_INFRA_READ_TOKEN }}", WF.read_text(encoding="utf-8"))
 
+    def test_next_decision_checkout_keeps_overlay_pin_and_node_helper(self) -> None:
+        doc = yaml.load(WF.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        checkout = next(
+            step
+            for step in doc["jobs"]["decide"]["steps"]
+            if step.get("name") == "Check out the NEXT decision helper"
+        )
+        patterns = str(checkout["with"]["sparse-checkout"]).split()
+        self.assertIn("/.github/ci-infra.pin", patterns)
+        self.assertIn("/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh", patterns)
+
     def test_overlay_step_holds_no_secret_and_reads_the_public_branch(self) -> None:
         step = overlay_step()
         self.assertNotIn("secrets.", str(step.get("env", {})))
@@ -70,7 +81,8 @@ class OverlayTokenless(unittest.TestCase):
             script = overlay_step()["run"].replace(PUBLIC, f"file://{pub}")
             env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp / "rt"),
                    "GITHUB_ENV": str(env_file), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_JOB": "t",
-                   "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file"}
+                   "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file",
+                   "RUNNER_TOOL_CACHE": str(tmp / "tool-cache")}
             out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "print('infra')\n")

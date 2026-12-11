@@ -112,6 +112,17 @@ if [[ $OSTYPE == darwin* ]] && ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 50
 
 usage() { awk 'NR > 1 && !/^#/ { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"; exit "${1:-0}"; }
 die() { echo "side-instance: $*" >&2; exit 1; }
+# PATH as the app names it: Swift's standardizedFileURL drops the leading /private of a path that exists
+# (/private/tmp/x is /tmp/x), and the app sends its settings file to the daemon in that form. A copy whose
+# CMUX_NEXT_CONFIG_FILE kept /private started its daemon's settings owner on /private/tmp/... while the app
+# named /tmp/...: every write was refused as another file, so settings.set answered "settings are not
+# available" with the daemon connected and a ui-proof look under /private/tmp took no themed shot. The root
+# itself stays physical (the pid checks compare executable paths); only the paths the app reads take this form.
+app_path() {
+  local p=$1
+  if [[ "$p" == /private/* && -e "${p#/private}" && "${p#/private}" -ef "$p" ]]; then printf '%s' "${p#/private}"
+  else printf '%s' "$p"; fi
+}
 
 root="${CMUX_SIDE_ROOT:-$HOME/Library/Application Support/cmux-side}"
 # Not under a folder macOS guards with a privacy prompt (Documents, Desktop, Downloads): the copy reads
@@ -305,7 +316,7 @@ fresh_path() {
   account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
   shell="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_shell)')"
   [[ -x "$shell" ]] || shell=/bin/zsh
-  login="$(HOME="$account" perl -e 'alarm 10; exec @ARGV' "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
+  login="$(HOME="$account" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$shell" -ilc 'printf "\n__CMUX_PATH__%s\n" "$PATH"' </dev/null 2>/dev/null \
     | sed -n 's/^__CMUX_PATH__//p' | tail -1)" || login=""
   printf '%s' "${login:+$login:}$account/.local/bin:$account/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 }
@@ -626,7 +637,7 @@ case "$cmd" in
     # Its login items would carry the original's labels.
     rm -rf "$app/Contents/Library/LaunchAgents" "$app/Contents/Library/LaunchDaemons"
     "$buddy" -c "Print :LSEnvironment" "$plist" >/dev/null 2>&1 || "$buddy" -c "Add :LSEnvironment dict" "$plist"
-    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$dir/config/cmux-next.json"
+    plist_set "$plist" LSEnvironment:CMUX_NEXT_CONFIG_FILE "$(app_path "$dir")/config/cmux-next.json"
     # Its own customize folder (local/customize: the folder its daemon watches, where `cmux customize`
     # and `cmux ext` write): without it every copy on the Mac shares ~/.config/cmux-next/customize, so one
     # copy's extension shows in another's sidebar and a save reloads both.
@@ -849,7 +860,7 @@ PY
         # Exit 3 is the CLI's "no app answered" (cmux#66509's app_health); 142 is the alarm. Any other exit is an
         # answer, a build without `app health` included.
         rc=0
-        health="$( (eval "$(cli_env)"; exec perl -e 'alarm shift; exec @ARGV' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
+        health="$( (eval "$(cli_env)"; exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
         [[ "$rc" != 3 && "$rc" != 142 ]] && break
         kill -0 "$launched" 2>/dev/null || break
         /bin/sleep 1
@@ -911,7 +922,7 @@ PY
     # worker's stale installed NIGHTLY had ABI 7, while the copy, from NIGHTLY 4605751670101, had the
     # head's ABI 9.
     printf 'export CMUX_NEXT_CONFIG_FILE=%q CMUX_CUSTOMIZE_DIR=%q CMUX_WEB_OVERLAY_DIR=%q CMUX_WEB_SLOT_STATE_DIR=%q CMUX_WEB_OVERLAY_APP=%q\n' \
-      "$dir/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
+      "$(app_path "$dir")/config/cmux-next.json" "$dir/config/customize" "$dir/web-overlay" "$dir/web-slot" "$copy"
     cli_env
     ;;
   cli-env)
@@ -920,6 +931,9 @@ PY
   cli)
     [[ "${1:-}" == -- ]] && shift
     copy="$(app_of)"
+    # Someone drives the copy: loop's idle bound reads this mark (IDLE_RELEASE_S); loop's own ping sets
+    # CMUX_SIDE_NO_TOUCH, so a status sweep is not use.
+    [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
     ;;
