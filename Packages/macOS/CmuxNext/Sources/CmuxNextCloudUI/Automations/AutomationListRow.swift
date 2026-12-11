@@ -1,5 +1,6 @@
 import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// One list row: name, schedule and target, the next time, the last result's dot.
 struct AutomationListRow: View {
@@ -11,6 +12,7 @@ struct AutomationListRow: View {
     let select: @MainActor () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         Button(action: select) {
             HStack(alignment: .top, spacing: 10) {
                 Circle().fill(row.enabled ? palette.color(row.last) : palette.tertiary).frame(width: 8, height: 8).padding(.top, 5)

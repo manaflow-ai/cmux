@@ -848,6 +848,11 @@
           "title": "Panes and Splits",
           "rows": [
             {
+              "key": "appearance.chromeStyle",
+              "title": "Window style",
+              "summary": "Choose Flat, Shell, or Connected Tab Sheet window chrome."
+            },
+            {
               "key": "layout.newPanePlacement",
               "title": "New panes",
               "summary": "Choose whether new terminals and browsers open as tabs or automatic splits."
@@ -931,7 +936,6 @@
         "layout.scrollAreas",
         "layout.scrollModifier",
         "layout.pagesHandleCommandScroll",
-        "appearance.chromeStyle",
         "appearance.toolbarButtonStyle",
         "appearance.homeCardStyle",
         "appearance.titleAreaTone",
@@ -1350,11 +1354,6 @@
               "key": "agentPane.zoom",
               "title": "Chat zoom",
               "summary": "Adjust the display scale for agent chat panes; reset with ⌘0."
-            },
-            {
-              "key": "agentPane.display.layout.messages",
-              "title": "Message layout",
-              "summary": "Choose bubbles on the right or flat rows with an accent bar on the left."
             },
             {
               "key": "agentPane.display.layout.composer",
@@ -1881,6 +1880,11 @@
               "key": "developerTools.appPages",
               "title": "Developer Tools for cmux Pages",
               "summary": "Enable Inspect Element and ⌥⌘I in chats, Home, Markdown, and Settings."
+            },
+            {
+              "key": "developerTools.pointAtElement",
+              "title": "Point at Element in Menus",
+              "summary": "Show Point at Element… in right-click menus."
             },
             {
               "key": "app.internalDeveloperMode",

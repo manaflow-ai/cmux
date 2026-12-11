@@ -91,8 +91,9 @@ that failure strictly (`expectRolledBackDragClaim`): bringing the drag claim bac
 | 54 | Shell tabs | content x tab switch | tab bar only | OK | |
 | 55 | Workspace | leading edge x back | back, from every tab kind; a cancelled swipe keeps keyboard, dock and scroll | FIXED (left-edge rule) | `WorkspaceEdgeBackSwipeUITests` (every kind, light and dark) |
 | 56 | Workspace | page x sideways swipe | the tab beside it, unless something inside the page takes the drag (key row, a scroller that can still scroll, text, a wide TUI, a web page or simulator); the edge stays the back swipe's | NEW (page-swipe rule) | `ContentPagingUITests`, `ContentPagingTests`, `WorkspaceContentPagingTests` |
+| 57 | Chief (tab root) | team drawer swipe x reply swipe, send times, message box | from the edge strip (over a message too) or empty space: Teams; on a message: reply; leftward: send times; on the message box: the text's | FIXED ("Team drawer") | `ChiefTeamsSwipeUITests`, `TeamDrawerSwipeTests` |
 
-Totals: 57 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
+Totals: 58 cells. Rows 5-8, 12, 15, 16 and 55 are fixed by the left-edge rule (2026-12-05) and 9 in part (WebKit's
 history step stays open); 10 is OK (modal); 11, 13, 14 and the rows of clusters B and C stay open.
 
 ## Left edge
@@ -176,6 +177,25 @@ when the swipe lands on another tab, as every tab switch lowers it (`TabSwitchKe
 swipe left and right moves one tab (`accessibilityScrollAction`) and says the tab's name and place. Reduce Motion: the
 settle is a short ease, no spring. Settings > Developer > Switches > Swipe Between Tabs (`tabs.contentPaging`, on)
 turns it off.
+
+## Team drawer
+
+Aziz, 2026-12-07: "swiping teams sidebar doesnt work when chief tab is focused". The drawer opens by a rightward swipe
+at every tab root. Chief's root is a conversation whose own rightward drag (on a message) replies, so the two share
+the swipe (`TeamDrawerSwipe` in CmuxMobileDesign, applied by `SidebarContainer`; the content names its drags through
+`TeamDrawerSwipeSharing`):
+
+1. From the leading 20 pt strip (`EdgeBackSwipe.stripWidth`, judged where the finger went down) the drawer goes
+   first: the content's drags wait for its pan to fail, so an edge swipe opens Teams even over a message.
+2. Anywhere else the content goes first: the drawer's pan waits for the reply swipe to fail. On a message it begins
+   and replies; on empty space (beside a message, an empty conversation) it fails at once and Teams opens. Its angle
+   rule is ChatKit's (18 degrees), so a slanted drag on a message is the drawer's.
+3. A drag that starts on a text field or an editing text view (the message box) is the text's.
+4. The transcript's scroll pan, which shows the send times on a leftward drag, runs beside the drawer's pan as every
+   list's does; the drawer opens only on a rightward drag, so leftward drags keep the send times.
+5. A conversation pushed over the root shares nothing: its edge swipe is the back swipe (row 27).
+
+Opening Teams, by the swipe or the button, lowers the card's keyboard: it would cover the bottom of the team list.
 
 ## Open clusters
 

@@ -1,0 +1,2 @@
+// Deployed only for a fault-proof run and deleted after it (`wrangler delete`). Holds no data and no secret.
+{ "name": "cmux-faultproof-stack-standin", "main": "index.js", "account_id": "0c1675e0def6de1ab3a50a4e17dc5656", "compatibility_date": "2026-08-20", "workers_dev": true, "preview_urls": false, "observability": { "enabled": false } }
