@@ -32,14 +32,19 @@ fn cold_archive_runs_on_a_new_or_worsening_breach() {
     let mut archive = ArchivePressure::default();
     assert!(!archive.rose(at(200, 1_000)));
     assert!(archive.rose(at(200, 1_001)));
-    archive.last = Some(at(140, 1_030));
+    archive.observe(at(140, 1_030), true);
     assert!(!archive.rose(at(140, 1_030)), "steady pressure");
     assert!(!archive.rose(at(141, 1_029)), "both limits improved");
     assert!(!archive.rose(at(141, 1_039)), "store size rose by less than one percent of the cap");
     assert!(archive.rose(at(141, 1_040)), "store pressure rose despite more disk space");
     assert!(archive.rose(at(139, 1_029)), "disk pressure rose despite a smaller store");
-    archive.last = Some(at(200, 1_030));
-    assert!(archive.rose(at(149, 1_029)), "the free floor was newly breached");
+    archive.observe(at(200, 1_030), false);
+    assert!(archive.rose(at(149, 1_029)), "the free floor was breached again");
+    assert!(!archive.rose(at(200, 1_031)), "the store is still over its cap");
+    archive.observe(at(140, 1_030), true);
+    archive.observe(at(140, 1_000), false);
+    assert!(archive.rose(at(140, 1_001)), "the store cap was breached again");
+    assert!(!archive.rose(at(140, 1_000)), "the disk is still under its floor");
 }
 
 #[test]

@@ -60,11 +60,17 @@ impl Pressure {
         self.floor_percent.map(|p| self.total / 100 * (u64::from(p) + extra_percent))
     }
 
+    fn store_excess(&self) -> u64 {
+        self.store_bytes.zip(self.cap).map_or(0, |(bytes, cap)| bytes.saturating_sub(cap))
+    }
+
+    fn disk_deficit(&self) -> u64 {
+        self.floor_bytes(0).unwrap_or(0).saturating_sub(self.free)
+    }
+
     /// Over the cap, or under the free floor.
     pub(super) fn over(&self) -> bool {
-        let over_cap = matches!((self.store_bytes, self.cap), (Some(b), Some(c)) if b > c);
-        let under_floor = self.floor_bytes(0).is_some_and(|floor| self.free < floor);
-        over_cap || under_floor
+        self.store_excess() > 0 || self.disk_deficit() > 0
     }
 
     /// Back with room to spare: a pass may stop.
@@ -93,23 +99,31 @@ impl Pressure {
 /// The pressure left by the last cold archive pass and the chats it recently tried.
 #[derive(Default)]
 pub(super) struct ArchivePressure {
-    last: Option<Pressure>,
+    store_excess: u64,
+    disk_deficit: u64,
     attempts: std::collections::HashMap<String, Instant>,
 }
 
 impl ArchivePressure {
     fn rose(&self, now: Pressure) -> bool {
-        let Some(last) = self.last else { return now.over() };
-        let over_cap = |p: Pressure| {
-            p.store_bytes.zip(p.cap).map_or(0, |(bytes, cap)| bytes.saturating_sub(cap))
-        };
-        let under_floor = |p: Pressure| p.floor_bytes(0).unwrap_or(0).saturating_sub(p.free);
         let rose = |current: u64, previous: u64, limit: u64| {
             let step = (limit / 100).clamp(1, ARCHIVE_RISE_MAX_BYTES);
             current > previous && (previous == 0 || current - previous >= step)
         };
-        rose(over_cap(now), over_cap(last), now.cap.unwrap_or(0))
-            || rose(under_floor(now), under_floor(last), now.floor_bytes(0).unwrap_or(0))
+        rose(now.store_excess(), self.store_excess, now.cap.unwrap_or(0))
+            || rose(now.disk_deficit(), self.disk_deficit, now.floor_bytes(0).unwrap_or(0))
+    }
+
+    // Recovery resets each limit independently, even while the other remains breached.
+    fn observe(&mut self, pressure: Pressure, archive_ran: bool) {
+        let store_excess = pressure.store_excess();
+        let disk_deficit = pressure.disk_deficit();
+        if archive_ran || store_excess == 0 {
+            self.store_excess = store_excess;
+        }
+        if archive_ran || disk_deficit == 0 {
+            self.disk_deficit = disk_deficit;
+        }
     }
 
     fn expire_attempts(&mut self, now: Instant) {
@@ -266,8 +280,8 @@ impl Hub {
     ) -> Option<Value> {
         let before = self.store_pressure(store)?;
         archive.expire_attempts(Instant::now());
+        archive.observe(before, false);
         if !before.over() {
-            archive.last = None;
             return None;
         }
         Some(self.store_pressure_pass(store, before, archive))
@@ -339,9 +353,7 @@ impl Hub {
             }
         }
         let after = self.store_pressure(store).unwrap_or(now);
-        if !after.over() || archive_due {
-            archive.last = after.over().then_some(after);
-        }
+        archive.observe(after, archive_due);
         tracing::warn!(
             free_before = before.free,
             free_after = after.free,
