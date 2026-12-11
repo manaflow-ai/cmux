@@ -49,8 +49,13 @@ final class ChatSendWhileComposerGrowsUITests: XCTestCase {
             XCTAssertTrue(jump.waitForNonExistence(timeout: 5), "round \(round): Send brought the reader to the newest turn")
             RunLoop.current.run(until: Date().addingTimeInterval(1))
             XCTAssertEqual(app.state, .runningForeground, "round \(round): the app is still running after Send")
-            XCTAssertTrue(field.exists, "round \(round): the chat is still on screen")
+            XCTAssertTrue(app.navigationBars.buttons["More"].firstMatch.exists, "round \(round): the chat is still on screen")
             attach(app, "round-\(round)-2-after-send")
+            // Send can take the keyboard down and fold the composer: open it again for the next round.
+            if !field.exists { app.buttons["agentChat.composer.collapsed"].firstMatch.tap() }
+            XCTAssertTrue(field.waitForExistence(timeout: 10), "round \(round): the composer opens again")
+            if !app.keyboards.firstMatch.exists { field.tap() }
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "round \(round): the keyboard comes up again")
         }
     }
 
