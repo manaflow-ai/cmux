@@ -2539,6 +2539,11 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
         echo "==> live code: the link alone failed; building again"
         # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
         # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+        # This run's log watcher stops too: the new run starts its own, and the old one kept tailing the same log beside
+        # it (#79777). A watcher that already exited is fine; under set -e a bare failed kill would end this run here.
+        if [[ -n "${RELOAD_LOG_WATCHER_PID:-}" ]]; then kill "$RELOAD_LOG_WATCHER_PID" 2>/dev/null || true; fi
+        # Restore the caller's streams before the new run saves them, or its summary stays in this run's log.
+        exec 1>&3 2>&4 3>&- 4>&-
         exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
           CMUX_RELOAD_STARTED_AT="$RELOAD_START_TIME" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" \
           "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"

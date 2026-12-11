@@ -20,6 +20,10 @@ import proof_record as pr  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
+# A registry that was read (one personal Mac, not the fleet workers these tests name). CI lays cmux-infra's
+# ios_verify.py at ci-stable, whose workers_from fails closed when no registry was read (a CI runner has none), so a
+# test that names a worker reads this set instead of the host's.
+REGISTRY_READ = {"personal-a"}
 RECORD = {
     "kind": "cmux-proof-record", "version": 1, "suite": "ios-flows", "repo": "manaflow-ai/cmux", "pr": 7,
     "head_sha": HEAD, "base_ref": "feat-cmux-next", "base_sha": OTHER,
@@ -448,6 +452,7 @@ class Plan(unittest.TestCase):
                                      ["--workers", "cmux22"], "cmux22")):
             with self.subTest(env=env, args=args), \
                     mock.patch.dict(ios_verify.os.environ, env, clear=True), \
+                    mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                     mock.patch.object(ios_verify, "workers_from", wraps=ios_verify.workers_from) as workers, \
                     mock.patch.object(ios_verify, "pr_view", side_effect=RuntimeError("stop before GitHub")):
                 with self.assertRaisesRegex(RuntimeError, "stop before GitHub"):
@@ -485,9 +490,20 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # The refused names come from the fleet registry's owner "leo" entries (fleet_config.personal_hosts), so
+        # the test reads a registry of its own: a CI runner has none, and the guard must not depend on the host.
+        import fleet_config
+        with tempfile.TemporaryDirectory() as d:
+            registry = pathlib.Path(d) / "registry.json"
+            registry.write_text(json.dumps({"machines": {"personal-a": {"owner": "leo"}, "personal-b": {"owner": "leo"},
+                                                         "fleet-c": {"owner": "fleet"}}}))
+            personal = set(fleet_config.personal_hosts({"FLEET_REGISTRY": str(registry), "HOME": d}))
+        self.assertEqual(personal, {"personal-a", "personal-b"})
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", personal):
+            for bad in ("personal-a", "personal-b.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"fleet-c,{bad}")
+            self.assertEqual(ios_verify.workers_from("fleet-c"), ["fleet-c"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
@@ -546,6 +562,7 @@ class Plan(unittest.TestCase):
         merged_loop = {f: b"merged" for f in ios_verify.TOOL}
         with mock.patch.object(ios_verify, "pr_view", return_value=view), \
                 mock.patch.object(ios_verify, "merge_base_first", return_value=(HEAD, True)), \
+                mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                 mock.patch.object(ios_verify, "TOOL_LOADED", merged_loop), \
                 mock.patch.dict(ios_verify.os.environ, {}, clear=False), \
                 mock.patch.object(ios_verify.os, "execve", side_effect=Exec) as execve:
@@ -559,6 +576,7 @@ class Plan(unittest.TestCase):
         # The merged loop takes the merged head as given: it neither merges again nor re-executes again.
         with mock.patch.object(ios_verify, "pr_view", return_value=view), \
                 mock.patch.object(ios_verify, "merge_base_first") as merge, \
+                mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", REGISTRY_READ), \
                 mock.patch.dict(ios_verify.os.environ, {ios_verify.REEXEC_HEAD: HEAD}), \
                 mock.patch.object(ios_verify, "git", side_effect=Exec) as git:
             with self.assertRaises(Exec):

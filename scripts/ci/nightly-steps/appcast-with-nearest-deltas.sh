@@ -45,6 +45,7 @@
 # NEXT_SPARKLE_PRIVATE_KEY, ...): the keyed modes take the signing key from scripts/ci/nightly-sparkle-key.sh,
 # as every nightly signing step does (tests/test_nightly_sparkle_key.sh), never from a SPARKLE_PRIVATE_KEY handed in.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 mode="${1:-publication}"
 case "$mode" in publication|prebuild|bases|after-feed) ;; *) echo "usage: appcast-with-nearest-deltas.sh [prebuild|bases|after-feed]" >&2; exit 2 ;; esac
 delta_dir=.
