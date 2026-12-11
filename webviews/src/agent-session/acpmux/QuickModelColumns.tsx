@@ -1501,9 +1501,20 @@ function Columns({
   const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
   const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
-  const accounts = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  const chatAccountList = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  // On a chat, another harness's accounts are that harness's own list (the one a New Tab reads), so
+  // every account shows and a pick sets the account its chats start on. Without it the view had
+  // only that harness's CLI login, which read as the one account.
+  const otherHarness = !!account?.sessionId && !onChatTab && !!account.accounts.listFamily;
+  const harnessAccountList = useAccountList(
+    open && otherHarness,
+    otherHarness ? { accounts: account.accounts } : undefined,
+    owner?.accountFamily,
+  );
+  const accounts = otherHarness ? harnessAccountList : chatAccountList;
   const showAccountsForOwner =
-    onChatTab || (!account?.sessionId && !!accounts.list && accounts.list.family === owner?.accountFamily);
+    onChatTab ||
+    ((!account?.sessionId || otherHarness) && !!accounts.list && accounts.list.family === owner?.accountFamily);
   const rawActiveAccount = showAccountsForOwner
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;

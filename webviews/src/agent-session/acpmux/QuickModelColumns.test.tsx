@@ -1416,6 +1416,37 @@ test("the chat's sign-in never shows on another harness's tab (#63167)", async (
   expect(cardWho().detail).toBe("Codex");
 });
 
+test("on a chat, another harness's accounts list every account of that harness, and a pick sets its default", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: (family) => ({
+      family,
+      active: "codex-5",
+      scope: "family",
+      builtins: { codex: { email: "work@cmux.dev", signedIn: true, enabled: false } },
+      accounts: [
+        { id: "codex-3", name: "ChatGPT", kind: "direct-subscription", email: "work@cmux.dev", signedIn: true },
+        { id: "codex-5", name: "ChatGPT 2", kind: "direct-subscription", email: "home@cmux.dev", signedIn: true },
+      ],
+    }),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(calls.listFamilyCalls).toEqual(["codex"]);
+  const rows = () =>
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].map(
+      (row) => `${row.querySelector(".acpmux-cols-name")?.textContent}${row.hasAttribute("data-current") ? " *" : ""}`,
+    );
+  expect(rows()).toEqual(["home@cmux.dev *", "work@cmux.dev"]);
+  await click(
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find((row) =>
+      row.textContent?.includes("work@cmux.dev"),
+    )!,
+  );
+  expect(calls.defaults).toEqual(["codex:codex-3"]);
+  expect(calls.routes).toEqual([]);
+});
+
 test("a bound route still names the account; the default row stays the harness login (#63167)", async () => {
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
