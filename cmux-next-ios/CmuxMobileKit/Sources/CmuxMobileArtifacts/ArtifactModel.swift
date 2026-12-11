@@ -33,8 +33,8 @@ public struct TerminalArtifact: Identifiable, Hashable, Sendable {
 
     /// The most artifacts a session's browser holds (MEM-CAP). A terminal that prints paths for
     /// hours (`find /`, a build log) found one per path and kept every one: the list, its chip
-    /// counts and the fragment check (``ArtifactExtractor/droppingFragments(_:)``, quadratic in
-    /// the list) grew with the output. Past it the oldest go (``newest(_:)``).
+    /// counts and the fragment check (``ArtifactExtractor/droppingFragments(_:)``, then quadratic
+    /// in the list) grew with the output. Past it the oldest go (``newest(_:)``).
     public static let heldLimit = 1_000
     /// What a trim leaves: past ``heldLimit`` the oldest go in a batch, so each new path does not
     /// cost a trim.
@@ -348,6 +348,10 @@ public struct ArtifactExtractor: Sendable {
     /// `1910.txt` of `/tmp/e2e-091910.txt`), or a slash path without an
     /// extension that another one starts with, ending mid-component (`/tm`).
     /// A whole relative path (`docs/a.md` of `/repo/docs/a.md`) is kept.
+    ///
+    /// Linear in the list (times a reference's length squared): each whole lists its pieces once,
+    /// and each reference is looked up among them. Checking every reference against every whole
+    /// took 126 s for 10,000 paths in CI (ArtifactMemCapTests), with the list at its cap.
     public static func droppingFragments(_ list: [TerminalArtifact]) -> [TerminalArtifact] {
         var wholes: [String] = []
         for artifact in list where artifact.kind != .link {
@@ -357,24 +361,61 @@ public struct ArtifactExtractor: Sendable {
                 wholes.append("/private" + artifact.reference)
             }
         }
+        // A piece is a suffix of a whole that starts mid-component (the character before it is
+        // not "/"), or a prefix of an absolute whole that ends mid-component (the next one is not
+        // "/"). Each piece maps to the canonical wholes it came from, so a piece of a whole that is
+        // the same file (`/tmp/x` of `/private/tmp/x`) is not counted.
+        var suffixes = PieceIndex()
+        // Suffixes of an absolute or home whole: an absolute path is only ever a piece of another absolute one.
+        var rootedSuffixes = PieceIndex()
+        var prefixes = PieceIndex()
+        for w in wholes {
+            let owner = canonical(w)
+            let rooted = w.hasPrefix("/") || w.hasPrefix("~")
+            var index = w.startIndex
+            while index < w.endIndex {
+                let next = w.index(after: index)
+                guard next < w.endIndex else { break }
+                if w[index] != "/" {
+                    suffixes.add(w[next...], owner: owner)
+                    if rooted { rootedSuffixes.add(w[next...], owner: owner) }
+                }
+                if w.hasPrefix("/"), w[next] != "/" { prefixes.add(w[..<next], owner: owner) }
+                index = next
+            }
+        }
         func isFragment(_ piece: TerminalArtifact) -> Bool {
             guard piece.kind != .link else { return false }
             let r = piece.reference
-            for w in wholes where w.count > r.count && canonical(w) != canonical(r) {
-                // An absolute path is only ever a piece of another absolute one.
-                if r.hasPrefix("/"), !(w.hasPrefix("/") || w.hasPrefix("~")) { continue }
-                if w.hasSuffix(r) {
-                    let before = w[w.index(w.endIndex, offsetBy: -r.count - 1)]
-                    if before != "/" { return true }
-                }
-                if w.hasPrefix(r), r.hasPrefix("/"), !(r.split(separator: "/").last ?? "").contains(".") {
-                    let after = w[w.index(w.startIndex, offsetBy: r.count)]
-                    if after != "/" { return true }
-                }
+            let owner = canonical(r)
+            if r.hasPrefix("/") {
+                if rootedSuffixes.has(Substring(r), apartFrom: owner) { return true }
+                if !(r.split(separator: "/").last ?? "").contains("."), prefixes.has(Substring(r), apartFrom: owner) { return true }
+                return false
             }
-            return false
+            return suffixes.has(Substring(r), apartFrom: owner)
         }
         return list.filter { !isFragment($0) }
+    }
+
+    /// Pieces of wholes, each with the canonical wholes it came from (one, or `nil` once two
+    /// different ones gave it: then some whole is another file than any one reference).
+    private struct PieceIndex {
+        private var owners: [Substring: String?] = [:]
+
+        mutating func add(_ piece: Substring, owner: String) {
+            if let known = owners[piece] {
+                if known != owner { owners[piece] = .some(nil) }
+            } else {
+                owners[piece] = .some(owner)
+            }
+        }
+
+        /// A whole other than the file `owner` has `piece` as a piece.
+        func has(_ piece: Substring, apartFrom owner: String) -> Bool {
+            guard let known = owners[piece] else { return false }
+            return known != owner
+        }
     }
 
     /// The key two references to the same file share: macOS's `/tmp`, `/var`
