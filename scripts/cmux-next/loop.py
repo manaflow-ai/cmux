@@ -2006,7 +2006,7 @@ def web_served(port: int, timeout: float = 5) -> str:
     import urllib.request
     url = f"http://127.0.0.1:{port}/{WEB_CANARY[len('webviews/'):]}"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(url, timeout=timeout) as r:  # user-agent: loopback Vite dev server
             return r.read().decode("utf-8", "replace")
     except OSError as e:
         return f"<{e}>"
@@ -2848,12 +2848,17 @@ TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+# The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
+# disk cleaner cannot reclaim units the build holds open. While it runs, keep-warm's own build stops when the
+# volume falls under this bound (default half the floor).
+DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
 
 
 def apply_size_bounds() -> None:
     """Re-read the disk bounds after setup --size changed the environment in this same run."""
-    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H, DISK_STOP_GB
     DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+    DISK_STOP_GB = float(os.environ.get("LOOP_DISK_STOP_GB") or DISK_FLOOR_GB / 2)
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
@@ -3110,6 +3115,47 @@ def disk_alarm(free: float, report: list) -> None:
     log(f"DISK ALARM: {free:.1f} GiB free, under the {DISK_FLOOR_GB:g} GiB floor; keep-warm builds nothing")
 
 
+class DiskWatch:
+    """While keep-warm builds: every `interval` seconds read the free space, and under DISK_STOP_GB stop every
+    process under this one (xcodebuild, cargo and their compilers; incremental state survives, as for a lease's
+    preempt) and write a disk alarm. Only keep-warm's own tree: never a push, a lease or another job's build."""
+
+    def __init__(self, interval: float = 10.0, free=None, kill=None):
+        self.interval, self.free = interval, free or free_gb
+        self.kill = kill or self._kill_own_tree
+        self.tripped: float | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="keep-warm-disk-watch", daemon=True)
+
+    @staticmethod
+    def _kill_own_tree() -> None:
+        import signal
+        me = os.getpid()
+        for target in descendants(me):
+            if target != me:
+                try:
+                    os.kill(target, signal.SIGTERM)
+                except OSError:
+                    pass
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.interval):
+            free = self.free()
+            if free < DISK_STOP_GB:
+                self.tripped = free
+                disk_alarm(free, [{"why": f"keep-warm build stopped under the {DISK_STOP_GB:g} GiB stop bound"}])
+                self.kill()
+                return
+
+    def __enter__(self) -> "DiskWatch":
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+
 def trim_disk(slots: list) -> dict:
     report: list = []
     for p in slots:
@@ -3301,8 +3347,18 @@ def remote_keep_warm(args) -> int:
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        report.append(refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
-                                   owner=KEEP_WARM_OWNER))
+        with DiskWatch() as watch:
+            row = refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
+                               owner=KEEP_WARM_OWNER)
+        if watch.tripped is not None:
+            # Stopped for disk, not failed: the next tick with room builds the same target again.
+            fresh = load_state(p)
+            if (fresh.get("last") or {}).get("ok") is False:
+                fresh["last"]["ok"] = None
+                fresh["last"]["stopped"] = "disk"
+                save_state(p, fresh)
+            row["disk_stopped_gb"] = round(watch.tripped, 1)
+        report.append(row)
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
