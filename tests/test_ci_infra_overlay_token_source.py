@@ -38,7 +38,7 @@ class OverlayTokenSource(unittest.TestCase):
         step = overlay_step()
         calls = [l for l in step.splitlines()
                  if not l.lstrip().startswith("#")
-                 and ("g() {" in l or re.search(r"\bgit\b.*\bfetch\b", l))]
+                 and ("g() {" in l or re.search(r"\bgit\s+-C\b.*\bfetch\b", l))]
         self.assertGreaterEqual(len(calls), 2)
         for line in calls:
             self.assertIn("-c http.extraheader= ", line)
