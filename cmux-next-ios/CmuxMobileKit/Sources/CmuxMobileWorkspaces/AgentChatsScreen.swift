@@ -29,7 +29,10 @@ public final class AgentChatsModel {
     /// list shows that it is updating. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
-    public var query = ""
+    /// A non-empty search reads older pages until the query has covered the whole list.
+    public var query = "" {
+        didSet { startSearchRead() }
+    }
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
     /// A refusal to show (an alert).
@@ -44,6 +47,7 @@ public final class AgentChatsModel {
     @ObservationIgnored private var interruptedSince: ContinuousClock.Instant?
     @ObservationIgnored private var retryAttempt = 0
     @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// The clock the quiet retries read and wait on (tests pass their own).
     @ObservationIgnored var now: @Sendable () -> ContinuousClock.Instant = { .now }
     @ObservationIgnored var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -146,6 +150,7 @@ public final class AgentChatsModel {
             if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
             liveChanged()
             remember()
+            startSearchRead()
         } catch is CancellationError {
         } catch let error as ConnectionInterrupted {
             guard generation == listGeneration else { return }
@@ -155,6 +160,21 @@ public final class AgentChatsModel {
             reconnecting = false
             let message = Self.message(error)
             if chats.isEmpty { phase = .failed(message) } else { failure = message }
+        }
+    }
+
+    /// Search should not stop at the newest dozen. Once the first page is ready, consume the
+    /// remaining pages in the background while keeping the first results visible.
+    private func startSearchRead() {
+        searchTask?.cancel()
+        guard phase == .loaded, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              nextCursor != nil else { return }
+        searchTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled, let cursor = self.nextCursor {
+                await self.loadMore()
+                guard self.nextCursor != cursor else { return }
+            }
         }
     }
 

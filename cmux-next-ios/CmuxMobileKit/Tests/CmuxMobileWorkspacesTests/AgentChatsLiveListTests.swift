@@ -169,6 +169,18 @@ import Testing
         #expect(model.visible.map(\.id) == ["c2"])
     }
 
+    /// A search reads beyond the newest page so an older matching chat is discoverable.
+    @Test func searchReadsOlderPagesUntilTheMatchIsVisible() async {
+        let (model, backend) = await Self.loaded()
+        backend.pages["p2"] = AgentChatPage(chats: [Self.chat("older-match")], nextCursor: nil)
+        model.query = "older-match"
+        for _ in 0..<1000 where !model.chats.contains(where: { $0.id == "older-match" }) {
+            await Task.yield()
+        }
+        #expect(model.visible.map(\.id) == ["older-match"])
+        #expect(model.nextCursor == nil)
+    }
+
     /// A change told while the first page is read is laid over it once it lands.
     @Test func aChangeToldWhileThePageLoadsIsLaidOverIt() async throws {
         let backend = LiveBackend()

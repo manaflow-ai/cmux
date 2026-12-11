@@ -151,6 +151,14 @@ public final class AcpmuxHub {
     }
     /// The read of the list's later pages on the current connection (`AcpmuxHub+SessionPages.swift`).
     @ObservationIgnored var restOfList: Task<Void, Never>?
+    /// The cursor after the newest page. Older pages stay deferred until a screen asks for them.
+    @ObservationIgnored var unreadPages: String?
+    /// The ids in the newest page, used when a deferred read starts later.
+    @ObservationIgnored var recentPageIDs: Set<String> = []
+    /// Once a caller asks for older chats, later connections continue reading them automatically.
+    @ObservationIgnored var olderChatsAsked = false
+    /// Timeout used by a deferred read started after `bind` returned.
+    @ObservationIgnored var bindRequestTimeout: Duration = .seconds(20)
     /// Chats a `session_changed` told since this connection's watch began: newer than any page row.
     @ObservationIgnored var toldSinceWatch: Set<String> = []
     /// Chats purged since this connection's watch began: a later page must not bring them back.
@@ -272,6 +280,9 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
+        unreadPages = nil
+        recentPageIDs = []
+        bindRequestTimeout = requestTimeout
         toldSinceWatch = []
         purgedSinceWatch = []
         droppedSinceWatch = false
@@ -342,6 +353,8 @@ public final class AcpmuxHub {
             let first = (rows: try AcpmuxConnection.pageRows(page), cursor: try AcpmuxConnection.nextCursor(page))
             guard !(await connection.isClosed), self.connection === connection else { return }
             let firstIDs = applyFirstPage(first.rows, whole: first.cursor == nil)
+            unreadPages = first.cursor
+            recentPageIDs = firstIDs
             let next = sessions
             isReady = true
             lastError = nil
@@ -360,10 +373,7 @@ public final class AcpmuxHub {
             openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
-                readingRest = true
-                restOfList = Task { [weak self] in
-                    await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
-                }
+                if olderChatsAsked { readOlderChats() } else { resolvePins() }
             } else {
                 // The whole list: a pinned chat it does not hold is missing.
                 resolvePins()
