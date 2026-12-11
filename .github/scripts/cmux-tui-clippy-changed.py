@@ -990,6 +990,15 @@ def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
 ORPHAN_LINTS = frozenset({"unused_imports", "dead_code"})
 BACKTICKED = re.compile(r"`([^`]+)`")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# A string literal or a `//` comment on a diff line: its words are text, not uses. #44775 deleted a message saying
+# "workspace, pane, surface and terminal commands" and the rule blamed it for the base's dead `fn workspace` (run
+# 48822509816).
+NOT_CODE = re.compile(r'"(?:[^"\\]|\\.)*"|//.*')
+
+
+def code_identifiers(line: str) -> list[str]:
+    """The identifiers on one diff line outside its string literals and `//` comment (NOT_CODE)."""
+    return IDENTIFIER.findall(NOT_CODE.sub(" ", line))
 
 
 def lint_names(message: str) -> set[str]:
@@ -1030,10 +1039,10 @@ def orphan_names(repo: Path, base: str) -> dict[str, set[str]]:
             continue
         header = False
         if line.startswith("-") and old_crate:
-            for name in IDENTIFIER.findall(line[1:]):
+            for name in code_identifiers(line[1:]):
                 removed[old_crate][name] += 1
         elif line.startswith("+") and new_crate:
-            for name in IDENTIFIER.findall(line[1:]):
+            for name in code_identifiers(line[1:]):
                 added[new_crate][name] += 1
     return {crate: {name for name, count in names.items() if count > added[crate].get(name, 0)}
             for crate, names in removed.items()}

@@ -824,6 +824,20 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("::error", result.stdout)
 
+    def test_lints_on_changed_lines_passes_a_name_the_change_deletes_only_from_text(self) -> None:
+        # #44775 deleted a message saying "workspace, pane, surface and terminal commands" and the rule blamed it for
+        # the base's dead `fn workspace` (run 48822509816): words in a string or a comment are not uses.
+        self.write("cmux-tui/crates/a/src/text.rs",
+                   'pub const HINT: &str = "in_dev_bundle runs here"; // in_dev_bundle\n')
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/text.rs", 'pub const HINT: &str = "it runs here";\n')
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_code_identifiers_skips_strings_and_comments(self) -> None:
+        self.assertEqual(MODULE.code_identifiers('let a = f("b \\" c", d); // e'), ["let", "a", "f", "d"])
+
     def test_crate_of_names_the_folder_rustc_compiled(self) -> None:
         self.assertEqual(MODULE.crate_of("crates/acpmux/src/hub/session.rs"), "crates/acpmux")
         self.assertEqual(MODULE.crate_of("crates/cmux-tui-lib/../cmux-tui/src/link/start_chat_cli.rs"),
