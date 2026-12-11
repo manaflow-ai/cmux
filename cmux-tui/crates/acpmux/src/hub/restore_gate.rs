@@ -46,6 +46,7 @@ const READY_RETRY: Duration = Duration::from_secs(3);
 /// The readiness command's default overall wait.
 const READY_WAIT: Duration = Duration::from_secs(300);
 /// One run of the readiness command.
+// timeout: one try of a retried probe; a hung try is killed and tried again until READY_WAIT.
 const READY_CALL: Duration = Duration::from_secs(20);
 /// How long a chat a stage let start counts as live before its agent reports in.
 const STARTING: Duration = Duration::from_secs(120);
