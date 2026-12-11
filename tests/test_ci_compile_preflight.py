@@ -116,6 +116,9 @@ class TestOnlyChanges(unittest.TestCase):
 
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
+        if cp.partial_clone(ROOT):
+            # The changed-tests job's checkout filters blobs: router_web answers None there by design.
+            self.skipTest("this checkout filters blobs, so the import scan cannot read webviews/ here")
         files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
                  "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
                  "webviews/bench/chat-open-ab.sh"]
