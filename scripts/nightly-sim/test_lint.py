@@ -178,6 +178,19 @@ def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
     assert len(bad) == 2, bad
 
 
+
+def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
+    # 48816147688 spent three fetch attempts in safe_storage_keys.py after
+    # the preceding always() cleanup removed the mirror-borrowing .git.
+    workflow = lint.sim.load_yaml(ROOT / ".github/workflows/nightly.yml")
+    steps = workflow["jobs"]["decide"]["steps"]
+    guard, = (index for index, step in enumerate(steps) if step.get("id") == "saved-data")
+    cleanup, = (index for index, step in enumerate(steps)
+                if step.get("name") == "Drop the mirror-borrowing git store")
+    assert guard < cleanup, "the cookie/password guard needs the Git checkout for both revisions"
+    assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):

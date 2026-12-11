@@ -175,12 +175,12 @@ NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubunt
 # these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
 RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
 RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}"
-# #80259 gave retry-nightly-next the release App key. It uses the reserved Linux control route, as
-# publish-nightly-next-github does, so that key never reaches a shared mini.
+# #80259 gave retry-nightly-next the release App key. It uses the reserved secret Linux control route, as
+# the other secret-bearing nightly controls do, so that key never reaches a shared mini.
 RESERVED_LINUX_CONTROLS = {
     "retry-nightly-next": "dispatches nightly-next loop retries with the release App key on the reserved Linux control pool",
 }
-RESERVED_LINUX_CONTROL_RUNS_ON = RESERVED_MEMORY_RUNS_ON
+RESERVED_LINUX_CONTROL_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
