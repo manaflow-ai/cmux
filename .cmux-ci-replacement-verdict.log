@@ -1,0 +1,12 @@
+a44d729246a1ff3d723fa913 state=done worker=owned-ovh-2 total_seconds=2325.53 queue_and_setup_seconds=47.91 execution_seconds=2277.61 free_gib=124.78->137.31
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=798.18 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cleanup seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (66 lines)
+   Compiling icu_locale_core v2.2.0
+   Compiling potential_utf v0.1.6
+   Compiling zerotrie v0.2.5
+   Compiling icu_provider v2.2.0
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/07e860e5a2a24b0e86a7e7fe5cec80bd.fleet-a44d729246a1ff3d723fa913.log (70 lines; --verbose or AGENT_VERBOSE=1 prints it)
