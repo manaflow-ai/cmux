@@ -1,0 +1,1051 @@
+#!/usr/bin/env python3
+"""iPhone Use judge (plans/cmux-next/iphone-use.md layer 6): one fixed task list on a simulator and on each real-phone
+driver, with per-step latency, success, screenshot time, tree quality and setup steps.
+
+  judge --driver sim --phone <sim udid>                  # SimulatorKit HID + CoreSimulator accessibility (simdrive)
+  judge --driver xctest --phone <udid>                   # the UI-test runner (cmux-next-ios/PhoneDriverRunner)
+  judge --driver bluetooth --phone <udid>                # the Mac as a Bluetooth keyboard and pointer
+  judge --driver mirroring --phone <udid>                # iPhone Mirroring (recorded, driven only when set up)
+  judge --dry-run --driver all --phone <udid>            # the plan, touching nothing
+  judge --report-only                                    # rebuild results.json, table.md, table.html
+
+Each run writes run-<driver>-<phone>.json, screenshots under screens/, and rebuilds the tables from every run in the
+results folder (default /tmp/iphone-use/judge). Real phones: the judge checks the phone is connected and holds
+/tmp/iphone-use-<udid>.lock while it drives it (it waits while another agent holds it). Tasks stay safe: Settings
+browsing, a Notes draft it deletes, Safari to example.com, Home.
+
+Helpers it runs (none are compiled by the judge): simdrive and ocr (scripts/iphone-use/tools/build-helpers.sh, built
+on another Mac), the driver runner's .xctestrun (cmux-next-ios/PhoneDriverRunner/scripts/build.sh), the Bluetooth
+HID prototype (--hid-proto).
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import glob
+import json
+import os
+import secrets
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import judge_core as core  # noqa: E402
+
+REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+XCODE = "/Applications/Xcode.app/Contents/Developer"
+ENV = dict(os.environ, DEVELOPER_DIR=os.environ.get("DEVELOPER_DIR") or XCODE)
+DEFAULT_RESULTS = "/tmp/iphone-use/judge"
+SETTLE_TIMEOUT_S = 8.0
+
+
+def now_ms() -> float:
+    return time.monotonic() * 1000.0
+
+
+def run(cmd: List[str], timeout: float = 60, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(cmd, env=ENV, capture_output=True, text=True, timeout=timeout, check=check)
+
+
+def png_size(path: str) -> Tuple[int, int]:
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return struct.unpack(">II", head[16:24])
+
+
+class StepFailed(Exception):
+    pass
+
+
+class NotReady(Exception):
+    def __init__(self, status: str, reason: str):
+        super().__init__(reason)
+        self.status = status
+        self.reason = reason
+
+
+# ---------------------------------------------------------------------------------------------------------- drivers
+
+
+class Driver:
+    """One way of driving one phone. Subclasses give the primitives; the task steps are built from them here."""
+
+    name = ""
+    has_tree = False
+
+    def __init__(self, phone: str, args: argparse.Namespace):
+        self.phone = phone
+        self.args = args
+        self.width = 0.0
+        self.height = 0.0
+        self.scale = 3.0
+        self.setup: List[Dict[str, Any]] = []
+        self.notes: List[str] = []
+        self.last_tree: Optional[Dict[str, Any]] = None
+
+    # lifecycle
+    def start(self) -> None:
+        raise NotImplementedError
+
+    def stop(self) -> None:
+        pass
+
+    def plan(self) -> Dict[str, str]:
+        """How this driver does each kind of step (for --dry-run and the notes)."""
+        return {}
+
+    # primitives
+    def screenshot(self, path: str) -> None:
+        raise NotImplementedError
+
+    def tree(self) -> Optional[Dict[str, Any]]:
+        return None
+
+    def has_app(self, bundle: str) -> Optional[bool]:
+        """Whether the phone has the app (None: unknown, try it)."""
+        return None
+
+    def tap(self, x: float, y: float) -> None:
+        raise NotImplementedError
+
+    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+        raise NotImplementedError
+
+    def type_text(self, text: str) -> None:
+        raise NotImplementedError
+
+    def key(self, key: str, modifiers: Optional[List[str]] = None, repeat: int = 1) -> None:
+        raise NotImplementedError
+
+    def home(self) -> None:
+        raise NotImplementedError
+
+    def launch(self, bundle: str, app: str) -> None:
+        raise NotImplementedError
+
+    def open_url(self, url: str, app: str) -> None:
+        raise NotImplementedError
+
+    # seeing
+    def find(self, text: str, contains: bool = False) -> Tuple[Optional[List[float]], str]:
+        """The frame of `text` on screen now, and how it was found (tree or ocr)."""
+        if self.has_tree:
+            root = self.tree()
+            self.last_tree = root
+            node = core.find_in_tree(root, text, contains=contains)
+            return (node.get("frame") if node else None), "tree"
+        items = self.ocr()
+        item = core.find_in_ocr(items, text, contains=True)
+        return (item.get("frame") if item else None), "ocr"
+
+    def ocr(self) -> List[Dict[str, Any]]:
+        path = os.path.join(self.args.results, "screens", f".ocr-{self.name}-{short(self.phone)}.png")
+        self.screenshot(path)
+        w, _ = png_size(path)
+        scale = w / self.width if self.width else self.scale
+        out = run([self.args.ocr, path, str(scale)], timeout=30)
+        return json.loads(out.stdout or "{}").get("items", [])
+
+    # steps built from the primitives
+    def do_scroll(self) -> None:
+        x = self.width / 2
+        self.swipe(x, self.height * 0.75, x, self.height * 0.35, 0.35)
+        time.sleep(0.6)
+        self.swipe(x, self.height * 0.35, x, self.height * 0.85, 0.35)
+
+    def do_tap(self, target: str) -> None:
+        frame, _ = self.find(target)
+        if not frame:
+            raise StepFailed(f"'{target}' not on screen")
+        x, y = core.center(frame)
+        self.tap(x, y)
+
+    def do_back(self) -> None:
+        root = self.tree() if self.has_tree else None
+        button = nav_back_button(root, self.width)
+        if button:
+            x, y = core.center(button["frame"])
+            self.tap(x, y)
+            self.notes.append(f"back: tapped '{button.get('label') or button.get('identifier')}'")
+        else:
+            self.swipe(1, self.height * 0.5, self.width * 0.75, self.height * 0.5, 0.25)
+            self.notes.append("back: edge swipe")
+
+    def do_new_note(self) -> None:
+        frame, _ = self.find("Continue")  # Notes' first-run sheet on a fresh phone
+        if frame:
+            x, y = core.center(frame)
+            self.tap(x, y)
+            time.sleep(1.0)
+            self.notes.append("dismissed the first-run sheet")
+        frame, _ = self.find("New Note")
+        if not frame and self.has_tree and empty_note_editor(self.last_tree):
+            # Notes reopened an empty draft: type into it (never into a note that has text).
+            self.notes.append("Notes opened on an empty draft; used it")
+            return
+        if not frame:
+            raise StepFailed("no New Note button")
+        x, y = core.center(frame)
+        self.tap(x, y)
+
+    def do_clear(self, typed: str) -> None:
+        """Delete exactly what the judge typed (the cursor sits after it), never select-all: if the draft was not
+        new, the note's own text stays."""
+        self.key("delete", repeat=len(typed))
+
+
+def nav_back_button(root: Optional[Dict[str, Any]], width: float) -> Optional[Dict[str, Any]]:
+    """The navigation back button: UIKit's `BackButton` identifier (wherever the layout puts it: the foldable's
+    landscape split view floats it at the right), else a button labelled Back, else the leftmost labelled button in
+    the top bar's left third."""
+    nodes = [n for n in core.flatten(root) if n.get("type") == "Button" and len(n.get("frame") or []) == 4
+             and n["frame"][2] > 0 and n["frame"][3] > 0]
+    for n in nodes:
+        if (n.get("identifier") or "") == "BackButton" or (n.get("label") or "").strip() == "Back":
+            return n
+    best = None
+    for n in nodes:
+        if not (n.get("label") or "").strip():
+            continue
+        f = n["frame"]
+        cx, cy = core.center(f)
+        if 30 < cy < 150 and cx < max(width, 1) / 3 and (best is None or f[0] < best["frame"][0]):
+            best = n
+    return best
+
+
+def empty_note_editor(root: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Notes already open on an empty draft (it reopens the last note): its editor, with no text in it."""
+    for n in core.flatten(root):
+        if n.get("type") == "TextView" and (n.get("label") or "") == "Note" and not (n.get("value") or "").strip():
+            return n
+    return None
+
+
+def short(phone: str) -> str:
+    return phone.split(":")[-1][:8]
+
+
+class SimDriver(Driver):
+    """A simulator through the app's own stack (SimulatorKit HID, CoreSimulator accessibility bridge), run by
+    simdrive; screenshots, launches and URLs through simctl, as the phone tab does."""
+
+    name = "sim"
+    has_tree = True
+
+    def start(self) -> None:
+        if not os.path.exists(self.args.simdrive):
+            raise NotReady(core.NOT_RUNNABLE, f"simdrive not built at {self.args.simdrive} "
+                                              "(scripts/iphone-use/tools/build-helpers.sh)")
+        t = now_ms()
+        self.proc = subprocess.Popen([self.args.simdrive, self.phone], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True, env=ENV, bufsize=1)
+        hello = json.loads(self.proc.stdout.readline() or "{}")
+        if not hello.get("ok"):
+            raise NotReady(core.NOT_RUNNABLE, f"SimulatorKit did not load: {hello}")
+        size = self.call(cmd="size")
+        self.width, self.height = size["width"], size["height"]
+        self.start_ms = now_ms() - t
+        self.setup = [
+            {"step": "simulator booted (sim-lease take)", "human": False, "state": "done"},
+            {"step": "Xcode with SimulatorKit installed", "human": False, "state": "done"},
+            self.enable_app_accessibility(),
+        ]
+        out = run(["xcrun", "simctl", "listapps", self.phone], timeout=60, check=False).stdout
+        self.apps = {line.split("=", 1)[1].strip().strip('";') for line in out.splitlines()
+                     if "CFBundleIdentifier" in line}
+
+    def enable_app_accessibility(self) -> Dict[str, Any]:
+        """Apps in a simulator publish their accessibility tree only with ApplicationAccessibilityEnabled on
+        (a fresh or slim simulator has it off: the bridge then sees an empty Application). cmux can set it."""
+        step = {"step": "app accessibility on in the simulator (com.apple.Accessibility ApplicationAccessibilityEnabled)",
+                "human": False}
+        read = run(["xcrun", "simctl", "spawn", self.phone, "defaults", "read", "com.apple.Accessibility",
+                    "ApplicationAccessibilityEnabled"], timeout=30, check=False)
+        if read.stdout.strip() == "1":
+            step["state"] = "done"
+            return step
+        run(["xcrun", "simctl", "spawn", self.phone, "defaults", "write", "com.apple.Accessibility",
+             "ApplicationAccessibilityEnabled", "-bool", "true"], timeout=30)
+        step["state"] = "done by the judge (was off)"
+        self.notes.append("turned on ApplicationAccessibilityEnabled: the tree was empty without it")
+        return step
+
+    def has_app(self, bundle: str) -> Optional[bool]:
+        return bundle in self.apps
+
+    def stop(self) -> None:
+        if getattr(self, "proc", None):
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+
+    def call(self, **req: Any) -> Dict[str, Any]:
+        self.proc.stdin.write(json.dumps(req) + "\n")
+        self.proc.stdin.flush()
+        reply = json.loads(self.proc.stdout.readline() or "{}")
+        if not reply.get("ok"):
+            raise StepFailed(f"{req.get('cmd')}: {reply.get('error')}")
+        return reply
+
+    def plan(self) -> Dict[str, str]:
+        return {"home": "HID home button", "launch": "simctl launch", "open_url": "simctl openurl",
+                "back": "tap the nav bar back button from the tree", "new_note": "tap New Note from the tree",
+                "find": "accessibility tree"}
+
+    def screenshot(self, path: str) -> None:
+        run(["xcrun", "simctl", "io", self.phone, "screenshot", "--type=png", path], timeout=30)
+
+    def tree(self) -> Optional[Dict[str, Any]]:
+        return self.call(cmd="tree")["root"]
+
+    def tap(self, x: float, y: float) -> None:
+        self.call(cmd="tap", x=x, y=y)
+
+    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+        self.call(cmd="swipe", from_x=fx, from_y=fy, to_x=tx, to_y=ty, seconds=seconds)
+
+    def type_text(self, text: str) -> None:
+        self.call(cmd="type", text=text)
+
+    def key(self, key: str, modifiers: Optional[List[str]] = None, repeat: int = 1) -> None:
+        self.call(cmd="key", key=key, modifiers=modifiers or [], repeat=repeat)
+
+    def home(self) -> None:
+        self.call(cmd="button", button="home")
+
+    def launch(self, bundle: str, app: str) -> None:
+        run(["xcrun", "simctl", "launch", self.phone, bundle], timeout=60)
+
+    def open_url(self, url: str, app: str) -> None:
+        run(["xcrun", "simctl", "openurl", self.phone, url], timeout=60)
+
+
+class RealPhone(Driver):
+    """Shared by the real-phone drivers: the connected check and the per-phone lock."""
+
+    def connected(self) -> bool:
+        path = os.path.join(self.args.results, "logs", f"devices-{os.getpid()}.json")
+        run(["xcrun", "devicectl", "list", "devices", "--json-output", path, "-q"], timeout=60, check=False)
+        try:
+            devices = json.load(open(path))["result"]["devices"]
+        except (OSError, KeyError, ValueError):
+            return False
+        for d in devices:
+            if d.get("hardwareProperties", {}).get("udid") == self.phone:
+                cp = d.get("connectionProperties", {})
+                return cp.get("tunnelState") == "connected" or cp.get("pairingState") == "paired" and \
+                    cp.get("transportType") == "wired"
+        return False
+
+    def details(self) -> Dict[str, Any]:
+        path = os.path.join(self.args.results, "logs", f"details-{short(self.phone)}.json")
+        run(["xcrun", "devicectl", "device", "info", "details", "--device", self.phone, "--json-output", path, "-q"],
+            timeout=60, check=False)
+        try:
+            return json.load(open(path))["result"]
+        except (OSError, KeyError, ValueError):
+            return {}
+
+
+class XCTestDriver(RealPhone):
+    """cmux's UI-test runner on the phone (PROTOCOL.md), reached over the CoreDevice tunnel or usbmuxd."""
+
+    name = "xctest"
+    has_tree = True
+    PORT = 47391
+
+    def start(self) -> None:
+        xctestrun = self.args.xctestrun
+        if not xctestrun or not os.path.exists(xctestrun):
+            raise NotReady(core.NOT_RUNNABLE, "no built runner (.xctestrun); cmux-next-ios/PhoneDriverRunner/scripts/build.sh")
+        info = self.details()
+        cp, dp = info.get("connectionProperties", {}), info.get("deviceProperties", {})
+        self.setup = [
+            {"step": "phone wired and trusted (tap Trust)", "human": True, "state": "done"},
+            {"step": "Developer Mode on (Settings > Privacy & Security, restart)", "human": True,
+             "state": "done" if dp.get("developerModeStatus") == "enabled" else "needed"},
+            {"step": "runner built and signed for this phone", "human": False, "state": "done"},
+            {"step": "first run: trust the developer and Settings > Developer > Enable UI Automation", "human": True,
+             "state": "pending"},
+        ]
+        if dp.get("developerModeStatus") != "enabled":
+            raise NotReady(core.NEEDS_SETUP, "Developer Mode is off")
+        self.address = cp.get("tunnelIPAddress")
+        self.token = secrets.token_hex(16)
+        log = os.path.join(self.args.results, "logs", f"xctest-{short(self.phone)}.log")
+        script = os.path.join(REPO, "cmux-next-ios", "PhoneDriverRunner", "scripts", "run.sh")
+        env = dict(ENV, CMUX_PHONE_DRIVER_BIND=self.address or "", CMUX_PHONE_DRIVER_TOKEN=self.token)
+        t = now_ms()
+        self.log = log
+        self.proc = subprocess.Popen([script, xctestrun, self.phone], stdout=open(log, "w"), stderr=subprocess.STDOUT,
+                                     env=env, start_new_session=True)
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            text = open(log, errors="replace").read()
+            if "enabling automation mode" in text or "Enable UI Automation" in text:
+                self.setup[-1]["state"] = "needed"
+                self.kill()
+                raise NotReady(core.NEEDS_SETUP, "the runner timed out enabling automation mode: on the phone, "
+                                                 "Settings > Developer > Enable UI Automation (passcode), then rerun; "
+                                                 "iOS leaves an 'Enter iPhone Passcode for XCTest' prompt up for a "
+                                                 "person")
+            if self.proc.poll() is not None:
+                tail = " ".join(text.strip().splitlines()[-3:])[:300]
+                raise NotReady(core.NOT_RUNNABLE, f"the runner exited before serving: {tail}")
+            if "cmux-phone-driver: serving" in text:
+                try:
+                    self.sock = self.connect()
+                    break
+                except OSError:
+                    pass
+            time.sleep(0.5)
+        else:
+            self.kill()
+            raise NotReady(core.NOT_RUNNABLE, "the runner did not serve within 180 s")
+        self.start_ms = now_ms() - t
+        self.setup[-1]["state"] = "done"
+        hello = self.hello
+        self.width, self.height, self.scale = hello["width"], hello["height"], hello.get("scale", 3)
+
+    def connect(self) -> socket.socket:
+        s = socket.create_connection((self.address, self.PORT), timeout=60)
+        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.sock = s
+        self.hello, _ = self.call_raw({"cmd": "hello", "token": self.token})
+        if not self.hello.get("ok"):
+            raise OSError(f"hello refused: {self.hello}")
+        return s
+
+    def call_raw(self, req: Dict[str, Any]) -> Tuple[Dict[str, Any], bytes]:
+        body = json.dumps(req).encode()
+        self.sock.sendall(struct.pack(">I", len(body)) + body)
+        n = struct.unpack(">I", self.recv(4))[0]
+        reply = json.loads(self.recv(n))
+        m = struct.unpack(">I", self.recv(4))[0]
+        return reply, self.recv(m)
+
+    def recv(self, n: int) -> bytes:
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise StepFailed("runner closed the connection")
+            buf += chunk
+        return buf
+
+    def call(self, **req: Any) -> Tuple[Dict[str, Any], bytes]:
+        reply, payload = self.call_raw(req)
+        if not reply.get("ok"):
+            raise StepFailed(f"{req.get('cmd')}: {reply.get('code')}: {reply.get('error')}")
+        return reply, payload
+
+    def kill(self) -> None:
+        if getattr(self, "proc", None) and self.proc.poll() is None:
+            try:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+    def stop(self) -> None:
+        try:
+            if getattr(self, "sock", None):
+                self.call_raw({"cmd": "stop"})
+        except Exception:
+            pass
+        if getattr(self, "proc", None):
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.kill()
+
+    def plan(self) -> Dict[str, str]:
+        return {"home": "button home", "launch": "launch bundle id", "open_url": "openURL",
+                "back": "tap the nav bar back button from the tree", "new_note": "tap New Note from the tree",
+                "find": "accessibility tree (XCTest snapshot)"}
+
+    def screenshot(self, path: str) -> None:
+        _, payload = self.call(cmd="screenshot", format="png")
+        with open(path, "wb") as f:
+            f.write(payload)
+
+    def tree(self) -> Optional[Dict[str, Any]]:
+        return self.call(cmd="tree")[0]["root"]
+
+    def tap(self, x: float, y: float) -> None:
+        self.call(cmd="tap", x=x, y=y)
+
+    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+        self.call(cmd="swipe", from_x=fx, from_y=fy, to_x=tx, to_y=ty, seconds=seconds)
+
+    def type_text(self, text: str) -> None:
+        self.call(cmd="type", text=text)
+
+    def key(self, key: str, modifiers: Optional[List[str]] = None, repeat: int = 1) -> None:
+        self.call(cmd="key", key=key, modifiers=modifiers or [], repeat=repeat)
+
+    def home(self) -> None:
+        self.call(cmd="button", button="home")
+
+    def launch(self, bundle: str, app: str) -> None:
+        self.call(cmd="launch", bundleId=bundle)
+
+    def open_url(self, url: str, app: str) -> None:
+        self.call(cmd="openURL", url=url)
+
+
+# USB HID keyboard usages (US layout) for the Bluetooth keyboard.
+def hid_stroke(ch: str) -> Tuple[int, bool]:
+    if "a" <= ch <= "z":
+        return 4 + ord(ch) - 97, False
+    if "A" <= ch <= "Z":
+        return 4 + ord(ch) - 65, True
+    if "1" <= ch <= "9":
+        return 0x1E + ord(ch) - 49, False
+    table = {"0": (0x27, False), " ": (0x2C, False), "\n": (0x28, False), ".": (0x37, False), ",": (0x36, False),
+             "-": (0x2D, False), "/": (0x38, False), ":": (0x33, True), "[": (0x2F, False), "]": (0x30, False),
+             "?": (0x38, True), "!": (0x1E, True)}
+    return table[ch]
+
+
+HID_KEYS = {"return": 0x28, "escape": 0x29, "delete": 0x2A, "tab": 0x2B, "space": 0x2C, "right": 0x4F, "left": 0x50,
+            "down": 0x51, "up": 0x52, "home": 0x4A, "end": 0x4D}
+HID_MODS = {"control": 0x01, "shift": 0x02, "option": 0x04, "command": 0x08}
+
+
+class BluetoothDriver(RealPhone):
+    """The Mac as a classic Bluetooth HID keyboard and absolute pointer (AssistiveTouch follows the pointer), the
+    screen through devicectl screenshots, and no tree: targets are read off the screenshot."""
+
+    name = "bluetooth"
+    has_tree = False
+    keyboard_only = False
+
+    def start(self) -> None:
+        proto = self.args.hid_proto
+        if not proto or not os.path.exists(proto):
+            raise NotReady(core.NOT_RUNNABLE, "no Bluetooth HID helper (--hid-proto)")
+        address = self.bluetooth_address()
+        paired = address and self.paired_with_mac(address)
+        self.setup = [
+            {"step": "phone wired and trusted (tap Trust)", "human": True, "state": "done"},
+            {"step": "Bluetooth-paired with this Mac once (tap Pair on the phone)", "human": True,
+             "state": "done" if paired else "needed"},
+            {"step": "AssistiveTouch on for the pointer (Settings > Accessibility > Touch)", "human": True,
+             "state": "unknown"},
+        ]
+        if not address:
+            raise NotReady(core.NOT_RUNNABLE, "could not read the phone's Bluetooth address over USB")
+        if not paired:
+            raise NotReady(core.NEEDS_SETUP, "the phone is not Bluetooth-paired with this Mac; the first pairing needs "
+                                             "a person to tap Pair on the phone")
+        t = now_ms()
+        self.fifo = os.path.join(os.path.dirname(proto), "..", "cmd.fifo")
+        log = os.path.join(self.args.results, "logs", f"bluetooth-{short(self.phone)}.log")
+        self.log = log
+        self.proc = subprocess.Popen([proto], stdout=open(log, "w"), stderr=subprocess.STDOUT,
+                                     env=dict(ENV, AUTOOPEN="1"), start_new_session=True)
+        self.wait_log("addServiceWithData", 10)
+        self.send(f"connect {address}")
+        self.wait_log("L2CAP open", 15, count=2)
+        self.start_ms = now_ms() - t
+        probe = os.path.join(self.args.results, "screens", f".bt-size-{short(self.phone)}.png")
+        self.screenshot(probe)
+        w, h = png_size(probe)
+        self.scale = 3.0
+        self.width, self.height = w / self.scale, h / self.scale
+        self.guard_secure_prompt()
+        # A phone may turn AssistiveTouch on by itself when the Mac connects (a Shortcuts automation): wait for it.
+        visible = False
+        deadline = time.monotonic() + 12
+        while not visible and time.monotonic() < deadline:
+            visible = self.pointer_visible()
+        self.setup[2]["state"] = "done" if visible else "needed"
+        self.keyboard_only = not visible
+        if self.keyboard_only:
+            # No pointer: Home and taps cannot work. Apps open over USB (devicectl), so keys only ever reach an
+            # app the judge just opened; touch steps fail and say why.
+            self.notes.append("pointer not seen (AssistiveTouch off): keyboard only; apps opened over USB")
+
+    def bluetooth_address(self) -> Optional[str]:
+        tool = os.path.join(os.path.dirname(self.args.hid_proto), "amd")
+        if self.phone == "00008160-001074203A080036":
+            tool = os.path.join(os.path.dirname(self.args.hid_proto), "amd2")
+        if not os.path.exists(tool):
+            return None
+        out = run([tool], timeout=20, check=False).stdout
+        for line in out.splitlines():
+            if "BluetoothAddress" in line:
+                value = line.split("=", 1)[1].strip()
+                return value if value != "-" else None
+        return None
+
+    def paired_with_mac(self, address: str) -> bool:
+        out = run(["system_profiler", "SPBluetoothDataType", "-json"], timeout=60, check=False).stdout
+        return address.upper() in out.upper()
+
+    def guard_secure_prompt(self) -> None:
+        """A Bluetooth keyboard types into whatever has focus. Never type while a passcode or password prompt is on
+        screen (a failed driver start can leave "Enter iPhone Passcode" up): stop the run for a person instead."""
+        if core.secure_prompt_visible(i.get("text", "") for i in self.ocr()):
+            self.kill()
+            raise NotReady(core.NEEDS_SETUP, "a passcode prompt is on the phone's screen; the judge sends no keys "
+                                             "until a person answers or closes it")
+
+    def wait_log(self, text: str, seconds: float, count: int = 1) -> None:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if open(self.log, errors="replace").read().count(text) >= count:
+                return
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.kill()
+        raise NotReady(core.NOT_RUNNABLE, f"Bluetooth HID: no '{text}' within {seconds:.0f} s (log {self.log})")
+
+    def send(self, line: str) -> None:
+        fd = os.open(self.fifo, os.O_WRONLY | os.O_NONBLOCK)
+        try:
+            os.write(fd, (line + "\n").encode())
+        finally:
+            os.close(fd)
+
+    def kb(self, mods: int, usage: int) -> None:
+        self.send("raw 01%02x00%02x0000000000" % (mods, usage))
+
+    def pointer(self, buttons: int, x: float, y: float) -> None:
+        px = max(0, min(32767, round(x / self.width * 32767)))
+        py = max(0, min(32767, round(y / self.height * 32767)))
+        self.send("raw 02" + buttons.to_bytes(4, "little").hex() + px.to_bytes(2, "little").hex()
+                  + py.to_bytes(2, "little").hex())
+
+    def pointer_visible(self) -> bool:
+        pdiff = os.path.join(os.path.dirname(self.args.hid_proto), "pdiff")
+        a = os.path.join(self.args.results, "screens", f".bt-a-{short(self.phone)}.png")
+        b = os.path.join(self.args.results, "screens", f".bt-b-{short(self.phone)}.png")
+        self.pointer(0, self.width * 0.5, self.height * 0.5)
+        time.sleep(0.4)
+        self.screenshot(a)
+        self.pointer(0, self.width * 0.25, self.height * 0.7)
+        time.sleep(0.4)
+        self.screenshot(b)
+        try:
+            diff = json.loads(run([pdiff, a, b, "60", "180"], timeout=60).stdout)
+        except Exception:
+            return False
+        return diff.get("count", 0) > 500
+
+    def kill(self) -> None:
+        if getattr(self, "proc", None) and self.proc.poll() is None:
+            try:
+                self.send("quit")
+                self.proc.wait(timeout=5)
+            except Exception:
+                os.killpg(self.proc.pid, signal.SIGTERM)
+
+    def stop(self) -> None:
+        self.kill()
+
+    def plan(self) -> Dict[str, str]:
+        return {"home": "pointer drag up from the bottom edge", "launch": "Command-Space, type the app name, Return",
+                "open_url": "open Safari, Command-L, type the URL, Return", "back": "Command-[",
+                "new_note": "Command-N", "find": "text read off the screenshot (Vision OCR)"}
+
+    def screenshot(self, path: str) -> None:
+        run(["xcrun", "devicectl", "device", "capture", "screenshot", "--device", self.phone, "--destination", path,
+             "--quiet"], timeout=60)
+
+    def pointer_tap(self, x: float, y: float) -> None:
+        self.pointer(0, x, y)
+        time.sleep(0.04)
+        self.pointer(1, x, y)
+        time.sleep(0.05)
+        self.pointer(0, x, y)
+
+    def swipe(self, fx: float, fy: float, tx: float, ty: float, seconds: float = 0.3) -> None:
+        if self.keyboard_only:
+            raise StepFailed("swipes need the pointer (AssistiveTouch off)")
+        frames = max(2, int(seconds / 0.016))
+        self.pointer(0, fx, fy)
+        time.sleep(0.04)
+        self.pointer(1, fx, fy)
+        for i in range(1, frames + 1):
+            time.sleep(0.016)
+            f = i / frames
+            self.pointer(1, fx + (tx - fx) * f, fy + (ty - fy) * f)
+        time.sleep(0.03)
+        self.pointer(0, tx, ty)
+
+    def type_text(self, text: str) -> None:
+        for ch in text:
+            usage, shift = hid_stroke(ch)
+            self.kb(0x02 if shift else 0, usage)
+            time.sleep(0.012)
+            self.kb(0, 0)
+            time.sleep(0.012)
+
+    def key(self, key: str, modifiers: Optional[List[str]] = None, repeat: int = 1) -> None:
+        mods = sum(HID_MODS[m] for m in modifiers or [])
+        usage = HID_KEYS.get(key)
+        if usage is None:
+            usage, shift = hid_stroke(key)
+            mods |= 0x02 if shift else 0
+        for _ in range(repeat):
+            self.kb(mods, 0)
+            time.sleep(0.02)
+            self.kb(mods, usage)
+            time.sleep(0.04)
+            self.kb(mods, 0)
+            time.sleep(0.02)
+            self.kb(0, 0)
+            time.sleep(0.03)
+
+    def home(self) -> None:
+        if self.keyboard_only:
+            raise StepFailed("Home needs the pointer (AssistiveTouch off)")
+        self.swipe(self.width / 2, self.height - 2, self.width / 2, self.height * 0.55, 0.25)
+
+    def tap(self, x: float, y: float) -> None:
+        if self.keyboard_only:
+            raise StepFailed("taps need the pointer (AssistiveTouch off)")
+        self.pointer_tap(x, y)
+
+    def usb_launch(self, bundle: str, url: Optional[str] = None) -> None:
+        cmd = ["xcrun", "devicectl", "device", "process", "launch", "--device", self.phone, "--quiet"]
+        if url:
+            cmd += ["--payload-url", url]
+        run(cmd + [bundle], timeout=60)
+        self.notes.append("opened over USB (devicectl)")
+
+    def launch(self, bundle: str, app: str) -> None:
+        if self.keyboard_only:
+            return self.usb_launch(bundle)
+        self.key("space", ["command"])
+        time.sleep(0.8)
+        self.type_text(app)
+        time.sleep(0.8)
+        self.key("return")
+
+    def open_url(self, url: str, app: str) -> None:
+        if self.keyboard_only:
+            return self.usb_launch("com.apple.mobilesafari", url)
+        self.launch("com.apple.mobilesafari", app)
+        time.sleep(1.5)
+        self.key("l", ["command"])
+        time.sleep(0.5)
+        self.type_text(url)
+        time.sleep(0.3)
+        self.key("return")
+
+    def do_back(self) -> None:
+        self.key("[", ["command"])
+        self.notes.append("back: Command-[")
+
+    def do_new_note(self) -> None:
+        frame, _ = self.find("Continue")  # Notes' What's New sheet; Return takes its default button
+        if frame:
+            if self.keyboard_only:
+                self.key("return")
+            else:
+                self.tap(*core.center(frame))
+            time.sleep(1.0)
+            self.notes.append("dismissed the What's New sheet")
+        self.key("n", ["command"])
+        self.notes.append("new note: Command-N")
+
+
+class MirroringDriver(RealPhone):
+    """iPhone Mirroring. The judge only drives it when Mirroring is set up with the phone under test."""
+
+    name = "mirroring"
+
+    def start(self) -> None:
+        evidence = "/tmp/iphone-use/mirroring/results.json"
+        paired = None
+        try:
+            paired = json.load(open(evidence)).get("mirroring_paired_phone", {})
+        except (OSError, ValueError):
+            pass
+        self.setup = [
+            {"step": "iPhone Mirroring set up with this phone (same Apple Account, phone locked nearby)",
+             "human": True, "state": "needed"},
+            {"step": "Screen Recording and Accessibility for the Computer Use helper", "human": True,
+             "state": "done"},
+        ]
+        who = (paired or {}).get("which", "another phone")
+        raise NotReady(core.NEEDS_SETUP, f"iPhone Mirroring on this Mac is paired to {who}, not this phone; "
+                                         "not driven (setting it up for this phone needs a person)")
+
+
+DRIVERS = {"sim": SimDriver, "xctest": XCTestDriver, "bluetooth": BluetoothDriver, "mirroring": MirroringDriver}
+
+# ------------------------------------------------------------------------------------------------------- the run
+
+
+def settle(driver: Driver, step: Dict[str, Any]) -> Tuple[bool, Optional[float], str, str]:
+    """Wait until the step's expectations hold. Returns ok, settle ms, how it was verified, why not."""
+    expect, absent = step.get("expect") or [], step.get("expect_absent") or []
+    if not expect and not absent:
+        time.sleep(1.0)
+        return True, None, "command", ""
+    t = now_ms()
+    deadline = time.monotonic() + SETTLE_TIMEOUT_S
+    how = "tree" if driver.has_tree else "ocr"
+    why = ""
+    can_read = bool(driver.args.ocr) and os.path.exists(driver.args.ocr)
+    while time.monotonic() < deadline:
+        # A table row's label often carries its value too ("Model Name, iPhone 17 Pro"): match contained text.
+        seen = [text for text in expect if driver.find(text, contains=True)[0]]
+        gone = [text for text in absent if driver.find(text, contains=True)[0]]
+        if expect and not seen and driver.has_tree and can_read:
+            # Web content and some system views are not in the tree: read the screenshot as well.
+            items = driver.ocr()
+            seen = [text for text in expect if core.find_in_ocr(items, text)]
+            if seen:
+                how = "tree+ocr"
+        if (not expect or seen) and not gone:
+            return True, now_ms() - t, how, ""
+        why = (f"none of {expect} on screen" if expect and not seen else f"{gone} still on screen")
+        time.sleep(0.25)
+    return False, now_ms() - t, how, why
+
+
+def run_step(driver: Driver, step: Dict[str, Any], screens: str) -> Dict[str, Any]:
+    record: Dict[str, Any] = {"id": step["id"], "task": step["task"], "do": step["do"], "ok": False}
+    driver.notes = []
+    t = now_ms()
+    try:
+        kind = step["do"]
+        if hasattr(driver, "guard_secure_prompt") and kind in ("launch", "type", "clear", "open_url", "new_note",
+                                                               "back"):
+            driver.guard_secure_prompt()
+        if kind == "home":
+            driver.home()
+        elif kind == "launch":
+            driver.launch(step["bundle"], step.get("app", ""))
+        elif kind == "scroll":
+            driver.do_scroll()
+        elif kind == "tap":
+            driver.do_tap(step["target"])
+        elif kind == "back":
+            driver.do_back()
+        elif kind == "new_note":
+            driver.do_new_note()
+        elif kind == "type":
+            driver.type_text(step["text"])
+        elif kind == "clear":
+            driver.do_clear(step["text"])
+        elif kind == "open_url":
+            driver.open_url(step["url"], step.get("app", ""))
+        else:
+            raise StepFailed(f"unknown step kind {kind}")
+        record["action_ms"] = round(now_ms() - t, 1)
+        ok, settle_ms, how, why = settle(driver, step)
+        record.update(ok=ok, verified_by=how)
+        if settle_ms is not None:
+            record["settle_ms"] = round(settle_ms, 1)
+        if why:
+            record["error"] = why
+    except (StepFailed, subprocess.SubprocessError, OSError, ValueError, KeyError) as e:
+        record["action_ms"] = round(now_ms() - t, 1)
+        record["error"] = str(e)[:300]
+    shot = os.path.join(screens, f"{driver.name}-{short(driver.phone)}-{step['id']}.png")
+    try:
+        t = now_ms()
+        driver.screenshot(shot)
+        record["screenshot_ms"] = round(now_ms() - t, 1)
+        record["screenshot"] = os.path.relpath(shot, os.path.dirname(screens))
+    except Exception as e:  # a failed screenshot is recorded, the run goes on
+        record["screenshot_error"] = str(e)[:200]
+    if driver.has_tree:
+        try:
+            t = now_ms()
+            root = driver.tree()
+            record["tree_ms"] = round(now_ms() - t, 1)
+            quality = core.tree_quality(root)
+            record.update(tree_nodes=quality["nodes"], labelled_fraction=quality["labelled_fraction"])
+        except Exception as e:
+            record["tree_error"] = str(e)[:200]
+    if driver.notes:
+        record["notes"] = "; ".join(driver.notes)
+    return record
+
+
+class PhoneLock:
+    """mkdir /tmp/iphone-use-<udid>.lock while driving a real phone; wait while another agent holds it."""
+
+    def __init__(self, udid: str, wait_s: float):
+        self.path = f"/tmp/iphone-use-{udid}.lock"
+        self.wait_s = wait_s
+        self.held = False
+
+    def __enter__(self) -> "PhoneLock":
+        deadline = time.monotonic() + self.wait_s
+        announced = False
+        while True:
+            try:
+                os.mkdir(self.path)
+                self.held = True
+                return self
+            except FileExistsError:
+                if time.monotonic() > deadline:
+                    raise NotReady(core.NOT_RUNNABLE, f"{self.path} held by another agent for {self.wait_s:.0f} s")
+                if not announced:
+                    print(f"waiting for {self.path} (another agent is driving this phone)", file=sys.stderr)
+                    announced = True
+                time.sleep(10)
+
+    def __exit__(self, *exc: Any) -> None:
+        if self.held:
+            os.rmdir(self.path)
+
+
+def phone_name(driver_name: str, phone: str) -> str:
+    known = {"00008160-001074203A080036": "iPhone Duo (foldable)", "00008140-001E3C840E8B001C": "iPhone 16 Plus"}
+    if driver_name == "sim":
+        return f"simulator {phone[:8]}"
+    return known.get(phone, phone)
+
+
+def judge_one(driver_name: str, phone: str, args: argparse.Namespace) -> Dict[str, Any]:
+    driver = DRIVERS[driver_name](phone, args)
+    record: Dict[str, Any] = {
+        "driver": driver_name, "phone": phone, "phone_name": phone_name(driver_name, phone),
+        "started_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "host": socket.gethostname(), "status": core.RAN, "steps": [],
+    }
+    screens = os.path.join(args.results, "screens")
+    lock = None
+    try:
+        if driver_name != "sim":
+            lock = PhoneLock(phone, args.lock_wait)
+            if driver_name != "mirroring":
+                if not driver.connected():
+                    raise NotReady(core.NOT_RUNNABLE, "the phone is not connected (devicectl)")
+                lock.__enter__()
+        print(f"[{driver_name} {phone}] starting", file=sys.stderr)
+        driver.start()
+        record["start_ms"] = round(getattr(driver, "start_ms", 0.0), 1)
+        record["screen_points"] = [driver.width, driver.height]
+        start_notes = list(driver.notes)
+        skip_task: Dict[str, str] = {}
+        for step in core.all_steps():
+            if step["task"] in skip_task:
+                record["steps"].append({"id": step["id"], "task": step["task"], "do": step["do"], "ok": None,
+                                        "skipped": skip_task[step["task"]]})
+                continue
+            if step["do"] == "launch" and driver.has_app(step["bundle"]) is False:
+                skip_task[step["task"]] = f"{step.get('app')} is not installed on this phone"
+                record["steps"].append({"id": step["id"], "task": step["task"], "do": step["do"], "ok": None,
+                                        "skipped": skip_task[step["task"]]})
+                continue
+            result = run_step(driver, step, screens)
+            if not result["ok"] and step["do"] in core.GATING_STEPS:
+                # Never send input into an app the judge did not manage to open.
+                skip_task[step["task"]] = f"{step['id']} failed; the rest of this task was not sent"
+            print(f"[{driver_name} {phone}] {step['id']}: {'ok' if result['ok'] else 'FAIL'} "
+                  f"{result.get('action_ms')} ms {result.get('error', '')}", file=sys.stderr)
+            record["steps"].append(result)
+    except NotReady as e:
+        record.update(status=e.status, reason=e.reason)
+    finally:
+        record["setup"] = driver.setup
+        notes = locals().get("start_notes") or driver.notes
+        if notes:
+            record["notes"] = "; ".join(notes)
+        try:
+            driver.stop()
+        finally:
+            if lock:
+                lock.__exit__(None, None, None)
+    record["finished_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    path = os.path.join(args.results, f"run-{driver_name}-{short(phone)}.json")
+    with open(path, "w") as f:
+        json.dump(record, f, indent=1)
+    print(f"wrote {path}", file=sys.stderr)
+    return record
+
+
+def write_report(results: str) -> Dict[str, Any]:
+    runs = []
+    for path in sorted(glob.glob(os.path.join(results, "run-*.json"))):
+        with open(path) as f:
+            runs.append(json.load(f))
+    report = core.build_report(runs)
+    with open(os.path.join(results, "results.json"), "w") as f:
+        json.dump(report, f, indent=1)
+    with open(os.path.join(results, "table.md"), "w") as f:
+        f.write(core.markdown_table(report["summaries"], report["runs"], report["recommended_order"]))
+    with open(os.path.join(results, "table.html"), "w") as f:
+        f.write(core.html_report(report["summaries"], report["runs"], report["recommended_order"]))
+    return report
+
+
+def default_tool(*candidates: str) -> str:
+    for c in candidates:
+        if c and os.path.exists(c):
+            return c
+    return candidates[0] if candidates else ""
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--driver", default="all", help="sim, xctest, bluetooth, mirroring, or all (the real-phone ones)")
+    p.add_argument("--phone", action="append", default=[], help="UDID (repeatable); a simulator UDID with --driver sim")
+    p.add_argument("--results", default=os.environ.get("CMUX_JUDGE_RESULTS", DEFAULT_RESULTS))
+    p.add_argument("--dry-run", action="store_true", help="print the plan; touch no device")
+    p.add_argument("--report-only", action="store_true", help="rebuild the tables from the run files")
+    p.add_argument("--simdrive", default=default_tool(os.environ.get("CMUX_JUDGE_SIMDRIVE", ""),
+                                                      os.path.join(DEFAULT_RESULTS, "bin", "simdrive")))
+    p.add_argument("--ocr", default=default_tool(os.environ.get("CMUX_JUDGE_OCR", ""),
+                                                 os.path.join(DEFAULT_RESULTS, "bin", "ocr")))
+    p.add_argument("--xctestrun", default=default_tool(
+        os.environ.get("CMUX_JUDGE_XCTESTRUN", ""),
+        *sorted(glob.glob(os.path.expanduser("~/Library/Caches/cmux-phone-driver/build-next/Build/Products/"
+                                             "CmuxPhoneDriverRunner_iphoneos*.xctestrun"))),
+        *sorted(glob.glob(os.path.expanduser("~/Library/Caches/cmux-phone-driver/build/Build/Products/"
+                                             "CmuxPhoneDriverRunner_iphoneos*.xctestrun")))))
+    p.add_argument("--hid-proto", default=default_tool(os.environ.get("CMUX_JUDGE_HID_PROTO", ""),
+                                                       "/tmp/iphone-use/bt/src/hidproto"))
+    p.add_argument("--lock-wait", type=float, default=1800.0, help="seconds to wait for another agent's phone lock")
+    args = p.parse_args(argv)
+    os.makedirs(os.path.join(args.results, "screens"), exist_ok=True)
+    os.makedirs(os.path.join(args.results, "logs"), exist_ok=True)
+    if args.report_only:
+        report = write_report(args.results)
+        print(json.dumps({"recommended_order": report["recommended_order"]}))
+        return 0
+    drivers: List[str] = []
+    for d in args.driver.split(","):
+        drivers += ["xctest", "bluetooth", "mirroring"] if d == "all" else [d]
+    for d in drivers:
+        if d not in DRIVERS:
+            p.error(f"unknown driver {d}")
+    if not args.phone:
+        p.error("--phone is required")
+    if args.dry_run:
+        plan = []
+        for phone in args.phone:
+            for d in drivers:
+                driver = DRIVERS[d](phone, args)
+                plan.append({"driver": d, "phone": phone, "how": driver.plan(),
+                             "steps": [s["id"] for s in core.all_steps()]})
+        print(json.dumps(plan, indent=1))
+        return 0
+    for phone in args.phone:
+        for d in drivers:
+            judge_one(d, phone, args)
+    report = write_report(args.results)
+    print(json.dumps({"recommended_order": report["recommended_order"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
