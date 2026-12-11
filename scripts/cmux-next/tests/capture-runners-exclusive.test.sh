@@ -19,7 +19,7 @@ chmod +x "$tmp/bin/capture-host"
 # perceived-speed-slot.sh starts acquire with setsid, which macOS lacks.
 command -v setsid >/dev/null || { printf '#!/bin/sh\nexec "$@"\n' >"$tmp/bin/setsid"; chmod +x "$tmp/bin/setsid"; }
 # A bound with no GNU timeout (macOS): perl's alarm.
-bounded() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
+bounded() { perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
 export CAPTURE_HOST_ARGS_LOG="$tmp/args.log" PATH="$tmp/bin:$PATH"
 
 check() { # check NAME: the runner asked for an exclusive slot lease

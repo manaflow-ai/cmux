@@ -125,7 +125,7 @@ struct ShellView: View {
         .modifier(BillingDemoSheet(billing: billing))
         .modifier(LinkOverlayHost(store: shell.store))
         #endif
-        .cmuxMobileToast($shell.toast)
+        .cmuxMobileToast($shell.toast, screen: shell.toastScreen)
         .modifier(LiveCallHost(shell: shell))
         .sheet(item: $shell.shareURL) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
@@ -163,6 +163,7 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        .modifier(FolderTrustAlert(shell: shell))
         // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
         // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
         .onChange(of: shell.store.closeNotice?.id) { _, _ in
@@ -456,6 +457,14 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = nil
                 ChiefMessenger.shared.composeText = nil
             }
+    }
+}
+
+extension ShellModel {
+    /// What the shell shows under its top toast: the tab and each tab's stack depth. A toast that
+    /// stays up moves under the new screen's bar when it changes (``View/cmuxMobileToast(_:screen:)``).
+    var toastScreen: AnyHashable {
+        [tab.rawValue, String(chiefPath.count), String(workspacesPath.count), String(feedPath.count), String(settingsPath.count)]
     }
 }
 #endif

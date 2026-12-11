@@ -44,7 +44,11 @@ REPO = HERE.parents[1]
 DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
 PUBLISHERS = ("nightly-next-one", "publish-nightly")
-DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh",)
+# Steps whose real script runs (gh, curl and the signer tools stubbed). one-job.sh `paths` ("Point the signing steps
+# at the build products") reads decide's variants: cmux-infra 18fbf09826 made decide name ["arm64","x86_64"] for
+# nightly-next while `paths` takes one thin variant, and every GitHub-path NIGHTLY failed there on 12-10 (run
+# 48675782291). Driven, the normal-publish scenario fails with that message (tests/test_nightly_sim_scenarios.py).
+DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh", "one-job.sh\" paths")
 LEASE_SCRIPT = "publish-lease.sh lock"
 
 
@@ -1068,13 +1072,22 @@ def main(argv=None) -> int:
                                                          if not p.name.startswith("_"))
     failures = 0
     all_results = []
-    for path in paths:
+
+    def run_one(path):
         sc = load_scenario(path)
         sim = Sim(wf, sc, args.root.resolve())
         sim.simulate()
         result = sim.report()
         errs = [] if args.no_expect else check_expect(result, sc.get("expect", {}))
         result["expect_errors"] = errs
+        return result, errs
+
+    # Scenarios are independent and nearly all subprocess time (node decide harness, bash step scripts): run them
+    # side by side, print in file order. Serial, ten scenarios took 5+ minutes and hit the CI step bound.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(len(paths), os.cpu_count() or 2, 8) or 1) as pool:
+        outcomes = list(pool.map(run_one, paths))
+    for result, errs in outcomes:
         all_results.append(result)
         if not args.json:
             print(render_text(result, args.verbose))
