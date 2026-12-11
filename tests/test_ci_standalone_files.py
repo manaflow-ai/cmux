@@ -144,7 +144,8 @@ def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
             for step in (job or {}).get("steps") or []:
                 options = (step.get("with") or {}) if isinstance(step, dict) else {}
                 if (str(options.get("pattern") or "").startswith("ci-infra-overlay")
-                        and str(options.get("path") or "").strip("/") == OVERLAY_DIR):
+                        # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
+                        and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)):
                     found.add((path.name, str(job_id)))
     return found
 
