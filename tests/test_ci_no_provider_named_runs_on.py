@@ -9,10 +9,13 @@ in a runs-on, a matrix runner or a runner-label value is refused here, so the cl
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import need_pools  # noqa: E402
 PROVIDER_NAMED = re.compile(
     r"(?<![A-Za-z0-9_.-])(?:cmux-gcp-[A-Za-z0-9_.-]+|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*-(?:gcp|ovh|scw|hetzner)-[A-Za-z0-9_.-]+)",
     re.I)
@@ -34,75 +37,41 @@ KEPT = {
 # them into our traits/union"): they serve a job through the pool mappings (.github/runners.json pools,
 # .github/runner-vocabulary.json carriers, the RUNNER_POOLS variable), never through a label the workflow names itself.
 # A blacksmith-*, nscloud-* or namespace-profile-* label in a runs-on, matrix runner or runner-label value is refused
-# like a gcp one. Files that named one before this guard are in VENDOR_KEPT, which only shrinks: move a file's job to
-# its cmux-need-* / size label or a RUNNER_POOLS class and drop it from the list. The re-run spill rung
+# like a gcp one. VENDOR_BASELINE holds each file's count; it only shrinks, and a file not listed may add none.
+# A job that may read no variable (a fork pull request branch or a job holding a secret,
+# tests/test_ci_fork_runner_routing.py; a nightly publisher's last literal, tests/test_ci_publisher_mac_jobs_move.py; a
+# Linux PR gate, tests/test_ci_linux_runs_on_no_variable.py) names its need as a pin,
+# `'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26'`, which passes here while its label is a member of the
+# need's pool (tests/test_ci_need_pins.py). What is left: a bounded pick's label allowlist
+# (`contains(fromJSON('["blacksmith-..."]'), <pool read>)`, a literal list tests/test_ci_fork_runner_routing.py
+# _bounded_pick reads), the overflow probe's vendor shapes (it measures each vendor's health by name), fast-checks
+# admission (its exact text is pinned by tests/test_ci_fast_checks_failover.py), the background lane's fallback
+# (tests/test_ci_self_hosted_guard.sh check_background_macos_lane) and cloud-command-deadlines' runner
+# choices (a fork-exercised runs-on reads the input as a label; the fork guard's parser refuses a computed index). The re-run spill rung
 # `github.run_attempt == 1 && 'cmux-need-*' || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
 # vocabulary's smallest fitting shape and its own detector holds it.
 VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-profile)-[A-Za-z0-9_.-]+", re.I)
 SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
-VENDOR_KEPT: tuple[str, ...] = (
-    ".github/workflows/app-host-test-rerun.yml",
-    ".github/workflows/auth-refresh-tests.yml",
-    ".github/workflows/auto-resume-nightly-notarization.yml",
-    ".github/workflows/billing.yml",
-    ".github/workflows/build-ghosttykit.yml",
-    ".github/workflows/ci-cloud-overflow-probe.yml",
-    ".github/workflows/ci-macos.yml",
-    ".github/workflows/ci.yml",
-    ".github/workflows/cloud-command-deadlines.yml",
-    ".github/workflows/cloud-machine-tests.yml",
-    ".github/workflows/cloud-mvp-nightly-readback.yml",
-    ".github/workflows/cloud-task-local-tests.yml",
-    ".github/workflows/cmux-next-cua-helper-dev-sign.yml",
-    ".github/workflows/cmux-next-dev-daily.yml",
-    ".github/workflows/cmux-terminal-client-xcframework.yml",
-    ".github/workflows/cmux-tui-artifacts.yml",
-    ".github/workflows/cmux-tui-build-package.yml",
-    ".github/workflows/cmux-tui-testbox-warmup.yml",
-    ".github/workflows/cmux-tui.yml",
-    ".github/workflows/coderouter-release.yml",
-    ".github/workflows/command-palette-search-benchmarks.yml",
-    ".github/workflows/dogfood-artifact-publish.yml",
-    ".github/workflows/fast-checks.yml",
-    ".github/workflows/ios-app-store.yml",
-    ".github/workflows/ios-appstore-upload.yml",
-    ".github/workflows/ios-e2e.yml",
-    ".github/workflows/ios-screenshots.yml",
-    ".github/workflows/ios-streamed-validate.yml",
-    ".github/workflows/iroh-release-gate.yml",
-    ".github/workflows/iroh-v2.yml",
-    ".github/workflows/language-boundaries.yml",
-    ".github/workflows/nightly-next-canary.yml",
-    ".github/workflows/nightly-next-feed-watch.yml",
-    ".github/workflows/nightly-next-launch-smoke.yml",
-    ".github/workflows/nightly-next-tick.yml",
-    ".github/workflows/nightly-next-train.yml",
-    ".github/workflows/nightly-next-update-e2e.yml",
-    ".github/workflows/nightly.yml",
-    ".github/workflows/perf-activation.yml",
-    ".github/workflows/plain-paste-worker.yml",
-    ".github/workflows/rcodesign-parity-proof.yml",
-    ".github/workflows/relay-tls.yml",
-    ".github/workflows/release.yml",
-    ".github/workflows/reload-build.yml",
-    ".github/workflows/remote-daemon.yml",
-    ".github/workflows/repair-v0-64-25-helper-rpaths.yml",
-    ".github/workflows/resume-nightly-notarization.yml",
-    ".github/workflows/seed-swiftpm-manifests.yml",
-    ".github/workflows/signing-keychain-macos.yml",
-    ".github/workflows/stable-next-update-e2e.yml",
-    ".github/workflows/terminal-hang-diagnostics.yml",
-    ".github/workflows/test-e2e.yml",
-    ".github/workflows/test-feed-reply-providers.yml",
-    ".github/workflows/test-ios.yml",
-    ".github/workflows/test-macos-suite.yml",
-    ".github/workflows/tmux-corpus.yml",
-)
+VENDOR_BASELINE: dict[str, int] = {
+    ".github/workflows/build-ghosttykit.yml": 2,
+    ".github/workflows/cmux-tui-artifacts.yml": 1,
+    ".github/workflows/ci-cloud-overflow-probe.yml": 13,
+    ".github/workflows/cloud-command-deadlines.yml": 2,
+    # A Blacksmith Testbox exists only on Blacksmith: both broker jobs name its vendor VM (#78644).
+    ".github/workflows/cmux-tui-testbox-warmup.yml": 2,
+    ".github/workflows/fast-checks.yml": 3,
+    ".github/workflows/ios-app-store.yml": 1,
+    ".github/workflows/ios-e2e.yml": 2,
+    ".github/workflows/nightly.yml": 4,
+    ".github/workflows/seed-swiftpm-manifests.yml": 1,
+}
 
 
 def vendor_named(text: str) -> list[tuple[int, str]]:
-    """(line number, label) for each Blacksmith or Namespace label a runner-label value names outside a spill rung."""
-    return provider_named(SPILL_RUNG.sub("", text), VENDOR_NAMED)
+    """(line number, label) for each Blacksmith or Namespace label a runner-label value names outside a spill rung or
+    a need pin (`'cmux-need-X' && '<a member of X's pool>'`, scripts/ci/need_pools.py; tests/test_ci_need_pins.py
+    holds each pin to the mapping)."""
+    return provider_named(need_pools.asks(SPILL_RUNG.sub("", text)), VENDOR_NAMED)
 
 
 def workflow_files(root: Path = ROOT) -> list[Path]:
@@ -184,17 +153,21 @@ class NoProviderNamedRunsOn(unittest.TestCase):
 
 
     def test_no_new_workflow_names_blacksmith_or_namespace(self):
-        found = [f"{path.relative_to(ROOT)}:{n}: {label}" for path in workflow_files()
-                 if str(path.relative_to(ROOT)) not in VENDOR_KEPT
-                 for n, label in vendor_named(path.read_text(encoding="utf-8"))]
-        self.assertEqual(found, [], "Blacksmith and Namespace are providers behind the pool mapping, not labels a "
+        grown = {}
+        for path in workflow_files():
+            name = str(path.relative_to(ROOT))
+            count = len(vendor_named(path.read_text(encoding="utf-8")))
+            if count > VENDOR_BASELINE.get(name, 0):
+                grown[name] = (VENDOR_BASELINE.get(name, 0), count)
+        self.assertEqual(grown, {}, "Blacksmith and Namespace are providers behind the pool mapping, not labels a "
                                     "workflow names: ask for the cmux-need-* or size label, or read a RUNNER_POOLS "
-                                    "class, and add the vendor shape to .github/runners.json / runner-vocabulary.json")
+                                    "need, and add the vendor shape to .github/runners.json's cmux-need-* pool")
 
-    def test_every_vendor_kept_file_still_needs_its_exception(self):
-        stale = [name for name in VENDOR_KEPT
-                 if not (ROOT / name).is_file() or not vendor_named((ROOT / name).read_text(encoding="utf-8"))]
-        self.assertEqual(stale, [], "remove these from VENDOR_KEPT: they no longer name a vendor label")
+    def test_the_vendor_baseline_has_no_slack(self):
+        slack = {name: (count, len(vendor_named((ROOT / name).read_text(encoding="utf-8"))) if (ROOT / name).is_file() else 0)
+                 for name, count in VENDOR_BASELINE.items()}
+        slack = {name: pair for name, pair in slack.items() if pair[1] < pair[0]}
+        self.assertEqual(slack, {}, "lower these VENDOR_BASELINE counts to the new count (it only shrinks)")
 
     def test_vendor_labels_are_refused_outside_a_spill_rung(self):
         for text in (

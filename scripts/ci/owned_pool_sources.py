@@ -201,8 +201,11 @@ def sign_jobs(workflow_text: str) -> dict[str, str]:
     """Every sign, verify or DMG job of a nightly.yml (by its id), wherever it runs, with its runs-on. A branch whose
     nightly runs only on owned Macs (feat-cmux-next since d5997935ef7) still has these jobs, but none of them is a
     sign_stall_candidates() job, so an empty candidate list there is not a detector that stopped matching."""
+    import need_pools  # noqa: PLC0415  (scripts/ci)
     spec = _load(workflow_text).get("jobs") or {}
-    return {str(key): str(job.get("runs-on") or "") for key, job in spec.items()
+    # A need read in runs-on stands for the label its .github/runners.json pool maps it to, so a job that names
+    # cmux-need-mac26-6c is found on Blacksmith macOS exactly as its literal was.
+    return {str(key): need_pools.resolve_reads(str(job.get("runs-on") or "")) for key, job in spec.items()
             if isinstance(job, dict) and SIGN_STALL_JOB_ID.search(str(key))}
 
 

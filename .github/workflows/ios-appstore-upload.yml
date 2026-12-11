@@ -269,7 +269,7 @@ jobs:
     # dispatch against a feature branch must not upload arbitrary code.
     needs: decide
     if: needs.decide.outputs.upload == 'true' && github.ref == 'refs/heads/main'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-need-mac26-6c-isolated' && 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 90
     # Signs with the iOS distribution certificate and the App Store Connect
     # key, which live only in the release environment (main and v* tags), and

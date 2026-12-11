@@ -24,6 +24,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import runner_label_policy  # noqa: E402
 import runner_pools  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 # The queue janitor's macos-pool-load snapshot as main's janitor wrote it at 22:53Z on 2026-10-28
 # (runner names and warm state dropped). Its starved and unserved are empty: they describe owned
 # glaeda-* labels, never pool members.

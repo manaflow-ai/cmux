@@ -64,6 +64,8 @@ def _load(name: str):
 
 routing = _load("test_ci_fork_runner_routing")
 paid = _load("test_ci_paid_queue_pin")
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import need_pools  # noqa: E402  (scripts/ci: the need -> carrier mapping)
 
 BLACKSMITH_MACOS = re.compile(r"^blacksmith-\d+vcpu-macos-[a-z0-9.-]+$")
 SWITCH = ("vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && "
@@ -76,6 +78,9 @@ LIGHT = "glaeda-side-light-xcode-26.6"
 RUNNER_POOLS = json.dumps({
     "macos_15": "blacksmith-6vcpu-macos-15", "macos_26": "blacksmith-6vcpu-macos-26",
     "macos_26_large": "blacksmith-12vcpu-macos-26", "macos_latest": "blacksmith-6vcpu-macos-latest",
+    # A need read (fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac26-6c']) resolves through .github/runners.json's
+    # cmux-need-* pools, so a job moved off a vendor literal onto a need is found by its carrier, not its text.
+    **{need: need_pools.resolves_to(need) for need in need_pools.pools()},
 })
 DYNAMIC_INDEX = re.compile(r"\[format\('[^']*'(?:, [A-Za-z0-9_.-]+)*\)\]")
 EVENTS = ("push", "pull_request", "schedule", "workflow_dispatch")

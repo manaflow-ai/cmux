@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import mac_grants  # noqa: E402
+import need_pools  # noqa: E402
 import owned_pool_rescue  # noqa: E402
 import simple_pool_picker as picker  # noqa: E402
 import starved_labels  # noqa: E402
@@ -141,7 +142,10 @@ class Workflows(unittest.TestCase):
     def context(self, event: str, head: str, grant: str, attempt: str = "1") -> dict:
         context = github_context(event, ref="refs/pull/1/merge", CI_PR_POOL_OWNED="1",
                                  CI_SIDE_LANE_RUNNER="glaeda-side-xcode-26.6",
-                                 CI_LIGHT_LANE_RUNNER="glaeda-side-light-xcode-26.6")
+                                 CI_LIGHT_LANE_RUNNER="glaeda-side-light-xcode-26.6",
+                                 # the need pools as the runner_pools writer publishes them (.github/runners.json)
+                                 RUNNER_POOLS=json.dumps({need: need_pools.resolves_to(need)
+                                                          for need in need_pools.pools()}))
         context["github"].update(repository=REPO, run_attempt=attempt, triggering_actor="someone",
                                  event={"pull_request": {"head": {"repo": {"full_name": head}}}})
         context["inputs"].update(pr_grant=grant, pr_runner="glaeda-std-xcode-26.6",

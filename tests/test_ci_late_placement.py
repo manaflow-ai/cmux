@@ -11,6 +11,11 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/late_placement.py"
 WORKFLOW = ROOT / ".github/workflows/ci-macos.yml"

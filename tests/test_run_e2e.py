@@ -25,6 +25,10 @@ BASE = "f" * 40
 MERGE = "9" * 40
 SMALL = "blacksmith-6vcpu-macos-26"
 LARGE = "blacksmith-12vcpu-macos-26"
+# The runner input names a need (.github/runners.json); e2e_runner_pool.resolve maps it to its carrier label.
+NEED_SMALL = "cmux-need-mac26-6c"
+NEED_LARGE = "cmux-need-mac26-12c"
+NEED_OLD = "cmux-need-mac15-6c"
 
 
 OLD = "blacksmith-6vcpu-macos-15"
@@ -258,8 +262,8 @@ class FocusedLauncherTests(unittest.TestCase):
 
     def test_only_unpinned_runs_without_full_build_look_for_ci_products(self):
         for args in (["cmuxTests/ExampleTests"], ["cmuxTests/ExampleTests", "--full-build"],
-                     ["cmuxTests/ExampleTests", "--runner", SMALL], ["ExampleUITests"],
-                     ["ExampleUITests", "--full-build"], ["ExampleUITests", "--runner", SMALL]):
+                     ["cmuxTests/ExampleTests", "--runner", NEED_SMALL], ["ExampleUITests"],
+                     ["ExampleUITests", "--full-build"], ["ExampleUITests", "--runner", NEED_SMALL]):
             with self.subTest(args=args):
                 (self.root / "calls.jsonl").unlink(missing_ok=True)
                 result = self.launch(*args)
@@ -565,10 +569,10 @@ class FocusedLauncherTests(unittest.TestCase):
     def test_an_explicit_runner_is_never_rerouted(self):
         result = self.launch(
             "cmuxTests/ExampleTests", "--ref", "topic/fix",
-            "--runner", SMALL, LAUNCHER_QUEUE=IDLE,
+            "--runner", NEED_SMALL, LAUNCHER_QUEUE=IDLE,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.dispatch()["runner"], SMALL)
+        self.assertEqual(self.dispatch()["runner"], NEED_SMALL)
         self.assertEqual(self.queue_reads(), [])
 
     def test_an_admin_runner_variable_is_never_overflowed(self):
@@ -630,11 +634,11 @@ class FocusedLauncherTests(unittest.TestCase):
 
     def test_a_pinned_pool_ignores_a_run_on_the_other_macos_26_pool(self):
         result = self.launch(
-            "cmuxTests/ExampleTests", "--runner", SMALL,
-            LAUNCHER_PRIOR_RUNS=self._live(runner=LARGE),
+            "cmuxTests/ExampleTests", "--runner", NEED_SMALL,
+            LAUNCHER_PRIOR_RUNS=self._live(runner=NEED_LARGE),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.dispatch()["runner"], SMALL)
+        self.assertEqual(self.dispatch()["runner"], NEED_SMALL)
 
     def test_invalid_runner_is_rejected_before_github_access(self):
         result = self.launch("cmuxTests/ExampleTests", "--runner", "macos-15")
@@ -792,17 +796,17 @@ class FocusedLauncherTests(unittest.TestCase):
 
     def test_failure_on_another_runner_allows_explicit_runner_proof(self):
         result = self.launch(
-            "cmuxTests/ExampleTests", "--runner", "blacksmith-6vcpu-macos-26",
-            LAUNCHER_PRIOR_RUNS=self._prior("failure", runner="blacksmith-6vcpu-macos-15"),
+            "cmuxTests/ExampleTests", "--runner", NEED_SMALL,
+            LAUNCHER_PRIOR_RUNS=self._prior("failure", runner=NEED_OLD),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.dispatch()["runner"], "blacksmith-6vcpu-macos-26")
+        self.assertEqual(self.dispatch()["runner"], NEED_SMALL)
 
     def test_same_runner_failure_is_not_overridden_by_other_runner_success(self):
-        prior = json.loads(self._prior("failure", runner="blacksmith-6vcpu-macos-26"))
-        prior += json.loads(self._prior("success", runner="blacksmith-6vcpu-macos-15"))
+        prior = json.loads(self._prior("failure", runner=NEED_SMALL))
+        prior += json.loads(self._prior("success", runner=NEED_OLD))
         result = self.launch(
-            "cmuxTests/ExampleTests", "--runner", "blacksmith-6vcpu-macos-26",
+            "cmuxTests/ExampleTests", "--runner", NEED_SMALL,
             LAUNCHER_PRIOR_RUNS=json.dumps(prior),
         )
         self.assertNotEqual(result.returncode, 0)
@@ -992,11 +996,11 @@ class FocusedLauncherTests(unittest.TestCase):
 
     def test_in_flight_run_on_another_runner_does_not_block_explicit_runner(self):
         result = self.launch(
-            "cmuxTests/ExampleTests", "--runner", "blacksmith-6vcpu-macos-26",
-            LAUNCHER_PRIOR_RUNS=self._live(runner="blacksmith-6vcpu-macos-15"),
+            "cmuxTests/ExampleTests", "--runner", NEED_SMALL,
+            LAUNCHER_PRIOR_RUNS=self._live(runner=NEED_OLD),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.dispatch()["runner"], "blacksmith-6vcpu-macos-26")
+        self.assertEqual(self.dispatch()["runner"], NEED_SMALL)
 
     def test_a_run_on_another_runner_is_never_reused_as_the_answer(self):
         # The concurrency groups differ, so nothing would have been cancelled,
@@ -1701,9 +1705,12 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         paths = checkout["with"]["sparse-checkout"].split()
         # The App-token step's local action is the one other path it reads (#50533).
         # mac_grants and warm_distance: siblings the pool scripts import (scripts/ci/sparse_sibling_import_lint.py).
-        self.assertEqual(sorted(paths), [".github/actions/app-token-spread/", "scripts/ci/e2e_runner_pool.py",
-                                         "scripts/ci/mac_grants.py", "scripts/ci/pr_runner_pool.py",
-                                         "scripts/ci/simple_pool_picker.py", "scripts/ci/warm_distance.py"])
+        # need_pools and runners.json: a cmux-need-* runner input resolves to its carrier label through them.
+        self.assertEqual(sorted(paths), [".github/actions/app-token-spread/", ".github/runners.json",
+                                         "scripts/ci/e2e_runner_pool.py",
+                                         "scripts/ci/mac_grants.py", "scripts/ci/need_pools.py",
+                                         "scripts/ci/pr_runner_pool.py", "scripts/ci/simple_pool_picker.py",
+                                         "scripts/ci/warm_distance.py"])
         self.assertIs(checkout["with"]["persist-credentials"], False)
         # No job gained write access for this: the rescue sweeper finds the run by its marker.
         for name, other in self.jobs.items():

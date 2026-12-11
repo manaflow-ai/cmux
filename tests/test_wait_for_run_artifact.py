@@ -31,6 +31,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import wait_for_run_artifact as waiter  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import need_pools  # noqa: E402
+
+need_pools.read_workflows_unpinned()  # this file judges runner labels; tests/test_ci_need_pins.py judges pins
+
 NAME = "cmux-nightly-signed-app-arm64-abc1234"
 JOB = "build-sign-notarize-nightly (arm64)"
 VERIFY_RUNS_ON = (

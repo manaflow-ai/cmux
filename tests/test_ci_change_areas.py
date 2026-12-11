@@ -6496,7 +6496,7 @@ def test_package_lane_fleet_step_is_opt_in_and_restates_its_runner() -> None:
         "!(inputs.full_suite == 'true' && inputs.release_build == 'true')"
     )
     assert "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository" in job["runs-on"]
-    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15'" in job["runs-on"]
+    assert "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'cmux-need-mac15-6c-isolated' && 'blacksmith-6vcpu-macos-15'" in job["runs-on"]
     assert via_step + " && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY" in job["runs-on"]
     assert job["env"]["PACKAGE_TESTS_VIA_STEP"] == (
         "${{ github.repository_owner == 'manaflow-ai' && "

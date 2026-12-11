@@ -32,13 +32,13 @@ require_job_contains() {
 require_job_contains \
   "$RELEASE_FILE" \
   "build-ghostty-cli-helper" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-15'\'' || (vars.CI_PAID_MACOS_OVERFLOW == '\''1'\'' && vars.MACOS_RUNNER_15 || '\''blacksmith-6vcpu-macos-15'\'') }}' \
+  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-15'\'' || (vars.CI_PAID_MACOS_OVERFLOW == '\''1'\'' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS || '\''{}'\'')['\''cmux-need-mac15-6c'\'']) }}' \
   "release must build the real Ghostty CLI helper on macOS 15"
 
 require_job_contains \
   "$RELEASE_FILE" \
   "build-sign-notarize" \
-  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || '\''blacksmith-6vcpu-macos-26'\'' }}' \
+  'runs-on: ${{ github.repository_owner != '\''manaflow-ai'\'' && '\''macos-26'\'' || '\''cmux-need-mac26-6c-isolated'\'' && '\''blacksmith-6vcpu-macos-26'\'' }}' \
   "release must sign+notarize on the literal macOS 26 Blacksmith label, never a repository variable"
 
 release_section="$(job_section "$CI_FILE" "release-build")"
