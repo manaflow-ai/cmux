@@ -403,8 +403,8 @@ class Wiring(unittest.TestCase):
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
-        self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
+        # 6 minutes (the workflow raised it from 3); #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
+        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
         # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
         # dispatchable job needs no environment (test_supplychain_security).
         overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]

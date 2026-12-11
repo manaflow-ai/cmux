@@ -335,7 +335,7 @@ jobs:
             missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
           }
           # The bound kills the whole process group: run 48627729652's alarm killed only the git it exec'd, and the
-          # fetch and remote-https it had started outlived the step (refuse_stray_processes.py failed the job).
+          # git-fetch and remote-https it had started outlived the step (refuse_stray_processes.py failed the job).
           got= try=0
           while [ "$try" -lt 2 ]; do
             try=$((try + 1))
