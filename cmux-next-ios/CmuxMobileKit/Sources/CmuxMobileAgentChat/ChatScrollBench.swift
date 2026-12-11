@@ -1117,8 +1117,8 @@ final class ChatScrollBench: NSObject {
         var velocity: CGFloat = 0
         var checksAnchors = true
         var done = elapsed >= step.seconds
-        // PLANT (lane S2, temporary): a row on screen grows by 11 pt half a second into each measured step.
-        if Self.plants, !step.quiet, !planted, elapsed > 0.5 {
+        // PLANT (lane S2, temporary): a row on screen grows by 11 pt 0.9 s into each measured step.
+        if Self.plants, !step.quiet, !planted, elapsed > 0.9 {
             planted = true
             stats.counts["chat.planted", default: 0] += list.benchPlant(11) ? 1 : 0
         }

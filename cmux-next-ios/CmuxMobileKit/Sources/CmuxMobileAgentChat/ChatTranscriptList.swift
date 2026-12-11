@@ -1811,8 +1811,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// Runs `relayout` (every row laid out again) and puts the reader's first row back where it was.
     private func keepingReader(_ relayout: () -> Void) {
-        guard heldReader == nil, Self.holdsReaderOnRelayout, steady != nil, loaded, !surface.following,
-              let first = steadyAnchorRows().first else { return relayout() }
+        guard heldReader == nil, Self.holdsReaderOnRelayout, steady != nil, loaded, !surface.following else { return relayout() }
+        // The first row that starts under the header (the line the reader is on); a row that fills
+        // the screen from above it otherwise.
+        let rows = steadyAnchorRows()
+        let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let starts = rows.first { $0.top >= visibleTop - 0.5 && $0.top < visibleTop + collectionView.bounds.height * 0.6 }
+        guard let first = starts ?? rows.first else { return relayout() }
         heldReader = (first.id, first.top - collectionView.contentOffset.y)
         relayout()
         if let held = heldReader, let top = layout.top(of: held.id) {
