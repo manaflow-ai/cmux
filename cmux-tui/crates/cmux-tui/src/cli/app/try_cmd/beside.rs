@@ -44,6 +44,7 @@ pub(super) fn no_build(target: &str, commit: &str) -> String {
         "--in-place tries it in place of this app instead".to_owned()
     };
     format!(
+        // retry-prompt-ok: a CLI refusal naming the build the operator must publish; nothing retries into a build
         "{target} ({commit}) has no published Release app to run beside your cmux (reload-build with release and publish); {opt_out}"
     )
 }
@@ -108,10 +109,10 @@ pub(super) fn run(
     let label = format!("cmux {target}");
     let started = Instant::now();
     let Some(repo) = super::copy::pull_checkout() else {
-        let text = format!(
+        let text = super::copy::no_checkout_text(format!(
             "cmux app try {target} runs beside your cmux through a cmux checkout's {SIDE_INSTANCE}: run it in one, or set {}",
             super::copy::REPO_ENV
-        );
+        ));
         return super::failure("try.no_checkout", &text, global.output);
     };
     let plan = format!(

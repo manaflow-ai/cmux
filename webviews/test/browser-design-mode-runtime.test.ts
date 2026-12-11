@@ -81,6 +81,13 @@ function click(selector: string) {
   doc().dispatchEvent(new dom.window.MouseEvent("pointerup", init));
 }
 
+function shiftClick(selector: string) {
+  under = doc().querySelector(selector);
+  const init = { bubbles: true, button: 0, clientX: 20, clientY: 20, shiftKey: true };
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerdown", init));
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerup", init));
+}
+
 function type(text: string) {
   field().value = text;
   field().dispatchEvent(new dom.window.Event("input", { bubbles: true, composed: true }));
@@ -171,6 +178,77 @@ test("Return on an empty comment adds the pick without one", () => {
   click("p");
   key("Enter");
   expect(added()).toEqual([[1, ""]]);
+});
+
+test("Shift-click selects several elements with no comment; the last one's bubble takes one; Shift-click on a pick takes it out", () => {
+  click("h1");
+  shiftClick("p");
+  // The open bubble's new pick stays with no comment; the Shift-clicked one is added at once.
+  expect(added()).toEqual([
+    [1, ""],
+    [2, ""],
+  ]);
+  expect(bubbleOpen()).toBe(true);
+  expect(bubble().getAttribute("data-mode")).toBe("edit");
+  type("Same color as the title");
+  key("Enter");
+  shiftClick("a");
+  expect(added()).toEqual([
+    [1, ""],
+    [2, "Same color as the title"],
+    [3, ""],
+  ]);
+  // A plain click away keeps the Shift-clicked pick, also with no comment.
+  click("h1");
+  key("Escape");
+  expect(added().length).toBe(3);
+  shiftClick("p");
+  expect(added()).toEqual([
+    [1, ""],
+    [2, ""],
+  ]);
+  expect(pins()).toEqual(["1", "2"]);
+  // A Shift-click on the open bubble's own new pick drops it, its typing too: nothing reaches the chat.
+  click("p");
+  type("Never mind");
+  const before = posted.length;
+  shiftClick("p");
+  expect(added().length).toBe(2);
+  expect(bubbleOpen()).toBe(false);
+  expect(
+    posted.slice(before).some((message) => message.snapshot?.selections.some((item) => item.comment === "Never mind")),
+  ).toBe(false);
+});
+
+test("the dock stays on the screen through a pinch zoom: its layer covers the visual viewport at its scale undone", () => {
+  const window = dom.window as unknown as {
+    visualViewport: unknown;
+    eval(source: string): unknown;
+    __cmuxDesignMode: Api;
+  };
+  const viewport = Object.assign(new dom.window.EventTarget(), {
+    scale: 2,
+    offsetLeft: 100,
+    offsetTop: 50,
+    width: 400,
+    height: 300,
+  });
+  (api as unknown as { destroy(): void }).destroy();
+  window.visualViewport = viewport;
+  window.eval(readFileSync(RUNTIME, "utf8"));
+  window.__cmuxDesignMode.enable();
+  const layer = roots.at(-1)!.querySelector(".screen") as HTMLElement;
+  expect(layer.querySelector(".dock")).not.toBeNull();
+  expect([layer.style.left, layer.style.top, layer.style.width, layer.style.height, layer.style.transform]).toEqual([
+    "100px",
+    "50px",
+    "800px",
+    "600px",
+    "scale(0.5)",
+  ]);
+  Object.assign(viewport, { scale: 1, offsetLeft: 0, offsetTop: 0, width: 800, height: 600 });
+  viewport.dispatchEvent(new dom.window.Event("resize"));
+  expect([layer.style.left, layer.style.top, layer.style.transform]).toEqual(["0px", "0px", "scale(1)"]);
 });
 
 test("clicking a pick again edits its comment; emptying it and pressing Delete removes it and renumbers", () => {
@@ -318,7 +396,9 @@ const pressedMode = () =>
   Array.from(dock().querySelectorAll("button[aria-pressed]")).findIndex(
     (button) => button.getAttribute("aria-pressed") === "true",
   );
-const count = () => dock().querySelector(".count")!.textContent;
+// The count in words ("1 annotation", as the markdown viewer's dock); its number.
+const countText = () => dock().querySelector(".count")!.textContent;
+const count = () => countText()?.match(/\d+/)?.[0];
 const menu = () => root().querySelector(".menu") as HTMLElement;
 const menuOpen = () => menu().style.display !== "none" && menu().hasAttribute("data-open");
 
@@ -367,7 +447,8 @@ test("↑ outlines the parent and ↓ comes back; a click then picks the walked-
 });
 
 test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat's picks, and Done leaves", () => {
-  expect(dock().querySelectorAll("button").length).toBe(5);
+  // The handle, the four modes, Send and its caret, Done.
+  expect(dock().querySelectorAll("button").length).toBe(8);
   expect(pressedMode()).toBe(0);
   pageKey("r");
   expect(pressedMode()).toBe(1);
@@ -385,7 +466,7 @@ test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat
   expect(pressedMode()).toBe(0);
   // A click on the dock is the dock's (its rect holds the pointer).
   layout(dock(), rect(0, 0, 400, 400));
-  const region = dock().querySelectorAll("button")[1]!;
+  const region = dock().querySelectorAll("button[aria-pressed]")[1]!;
   region.dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
   );
@@ -397,8 +478,9 @@ test("the dock: V, R, D and E pick the mode, its buttons too, it counts the chat
   type("Bigger");
   key("Enter");
   expect(count()).toBe("1");
+  expect(countText()).toBe("1 annotation");
   layout(dock(), rect(0, 0, 400, 400));
-  const done = dock().querySelectorAll("button")[4]!;
+  const done = Array.from(dock().querySelectorAll("button")).at(-1)!;
   done.dispatchEvent(
     new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
   );
@@ -570,6 +652,51 @@ test("Escape on a new region's bubble drops the region; nothing reaches the chat
   expect(count()).toBe("0");
 });
 
+// Lucas, 2026-12-05: "when scrolling down after having a region selected, it brings the region
+// selected with your scroll". Red at base: a page that scrolls in an inner pane left the window's
+// scroll at 0, so the region kept its viewport place.
+test("a region on a page that scrolls in an inner pane moves with that pane", () => {
+  setPage(`<main id="pane" style="overflow-y: auto"><p>Open source</p></main>`);
+  const pane = doc().getElementById("pane")!;
+  let scrollTop = 0;
+  Object.defineProperty(pane, "scrollHeight", { value: 2000 });
+  Object.defineProperty(pane, "clientHeight", { value: 600 });
+  Object.defineProperty(pane, "scrollTop", { get: () => scrollTop });
+  stack(pane);
+  pageKey("r");
+  const at = (type: string, x: number, y: number) =>
+    doc().dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y }));
+  at("pointerdown", 10, 10);
+  at("pointermove", 60, 50);
+  at("pointerup", 120, 90);
+  const request = posted.find((message) => message.type === "annotation_capture_requested") as unknown as {
+    request: {
+      id: string;
+      stroke_bounds: { x: number; y: number; width: number; height: number };
+      scroll_x: number;
+      scroll_y: number;
+      viewport: { width: number; height: number };
+    };
+  };
+  const { id, stroke_bounds: b, scroll_x, scroll_y, viewport } = request.request;
+  (api as unknown as { completeAnnotationCapture(...values: unknown[]): unknown }).completeAnnotationCapture(
+    id,
+    b.x,
+    b.y,
+    b.width,
+    b.height,
+    scroll_x,
+    scroll_y,
+    viewport.width,
+    viewport.height,
+  );
+  key("Enter");
+  const bounds = () => (api.snapshot().selections[0] as unknown as { bounds: { x: number; y: number } }).bounds;
+  expect(bounds()).toMatchObject({ x: 10, y: 10 });
+  scrollTop = 300;
+  expect(bounds()).toMatchObject({ x: 10, y: -290 });
+});
+
 test("the page world's probe names the element's React components, bounded", () => {
   dom.window.addEventListener(
     "cmux-annotate-probe",
@@ -591,4 +718,119 @@ test("the page world's probe names the element's React components, bounded", () 
   expect(selection.react_components?.[2]?.length).toBe(160);
   expect(selection.source_location).toMatchObject({ file: "src/PlanCard.tsx", line: 12 });
   expect(doc().querySelector("p")!.hasAttribute("data-cmux-annotate")).toBe(false);
+});
+
+// Send (Lucas, 2026-12-06: "a send button, which is Cmd Enter as a shortcut to send, and ... a caret
+// which allows us to decide where to send it to (which pane)"). Picks wait on the page; Send asks the
+// app to deliver them all to one target, and they leave only when the app says they went.
+type SendApi = Api & {
+  setSendTargets(value: unknown): number;
+  sendFinished(ok: boolean, selectors?: string[]): Snapshot;
+};
+const sendApi = () => api as unknown as SendApi;
+const targets = {
+  targets: [
+    { id: "chat:a", kind: "chat", name: "fix region scroll" },
+    { id: "terminal:b", kind: "terminal", name: "zsh", detail: "Terminal" },
+    { id: "chief", kind: "chief", name: "Chief" },
+  ],
+  default: "chat:a",
+};
+const sendButton = () => dock().querySelector(".send") as HTMLButtonElement;
+const caretButton = () => dock().querySelector(".caret") as HTMLButtonElement;
+const targetMenu = () => root().querySelector(".targets") as HTMLElement;
+const sends = () =>
+  posted.filter((message) => message.type === "send_all") as unknown as Array<{ target: string | null }>;
+/** A click on cmux's own controls: the dock's and the menu's rects hold the pointer while it lands. */
+function press(button: HTMLElement) {
+  layout(dock(), rect(0, 0, 400, 400));
+  layout(targetMenu(), rect(0, 0, 400, 400));
+  button.dispatchEvent(
+    new dom.window.MouseEvent("click", { bubbles: true, composed: true, button: 0, clientX: 10, clientY: 10 }),
+  );
+  layout(dock(), rect(0, 0, 0, 0));
+  layout(targetMenu(), rect(0, 0, 0, 0));
+}
+
+test("Send with no pane picked leaves the target to the app; the picks stay until the app says they went", () => {
+  sendApi().setSendTargets(targets);
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to fix region scroll");
+  // Nothing to send: Send does nothing.
+  press(sendButton());
+  expect(sends()).toEqual([]);
+  click("h1");
+  type("Bigger");
+  key("Enter");
+  click("p.lede");
+  key("Enter");
+  press(sendButton());
+  // No pane picked: the app's default takes them (a picked pane is named, and refused when gone).
+  expect(sends()).toEqual([expect.objectContaining({ target: null })]);
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(false);
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(true);
+  expect(api.snapshot().selections.length).toBe(0);
+  expect(count()).toBe("0");
+});
+
+test("only the picks the app sent leave the page: one added while the send ran stays", () => {
+  sendApi().setSendTargets(targets);
+  click("h1");
+  type("Bigger");
+  key("Enter");
+  press(sendButton());
+  const sent = api.snapshot().selections.map((selection) => selection.selector);
+  // A pick added while the app delivers the first.
+  click("p.lede");
+  key("Enter");
+  expect(api.snapshot().selections.length).toBe(2);
+  sendApi().sendFinished(true, sent);
+  expect(api.snapshot().selections.map((selection) => selection.selector)).not.toEqual(expect.arrayContaining(sent));
+  expect(api.snapshot().selections.length).toBe(1);
+  expect(count()).toBe("1");
+});
+
+test("a page's own Command-Return never sends: only a real key or the button does", () => {
+  sendApi().setSendTargets(targets);
+  click("h1");
+  type("Bigger");
+  key("Enter", { metaKey: true });
+  // The key event is the test's (untrusted): it keeps the comment, as Return does, and sends nothing.
+  expect(api.snapshot().selections.map((selection) => selection.comment)).toEqual(["Bigger"]);
+  pageKey("Enter", { metaKey: true });
+  expect(sends()).toEqual([]);
+  press(sendButton());
+  expect(sends().length).toBe(1);
+});
+
+test("the caret's menu lists the targets by name, checks the current one at the right, and the pick sticks", () => {
+  // The pointer coming to the dock asks for the list; the menu opens on what is there, never refetching
+  // under the pointer.
+  dock().dispatchEvent(new (dock().ownerDocument.defaultView!.Event)("pointerenter"));
+  expect(posted.some((message) => message.type === "send_targets_requested")).toBe(true);
+  sendApi().setSendTargets(targets);
+  press(caretButton());
+  const rows = Array.from(targetMenu().querySelectorAll("button"));
+  expect(rows.map((row) => row.querySelector(".name")!.textContent)).toEqual(["fix region scroll", "zsh", "Chief"]);
+  // Lucas, 2026-12-06: icon, name, then the check; no subtitle or number on the right.
+  expect(Array.from(rows[0]!.children).map((part) => part.className)).toEqual(["ico", "name", "check"]);
+  expect(rows[0]!.querySelector(".check svg")).not.toBeNull();
+  expect(rows[1]!.querySelector(".check svg")).toBeNull();
+  expect(rows[0]!.getAttribute("aria-checked")).toBe("true");
+  // One list, as the markdown viewer's menu: no line before Chief.
+  expect(targetMenu().querySelectorAll("hr").length).toBe(0);
+  // A page's own keys pick nothing; a click on a row does.
+  pageKey("2");
+  expect(targetMenu().style.display).toBe("block");
+  press(rows[1]!);
+  expect(targetMenu().style.display).toBe("none");
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to zsh");
+  click("h1");
+  key("Enter");
+  press(sendButton());
+  expect(sends().at(-1)).toEqual(expect.objectContaining({ target: "terminal:b" }));
+  // A list without it falls back to the default.
+  sendApi().setSendTargets({ ...targets, targets: [targets.targets[0], targets.targets[2]] });
+  expect(sendButton().getAttribute("aria-label")).toBe("Send to fix region scroll");
 });

@@ -1,18 +1,26 @@
 public import AppKit
 
-/// A menu's separator: one hairline, ``MenuMetrics/separatorInset`` in from the menu's edges, in a
-/// row ``MenuMetrics/separatorHeight`` high, in the menu look's share of the separator ink (none
-/// draws only the gap). A ``GlassMenu``'s rows use it, and a cmux-drawn popover's on the menu grid,
-/// such as Page Info.
+/// A menu's separator: one hairline in a row (`MenuMetrics/separatorHeight` by default, inset
+/// ``MenuMetrics/separatorInset`` from the menu's edges; or full-bleed edge-to-edge for browser
+/// menus), in the menu look's share of the separator ink (none draws only the gap). A ``GlassMenu``'s
+/// rows use it, and a cmux-drawn popover's on the menu grid, such as Page Info.
 @MainActor
 public final class GlassMenuSeparatorView: NSView {
     /// The row inset the separator's frame starts at (the menu look's highlight inset).
     private let rowInset: CGFloat
     private let inkShare: CGFloat
+    private let fullBleed: Bool
+    private let bandHeight: CGFloat
+    private let explicitLineWidth: CGFloat?
 
-    public init(inset: CGFloat = MenuMetrics.highlightInset, inkShare: CGFloat = 1) {
+    public init(inset: CGFloat = MenuMetrics.highlightInset, inkShare: CGFloat = 1,
+                fullBleed: Bool = false, height: CGFloat = MenuMetrics.separatorHeight,
+                lineWidth: CGFloat? = nil) {
         rowInset = inset
         self.inkShare = inkShare
+        self.fullBleed = fullBleed
+        bandHeight = height
+        explicitLineWidth = lineWidth
         super.init(frame: .zero)
         setAccessibilityElement(false)
     }
@@ -22,11 +30,11 @@ public final class GlassMenuSeparatorView: NSView {
 
     public override var isFlipped: Bool { true }
 
-    public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: MenuMetrics.separatorHeight) }
+    public override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: bandHeight) }
 
     public override func draw(_ dirtyRect: NSRect) {
-        let inset = MenuMetrics.separatorInset - rowInset
-        let line = Metrics.lineWidth(1 / max(window?.backingScaleFactor ?? 2, 1))
+        let inset = fullBleed ? 0 : (MenuMetrics.separatorInset - rowInset)
+        let line = Metrics.lineWidth(explicitLineWidth ?? (1 / max(window?.backingScaleFactor ?? 2, 1)))
         guard line > 0, inkShare > 0 else { return }
         performWithTheme {
             let ink = Palette.separator

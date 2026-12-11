@@ -1,4 +1,5 @@
-// GitHub: App connect, repo listing, and short-lived repo credentials on the machine.
+// GitHub: App connect, repo listing, and zero-token access on the machine
+// (transparent network-boundary egress / PlatformEdge, or opt-in repo-scoped Mac reverse proxy).
 //
 // Three surfaces share this file: the HTTP routes under /v1/github, the Ext messages between
 // the control plane and the machine agent (ns "github"), and the env contract a session gets.
@@ -10,20 +11,17 @@ export const GITHUB_NS = "github";
 //
 //   GET    /v1/github/status[?refresh=1]     -> GithubStatus
 //   POST   /v1/github/connect  {returnTo?}   -> GithubConnectResponse (open `url` in a browser)
-//   GET    /v1/github/callback?installation_id&setup_action&state[&code]   (public; GitHub
+//   GET    /v1/github/callback?installation_id&setup_action&state&code   (public; GitHub
 //          redirects the browser here. Redirects to returnTo, or answers JSON with
-//          `Accept: application/json`.)
+//          `Accept: application/json`. Fails closed without OAuth verification.)
 //   DELETE /v1/github/installations/:id      -> { ok: true } (forgets it; does not uninstall)
 //   GET    /v1/github/repos[?q=&installation_id=] -> GithubReposResponse
 //   GET    /v1/github/repos/:owner/:name/status -> GithubRepoStatus (what one repo still needs)
 //   GET    /v1/github/threads/:id            -> GithubThreadStatus
-//   PUT    /v1/github/threads/:id/login {token?, accounts?} -> GithubThreadStatus (carry the
-//          login, or every gh account of the person's computer, later or again)
-//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (forget it; the machine
-//          deletes the synced gh accounts)
-//   POST   /v1/github/device {threadId?}     -> GithubDeviceStart (GitHub's device sign-in, relayed)
-//   GET    /v1/github/device/:pollId         -> GithubDevicePoll (done: the login is carried
-//          for the thread named at the start)
+//   PUT    /v1/github/threads/:id/login {proxy?, identity?} -> GithubThreadStatus (enable
+//          opt-in repo-scoped Mac reverse proxy and/or git identity; raw tokens are rejected 400)
+//   DELETE /v1/github/threads/:id/login      -> GithubThreadStatus (disable Mac reverse proxy
+//          for the thread and notify the machine to clear proxy state)
 // ---------------------------------------------------------------------------------------
 
 export type GithubInstallation = {
@@ -73,9 +71,6 @@ export type GithubRepoStatus = {
   url: string | null;
 };
 
-export type GithubDeviceStart = { userCode: string; verificationUri: string; expiresIn: number; interval: number; pollId: string };
-export type GithubDevicePoll = { state: "pending" | "done" | "expired" | "denied"; user?: string | null };
-
 export type GithubRepo = {
   owner: string;
   name: string;
@@ -88,15 +83,21 @@ export type GithubRepo = {
 export type GithubReposResponse = { repos: GithubRepo[]; truncated: boolean };
 
 /**
- * "Use my GitHub login". The client reads the person's own GitHub token on their computer
- * (never the server) and passes it when it starts a thread, as an extra field on the
- * `POST /v1/threads` body. It serves that thread's session only: the control plane keeps it
- * in memory, never in its database or logs, and hands it to the machine on demand.
+ * "Use my GitHub login" via the Mac reverse proxy: the client announces only non-secret
+ * metadata (`proxy: { proxy: true, user, host }`). ZERO GitHub tokens ever leave the Mac
+ * or enter the control plane / Cloud VM.
  *
- * `login` says why no token came, so the page can offer the right step:
+ * `login` says why no login came, so the page can offer the right step:
  * "none": the computer has no GitHub login; "not_carried": the person's setting is off.
  */
-export type GithubThreadOptions = { github?: { token?: string; accounts?: GithubAccount[]; login?: "none" | "not_carried"; identity?: GitIdentity } };
+export type GithubProxyMode = { proxy: true; user: string; host: string };
+export type GithubThreadOptions = {
+  github?: {
+    proxy?: GithubProxyMode;
+    login?: "none" | "not_carried";
+    identity?: GitIdentity;
+  };
+};
 
 /**
  * Who the person's commits are by: `git config user.name` and `user.email` of their computer. Sent with a
@@ -124,14 +125,11 @@ export function cleanGitIdentity(x: unknown): GitIdentity | undefined {
 }
 
 /**
- * One gh account of the person's computer (`gh auth status`: every host, every user, and the
- * active one per host). With `accounts`, the machine's gh has the same accounts (`gh auth
- * status` there lists them) in the machine user's own gh config, deleted when the login is
- * forgotten and before a snapshot. `token` may be absent when `token` above is the active
- * github.com one. The active github.com account is the session's login for git.
+ * Local-only Mac `gh` account record used strictly on the user's Mac (picker / local Mac reverse proxy).
+ * NEVER sent to the control plane or to Cloud VMs.
  */
 export type GithubAccount = { host: string; user: string; token: string; active: boolean };
-/** An account as status answers show it: never its token. */
+/** Non-secret account metadata (never includes a token). */
 export type GithubAccountInfo = Omit<GithubAccount, "token">;
 
 export type GithubLoginState = "carried" | "none" | "not_carried";
@@ -142,31 +140,72 @@ export type GithubThreadStatus = {
   githubUser: string | null; // the carried login's account name, when known
   /** Set when the carried token was refused by GitHub (it is dropped then). */
   loginRejected?: boolean;
+  /** True when the session uses the repo-scoped Mac reverse proxy (zero tokens off Mac). */
+  proxy?: boolean;
   repo: string | null; // "owner/name" of the thread's repo
   /** Which credential serves the thread's repo; null when none does (`needs` says why). */
   source: GithubCredentialSource | null;
   needs: GithubErrorCode | null;
-  /** The gh accounts synced to the machine, when the client sent them. */
+  /** The gh accounts associated with this session (no tokens). */
   accounts?: GithubAccountInfo[];
   /** The git identity sent to the machine for this session, when there is one. */
   identity?: GitIdentity;
 };
 
 // ---------------------------------------------------------------------------------------
-// Ext messages, machine agent <-> control plane
+// Ext messages, machine agent <-> control plane <-> client (Mac reverse proxy)
 //
-//   machine -> control  "token"         GithubTokenRequest   (id set)
-//   control -> machine  "token.result"  GithubTokenResult | GithubTokenError (same id)
-//   control -> machine  "forget"        GithubForget         (drop cached credentials; with a
-//                                       sessionId also that session's synced gh accounts)
-//   control -> machine  "accounts"      GithubAccountsSync   (write the person's gh accounts)
-//   control -> machine  "identity"      GitIdentitySync      (the person's git name and email, where the
-//                                       machine has none of its own)
-//   control -> machine  "seal"          (id set) -> "seal.result" {}: before a snapshot, delete
-//                                       every synced account and cached token (the control
-//                                       plane sends "accounts" again after it)
-//   control -> machine  "status"        (id set) -> "status.result" GithubMachineStatus
+//   machine -> control  "token"          (removed; always refused with GithubTokenError no_access)
+//   machine -> control  "proxy.request"  GithubProxyRequest   (id set; relayed to Mac client)
+//   control -> client   "proxy.request"  GithubProxyRequest   (id set)
+//   client  -> control  "proxy.response" GithubProxyResponse  (same id; relayed to machine)
+//   control -> machine  "proxy.response" GithubProxyResponse  (same id)
+//   client  -> control  "proxy.register" GithubProxyRegister  (standing registration on live socket)
+//   control -> machine  "proxy.session"  GithubProxySession   (enable/disable local loopback proxy)
+//   control -> machine  "forget"         GithubForget         (clear proxy state)
+//   control -> machine  "identity"       GitIdentitySync      (the person's git name and email)
+//   control -> machine  "seal"           (id set) -> "seal.result" {}: before a snapshot, clear all
+//                                        proxy state and any legacy synced files
+//   control -> machine  "status"         (id set) -> "status.result" GithubMachineStatus
 // ---------------------------------------------------------------------------------------
+
+export type GithubProxyKind = "git" | "api";
+
+export type GithubProxyRequest = {
+  id: string;
+  sessionId: string;
+  repo: string; // "owner/name"
+  kind: GithubProxyKind;
+  method: string;
+  path: string;
+  query: string;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+};
+
+export type GithubProxyResponse = {
+  id: string;
+  status: number;
+  headers: Record<string, string>;
+  bodyBase64?: string;
+  error?: string;
+};
+
+export type GithubProxyRegister = {
+  threadIds: string[];
+  user: string;
+  host: string;
+};
+
+export type GithubProxySession = {
+  sessionId: string;
+  repo: string | null;
+  user: string;
+  host: string;
+  enabled: boolean;
+};
+
+export type GithubTokenPermissions = Record<string, "read" | "write">;
 
 export type GithubCredentialSource = "app" | "login";
 
@@ -187,12 +226,10 @@ export type GithubTokenResult = {
  * `detail` for `no_access`: the App is not installed on the repo's owner, or it is and the
  * repo is not one it was given.
  */
-export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted";
+export type GithubAccessDetail = "owner_not_installed" | "repo_not_granted" | "policy_denied";
 export type GithubTokenError = { error: string; code: GithubErrorCode; detail?: GithubAccessDetail; repo?: string | null };
 
-/** `keepAccounts`: drop cached tokens only; the session's synced accounts stay (new ones follow). */
 export type GithubForget = { sessionId?: string; repo?: string; keepAccounts?: boolean };
-export type GithubAccountsSync = { sessionId: string; accounts: GithubAccount[] };
 /** control -> machine "identity": the person's git identity, for the machine user's global git config. */
 export type GitIdentitySync = GitIdentity;
 export type GithubMachineStatus = {
@@ -204,52 +241,42 @@ export type GithubMachineStatus = {
   ghConfigDir: string;
   /** The synced accounts gh has now (no tokens). */
   accounts: GithubAccountInfo[];
+  /** Loopback HTTP proxy URL when Mac proxy or PlatformEdge mode is active. */
+  proxyUrl?: string | null;
 };
 
 // ---------------------------------------------------------------------------------------
-// What a machine has, and the env contract
+// What a machine has, and the env contract (ZERO raw GitHub tokens ever enter the VM)
 //
 // Machine-wide (set in the machine agent's own environment, so every harness, terminal and
-// exec inherits it; nothing is written to a git config file, and no token to disk except the
-// synced gh accounts in GH_CONFIG_DIR below):
+// exec inherits it; NO GitHub token is ever written to disk or injected into the VM):
 //
-//   PATH                      starts with a folder holding a `gh` wrapper. Each run asks for a
-//                             fresh token and passes it to the real gh as GH_TOKEN, for that
-//                             one process. A GH_TOKEN/GITHUB_TOKEN or gh login the person set
-//                             up on the machine wins instead.
-//   GIT_CONFIG_COUNT/KEY/VALUE  add `credential.https://github.com.helper` (the cloud-ts
-//                             helper, after any helper the machine already has) and
-//                             `credential.https://github.com.useHttpPath=true` (so the helper
-//                             learns which repo is asked for). A plain
-//                             `git clone https://github.com/owner/name` therefore works with
-//                             no token passed at all, and so does a push an hour later.
-//   CLOUD_TS_GITHUB_SOCK      the unix socket the helper and wrapper ask (the machine agent
-//                             answers from memory, or asks the control plane over its link).
-//   GH_CONFIG_DIR             the machine user's own gh folder (<home>/.config/gh). The person's
-//                             synced gh accounts are written there (hosts.yml, 0600), so the
-//                             real gh sees them and the wrapper hands over to it; nothing else
-//                             holds them on disk. A local machine gets its own folder, never
-//                             this computer's.
-//   credential.helper         also the helper with `--hosts`: a git host other than github.com
-//                             (GitHub Enterprise) gets the synced account for that host.
+//   PATH                      starts with a folder holding a `gh` wrapper. Each run either
+//                             passes the non-secret sentinel GH_TOKEN=cmux-egress-proxy under
+//                             transparent egress (Freestyle TLS -> PlatformEdge) or routes
+//                             through the local zero-token loopback proxy (Mac reverse proxy /
+//                             PlatformEdge). A real GH_TOKEN/GITHUB_TOKEN or manual gh login
+//                             the person explicitly set up on the machine still wins.
+//   GIT_CONFIG_COUNT/KEY/VALUE  wire `include.path` to the machine's dynamic gitconfig (used
+//                             for Mac reverse proxy / PlatformEdge loopback `insteadOf` rules)
+//                             and the helper socket. `git credential get` NEVER pulls raw
+//                             GitHub tokens into the VM.
+//   CLOUD_TS_GITHUB_SOCK      the unix socket the helper and gh wrapper ask (returns only
+//                             `transparent=1`, `proxy=http://127.0.0.1:<port>`, or empty).
+//   GH_CONFIG_DIR             the machine user's own gh folder (<home>/.config/gh); `hosts.yml`
+//                             is never written by cloud-ts.
+//   CLOUD_TS_GITHUB_TRANSPARENT_EGRESS  "1" when Freestyle Outbound TLS injects App auth at the
+//                             network boundary.
+//   CLOUD_TS_GITHUB_EDGE_URL  PlatformEdge loopback proxy base URL when used instead of TLS rules.
 //
-// Per session, in the `beforeSessionStart` env result, only for a thread that names a repo
-// and only when a credential serves that repo:
+// Per session, in `beforeSessionStart` (non-secret metadata only; GIT_TOKEN is NEVER set):
 //
-//   GIT_TOKEN                 a token for the thread's repo, valid now. For one-shot use at
-//                             start (a clone). It is NOT refreshed in the env: anything that
-//                             runs later must go through git or gh, which ask again.
-//   GIT_TOKEN_USER            always "x-access-token" (the https username to pair it with).
-//   GIT_TOKEN_HOST            always "github.com".
-//   GIT_TOKEN_SOURCE          "app" (installation token for that one repo, at most 1 hour)
-//                             or "login" (the person's own token, carried for this session).
-//   GIT_TOKEN_EXPIRES_AT      ms epoch; absent for "login".
-//   CLOUD_TS_GITHUB_SESSION   the session id, so the helper can tell which session asks.
-//                             Without it the helper matches the working folder against the
-//                             machine's session folders.
-//
-// GH_TOKEN and GITHUB_TOKEN are deliberately never set: gh would keep using a stale one.
-// Control-plane features can also call `github.credentialFor(...)` in-process.
+//   GIT_TOKEN_USER            "x-access-token" (for App-covered repos).
+//   GIT_TOKEN_HOST            "github.com".
+//   GIT_TOKEN_SOURCE          "app" (cmux GitHub App) or "login" (Mac reverse proxy).
+//   GIT_TOKEN_EXPIRES_AT      ms epoch (for App-covered repos).
+//   CLOUD_TS_GITHUB_PROXY     "1" when served by the repo-scoped Mac reverse proxy.
+//   CLOUD_TS_GITHUB_SESSION   the session id, so the machine maps requests to the session.
 // ---------------------------------------------------------------------------------------
 
 export const GITHUB_ENV = {
@@ -260,9 +287,15 @@ export const GITHUB_ENV = {
   expiresAt: "GIT_TOKEN_EXPIRES_AT",
   session: "CLOUD_TS_GITHUB_SESSION",
   sock: "CLOUD_TS_GITHUB_SOCK",
+  proxy: "CLOUD_TS_GITHUB_PROXY",
+  edgeUrl: "CLOUD_TS_GITHUB_EDGE_URL",
+  transparentEgress: "CLOUD_TS_GITHUB_TRANSPARENT_EGRESS",
 } as const;
 
 export const GITHUB_TOKEN_USER = "x-access-token";
+
+/** Non-secret sentinel token so `gh` passes its local auth check without any real GitHub token ever existing in the VM. */
+export const GITHUB_PROXY_PLACEHOLDER_TOKEN = "cmux-egress-proxy";
 
 /**
  * A GitHub remote behind a git proxy of the computer itself (`http://127.0.0.1:<port>/github.com/<owner>/<name>.git`,
@@ -293,5 +326,149 @@ export function parseRepoPath(path: string | undefined | null): string | null {
   const owner = parts[0];
   const name = parts[1]?.replace(/\.git$/, "");
   if (!owner || !name || !/^[\w.-]+$/.test(owner) || !/^[\w.-]+$/.test(name)) return null;
+  if (owner === "." || owner === ".." || name === "." || name === "..") return null;
   return `${owner}/${name}`;
+}
+
+export type ProxyValidationResult =
+  | { ok: true; upstreamUrl: string; repo: string }
+  | { ok: false; status: number; error: string };
+
+const GIT_METHODS = new Set(["GET", "POST"]);
+const API_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+const DANGEROUS_GRAPHQL =
+  /\b(?:viewer|user|users|organization|organizations|enterprise|search|sshKey|sshKeys|publicKey|publicKeys|gpgKey|gpgKeys|addSshKey|createSshKey|deleteSshKey|addGpgKey|createPublicKey|updateUser|deleteRepository|transferRepository|createRepository|archiveRepository|createDeployKey|addCollaborator|removeCollaborator|updateOrganization|addOrganizationMember|inviteEnterpriseMember|createEnterpriseOrganization|updateEnvironment|createEnvironment|deleteEnvironment)\b/i;
+
+function hasPathSmuggling(raw: string): boolean {
+  if (!raw || !raw.startsWith("/")) return true;
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f\\?#\s@]/.test(raw)) return true;
+  if (/%2e|%2f|%5c|%00|%0a|%0d/i.test(raw)) return true;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return true;
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f\\?#\s@]/.test(decoded)) return true;
+  const segs = decoded.split("/");
+  if (segs.some((s) => s === "." || s === "..")) return true;
+  if (raw.includes("//") || decoded.includes("//")) return true;
+  return false;
+}
+
+function validateScopedGraphql(repo: string, bodyText: string | undefined): { ok: true } | { ok: false; error: string } {
+  if (!bodyText) return { ok: false, error: "GraphQL proxy request requires a JSON body" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(bodyText);
+  } catch {
+    return { ok: false, error: "GraphQL proxy body must be valid JSON" };
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ok: false, error: "GraphQL proxy body must be a JSON object" };
+  const query = (parsed as { query?: unknown }).query;
+  const variables = (parsed as { variables?: unknown }).variables;
+  if (typeof query !== "string" || !query.trim()) return { ok: false, error: "GraphQL query is required" };
+  if (DANGEROUS_GRAPHQL.test(query)) return { ok: false, error: "GraphQL query references disallowed user, org, key, or admin fields" };
+  const [allowedOwner, allowedName] = repo.toLowerCase().split("/") as [string, string];
+  const vars = variables && typeof variables === "object" && !Array.isArray(variables) ? (variables as Record<string, unknown>) : {};
+  // Every `repository(...)` selection in the query must target the allowed repo (via literals or variables).
+  const repoCalls = [...query.matchAll(/\brepository\s*\(([^)]*)\)/gi)];
+  for (const m of repoCalls) {
+    const args = m[1] ?? "";
+    const ownerLit = /\bowner\s*:\s*"([^"]+)"/.exec(args)?.[1];
+    const ownerVar = /\bowner\s*:\s*\$([A-Za-z_]\w*)/.exec(args)?.[1];
+    const nameLit = /\bname\s*:\s*"([^"]+)"/.exec(args)?.[1];
+    const nameVar = /\bname\s*:\s*\$([A-Za-z_]\w*)/.exec(args)?.[1];
+    const owner = ownerLit ?? (ownerVar && typeof vars[ownerVar] === "string" ? (vars[ownerVar] as string) : undefined);
+    const name = nameLit ?? (nameVar && typeof vars[nameVar] === "string" ? (vars[nameVar] as string) : undefined);
+    if (!owner || !name || owner.toLowerCase() !== allowedOwner || name.toLowerCase() !== allowedName) {
+      return { ok: false, error: "GraphQL query references a repository outside the allowed scope" };
+    }
+  }
+  // Also reject variables naming a different repo if owner/repo/name are supplied without repository() literal.
+  for (const [k, v] of Object.entries(vars)) {
+    if (typeof v !== "string") continue;
+    const kl = k.toLowerCase();
+    if ((kl === "owner" || kl === "repoowner") && v.toLowerCase() !== allowedOwner) {
+      return { ok: false, error: "GraphQL variables reference another repository owner" };
+    }
+    if ((kl === "repo" || kl === "name" || kl === "reponame") && v.toLowerCase() !== allowedName) {
+      return { ok: false, error: "GraphQL variables reference another repository name" };
+    }
+  }
+  return { ok: true };
+}
+
+/**
+ * Strictly validates a repo-scoped GitHub proxy request (used on the Mac bridge and control plane).
+ * Fails closed with 403 for cross-repo access, account/org/key endpoints, path traversal, or disallowed methods.
+ */
+export function validateGithubProxyRequest(
+  req: Pick<GithubProxyRequest, "repo" | "kind" | "method" | "path" | "query">,
+  allowedRepos: Iterable<string>,
+  bodyText?: string,
+  bases?: { webBase?: string; apiBase?: string },
+): ProxyValidationResult {
+  const repo = parseRepoPath(req.repo);
+  if (!repo) return { ok: false, status: 403, error: "invalid repository name" };
+  const allowed = new Set<string>();
+  for (const r of allowedRepos) {
+    const clean = parseRepoPath(r);
+    if (clean) allowed.add(clean.toLowerCase());
+  }
+  if (!allowed.has(repo.toLowerCase())) {
+    return { ok: false, status: 403, error: `repository ${repo} is not allowed for this session` };
+  }
+  const method = String(req.method ?? "").toUpperCase();
+  const path = String(req.path ?? "");
+  const query = String(req.query ?? "").replace(/^\?/, "");
+  if (hasPathSmuggling(path)) {
+    return { ok: false, status: 403, error: "disallowed path or path traversal detected" };
+  }
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are rejected
+  if (/[\u0000-\u001f\u007f]/.test(query)) {
+    return { ok: false, status: 403, error: "invalid query string" };
+  }
+  const webBase = (bases?.webBase ?? "https://github.com").replace(/\/+$/, "");
+  const apiBase = (bases?.apiBase ?? "https://api.github.com").replace(/\/+$/, "");
+  const repoLower = repo.toLowerCase();
+
+  if (req.kind === "git") {
+    if (!GIT_METHODS.has(method)) return { ok: false, status: 403, error: `disallowed git method ${method}` };
+    const m = /^\/([\w.-]+\/[\w.-]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(path);
+    if (!m || m[1]!.toLowerCase() !== repoLower) {
+      return { ok: false, status: 403, error: "git path is outside the allowed repository or service" };
+    }
+    const endpoint = m[2]!;
+    if (endpoint === "info/refs") {
+      if (method !== "GET" || (query !== "service=git-upload-pack" && query !== "service=git-receive-pack")) {
+        return { ok: false, status: 403, error: "disallowed git info/refs request" };
+      }
+    } else {
+      if (method !== "POST" || query !== "") {
+        return { ok: false, status: 403, error: `disallowed git ${endpoint} request` };
+      }
+    }
+    return { ok: true, repo, upstreamUrl: `${webBase}/${repo}.git/${endpoint}${query ? `?${query}` : ""}` };
+  }
+
+  if (req.kind === "api") {
+    if (!API_METHODS.has(method)) return { ok: false, status: 403, error: `disallowed API method ${method}` };
+    const m = /^\/repos\/([\w.-]+\/[\w.-]+)(\/.*)?$/.exec(path);
+    if (!m || m[1]!.toLowerCase() !== repoLower) {
+      return { ok: false, status: 403, error: "API path is outside the allowed repository scope" };
+    }
+    const rest = m[2] ?? "";
+    if (rest === "/graphql") {
+      if (method !== "POST") return { ok: false, status: 403, error: "GraphQL endpoint requires POST" };
+      const gql = validateScopedGraphql(repo, bodyText);
+      if (!gql.ok) return { ok: false, status: 403, error: gql.error };
+      return { ok: true, repo, upstreamUrl: `${apiBase}/graphql` };
+    }
+    return { ok: true, repo, upstreamUrl: `${apiBase}${path}${query ? `?${query}` : ""}` };
+  }
+
+  return { ok: false, status: 403, error: "unknown GitHub proxy request kind" };
 }

@@ -102,6 +102,34 @@ fn env_exclude_removes_names_last_but_keeps_acpmux_wiring() {
     assert!(!has(crate::agent_env::EXCLUDE_MARKER));
 }
 
+#[test]
+fn a_session_exports_tool_identity_aliases() {
+    let profile: HarnessProfile = serde_json::from_value(serde_json::json!({
+        "argv": ["/usr/bin/true"],
+        "family": "codex",
+        "env": {(crate::agent_env::EXCLUDE_MARKER): "CMUX_AGENT_*"}
+    }))
+    .unwrap();
+    let command = harness_command(
+        "codex",
+        &profile,
+        &std::env::temp_dir(),
+        None,
+        Some(("session-id", "lane")),
+    )
+    .unwrap();
+    let env: std::collections::BTreeMap<_, _> = command_env(&command).into_iter().collect();
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(
+        env.get(crate::agent_tools::AGENT_SESSION_ID_ENV).map(String::as_str),
+        Some("session-id")
+    );
+    assert_eq!(env.get(crate::agent_tools::AGENT_HARNESS_ENV).map(String::as_str), Some("codex"));
+}
+
 /// A daemon started by a bounded command holds its `CMUX_DEADLINE`: an agent it starts
 /// must not, or the fleet's orphan reaper ends the agent once the bound passes.
 #[test]
@@ -116,6 +144,13 @@ fn an_agent_never_inherits_a_tool_calls_deadline() {
         .map(|(key, _)| key.to_string_lossy().into_owned())
         .collect();
     for key in CALL_BOUND_ENV {
+        assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
+    }
+    for key in [
+        crate::agent_tools::AGENT_SESSION_ENV,
+        crate::agent_tools::AGENT_SESSION_ID_ENV,
+        crate::agent_tools::AGENT_HARNESS_ENV,
+    ] {
         assert!(removed.iter().any(|k| k == key), "{key} must be removed: {removed:?}");
     }
 }
@@ -614,6 +649,45 @@ fn an_agent_never_inherits_another_harness_login() {
         env.iter().find(|(k, _)| k == "ANTHROPIC_API_KEY").map(|(_, v)| v.as_str()),
         Some("own")
     );
+}
+
+/// A gateway launcher's Codex (`sr2 codex app-server`) runs as the launcher, with exactly the
+/// words a plain `codex app-server` launch gets after its `codex` word: the options acpmux adds
+/// (a hoisted `-c`) go to Codex, never before the launcher's subcommand, and `CODEX_PATH` does
+/// not replace the launcher, which picks its own codex.
+#[test]
+fn a_gateway_launchers_codex_gets_codexs_words_after_its_codex() {
+    let profile = |argv: &[&str], env: &[(&str, &str)]| crate::config::HarnessProfile {
+        kind: crate::config::HarnessKind::Acp,
+        argv: argv.iter().map(|a| (*a).to_owned()).collect(),
+        env: env.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect(),
+        description: None,
+        fallback: None,
+        family: Some("codex".into()),
+        models: vec![],
+        model: None,
+        effort: None,
+        policy: None,
+    };
+    let built = |p: &crate::config::HarnessProfile| {
+        let cmd = harness_command("codex-sr2", p, &std::env::temp_dir(), None, None).unwrap();
+        let program = cmd.as_std().get_program().to_string_lossy().into_owned();
+        let args: Vec<String> =
+            cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        (program, args)
+    };
+    let tail = ["app-server", "-c", "personality=\"pragmatic\""];
+    let (_, plain) = built(&profile(&[&["codex"][..], &tail].concat(), &[]));
+    let (program, args) = built(&profile(
+        &[&["/opt/gw/sr2", "codex"][..], &tail].concat(),
+        &[("CODEX_PATH", "/opt/other/codex")],
+    ));
+    assert_eq!(program, "/opt/gw/sr2");
+    assert_eq!(args.first().map(String::as_str), Some("codex"), "{args:?}");
+    assert_eq!(args[1..], plain[..], "{args:?}");
+    let sub = args.iter().position(|a| a == "app-server").expect("app-server");
+    let config = args.iter().position(|a| a == "personality=\"pragmatic\"").expect("-c");
+    assert!(0 < config && config < sub, "{args:?}");
 }
 
 /// No agent ever starts with the background gateway priority, so no process it starts (a

@@ -480,7 +480,9 @@ pub(super) fn with_route_hint(mut error: Value, socket: &std::path::Path) -> Val
          cmux tab; report the error instead.",
         socket.display()
     );
-    error["message"] = Value::String(hint);
+    if let Some(fields) = error.as_object_mut() {
+        fields.insert("message".to_owned(), Value::String(hint));
+    }
     error
 }
 

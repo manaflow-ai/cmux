@@ -80,12 +80,9 @@ fn mirror_and_wanted_calls_match_the_rust_window_change() {
         let mut hello = Bytes { ptr: std::ptr::null_mut(), len: 0 };
         acpmux_client_take_send(handle, &mut hello);
         acpmux_client_bytes_free(hello);
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+            .unwrap()
+            .encode();
         assert_eq!(
             acpmux_client_received(handle, hello.as_ptr(), hello.len(), &mut consumed),
             ACPMUX_CLIENT_OK
@@ -109,12 +106,9 @@ fn mirror_and_wanted_calls_match_the_rust_window_change() {
         let c_value: serde_json::Value =
             serde_json::from_slice(std::slice::from_raw_parts(change.ptr, change.len)).unwrap();
         let mut rust = acpmux_client::Client::<serde_json::Value>::connected_v2();
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+            .unwrap()
+            .encode();
         rust.received(&hello);
         let mut rust_sub = Sub::new("m", "list");
         rust_sub.rows = Some("v1".into());
@@ -153,12 +147,9 @@ fn folder_changes_are_readable_through_the_ffi_json_surface() {
         let mut hello_request = Bytes { ptr: std::ptr::null_mut(), len: 0 };
         acpmux_client_take_send(handle, &mut hello_request);
         acpmux_client_bytes_free(hello_request);
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+            .unwrap()
+            .encode();
         assert_eq!(
             acpmux_client_received(handle, hello.as_ptr(), hello.len(), &mut consumed),
             ACPMUX_CLIENT_OK
@@ -354,12 +345,9 @@ fn one_handle_carries_a_chat_through_each_c_function() {
         let reply = format!("{{\"id\":{},\"result\":{{\"upgrade\":true}}}}\n", upgrade["id"]);
         give(handle, reply.as_bytes());
         sent_requests(handle);
-        let hello = Frame::json(
-            FrameKind::Hello,
-            &HelloReply { daemon_id: "d".into(), limits: Limits::default() },
-        )
-        .unwrap()
-        .encode();
+        let hello = Frame::json(FrameKind::Hello, &HelloReply::new("d", Limits::default()))
+            .unwrap()
+            .encode();
         give(handle, &hello);
         let subs = sent_requests(handle);
         let chat_sub = subs.iter().find(|sub| sub["params"]["sid"] == "c").unwrap();
