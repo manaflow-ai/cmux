@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextCrashReporting
 import CmuxNextDaemon
+import CmuxNextDebugSettings
 import CmuxNextDesign
 import CmuxNextHangReports
 
