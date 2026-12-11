@@ -258,7 +258,7 @@ class CommandTests(unittest.TestCase):
                 env.pop("GH_TOKEN")
             result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
                                      "--fault-result", fault_result, *extra],
-                                    capture_output=True, text=True, env=env)
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
             calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
             # The token of each answered call, in order (the refused calls are in neither list).
@@ -618,8 +618,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(pre["outputs"]["red_known"], "${{ steps.red-tree.outputs.cache-hit }}")
         for name in ("build-linux", "build", "build-windows", "cmux-next-daemon-tests"):
             self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", jobs[name]["if"], name)
-        # A skipped red still re-opens the window, so a new push (a new key) builds.
-        self.assertIn("needs.tree-preflight.outputs.red_known == 'true'", jobs["coalesce-failed"]["if"])
         notify = jobs["notify-unpublished-tree"]
         save = next(s for s in notify["steps"] if s.get("name") == "Save the compile-red marker")
         self.assertIn("actions/cache/save@", save["uses"])

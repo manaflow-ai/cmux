@@ -92,11 +92,24 @@ public struct WorkspaceSpawn: Sendable {
     /// One read of the placement `setting` for the create of `key` into `window`: tells the close-selection `rule` of
     /// the relation the create starts (``closeRelation(setting:)``), before the window can show it, and returns
     /// ``placement(setting:)``. A second read of the setting is a second walk of the sidebar's rows.
+    ///
+    /// A create that starts a relation is a person's own New Workspace (the key, the +, the menu, the palette). While
+    /// its row keeps the current anchor it joins that workspace's group under every setting, so `rows`, the window's
+    /// sidebar, first opens the folded groups that hide that workspace
+    /// (``SidebarModel/openGroups(forNewWorkspaceOn:from:)``): the new row shows. `machine` is the new workspace's;
+    /// nil (its daemon is not connected: the create fails) opens nothing. Every other create (the command line, an
+    /// agent, a script, a move, a duplicate) starts no relation and leaves a folded group folded.
     @MainActor
-    public func placement(setting: NewWorkspaceDefaultSlot, opening key: String, in window: String?,
-                          tells rule: WindowCloseSelection) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
-        if let window { rule.expect(key, in: window, relation: closeRelation(setting: setting)) }
-        return placement(setting: setting)
+    public func placement(setting: NewWorkspaceDefaultSlot, opening key: String, in window: String?, tells rule: WindowCloseSelection,
+                          on machine: CmuxNextSidebar.MachineID? = nil,
+                          rows: SidebarModel? = nil) -> (row: NewWorkspaceDefaultSlot?, rule: NewWorkspaceDefaultSlot?) {
+        let relation = closeRelation(setting: setting)
+        if let window { rule.expect(key, in: window, relation: relation) }
+        let placed = placement(setting: setting)
+        if window != nil, relation != .none, let machine, let current = placed.row?.current {
+            rows?.openGroups(forNewWorkspaceOn: machine, from: SidebarWorkspaceID(current))
+        }
+        return placed
     }
 
     /// The close-selection relation this create into a window starts (plans/cmux-next/close-focus.md, "One
@@ -361,33 +374,5 @@ public struct TerminalStart: Sendable, Equatable {
         self.env = env
         self.keep = keep
         self.cwd = cwd
-    }
-}
-
-/// Whether a window that asks for a workspace of a Cloud machine waits for it (a relaunch: the machine list or its
-/// daemon still loading) instead of replacing the request (`WindowController.showWorkspace`).
-public struct CloudWorkspaceWait: Sendable, Equatable {
-    /// Signed in to Cloud, or the sign-in is still restoring.
-    public var signedIn: Bool
-    /// The account's machine list has loaded.
-    public var machinesLoaded: Bool
-    /// Whether the machine runs (or starts); nil when it has no session.
-    public var machineLive: Bool?
-    /// Its daemon's tree is mirrored.
-    public var mirrored: Bool
-
-    public init(signedIn: Bool, machinesLoaded: Bool, machineLive: Bool?, mirrored: Bool) {
-        self.signedIn = signedIn
-        self.machinesLoaded = machinesLoaded
-        self.machineLive = machineLive
-        self.mirrored = mirrored
-    }
-
-    /// Waits while signed in and the list has not loaded, or while the machine runs and its tree is not mirrored yet.
-    public var waits: Bool {
-        guard signedIn else { return false }
-        guard machinesLoaded else { return true }
-        guard let machineLive else { return false }
-        return machineLive && !mirrored
     }
 }
