@@ -1573,6 +1573,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_two_mac_viewer_bye.py"
 
 [[test]]
+path = "tests/test_ui_edit_to_see.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ui_font.py"
 lane = "linux-guard"
 

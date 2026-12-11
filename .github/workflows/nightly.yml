@@ -291,86 +291,37 @@ jobs:
             /scripts/fuzz/macos-matrix/images.json
           sparse-checkout-cone-mode: false
       - &ci-infra-scripts
-        name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
+        name: Run cmux-infra's CI scripts from the checked-in pin
+        # The synchronized cmux-infra copy is checked into this repository; every alias reuses it locally instead of
+        # downloading ci-infra/stable again. The pin remains in the step summary and CI_INFRA_SHA for warm-checkout's
+        # local relay.
         # Why: docs/ci/nightly-workflow-notes/timeout-minutes-3.md
         timeout-minutes: 3
         working-directory: ${{ github.workspace }}
         shell: bash
-        env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           set -euo pipefail
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
-          ref=refs/heads/ci-infra/stable how=ci-infra/stable
-          if [ -n "${CI_INFRA_PIN:-}" ]; then
-            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
-            else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
-          fi
-          # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
-          fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
-          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
+          fail() { echo "::warning::$1: this job runs its checked-in scripts/ci"; exit 0; }
+          src="$GITHUB_WORKSPACE/scripts/ci"
+          [ -d "$src" ] || { echo "cmux-infra overlay: no scripts/ci checkout yet"; exit 0; }
+          pin="$GITHUB_WORKSPACE/.github/ci-infra.pin"
+          [ -f "$pin" ] || { echo "cmux-infra overlay: no checked-in pin yet"; exit 0; }
+          sha=$(tr -d '[:space:]' < "$pin") || fail "could not read .github/ci-infra.pin"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail ".github/ci-infra.pin is not a full commit sha"
+          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
+          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) (checked in at .github/ci-infra.pin)" >> "$GITHUB_STEP_SUMMARY"
+          work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the CI script overlay"
           trap 'rm -rf "$work"' EXIT
-          # Why: docs/ci/nightly-workflow-notes/find-github-workspace-maxdepth-4-type-d-path-scr.md
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
+          find "$GITHUB_WORKSPACE" -maxdepth 4 \
+            -path "$src" -prune -o \
+            -path '*/node_modules/*' -prune -o \
+            -type d -path '*/scripts/ci' -print \
             > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
           if [ ! -s "$work/checkouts" ]; then
             echo "cmux-infra overlay: no scripts/ci checkout yet"
             exit 0
           fi
-          # Why: docs/ci/nightly-workflow-notes/t-work-tree.md
-          t="$work/tree"
-          g() { git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
-          git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
-            && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
-          # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
-          what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
-          missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
-          # A pin GitHub says is missing (a hand-set vars.CI_INFRA_PIN naming a cmux-infra commit, never published to
-          # cmux's ci-infra/stable) takes ci-infra/stable, never the in-tree copy: the in-tree scripts/ci lacks the
-          # nightly-steps the workflow calls, and decide died on exit 127 (runs 48611098199, 48612366996, 2026-12-10).
-          unpin() {
-            echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
-            ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)"
-            what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
-            missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
-          }
-          # The bound kills the whole process group: run 48627729652's alarm killed only the git it exec'd, and the
-          # fetch and remote-https it had started outlived the step (refuse_stray_processes.py failed the job).
-          got= try=0
-          while [ "$try" -lt 2 ]; do
-            try=$((try + 1))
-            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
-              got=git; break
-            fi
-            sed 's/^/  git: /' "$work/fetch.err" >&2 || true
-            if grep -qiE "couldn't find remote ref|not our ref|unadvertised object" "$work/fetch.err"; then
-              [ "$ref" != refs/heads/ci-infra/stable ] || fail "$missing"
-              unpin; try=0; continue
-            fi
-            sleep 5
-          done
-          if [ -z "$got" ]; then
-            echo "both git tries of $what failed; trying codeload.github.com"
-            code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
-              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
-            if [ "$code" = 404 ] && [ "$ref" != refs/heads/ci-infra/stable ]; then
-              unpin
-              code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
-                "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
-            fi
-            [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
-            [ "$code" = 200 ] || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code"
-            rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
-              || fail "codeload's tarball of $what did not unpack"
-            got=codeload
-          fi
-          src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
-          sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
-          echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
-          echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
           n=0
-          # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
           while IFS= read -r d; do
             hit=
             for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
@@ -484,6 +435,7 @@ jobs:
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
+            /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
