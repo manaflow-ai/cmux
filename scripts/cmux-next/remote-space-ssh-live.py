@@ -1316,7 +1316,8 @@ def d3_page_pick():
                                   and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal")), None), "the New Tab page", 30) or {}
     field = wait(lambda: (lambda r: r if (r.get("elements") or []) else None)(
         chat("query", tab=page_tab.get("id"), selector=".nt-field, .acpmux-newtab-field")), "the New Tab page's field", 30) if page_tab.get("id") else None
-    url = f"http://localhost:{PORT}/?d3=page-pick"
+    # A page of the host's server that names the host (`/` with a query is its 404: rs-chatp-5's T9 read "not found").
+    url = f"http://localhost:{PORT}/chat-link?d3=page-pick"
     if not field:
         record("terminal", "T9", "UNVERIFIED", why="the New Tab page beside the host terminal showed no field", opened=opened, page_tab=page_tab)
     else:
@@ -1344,16 +1345,16 @@ def d3_page_pick():
         shown = selected_tab_of(tab.get("id"))  # the person sees the new tab: it is its pane's selected tab
         if tab.get("id"):
             act("tab.focus", target={"kind": "tab", "id": tab["id"]})
-        page = wait(lambda: (lambda s: s if "cmux proxy demo" in s or "DECOY" in s else None)(page_text(tab.get("id"))), "T9's page", 30) or ""
+        page = wait(lambda: (lambda s: s if "chat link host=" in s or "DECOY" in s else None)(page_text(tab.get("id"))), "T9's page", 30) or ""
         eval_reply = rpc("browser.page.eval", {"tab": tab.get("id"), "script": "JSON.stringify({href: location.href, ready: document.readyState, "
                          "title: document.title, body: document.body ? document.body.innerText.length : null, html: document.documentElement.outerHTML.slice(0, 200)})"}) if tab.get("id") else None
-        if "cmux proxy demo" not in page:
+        if f"chat link host={host_name}" not in page:
             eval_reply = {"page_state": eval_reply, "snapshot": rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "t9-page.png")})}
-        hops, by_daemon = daemon_hops(mark, "/?d3=page-pick")
+        hops, by_daemon = daemon_hops(mark, "/chat-link?d3=page-pick")
         decoy_new = gets(S["decoy_log"])[decoy_before:]
         where = pane_origin(tab.get("pane"), tab.get("id"))
         made = new_browsers()
-        check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new and len(made) == 1
+        check("terminal", "T9", f"chat link host={host_name}" in page and "DECOY" not in page and by_daemon and not decoy_new and len(made) == 1
               and shown == tab.get("id"), selected_before_focus=shown, host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
               hops=hops[-2:], decoy_gets=decoy_new[:3], origin=where.get("tabs"), href=eval_reply,
               new_browser_tabs=[{k: t.get(k) for k in ("id", "url", "pane", "workspace")} for t in made][:4],
