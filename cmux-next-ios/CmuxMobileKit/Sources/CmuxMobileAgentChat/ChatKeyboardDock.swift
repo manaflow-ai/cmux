@@ -849,7 +849,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         } else if positionedInitially, surface.following {
             // Inside the keyboard's animation the newest turn rides the stack frame by frame and the
             // top of the transcript is covered; room the follow holds and a running chase ride too.
-            y += bottomDelta
+            var ride = bottomDelta
+            // `chat.composerRide` at `together`: room the stack gives back with no animation around it
+            // (the composer collapsing after a send, a line deleted) goes first to the rows that wait
+            // under the stack. Riding the stack down there dropped every row by the stack's change
+            // (54 to 69 pt in one frame at a send), for the chase to lift them again.
+            if ride < 0, ChatComposer.ridesTogether, UIView.inheritedAnimationDuration == 0 {
+                let waiting = bottomOffset.y - (y + ride)
+                if waiting > 0.5 {
+                    ride += min(-ride, waiting)
+                    #if DEBUG
+                    notePlace("give", by: ride - bottomDelta)
+                    #endif
+                }
+            }
+            y += ride
             y = follow(from: y)
         } else if positionedInitially {
             // A reader scrolled up keeps what sits right above the stack right above it

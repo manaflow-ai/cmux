@@ -88,14 +88,14 @@ final class ChatInsetShiftUITests: XCTestCase {
 
     /// Fresh launches of each arm a scenario makes in one test, the arms in turn.
     static let rounds = 4
-    /// The trial's fixes (`ZeroTrial.fixes` at 578bd67af479), each as its own launch argument: the
+    /// The trial's fixes (`ZeroTrial.fixes` at f9be3b364798, 19 pairs), each as its own launch argument: the
     /// argument domain holds for the whole launch, so the fixes read once a launch get it too.
     static let trial: [String: String] = [
-        "tabs.stillsOnOpen": "settled", "chat.rowText": "picture", "chat.cellFit": "cell", "chat.roomEdge": "glide",
-        "chat.streamTail": "ahead", "chat.streamEnd": "ahead", "tabs.stillsAtRest": "hold", "workspaces.pageReads": "listed",
-        "workspaces.scopeRead": "once", "resources.diskRead": "away", "chat.openLand": "resting", "chat.nativeKinds": "sized",
-        "chat.editedCard": "reserved", "chat.openArrival": "rise", "chat.openEmpty": "known", "chat.discloseRows": "spring",
-        "chat.relayoutHold": "reader", "chat.readerClamp": "live",
+        "tabs.stillsOnOpen": "settled", "chat.cellFit": "cell", "chat.roomEdge": "glide", "chat.streamTail": "ahead",
+        "chat.streamEnd": "ahead", "tabs.stillsAtRest": "hold", "workspaces.pageReads": "listed", "workspaces.scopeRead": "once",
+        "resources.diskRead": "away", "chat.openLand": "resting", "chat.nativeKinds": "sized", "chat.editedCard": "reserved",
+        "chat.openArrival": "rise", "chat.openEmpty": "known", "chat.discloseRows": "spring", "chat.relayoutHold": "reader",
+        "chat.readerClamp": "live", "tabs.pageInsets": "placed", "shell.tabBarApply": "frame",
     ]
     /// A scenario's own fix, run on the trial's fixes; one without an entry runs the trial's two arms only.
     static let fix: [String: [String: String]] = [
