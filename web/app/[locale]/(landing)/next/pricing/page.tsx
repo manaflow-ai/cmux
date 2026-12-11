@@ -36,7 +36,7 @@ export default async function NextPricingPage() {
           })}
         </p>
       </main>
-      <SiteFooter />
+      <SiteFooter edition="next" />
     </div>
   );
 }

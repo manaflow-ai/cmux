@@ -34,7 +34,7 @@ export default async function NextDocsLayout({ children }: { children: React.Rea
     <NextIntlClientProvider messages={messages}>
       <div className="min-h-screen">
         <SiteHeader section="docs" edition="next" wide />
-        <NextDocsNav sections={sections} footer={<SiteFooter />}>
+        <NextDocsNav sections={sections} footer={<SiteFooter edition="next" />}>
           {children}
         </NextDocsNav>
       </div>
