@@ -1416,6 +1416,10 @@ try {
       console.log(
         `  ${name}: idle windows ${idleWindows.map((v) => v.toFixed(2)).join(", ")}; streaming ${streamWindows.map((v) => v.toFixed(2)).join(", ")} (ms/chunk ${streamMsPerChunk.map((v) => v.toFixed(2)).join(", ")})`,
       );
+      // SHRINK_HIDDEN=1 (experiment): the hidden pages' viewports shrink to 1 px, so each transcript's window mounts one row
+      // and the PSS shows what their row DOM and fibers cost.
+      if (process.env.SHRINK_HIDDEN === "1" && name.startsWith("grown"))
+        for (const { page } of pages.slice(0, -1)) await page.setViewportSize({ width: 800, height: 1 });
       await new Promise((resolve) => setTimeout(resolve, 1000));
       for (const { cdp } of pages) await cdp.send("HeapProfiler.collectGarbage");
       await new Promise((resolve) => setTimeout(resolve, 1500));
