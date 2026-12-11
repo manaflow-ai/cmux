@@ -71,7 +71,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
     'phone-sim-rig-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
     'rc-intel-dry-run.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
-     {'dispatch', 'verdict'}),
+     {'build', 'dispatch', 'verdict'}),
     'cmux-next-chromium-currency.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'start'}),
     'cmux-next-chromium-staleness.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -205,6 +205,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'nightly-next-release-follow.yml': ('nightly release follow-up uses the first-attempt nightly secret JIT label and the retry secret JIT label literally so a stuck first VM can be retried on the general secret VM',
+     {'follow'}),
 }
 
 
