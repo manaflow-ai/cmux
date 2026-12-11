@@ -19,13 +19,17 @@ thing you click is, and how fast it moves. The numbers live in `webviews/src/ui/
   glyph 10 px from the words. The count keeps tabular numerals so the chevrons do not move as it changes.
   Today: the composer hat 10, the question card 11.5, the version switcher 11.
 - **A label and its chevron** (`label ⌄`: a menu trigger, a picker chip such as the composer strip's host,
-  folder and model, a transcript row's fold, a sender's chip with its row chevron) is one control, so it is
+  folder and model, a message row's fold, a sender's chip with its row chevron) is one control, so it is
   measured in ink: **3 to 8 px** from the last visible letter's ink to the chevron's ink. One token sets
   it: `--grid-chevron-gap` (4 px, `schemas/layout-grid/layout-grid.json`, also Swift
   `LayoutGrid.chevronGap`) is the box gap between the label and the 12 px chevron, which with the glyph's
   side bearing gives about 6 px of air. The web alias is `--ui-disclosure-gap` (`webviews/src/ui/ghost.css`);
   a control never sets its own margin, gap or negative pull on its chevron. These are the chevrons Leo
   pictured.
+- **A top-level tool-call disclosure** belongs at the row's trailing edge, after its status or duration
+  metadata. Nested tool steps keep the label grammar above. The detector is
+  `webviews/test/transcript-chevron-after-label.test.ts`, which checks the edge for tool calls and the
+  3 to 8 px label gap for message and chip controls.
 - **After a chip's box** (a sender's link chip ending a line, a pill with a fill): the chevron's ink stands
   at least 8 px (`--grid-gap`) from the chip's edge; the chip's padding is not room.
 - **Draw it with the shared pair.** Web: `<DisclosureFace>{label}</DisclosureFace>`

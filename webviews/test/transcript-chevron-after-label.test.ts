@@ -1,11 +1,11 @@
-// Every transcript disclosure chevron sits right after its label's words (Leo, 2026-11-03: "this how
-// chatgpt does their chevrons"): small, muted, never parked at the row's far edge. For Codex parity
-// (Lucas, 2026-11-06) it points right while closed and down while open. A label cut with an ellipsis
-// keeps its chevron right after the visible words. design/chat-transcript.md "Chevron after the label".
+// Message and chip disclosure chevrons sit right after their label's words (Leo, 2026-11-03: "this
+// how chatgpt does their chevrons"). Top-level tool-call disclosures trail their metadata. For
+// Codex parity (Lucas, 2026-11-06) a closed chevron points right and an open one points down. A
+// label cut with an ellipsis keeps message chevrons right after the visible words.
 //
 // Measured in Chromium over the transcript gallery scenes, at a wide and a narrow pane:
-// - every laid-out chevron (an opened group's inner steps too, whose chevron shows on hover) starts
-//   between MIN_GAP and MAX_GAP px after the right edge of the last visible words before it on its line
+// - every message or chip chevron (an opened group's inner steps too, whose chevron shows on hover)
+//   starts between MIN_GAP and MAX_GAP px after the right edge of the last visible words before it on its line
 //   (never on the words: Leo, 2026-11-27, on a sender's chip and machine with the chevron touching
 //   them, "these chevrons are too close dont we have any guidelines for these yet?";
 //   docs/cmux-next/ui-guidelines.md);
@@ -107,6 +107,8 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     preview: number | null;
     /** Whether the words it follows are a trailing status or duration, not the label. */
     trail: boolean;
+    /** Whether this is a top-level tool-call disclosure, which belongs at the row's trailing edge. */
+    tool: boolean;
     width: number;
     height: number;
     edge: number;
@@ -173,6 +175,10 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         const glyph = path.getBoundingClientRect();
         let gap: number | null = null;
         let trail = false;
+        const tool =
+          chevron.matches(".cv-disclosure-chevron.cv-tool__chevron") &&
+          chevron.parentElement?.matches(".cv-tool") === true &&
+          chevron.parentElement.parentElement?.matches(".cv-tools") === true;
         let row: Element = chevron;
         // The nearest box around the chevron that holds words before it on its line: its own toggle,
         // or the line a chevron-only toggle sits on.
@@ -208,6 +214,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
           chip,
           preview,
           trail,
+          tool,
           width: glyph.width,
           height: glyph.height,
           edge: line.right - glyph.right,
@@ -260,10 +267,16 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
         // After its label's words, never after a trailing status or duration at the line's end.
         // A live "Working for" line holds its clock twice (the sizer and the ticking one): its gap is
         // measured over both, so it is left to the chevron-column test.
-        const far = (await of(scene, width)).filter(
-          ({ gap, trail, row }) =>
-            !row.includes("Working for") && (trail || gap === null || gap < MIN_GAP - 0.5 || gap > MAX_GAP + 0.5),
-        );
+        const far = (await of(scene, width))
+          .filter(({ tool }) => !tool)
+          .filter(
+            ({ gap, trail, row }) =>
+              !row.includes("Working for") && (trail || gap === null || gap < MIN_GAP - 0.5 || gap > MAX_GAP + 0.5),
+          );
+        expect(far).toEqual([]);
+      });
+      test(`${name}: top-level tool-call chevrons trail the row`, async () => {
+        const far = (await of(scene, width)).filter(({ tool }) => tool).filter(({ edge }) => edge < -0.5 || edge > 1.5);
         expect(far).toEqual([]);
       });
       test(`${name}: a chevron after a chip starts at least ${MIN_CHIP_GAP}px from it`, async () => {

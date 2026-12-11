@@ -1,4 +1,5 @@
-// Transcript carets follow their labels through hover, focus and nested expansion.
+// Tool-call carets trail their rows, while message carets follow their labels through hover, focus
+// and nested expansion.
 // Durations remain trailing and the message toggle still covers the blank part of its row.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
@@ -74,12 +75,18 @@ await requireBrowserLane("agent-pane-transcript-chevron-column.test.ts", async (
               return {
                 gap: caret.left - label.right,
                 token: Number.parseFloat(getComputedStyle(row).getPropertyValue("--cv-disclosure-gap")),
+                tool: Boolean(row.querySelector(".cv-tools > .cv-tool > .cv-disclosure-chevron.cv-tool__chevron")),
+                edge: row.getBoundingClientRect().right - caret.right,
               };
             }),
           );
-        expect(inlineGaps.every(({ gap, token }) => Number.isFinite(token) && gap >= -0.5 && gap <= token + 0.5)).toBe(
+        const messageGaps = inlineGaps.filter(({ tool }) => !tool);
+        expect(messageGaps.every(({ gap, token }) => Number.isFinite(token) && gap >= -0.5 && gap <= token + 0.5)).toBe(
           true,
         );
+        const toolEdges = inlineGaps.filter(({ tool }) => tool).map(({ edge }) => edge);
+        expect(toolEdges.length).toBeGreaterThan(0);
+        expect(toolEdges.every((edge) => edge >= -0.5 && edge <= 1.5)).toBe(true);
         const action = await command.evaluate((row) => {
           const meta = row.querySelector(".cv-command__meta")!.getBoundingClientRect();
           const chevron = row.querySelector(".cv-tool__chevron")!.getBoundingClientRect();

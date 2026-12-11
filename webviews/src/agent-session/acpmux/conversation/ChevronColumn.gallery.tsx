@@ -150,7 +150,7 @@ export default componentEntry<Record<string, never>>({
   variants: {
     light: {
       props: {},
-      note: "Light: every collapsible transcript row keeps its disclosure caret inline after the label.",
+      note: "Light: tool-call disclosure carets trail the row, while message carets stay after their labels.",
       play: checkInlineCaret,
     },
     dark: {
