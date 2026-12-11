@@ -15,7 +15,7 @@ ours: the What's New Ledger page, the update card and its popover.
 ```
 title: Every chat on your Mac, in one place
 category: new                       (new | improved | fixed | security)
-docs: https://cmux.com/docs/next/agents   (optional)
+docs: https://cmux.com/next/docs/agents   (optional)
 
 cmux finds your Claude Code, Codex and other agent chats on this Mac and lists them in All
 chats at the bottom of the sidebar. Open one to resume it.

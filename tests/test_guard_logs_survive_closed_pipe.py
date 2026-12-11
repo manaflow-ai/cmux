@@ -368,7 +368,7 @@ class SeedZigWatchdog(GuardFixture):
             http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
             """))
         server_proc = subprocess.Popen([sys.executable, "-I", str(server), str(port), str(started)],
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, stdin=subprocess.DEVNULL)
         self.addCleanup(self._stop, server_proc)
         for _ in range(50):
             with socket.socket() as probe:
@@ -382,7 +382,7 @@ class SeedZigWatchdog(GuardFixture):
             f'.{{ .dependencies = .{{ .hang = .{{ .url = "http://127.0.0.1:{port}/hang.tar.gz", .hash = "N-hang" }}, }} }}\n')
         seed_timeout = 4
         env = {**os.environ, "CMUX_ZIG_MIRROR_ONLY": "0", "CMUX_ZIG_LOCK": str(self.tmp / "no.lock"),
-               "CMUX_ZIG_SEED_TIMEOUT": str(seed_timeout), "TMPDIR": str(self.tmp)}
+               "CMUX_ZIG_SEED_TIMEOUT": str(seed_timeout), "TMPDIR": str(self.tmp)}  # short knob: 4 s, the seed fetch bound under test: the local server hangs on purpose, so the bound firing is the behaviour
         env.pop("CI", None)
         read_end, write_end = os.pipe()
         began = time.monotonic()

@@ -242,16 +242,6 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     );
   }
 
-  return (
-    <div className="cmux-add-device" ref={rootRef} data-screen={snapshot.screen}>
-      {snapshot.screen === "home" && renderHome(snapshot)}
-      {snapshot.screen === "pair" && renderPair(snapshot, snapshot.invite ?? { kind: "minting" })}
-      {snapshot.screen === "enterCode" && renderEnterCode()}
-      {snapshot.screen === "installNewDevice" && renderInstall(snapshot)}
-      {snapshot.screen === "network" && renderNetwork(snapshot)}
-    </div>
-  );
-
   function renderHome(snap: AddDeviceSnapshot) {
     const primaryCopied = copiedKey === "primary";
     return (
@@ -508,6 +498,7 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
     if (invite.kind === "review" || invite.kind === "approving" || invite.kind === "approveFailed") {
       const busy = invite.kind === "approving";
       const errorText = confirmError ?? (invite.kind === "approveFailed" ? invite.error : undefined);
+      // retry-prompt-ok: approving a device is a security decision the person makes again; never automatic
       const confirmLabel = busy ? "Confirming…" : invite.kind === "approveFailed" ? "Try Again" : "Confirm";
 
       return (
@@ -886,4 +877,14 @@ export function AddDeviceSheetPage({ client }: { client: PageClient | null }) {
       </>
     );
   }
+
+  return (
+    <div className="cmux-add-device" ref={rootRef} data-screen={snapshot.screen}>
+      {snapshot.screen === "home" && renderHome(snapshot)}
+      {snapshot.screen === "pair" && renderPair(snapshot, snapshot.invite ?? { kind: "minting" })}
+      {snapshot.screen === "enterCode" && renderEnterCode()}
+      {snapshot.screen === "installNewDevice" && renderInstall(snapshot)}
+      {snapshot.screen === "network" && renderNetwork(snapshot)}
+    </div>
+  );
 }

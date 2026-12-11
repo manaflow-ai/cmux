@@ -314,6 +314,28 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(len(api.paths), 4, api.paths)
         self.assertFalse(any("/runs/500/" in p or "/runs/4/" in p for p in api.paths), api.paths)
 
+    def test_live_sibling_job_overrides_an_idle_census(self):
+        runners = [runner("maca-glaeda"), runner("maca-glaeda-1"), runner("macb-glaeda")]
+        retry = loop_run(1, event="workflow_dispatch", title="Retry nightly-next (2 of 2)")
+        variant = {"name": "sign-live-code-variant", "runner_name": "maca-glaeda-1"}
+        with mock.patch.object(pick_mod, "HOSTS", ("maca", "macb")):
+            for status, primary, hedge_host in (("in_progress", "macb", ""),
+                                                ("completed", "maca", "macb"),
+                                                ("queued", "maca", "macb")):
+                with self.subTest(status=status):
+                    api = Api([retry], {1: [dict(variant, status=status)]})
+                    chosen, hedge = pick_mod.evaluate_all(env(runners), api, now=NOW)
+                    self.assertEqual(chosen[0], primary, chosen[2])
+                    self.assertEqual(hedge[0], hedge_host, hedge[2])
+                    self.assertEqual(len(api.paths), 2, api.paths)
+
+    def test_active_unlisted_sibling_is_not_a_free_hedge(self):
+        job = {"name": "sign-live-code-variant", "status": "in_progress",
+               "runner_name": "maca-glaeda-new"}
+        signers = [runner(n) for n in ("maca-glaeda", "maca-glaeda-1", "macb-glaeda", "macb-glaeda-1")]
+        host, pin, why = pick_mod.hedge(signers, [job], "macb")
+        self.assertEqual((host, pin), ("", ""), why)
+
     def test_a_pick_whose_build_job_is_not_listed_yet_claims_its_host(self):
         """2026-11-29: the picks of runs 46240410133 and 46240936075 ran 6 s apart; both saw no nightly-next-one,
         both took cmux15, and the second build waited 32 min in nightly-next-one-push-cmux15 while ultra1 was
@@ -504,6 +526,14 @@ class GuestPinTests(unittest.TestCase):
         pin = '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
         self.assertEqual(pick_mod.guest_pin_for("ultra1", pin),
                          '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+
+    def test_no_guest_pin_when_no_runner_carries_the_guest_label(self):
+        pin = pick_mod.pin_for("ultra1-glaeda") if False else '["glaeda-trusted-next-signing","glaeda-runner-ultra1-glaeda"]'
+        have = {"glaeda-host-ultra1-compile-guest"}
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, have),
+                         '["glaeda-trusted-next-compile-guest","glaeda-host-ultra1-compile-guest"]')
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, set()), "")
+        self.assertEqual(pick_mod.guest_pin_for("ultra1", pin, {"glaeda-host-other-compile-guest"}), "")
 
     def test_no_guest_for_the_label_alone_fallback_or_an_unknown_host(self):
         self.assertEqual(pick_mod.guest_pin_for("cmux15", LABEL_ONLY), "")

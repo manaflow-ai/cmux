@@ -24,7 +24,9 @@ import Testing
         #expect(abs((shadow.shadowColor?.alphaComponent ?? 0) - elevation.alpha) < 0.001)
     }
 
-    @Test func theActionsMenuOpensInOneFrame() {
+    /// The menu grows in from its corner only where motion can run (a window on screen); off screen, or with
+    /// motion off, it shows whole in one frame.
+    @Test func theActionsMenuShowsWholeWhereItCannotAnimate() {
         _ = NSApplication.shared
         let content = PaletteContentView(model: PaletteModel())
         content.animateActionsMenu(appearing: true)

@@ -23,9 +23,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
   sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both go out for cmux
-  team accounts and TestFlight builds always. In the App Store build they go out only after the person turns on Share
-  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is off until they do
-  (`TelemetryPreference.appStoreDefaultOn` is `false`), and turning it off stops collection and Sentry reporting and
+  team accounts and TestFlight builds always. In the App Store build they go out until the person turns off Share
+  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is on until they do
+  (`TelemetryPreference.appStoreDefaultOn` is `true`), and turning it off stops collection and Sentry reporting and
   deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
   sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
@@ -39,7 +39,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
     reason codes, attempt number, round-trip time, retry delay and a random link id.
   - Performance (`latency_window`, `resource_window`, `launch`): response-time histograms; streaming and transfer
     quality for terminal, browser, screen and simulator streams (freezes, dropped frames, frame rate, bitrate, queue
-    sizes, bytes moved, uploads and downloads, timeouts and failures); memory, thermal and power state, memory warnings
+    sizes, bytes moved, uploads and downloads, timeouts and failures); for the link to a Mac, counts of its liveness
+    checks and loss repair, how long and how many bytes an upload was held back, the fastest second each way, and how
+    many dropped links had a transfer in flight or a failed check just before; memory, thermal and power state, memory warnings
     and free storage (TestFlight builds only, never in the App Store build); launch time, and at launch whether the
     person is signed in and how many Macs the account lists as paired (`signed_in`, `paired_macs`).
   - Usage (`usage_window`): per-feature foreground time and session counts (terminal, chat, browser, screen sharing,
@@ -174,7 +176,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
-| `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
+| `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude; and Claude's plan usage read (`/api/oauth/usage`) for a Claude account you signed in | your prompts, the files and output the agent sends, and your Anthropic key; for the usage read, only that account's own sign-in token | when an agent uses your Anthropic key or sign-in; the usage read when Settings shows that account's usage | remove the Anthropic key or sign-in |
 | `api.artic.edu` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `api.bing.com` | connects | search suggestions as you type, when Bing is your search engine | what you type in the address bar | as you type, when Bing is your search engine | `browser.omnibar.remoteSuggestions` off, or another `browser.searchEngine` |
 | `api.cerebras.ai` | connects | the Cerebras API, when you add Cerebras in Settings > Models | your prompts, the files and output the agent sends, and your Cerebras key; the key alone when Settings reads its model list | when you add Cerebras in Settings > Models, or an agent uses your Cerebras key | remove the Cerebras key in Settings > Models |
@@ -224,6 +226,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `chatmux.dev` | connects | cmux's chat relay API, for chatmux sessions | your chatmux session's messages and your account token | when you use chatmux sessions | don't start a chatmux session |
 | `ciscobinary.openh264.org` | connects | the OpenH264 video codec, downloaded once on Linux for screen sharing | a codec download request | once on Linux, the first time you share a screen | don't share a screen on Linux |
 | `claude.ai` | connects | Claude sign-in and the Claude Code installer, when you install or sign in Claude Code | your Claude sign-in; the installer download | when you install or sign in Claude Code | don't install or sign in Claude Code |
+| `cli.kiro.dev` | connects | the Kiro CLI installer's script (`cli.kiro.dev/install`), which `acpmux harness install kiro` and Install run; a failed install also asks cli.kiro.dev whether the network is back | a plain download request, no account data | when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro` | don't install Kiro |
 | `client-api.linear.app` | connects | the Linear integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 | `cloud-api-staging.cmux.dev` | connects | cmux Cloud API on staging, only in development builds or when chosen | your cmux account token and the Cloud requests you make | only when you choose staging | release builds use production unless you choose staging |
 | `cloud-api.cmux.dev` | connects | cmux Cloud API: machines, accounts, sign-in (production) | your cmux account token and the Cloud requests you make | when you use cmux Cloud | don't sign in to cmux Cloud |
@@ -285,6 +288,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `presence.cmux.dev` | connects | update channel push: tells the app a new build is out | an update-channel subscription, no account data | while the app runs, to learn a new build is out | no setting yet |
 | `preview.chatmux.dev` | connects | preview pages of a chatmux session | a page request for the session's preview | when you open a chatmux session's preview | don't open previews |
 | `private-user-images.githubusercontent.com` | connects | images in GitHub pages and agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
+| `prod.download.cli.kiro.dev` | connects | the Kiro CLI release archive that Kiro's installer downloads to install `kiro-cli` | a plain download request naming this machine's platform, no account data | when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro` | don't install Kiro |
 | `pypi.org` | connects | checks for a newer cmux CLI when installed with pip | a version lookup for the cmux CLI | when a pip-installed cmux CLI checks for a newer version | no setting yet |
 | `raw.githubusercontent.com` | connects | release media reels and raw files linked in agent replies | an image request (your IP address and the image's URL) | when a GitHub page or agent reply you open shows an image | not a setting: it follows what you open |
 | `registry.npmjs.org` | connects | checks for a newer cmux CLI when installed with npm; npm packages agents install | version lookups; package downloads agents ask for | when an npm-installed cmux CLI checks for a newer version, or an agent installs a package | no setting yet |
@@ -350,6 +354,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `docs.z.ai` | opens | a provider's setup docs, opened from Settings > Models |
 | `geminicli.com` | opens | a provider's setup docs, opened from Settings > Models |
 | `inference-docs.cerebras.ai` | opens | a provider's setup docs, opened from Settings > Models |
+| `kiro.dev` | opens | Kiro CLI's setup and ACP docs, opened from the model picker or Harnesses page |
 | `learn.chatgpt.com` | opens | a provider's setup docs, opened from Settings > Models |
 | `learn.microsoft.com` | opens | a provider's setup docs, opened from Settings > Models |
 | `platform.moonshot.ai` | opens | a provider's setup docs, opened from Settings > Models |
@@ -374,6 +379,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `apple.com` | opens | a site the address bar suggests before it is in your history |
 | `developer.apple.com` | opens | a site the address bar suggests before it is in your history |
 | `apps.apple.com` | opens | Apple's App Store subscription management page, opened from the iPhone app's Delete Account warning when StoreKit can't show its own sheet |
+| `testflight.apple.com` | opens | Apple TestFlight invite page for cmux on iOS, encoded as a QR code on the onboarding iPhone step |
 | `www.baidu.com` | opens | a search engine, when you search with it |
 | `bbc.com` | opens | a site the address bar suggests before it is in your history |
 | `bing.com` | opens | a site the address bar suggests before it is in your history |

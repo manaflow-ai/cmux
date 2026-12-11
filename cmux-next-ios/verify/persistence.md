@@ -75,9 +75,8 @@ thread's time, while the Workspaces list scrolled.
 
 Such data goes to a SQLite database (`SQLiteFile`), a row per item, written off the main thread;
 the browser tabs' is `cmux-mobile-browser/tabs.sqlite` (`NativeBrowserTabsDisk`), the last tab per
-workspace's `cmux-mobile-workspace-memory/memory.sqlite` (`WorkspaceMemoryDatabase`). Still in the
-preferences and to move: the workspace groups' folds (`cmuxMobile.workspaceGroupFolds.v1`, no cap,
-never pruned).
+workspace's and the workspace groups' folds' `cmux-mobile-workspace-memory/memory.sqlite`
+(`WorkspaceMemoryDatabase`).
 
 ## Every item
 
@@ -96,6 +95,7 @@ never pruned).
 | Remembered Mac per team | UserDefaults `cmuxMobile.live.mac.<team>` | low | yes | **put away, back** | deleted |
 | Last open workspace and tab | UserDefaults `cmuxMobile.lastOpenLocation` | low (ids) | yes | **put away, back** | cleared |
 | Last tab per workspace | App Support `cmux-mobile-workspace-memory/memory.sqlite` (`WorkspaceMemoryDatabase`, 2026-12-07): a row a workspace under the account's id, at most 20,000 an account (the ones opened longest ago go first). One written per change, off the main thread; never the preferences, which it was one dictionary of, written whole each time a tab came on screen. What an older build left under `cmuxMobile.lastTabByWorkspace` becomes the account's rows at its next launch or sign-in | low (ids) | yes | **kept under the account, back at its sign-in**; a deleted account's rows are removed | deleted |
+| Workspace group folds (this phone's, apart from the Mac's) | App Support `cmux-mobile-workspace-memory/memory.sqlite` (`WorkspaceGroupFolds`, 2026-12-07): a row a Mac and group, at most 20,000 (the ones changed longest ago go first), read once at launch, a row written per change off the main thread; never the preferences, which it was one dictionary of, written whole each time the phone saw a new group. What an older build left under `cmuxMobile.workspaceGroupFolds.v1` becomes rows at the next launch | low (ids) | no: keyed by Mac | **kept**; a deleted account's go | kept (preferences) |
 | New-workspace Mac, recent folders, Mac filter, team colors, last team | UserDefaults `cmuxMobile.workspaces.newMac`, `cmuxMobile.workspaces.recentDirectories.*`, `cmuxMobile.workspaces.macFilter.*`, `cmuxMobile.teamAppearance.*`, `cmuxMobile.lastTeamID` | low (ids, folder paths) | yes | **put away, back** | deleted |
 | Device settings (transport, appearance, haptics, terminal font, follow-up, wrap, key clicks, notification kinds, Require Face ID) | UserDefaults `cmuxMobile.settings.*` | low | no: the phone's | kept | kept |
 | Developer options | UserDefaults `cmuxMobile.dev.*` (DEBUG) | low | no | kept | kept |

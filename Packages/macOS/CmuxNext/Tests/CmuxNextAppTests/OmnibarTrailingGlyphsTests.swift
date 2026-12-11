@@ -91,11 +91,11 @@ import Testing
 
     /// The 45%-ink density table sets explicit box sides per density for the star and Extensions puzzle; More keeps Chrome's `OverflowButton.paneGlyphSize`.
     @Test(arguments: [
-        (DensityPreset.ultraCompact, CGFloat(11.0), CGFloat(18.5), CGFloat(21.5)),
-        (.compact, 12.5, 21.0, 24.5),
-        (.cozy, 13.5, 22.5, 26.5),
-        (.comfortable, 14.5, 24.0, 28.0),
-        (.spacious, 16.0, 26.5, 31.0),
+        (DensityPreset.ultraCompact, CGFloat(11.0), CGFloat(18.5), CGFloat(21.0)),
+        (.compact, 12.5, 21.0, 23.5),
+        (.cozy, 13.5, 22.5, 25.0),
+        (.comfortable, 14.5, 24.0, 27.0),
+        (.spacious, 16.0, 26.5, 29.5),
     ])
     func theTrailingGlyphsFollowTheDensityTable(preset: DensityPreset, targetInk: CGFloat, toolbarBox: CGFloat, starBox: CGFloat) throws {
         DensityTokens.$scoped.withValue(preset.tokens) {

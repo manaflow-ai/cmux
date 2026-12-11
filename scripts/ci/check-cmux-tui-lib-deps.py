@@ -23,10 +23,15 @@ ROOT = Path(__file__).resolve().parents[2] / "cmux-tui" / "crates"
 # cmux-tui itself depends on the lib; its integration tests (tests/it) stay in cmux-tui. The build
 # identity is the binaries' alone (#60340: an edit must not recompile the library); the library takes
 # it optional under cfg(unix) and as a dev-dependency, tables this key set does not match.
+# acpmux's build id is the binary's too: src/bin/cmux-tui.rs installs it at start, so a new stamp
+# recompiles neither acpmux nor the library (acpmux-build-id docs). The Mac `mimalloc-mac` bench
+# allocator is the binary's #[global_allocator] (src/bin/cmux-tui.rs); the library never names it.
 ONLY_IN_BIN = {
     ("dependencies", "", "cmux-tui-lib"),
     ("dev-dependencies", "", "cmux-tui-test-modules"),
     ("dependencies", "", "cmux-build-identity"),
+    ("dependencies", "", "acpmux-build-id"),
+    ("dependencies", 'cfg(target_os = "macos")', "mimalloc"),
 }
 TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 

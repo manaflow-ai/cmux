@@ -1,19 +1,18 @@
 # Hearth v1
 
 A warm reading look for agent chats in cmux, after a warm chat assistant desktop app: serif prose
-on cream paper (or a warm brown dark), your prompts as soft outlined cards on the leading edge with
-the reply flowing under them, a rounded message box and a header that shows its tools only on hover.
+on cream paper (or a warm brown dark), the reply flowing under your prompt's bubble, a rounded message box and a header that shows its tools only on hover.
 
 ![Hearth v1, dark](screenshots/hearth-dark.png)
 ![Hearth v1, light](screenshots/hearth-light.png)
 
 ## Design intent
 
-Hearth v1 optimizes for reading and conversation: long replies set like a page, few controls in view, a calm warm palette in light and dark. Density is comfortable (32 pt sidebar rows, comfortable chrome). Type is serif prose at 16 px with a 1.7 line height in a roomy 760 px column, a humanist UI face around it. It sets all three chat layout keys: `agentPane.display.layout.messages` `card`, `.composer` `rounded`, `.header` `quiet`.
+Hearth v1 optimizes for reading and conversation: long replies set like a page, few controls in view, a calm warm palette in light and dark. Density is comfortable (32 pt sidebar rows, comfortable chrome). Type is serif prose at 16 px with a 1.7 line height in a roomy 760 px column, a humanist UI face around it. It sets all three chat layout keys: `agentPane.display.layout.composer` `rounded`, `.header` `quiet`.
 
 ## What game cmux plays under this look
 
-Under Hearth, cmux plays the long conversation: one person and one agent thinking something through, where the reply is the product. It optimizes for reading comfort over density: serif prose at a book's size and measure, warm paper that is easy on the eyes for an hour, your prompt set off as a soft card so the exchange reads like annotated pages, and the header's tools hidden until reached for. The sidebar is a calm list of conversations by recency rather than a project tree, because what matters is picking up where you left off.
+Under Hearth, cmux plays the long conversation: one person and one agent thinking something through, where the reply is the product. It optimizes for reading comfort over density: serif prose at a book's size and measure, warm paper that is easy on the eyes for an hour, your prompt set off in its bubble so the exchange reads like annotated pages, and the header's tools hidden until reached for. The sidebar is a calm list of conversations by recency rather than a project tree, because what matters is picking up where you left off.
 
 ## Whom it serves
 
@@ -54,7 +53,7 @@ Per surface:
 - The prompt bubble's width: the chat's row estimate assumes 70%, so no setting or token changes it.
 - Buttons in the composer's toolbar and the model picker: no setting or interface draws them.
 - Corner radius across the app (panes, cards, buttons): only the prompt bubble (`--cv-user-bubble-radius`) and the message box (`agentPane.display.layout.composer`) take a corner.
-- Avatars or sender labels beside messages, and a reply drawn as a card of its own: the message layout key moves only your prompt (`bubbles`, `flat`, `card`); the reply is always plain prose.
+- Avatars or sender labels beside messages, and a reply drawn as a card of its own: your prompt is always a bubble and the reply is always plain prose (the Message Layout key was removed, 2026-12-08).
 - A serif face for the sidebar and tab titles to match the prose: neither takes a font family.
 - The reply set in a narrower measure than the prompt, or drop caps and other prose ornaments: type is one size and width for the whole transcript.
 
@@ -62,7 +61,7 @@ Per surface:
 
 | Part | How |
 | --- | --- |
-| Chat layout | `agentPane.display.layout.messages` `card`, `.composer` `rounded`, `.header` `quiet` |
+| Chat layout | `agentPane.display.layout.composer` `rounded`, `.header` `quiet` |
 | Chat type | `agentPane.display.font.preset` `serif` at 16 px with a 1.7 line height, `font.ui` `source-sans`, `code.scale` 0.85, `width` 760, no minimap |
 | Sidebar | `sidebar.density` `comfortable`, `groupBy` `recents` under section headers, no icon, branch, folder or age on a row, `controlsOnHover` |
 | Chrome | `appearance.chromeStyle` `flat`, no borders, `density` `comfortable`, a 272 pt sidebar of 32 pt rows (theme files) |
