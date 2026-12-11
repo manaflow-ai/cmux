@@ -19,8 +19,6 @@ final class AgentPaneMediaGrants {
         "mp4": "video/mp4", "m4v": "video/x-m4v", "mov": "video/quicktime", "webm": "video/webm",
         "mp3": "audio/mpeg", "m4a": "audio/mp4", "aac": "audio/aac", "wav": "audio/wav", "flac": "audio/flac",
     ]
-    /// Most files granted at once; the oldest grant goes first.
-    static let maximumGrants = 256
     static let pathPrefix = "/__media/"
 
     private let cache: AgentPaneMediaCache
@@ -33,7 +31,6 @@ final class AgentPaneMediaGrants {
     private var tokens: [URL: String] = [:]
     /// The videos of chats on other machines each token plays, read there in ranges.
     private var remotes: [String: AgentPaneRemoteMedia] = [:]
-    private var order: [String] = []
     /// The URL each web link already plays by.
     private var links: [URL: String] = [:]
 
@@ -70,7 +67,6 @@ final class AgentPaneMediaGrants {
     func grant(_ remote: AgentPaneRemoteMedia) -> String {
         let name = Self.token() + "." + remote.ext
         remotes[name] = remote
-        remember(name)
         return url(name)
     }
 
@@ -87,20 +83,6 @@ final class AgentPaneMediaGrants {
         "\(AgentPaneSource.bundledScheme)://\(AgentPaneSource.bundledHost)\(Self.pathPrefix)\(name)"
     }
 
-    /// Keeps `name` among the newest ``maximumGrants``; the oldest grant goes.
-    private func remember(_ name: String) {
-        order.append(name)
-        guard order.count > Self.maximumGrants, let oldest = order.first else { return }
-        order.removeFirst()
-        remotes[oldest] = nil
-        if let gone = files.removeValue(forKey: oldest) {
-            tokens[gone] = nil
-            links = links.filter { !$0.value.hasSuffix("/" + oldest) }
-            // task-owner: finite eviction; the cache rejects files it does not own.
-            Task { await cache.remove(gone) }
-        }
-    }
-
     /// The URL the page plays `file` (canonical, already checked) by; the same file keeps its URL.
     func grant(_ file: URL) -> String {
         let name: String
@@ -110,7 +92,6 @@ final class AgentPaneMediaGrants {
             name = Self.token() + "." + file.pathExtension.lowercased()
             files[name] = file
             tokens[file] = name
-            remember(name)
         }
         return url(name)
     }
