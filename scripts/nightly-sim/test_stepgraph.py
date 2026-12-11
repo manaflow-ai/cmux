@@ -2,7 +2,10 @@
 """stepgraph.py's invariants on small jobs: each one fails the break it names and passes the fix."""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
 import yaml
@@ -129,6 +132,103 @@ class RcPreparationRecovery(unittest.TestCase):
                 ev = expr.Evaluator(ctx, {"cancelled": lambda: cancelled})
                 self.assertEqual(expr.truthy(ev.eval(fallback["if"])), expected_retry)
                 self.assertEqual(expr.truthy(ev.eval(signer["if"])), expected_signer)
+
+
+class RcInputsLocalSource(unittest.TestCase):
+    def test_exact_local_rc_input_source_avoids_pack_transfer(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
+        by_id = {s["id"]: s for s in steps if "id" in s}
+        names = [s.get("name") for s in steps]
+        self.assertLess(names.index("Check out shared inputs from the host's git mirror"),
+                        names.index("Confirm the exact shared input source"))
+        self.assertLess(names.index("Confirm the exact shared input source"),
+                        names.index("Download the build source"))
+        self.assertIn("Drop the mirror-borrowing git store", names)
+        self.assertEqual(by_id["inputs-source-mirror"]["with"]["ref"],
+                         "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact shared input source")
+        self.assertIn("rev-parse --verify HEAD", verify["run"])
+        self.assertIn('"$actual" == "$EXPECTED_SHA"', verify["run"])
+        self.assertIn('"$MIRROR_SHA" == "$EXPECTED_SHA"', verify["run"])
+        self.assertIn('"$GITHUB_ENV"', verify["run"])
+        self.assertIn("CMUX_RC_INPUTS_EXACT=1", verify["run"])
+        self.assertEqual(workflow["jobs"]["build-nightly-inputs"]["env"]["CMUX_RC_INPUTS_EXACT"], "")
+        self.assertEqual([name for name, job in workflow["jobs"].items()
+                          if "CMUX_RC_INPUTS_EXACT" in job.get("env", {})],
+                         ["build-nightly-inputs"])
+        sha = "a" * 40
+        for job, local_sha, pack, unpacked, expected_download, expected_checkout in (
+            ("build-nightly-inputs", sha, "source-a", "", False, False),
+            ("build-nightly-inputs", "", "source-a", "", True, True),
+            ("build-nightly-inputs", "b" * 40, "source-a", "", True, True),
+            ("build-nightly-inputs", "", "source-a", "true", True, False),
+            ("build-nightly-inputs", "", "", "", False, True),
+            ("verify-signed-nightly", sha, "source-a", "", True, True),
+        ):
+            with self.subTest(job=job, local_sha=local_sha, pack=pack, unpacked=unpacked):
+                ctx = {
+                    "github": {"job": job},
+                    "needs": {"resolve-nightly-cmux-tui-client": {"outputs": {
+                        "build_sha": sha, "source_artifact": pack,
+                    }}},
+                    "env": {"CMUX_RC_INPUTS_EXACT": "1" if local_sha == sha else ""},
+                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}}},
+                }
+                ev = expr.Evaluator(ctx, {})
+                self.assertEqual(expr.check_condition(by_id["nightly-source-get-first"]["if"], ev),
+                                 expected_download)
+                self.assertEqual(expr.check_condition(by_id["checkout-build-ref"]["if"], ev),
+                                 expected_checkout)
+
+
+    def test_shared_inputs_mirror_is_trusted_and_requires_both_sha_matches(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
+        seed = next(s for s in steps if s.get("id") == "mirror-action")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact shared input source")
+        self.assertEqual(verify["env"]["MIRROR_SHA"], "${{ steps.inputs-source-mirror.outputs.sha }}")
+        for track, repository, runner, sha, expected in (
+            ("rc", "manaflow-ai/cmux", "self-hosted", "a" * 40, True),
+            ("nightly-next", "manaflow-ai/cmux", "self-hosted", "a" * 40, True),
+            ("rc", "fork/cmux", "self-hosted", "a" * 40, False),
+            ("nightly-next", "manaflow-ai/cmux", "github-hosted", "a" * 40, False),
+            ("rc", "manaflow-ai/cmux", "self-hosted", "", False),
+        ):
+            with self.subTest(track=track, repository=repository, runner=runner, sha=sha):
+                ctx = {"github": {"repository": repository}, "runner": {"environment": runner},
+                       "needs": {"decide": {"outputs": {"track": track}},
+                                 "resolve-nightly-cmux-tui-client": {"outputs": {"build_sha": sha}}}}
+                self.assertEqual(expr.check_condition(seed["if"], expr.Evaluator(ctx, {})), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            out = root / "env"
+            def git(*args: str) -> str:
+                return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+            git("init", "-q", "-b", "fixture")
+            for msg in ("one", "two"):
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                    "commit", "--allow-empty", "-qm", msg)
+            actual = git("rev-parse", "HEAD")
+            other = git("rev-parse", "HEAD^")
+            for expected_sha, reported_sha, hit in (
+                (actual, actual, True),
+                (actual, other, False),
+                (other, other, False),
+                (actual, "", False),
+                ("", "", False),
+            ):
+                with self.subTest(expected_sha=expected_sha, reported_sha=reported_sha):
+                    out.write_text("", encoding="utf-8")
+                    env = {**os.environ, "GITHUB_WORKSPACE": str(repo), "GITHUB_ENV": str(out),
+                           "EXPECTED_SHA": expected_sha, "MIRROR_SHA": reported_sha}
+                    env.pop("BASH_ENV", None)
+                    subprocess.run(["bash", "-c", verify["run"]], check=True, timeout=5,
+                                   env=env, capture_output=True, text=True)
+                    self.assertEqual(out.read_text(encoding="utf-8"),
+                                     "CMUX_RC_INPUTS_EXACT=1\n" if hit else "")
 
 
 if __name__ == "__main__":
