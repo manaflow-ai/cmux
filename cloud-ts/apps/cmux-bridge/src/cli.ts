@@ -6,9 +6,10 @@ import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
 import { accountAuth } from "./auth.ts";
 import { serveShared } from "./browser-shared.ts";
-import { streamDial } from "./browser.ts";
+import { type Dial, egressAsk, streamDial } from "./browser.ts";
 import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
 import { SessionStore } from "./state.ts";
+import { type TermIo, type TermRun, runTerm, termStatus, termWipes } from "./term.ts";
 
 // Turns Cloud v2 on and off for cmux, and opens a Cloud v2 machine's terminal.
 //
@@ -109,66 +110,101 @@ async function browserProxy(f: Record<string, string | true>) {
   const opts: { baseUrl: string; token?: string; team?: string; space?: string; fetch?: typeof fetch } = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
   const auth = accountAuth(opts, o.tokenCommand);
   const dial = streamDial(opts);
-  const served = await serveShared(f.file, async (machineId, port) => {
+  const client = new CloudClient(opts);
+  const signedDial: Dial = async (machineId, port, host) => {
     // The socket reads the token as it is: the first call of an account signed in by command mints it.
     if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
-    return dial(machineId, port);
-  });
+    return dial(machineId, port, host);
+  };
+  const served = await serveShared(f.file, signedDial, { exit: (code) => process.exit(code), egress: egressAsk(() => client.call("GET", "/v1/capabilities"), signedDial) });
   if (served === "served-by-another") process.exit(0);
 }
 
-/** Cursor home, erase the screen, erase the scrollback. */
-export const TERM_WIPE = "\x1b[H\x1b[2J\x1b[3J";
-
-/** Whether `term` wipes the screen before the machine's first output: asked for, and on a terminal. */
-export function termWipes(f: Record<string, string | true>, tty: boolean): boolean {
-  return f.clear === true && tty;
-}
+export { TERM_WIPE, termWipes } from "./term.ts";
 
 async function term(f: Record<string, string | true>) {
+  const tty = process.stdout.isTTY === true;
+  const size = () => ({ cols: process.stdout.columns || 120, rows: process.stdout.rows || 30 });
+  const exit = (code: number) => {
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    process.exit(code);
+  };
+  const io: TermIo = { tty, out: (d) => void process.stdout.write(d), err: (l) => void process.stderr.write(`${l}\n`), size, exit };
+  // Raw from the start: a key typed while the machine wakes is kept for its shell, not echoed here.
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  const started = Date.now();
+  let run: TermRun | undefined;
+  // What went wrong before there is a terminal (no sign-in, no such chat, no network) stays on the screen as well:
+  // a tab that runs only this program closes with it.
+  const refuse = (message: string) => {
+    if (!tty) {
+      process.stderr.write(`Cloud terminal: ${message}\n`);
+      return exit(1);
+    }
+    process.stdout.write(`\r\x1b[2KCloud terminal: ${message}\r\n\x1b[2mPress any key to close.\x1b[0m`);
+    process.stdin.on("data", () => exit(1));
+  };
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
   const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
   accountAuth(opts, o.tokenCommand);
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
-  if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
-  if (!machineId && threadId) machineId = (await client.thread(threadId)).machineId ?? undefined;
-  if (!machineId) throw new Error("name a machine: --machine ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");
-  const termId = `t_${crypto.randomUUID().slice(0, 12)}`;
-  const size = () => ({ cols: process.stdout.columns || 120, rows: process.stdout.rows || 30 });
-  const done = (code: number) => {
-    if (process.stdin.isTTY) process.stdin.setRawMode(false);
-    process.exit(code);
-  };
-  // `--clear`: the tab a chat opens was typed this command (twice, when the local shell was still
-  // starting), and the local `clear` before it depends on that shell's TERM. Wipe the screen and its
-  // scrollback just before the machine's first bytes, and only on a real terminal.
-  let wipe = termWipes(f, process.stdout.isTTY === true);
-  const live = client.live((m: FromControl) => {
-    if (m.op === "term.data" && m.termId === termId) {
-      if (wipe) process.stdout.write(TERM_WIPE);
-      wipe = false;
-      process.stdout.write(Buffer.from(m.data, "base64"));
-    }
-    if (m.op === "term.exit" && m.termId === termId) done(m.code ?? 0);
-    else if (m.op === "error") {
-      process.stderr.write(`${m.message}\n`);
-      done(1);
-    }
+  // The first second shows nothing; a lookup that takes longer says it connects.
+  let shown: string | undefined;
+  const early = setInterval(() => {
+    const line = run ? undefined : termStatus(undefined, Date.now() - started);
+    if (line && tty) process.stdout.write(`\r\x1b[2K\x1b[2m${(shown = line)}\x1b[0m`);
+  }, 500);
+  try {
+    if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
+    if (!machineId && threadId) machineId = (await client.thread(threadId)).machineId ?? undefined;
+    if (!machineId) throw new Error("name a machine: --machine ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");
+  } catch (e) {
+    clearInterval(early);
+    return refuse((e as Error).message);
+  }
+  clearInterval(early);
+  let termId = "";
+  const newTermId = () => (termId = `t_${crypto.randomUUID().slice(0, 12)}`);
+  const live = client.live(
+    (m: FromControl) => run?.message(m),
+    (s) => run?.socket(s),
+  );
+  // `--clear`: a host that types this command into a shell (twice, when the shell was still starting) has it
+  // on the screen; wipe the screen and its scrollback just before the machine's first bytes, on a real terminal.
+  // `--run COMMAND`: typed for the person once the shell answers; the shell stays for more.
+  // The line drawn while the chat was looked up is handed on: the shell's first bytes erase it.
+  run = runTerm({ io, send: (m) => live.send(m), machineId, newTermId, threadId, wipe: termWipes(f, tty), run: typeof f.run === "string" && f.run.trim() ? f.run : undefined, shown });
+  const ticking = run;
+  // Whether the machine sleeps, to say that it wakes at once. Asked beside the open, never before it: only a hint.
+  void client
+    .machines()
+    .then((all) => ticking.machine(all.find((m) => m.id === machineId)?.state))
+    .catch(() => undefined);
+  if (process.env.CMUX_CLOUD_V2_TIMING === "1") process.stderr.write(`term: open sent ${Date.now() - started} ms\n`);
+  setInterval(() => ticking.tick(Date.now() - started), 500);
+  // A pane on its way into a split changes size several times in a moment: only the size it settles at is sent,
+  // so the shell redraws once.
+  let resized: ReturnType<typeof setTimeout> | undefined;
+  process.stdout.on("resize", () => {
+    clearTimeout(resized);
+    resized = setTimeout(() => ticking.resize(), 80);
   });
-  // The chat is named with it: its terminal opens where its agent works on the machine, not at home.
-  live.send({ op: "term.open", machineId, termId, ...size(), ...(threadId ? { threadId } : {}) });
-  if (process.stdin.isTTY) process.stdin.setRawMode(true);
-  process.stdout.on("resize", () => live.send({ op: "term.resize", termId, ...size() }));
-  process.stdin.on("data", (d: Buffer) => live.send({ op: "term.input", termId, data: d.toString("base64") }));
+  process.stdin.on("data", (d: Buffer) => ticking.input(d));
   // Piped input ended: the shell may still be printing, so its own exit ends this, within a bound.
   process.stdin.on("end", () => {
     setTimeout(() => {
       live.send({ op: "term.close", termId });
-      done(0);
+      exit(0);
     }, 5000);
   });
+  // A closed tab hangs this program up: the shell on the machine is told before it goes, not only by the socket.
+  for (const sig of ["SIGHUP", "SIGTERM"] as const)
+    process.on(sig, () => {
+      live.send({ op: "term.close", termId });
+      setTimeout(() => exit(0), 150);
+    });
 }
 
 export async function main(argv: string[]) {

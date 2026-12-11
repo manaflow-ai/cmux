@@ -212,14 +212,14 @@ extension AgentTurnStateStore {
     /// Whether the names `ref` reads are another machine's (``noteRemote(_:host:machine:)``), not this Mac's own chat's.
     /// Those never pick a name the person's own act keeps (Name from Activity) nor keep a name they gave a workspace.
     public func namesAreRemote(_ ref: AgentSessionRef) -> Bool {
-        guard let session = ref.session, ref.host != localHost, !mirroredHosts.contains(ref.host) else { return false }
+        guard let session = ref.session, !feeds(ref.host) else { return false }
         return remoteSessions[Self.remoteKey(host: ref.host, session: session)] != nil
     }
 
     /// The noted names of the chat `ref` shows when it runs on another machine; nil for this Mac's chats and
     /// before its page noted any, after observing that chat's own signal so the reader reads again once noted.
     func remote(_ ref: AgentSessionRef) -> Session? {
-        guard let session = ref.session, ref.host != localHost, !mirroredHosts.contains(ref.host) else { return nil }
+        guard let session = ref.session, !feeds(ref.host) else { return nil }
         let key = Self.remoteKey(host: ref.host, session: session)
         if let record = remoteSessions[key] { return record }
         let signal = awaited[key] ?? {

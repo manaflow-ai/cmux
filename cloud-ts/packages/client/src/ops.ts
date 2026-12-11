@@ -1194,12 +1194,6 @@ export class Ops {
     return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`GET /v1/github/threads/${t.id}`));
   }
 
-  /** Carries the caller's own GitHub token for one chat (kept in the control plane's memory only). */
-  async githubThreadLogin(a: { thread: string; token: string }) {
-    const t = await this.thread(a.thread);
-    return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`PUT /v1/github/threads/${t.id}/login`, { token: a.token }));
-  }
-
   async githubThreadLogout(a: { thread: string }) {
     const t = await this.thread(a.thread);
     return this.githubThreadView(t.id, await this.area<GithubThreadStatus>(`DELETE /v1/github/threads/${t.id}/login`));
@@ -1243,7 +1237,6 @@ export class Ops {
     ref?: string;
     environment?: string;
     git_token?: string;
-    github_token?: string;
     size?: string;
     machine?: string;
     machine_name?: string;
@@ -1261,7 +1254,7 @@ export class Ops {
     let agent = a.agent;
     let model = a.model;
     if (agent?.includes("/")) [agent, model] = [agent.split("/")[0], model ?? agent.split("/").slice(1).join("/")];
-    const req: Omit<CreateThreadRequest, "repo"> & { repo?: RepoSpec; gitToken?: string; github?: { token: string } } = {
+    const req: Omit<CreateThreadRequest, "repo"> & { repo?: RepoSpec; gitToken?: string } = {
       prompt: a.prompt || undefined,
       agent: oneOf("agent", agent, AGENTS) as AgentKind | undefined,
       model,
@@ -1282,7 +1275,6 @@ export class Ops {
       req.repo = { ref: a.ref }; // another branch of the environment's repo
     }
     if (a.git_token) req.gitToken = a.git_token;
-    if (a.github_token) req.github = { token: a.github_token };
     let newMachine = false;
     let machineName: string | undefined;
     if (a.machine) {
@@ -1408,7 +1400,13 @@ export class Ops {
   async chatDelete(a: { thread?: string; errored?: boolean }) {
     if (a.thread) {
       const t = await this.thread(a.thread);
-      await this.core(`chat ${t.id}`, this.client.deleteThread(t.id));
+      try {
+        await this.client.deleteThread(t.id);
+      } catch (e) {
+        // The chat was just read, so a "no such route" here is the backend's: one older than this command, not a chat that is gone.
+        if (e instanceof CloudError && e.noRoute) throw new OpError("server.unavailable", "this backend cannot remove chats yet (it is older than this command); the chat is still there", EXIT.unavailable, { route: "DELETE /v1/threads/:id" });
+        throw toOpError(e, `chat ${t.id}`, false);
+      }
       return { deleted: [t.id], failed: [] as string[] };
     }
     if (!a.errored) throw new OpError("usage", "name a chat, or pass errored to remove every chat that failed", EXIT.usage);

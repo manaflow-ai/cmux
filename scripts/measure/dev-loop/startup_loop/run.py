@@ -36,7 +36,7 @@ def now_ms():
 
 
 def log(*parts):
-    print("[startup_loop %s]" % datetime.datetime.utcnow().strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
+    print("[startup_loop %s]" % datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S"), *parts, file=sys.stderr, flush=True)
 
 
 # ---------------------------------------------------------------- process table (macOS libproc)
@@ -1094,7 +1094,7 @@ def main():
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=args.repo, capture_output=True, text=True).stdout.strip()
     doc = {"schema": "dev-loop-ceiling/loop/v1", "loop": "startup_loop", "commit": commit or None,
            "host": socket.gethostname().split(".")[0],
-           "measured_at": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "measured_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
            "target": "cmux NEXT tagged Debug app: scripts/reload.sh --tag %s --no-global-cli-links, one-line edit of %s, "
                      "relaunch through scripts/measure/launch-ready.swift type" % (TAG, args.edit),
            "error": None, "rounds": [], "floors_ms": {}, "graph": GRAPH, "notes": []}

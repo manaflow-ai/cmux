@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import type { AgentToolsCardRow, AgentToolsCardRun, AgentToolsCardState } from "../ops";
 import { t } from "../strings";
 
@@ -26,7 +26,7 @@ function statusPillFor(state: AgentToolsCardRow["state"]): { status: string; lab
 
 export function AgentToolsCard() {
   const store = useStore();
-  const [state, setState] = useState<AgentToolsCardState | null>(null);
+  const [state, setState] = useCardMemory<AgentToolsCardState>("agentTools");
   const [busy, setBusy] = useState(false);
   const [copiedLine, setCopiedLine] = useState<string | null>(null);
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);

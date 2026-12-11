@@ -7,7 +7,7 @@ import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
-import { type GithubPicker, GithubLogin, githubPicker } from "./github.ts";
+import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
@@ -22,7 +22,7 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_move_from  <local chat id>     Move to Cloud: that chat's session continues in this one
 //   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
 //   cloud_policy     here | auto | cloud                                      AutoCloud
-//   cloud_github     status | connect | carry | forget | device               the GitHub card
+//   cloud_github     status | connect | carry | forget                        the GitHub card
 //   cloud_github     picker | picker:<words>      Add project's GitHub row, before any chat: this computer's
 //                                                 gh accounts and their repositories (`githubPicker`, once)
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
@@ -34,6 +34,8 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_machines   list | resume:<id> | pause:<id> | delete:<id>            the machine list and its menu
 //   cloud_prewarm    [<size>]:[<agent>]                 the person writes a Cloud draft: a standby machine for
 //                                                        its start, where the backend makes them (prewarm.ts)
+//   cloud_wake       typing                             the person writes this chat's next prompt: its machine,
+//                                                        if it sleeps, is woken now. Said to nobody
 //
 // A move takes longer than a page waits for an option, so `cloud_move_from` and `cloud_move`
 // answer at once and the work goes on; every answer carries where things stand in
@@ -54,6 +56,12 @@ export const CLOUD = {
   machine: "cloud_machine",
   machines: "cloud_machines",
   prewarm: "cloud_prewarm",
+  wake: "cloud_wake",
+  /// Included models and their data tiers (`status`), and the person's own choices: `agree` and `revoke` (that the
+  /// named provider may retain and use prompts and outputs), `team:on` and `team:off` (a shared team's admin), `agree:team`
+  /// (an admin's one press: the team's switch on and their own agreement).
+  /// The answer is `_meta["cmux.cloud"].inference`. A page sets `agree` only on the person's own press.
+  inference: "cloud_inference",
 } as const;
 const IDS = new Set<string>(Object.values(CLOUD));
 
@@ -78,6 +86,8 @@ export type BridgeHost = {
   announce?(s: ExtSession): void;
   /** The person's model login for a chat (`key`: the chat whose connection is asked for), as a start sends it. */
   login?(key: string, agent: AgentKind, model?: string): Promise<ModelCredentials | undefined>;
+  /** Notify the live socket when Mac GitHub proxy registrations change. */
+  registerGithubProxy?(): void;
 };
 
 type Job = { state: "moving" | "returning" | "done" | "failed"; to: "cloud" | "local"; /** When the move was asked for: names this move among the chat's. */ at?: number; error?: MoveFailure; backupRef?: string | null; skipped?: string[] };
@@ -91,6 +101,8 @@ export class Extras {
   private readonly pickers = new Map<string, { at: number; picker: GithubPicker }>();
   /** A `cloud_catalog` answer, carried the same way. */
   private readonly catalogs = new Map<string, { at: number; catalog: CatalogAnswer }>();
+  private readonly inferences = new Map<string, { at: number; inference: unknown }>();
+  private readonly checkouts = new Map<string, { at: number; url: string }>();
   /** The machine list of a `cloud_machines` ask or of a chat told it unasked, carried the same way. */
   private readonly lists = new Map<string, { at: number; list: MachineList }>();
   private readonly auto: AutoCloud;
@@ -107,7 +119,7 @@ export class Extras {
   ) {
     const paths = movePaths(host.statePath);
     this.registry = new MoveRegistry(paths.registry);
-    this.github = new GithubLogin(host.client, env, host.log);
+    this.github = new GithubLogin(host.client, env, host.log, () => host.registerGithubProxy?.());
     this.prewarmer = new Prewarmer(host.client, host.log);
     this.local = local ?? null;
     const self = this;
@@ -157,8 +169,33 @@ export class Extras {
       case CLOUD.catalog:
         this.catalogs.set(s.id, { at: Date.now(), catalog: await catalogAsk(this.host.client, value) });
         return;
+      case CLOUD.inference: {
+        // `checkout`, `checkout:pack_25` (an older page names a kind there: one balance, so it is not read): the
+        // payment page of one pack, as the backend makes it. Refused in the backend's words where nothing is sold.
+        const buy = /^checkout(?::([\w-]+))?$/.exec(value);
+        if (buy) {
+          const pack = buy[1]?.startsWith("pack_") ? buy[1] : "pack_10";
+          const made = await this.host.client.call<{ url?: unknown }>("POST", "/v1/model-route/credits/checkout", { pack, success_url: "https://cmux.com/", cancel_url: "https://cmux.com/" });
+          // Only a web page over TLS is ever handed on.
+          if (typeof made?.url !== "string" || !/^https:\/\//i.test(made.url)) throw new Error("purchases are not available here");
+          this.checkouts.set(s.id, { at: Date.now(), url: made.url });
+          return;
+        }
+        // `agree:team` is a team admin's one press: the mode on for the team and their own agreement, in one request (a
+        // press is spent once, so the two cannot be two asks).
+        const change = { agree: { consent: true }, "agree:team": { team_enabled: true, consent: true }, revoke: { consent: false }, "team:on": { team_enabled: true }, "team:off": { team_enabled: false } }[value];
+        if (!change && value !== "status") throw new Error(`cloud_inference takes status, agree, agree:team, revoke, team:on, team:off or checkout, not ${value.slice(0, 40)}`);
+        if (change) await this.host.client.call("PUT", "/v1/model-route/retention", change);
+        this.inferences.set(s.id, { at: Date.now(), inference: await this.host.client.call("GET", "/v1/model-route/inference") });
+        return;
+      }
       case CLOUD.machines:
         this.lists.set(s.id, { at: Date.now(), list: await machinesAsk(this.host.client, value) });
+        return;
+      case CLOUD.wake:
+        // A hint: answered at once, and a refusal (a backend without the route, a machine that cannot wake) is the
+        // prompt's to say when it is sent.
+        if (s.threadId) void this.host.client.wake(s.threadId).catch((e: unknown) => this.host.log(`wake for typing: ${(e as Error).message}`));
         return;
       case CLOUD.prewarm: {
         // The person writes a Cloud draft: a standby for the start that follows. Said to nobody. Answered once the
@@ -282,10 +319,24 @@ export class Extras {
       },
       (e) => this.host.log(`catalog: ${(e as Error).message}`),
     );
+    if (!useMyGitHubLogin(this.env)) {
+      // Announce immediately with ZERO gh/token reads so older webviews waiting on `cloudV2Told`
+      // do not block for 12 seconds waiting for a picker message that will never arrive.
+      say({ accounts: [], carried: false, repos: [], truncated: false, query: null });
+      return;
+    }
     void (async () => {
-      const kept = await githubPicker(this.env, null, path, true);
+      const preloadedAccounts = (await ghAccountsSoon(this.env)) ?? [];
+      const kept = await githubPicker(this.env, null, path, true, false, { preloadedAccounts });
       if (kept.repos.length || !kept.pending) say(kept);
-      if (kept.pending) say(await githubPicker(this.env, null, path));
+      if (kept.pending) {
+        say(
+          await githubPicker(this.env, null, path, false, false, {
+            preloadedAccounts,
+            onPartial: !kept.repos.length ? say : undefined,
+          }),
+        );
+      }
     })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
   }
 
@@ -293,10 +344,21 @@ export class Extras {
    * The person's machines for a chat nobody asked in, as `announcePicker` says the repositories: the composer's
    * machine list opens with no press to spend on an ask. Only a chat in no folder is told.
    */
-  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void): void {
+  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void, also?: Promise<unknown>): void {
     if (!cwd || !existsSync(join(cwd, ".cmux-agent-home"))) return;
-    void machineList(this.host.client)
-      .then((list) => {
+    // Wait alongside `machineList` (bounded) for any background `GET /v1/harnesses` refresh so hidden `cloudV2Told`
+    // sessions do not terminate the bridge before the backend sees the draft-open request.
+    const settled = also
+      ? new Promise<void>((done) => {
+          const timer = setTimeout(done, 1500);
+          void also.then(
+            () => (clearTimeout(timer), done()),
+            () => (clearTimeout(timer), done()),
+          );
+        })
+      : Promise.resolve();
+    void Promise.all([machineList(this.host.client), settled])
+      .then(([list]) => {
         this.lists.set(s.id, { at: Date.now(), list });
         tell();
         this.lists.delete(s.id);
@@ -305,17 +367,17 @@ export class Extras {
   }
 
   private async githubAsk(s: ExtSession, value: string) {
-    // The repository picker asks before any chat starts: what this computer's gh has, in the answer only.
+    // The repository picker asks before any chat starts: explicit user action may inspect the active github.com account.
     if (value === "picker" || value.startsWith("picker:")) {
-      const picker = await githubPicker(this.env, value.slice("picker:".length).trim() || null, join(dirname(this.host.statePath), "github-picker.json"));
+      const picker = await githubPicker(this.env, value.slice("picker:".length).trim() || null, join(dirname(this.host.statePath), "github-picker.json"), false, true);
       this.pickers.set(s.id, { at: Date.now(), picker });
       return;
     }
     if (!s.threadId) throw new Error("the chat has not started");
+    const repo = s.repo ? `${s.repo.owner}/${s.repo.name}` : null;
     if (value === "connect") await this.github.connect(s.threadId);
-    else if (value === "carry") await this.github.carry(s.threadId);
+    else if (value === "carry") await this.github.carry(s.threadId, { repo });
     else if (value === "forget") await this.github.forget(s.threadId);
-    else if (value === "device") await this.github.device(s.threadId);
     else await this.github.status(s.threadId);
   }
 
@@ -367,18 +429,21 @@ export class Extras {
     return out;
   }
 
-  started(thread: ThreadInfo, fields: GithubThreadOptions) {
-    this.github.started(thread.id, fields);
+  started(thread: ThreadInfo, fields: GithubThreadOptions, fallbackRepo?: RepoRef) {
+    const r = thread.repo ?? fallbackRepo;
+    const repo = r?.owner && r?.name ? `${r.owner}/${r.name}` : null;
+    this.github.started(thread.id, fields, { sessionId: thread.sessionId, repo });
     this.serve();
   }
 
   /** Before a prompt goes to the thread. Throws when the chat does not run in Cloud now. */
-  async beforePrompt(s: ExtSession) {
+  async beforePrompt(s: ExtSession, sessionId?: string) {
     const entry = s.movedChat ? this.registry.find(s.movedChat) : undefined;
     if (entry?.place === "local") throw new Error("This chat runs on this computer now. Continue it in its local chat, or move it to Cloud again.");
     const job = this.jobs.get(s.id);
     if (job?.state === "moving" || job?.state === "returning") throw new Error("This chat is moving. Send again when the move is done.");
-    if (s.threadId) await this.github.refresh(s.threadId);
+    const repo = s.repo?.owner && s.repo?.name ? `${s.repo.owner}/${s.repo.name}` : null;
+    if (s.threadId) await this.github.refresh(s.threadId, { sessionId, repo });
   }
 
   /** This computer answers host calls of the person's chats once one of them runs in Cloud. */
@@ -398,10 +463,18 @@ export class Extras {
     const cataloged = this.catalogs.get(s.id);
     const catalog = cataloged && Date.now() - cataloged.at < 5000 ? cataloged.catalog : undefined;
     if (cataloged && !catalog) this.catalogs.delete(s.id);
+    const asked = this.inferences.get(s.id);
+    const inference = asked && Date.now() - asked.at < 5000 ? asked.inference : undefined;
+    if (asked && !inference) this.inferences.delete(s.id);
+    const bought = this.checkouts.get(s.id);
+    const checkout = bought && Date.now() - bought.at < 5000 ? { url: bought.url } : undefined;
+    if (bought && !checkout) this.checkouts.delete(s.id);
     const listed = this.lists.get(s.id);
     const machines = listed && Date.now() - listed.at < 5000 ? listed.list : undefined;
     if (listed && !machines) this.lists.delete(s.id);
     return {
+      ...(inference ? { inference } : {}),
+      ...(checkout ? { checkout } : {}),
       ...(machines ? { machines } : {}),
       ...(picker ? { githubPicker: picker } : {}),
       ...(catalog ? { catalog } : {}),

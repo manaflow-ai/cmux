@@ -37,7 +37,7 @@ enum NotificationTarget: Equatable {
         // A terminal agent's event (no acpmux session, its terminal's tab) opens its terminal too.
         let terminalTab = route.sessionID == nil && route.workspaceID.flatMap(workspace).map { ws in
             (route.mac == nil || ws.macID == route.mac)
-                && ws.tabs.contains { $0.id == route.tabID && $0.kind == .terminal }
+                && ws.tabStubs.contains { $0.id == route.tabID && $0.kind == .terminal }
         } == true
         if route.kind != "terminal", !terminalTab, let destination = chat(route) {
             // The chat resolver already uses the source Mac. Its tree can arrive
@@ -50,7 +50,7 @@ enum NotificationTarget: Equatable {
             }
         }
         if let id = route.workspaceID, let ws = workspace(id), route.mac == nil || ws.macID == route.mac {
-            let tab = route.tabID.flatMap { tab in ws.tabs.contains(where: { $0.id == tab }) ? tab : nil }
+            let tab = route.tabID.flatMap { tab in ws.tabStubs.contains(where: { $0.id == tab }) ? tab : nil }
             if tab != nil || route.kind == "terminal" || route.tabID == nil { return .workspace(id: ws.id, tabID: tab) }
         }
         guard let mac = route.mac, !expired else { return .feed }
@@ -74,7 +74,7 @@ extension ShellModel {
             // No Cloud on the iPhone for now (CloudGate): a Cloud push opens nothing.
             guard CloudGate.enabled else { return true }
             cancelRestore()
-            tab = .home
+            tab = .chief
             cloudChats = CloudChatsPresentation(attention: cloud)
             return true
         }
@@ -128,13 +128,13 @@ extension ShellModel {
         case .chief(let conversationID):
             // The notification's own conversation: the Mac Chief, the Cloud
             // Chief, or another conversation of the Mac's Home list.
-            navigate([.tab(.home), .home(NavigationPath(chiefConversation: conversationID))])
+            navigate([.tab(.chief), .chief(NavigationPath(chiefConversation: conversationID))])
         case .chat(let destination):
             if feedEnabled {
                 navigate([.tab(.feed), .feed([destination])])
             } else {
                 // The Feed is hidden: the chat opens on Home, which shows agent chats too.
-                navigate([.tab(.home), .home(NavigationPath([destination]))])
+                navigate([.tab(.chief), .chief(NavigationPath([destination]))])
             }
         case .workspace(let id, let tabID):
             guard let workspace = store.workspace(id: id) else { return }
@@ -177,7 +177,7 @@ extension ShellModel {
     /// Where a tapped notification that names no screen still open lands, and where a route
     /// waits for its Mac: the Feed, or Home (the app's default screen) while it is hidden
     /// (``FeedGate``).
-    var routeFallbackTab: RootTab { feedEnabled ? .feed : .home }
+    var routeFallbackTab: RootTab { feedEnabled ? .feed : .chief }
 
     func macName(_ id: String?) -> String? {
         guard let id else { return nil }
@@ -195,7 +195,7 @@ extension NotificationTarget {
         guard route.kind != "chief", route.sessionID != nil || route.workspaceID != nil || route.tabID != nil else { return nil }
         let mac = macName ?? String(localized: "your Mac")
         let text = feedEnabled ? String(localized: "Couldn't open that on \(mac). Showing the Feed.") : String(localized: "Couldn't open that on \(mac).")
-        return CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        return CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
     }
 }
 #endif

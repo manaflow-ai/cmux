@@ -190,12 +190,24 @@ impl Hub {
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
+        let mut pressure = self.store_space(store, None)?;
+        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        Some(pressure)
+    }
+
+    /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
+    fn store_space(
+        &self,
+        store: &crate::config::StoreConfig,
+        store_bytes: Option<u64>,
+    ) -> Option<Pressure> {
+        let root = self.store_root()?;
         let space = crate::recovery::space(&root)?;
         let cap = store.store_cap(space.total);
         Some(Pressure {
             free: space.free,
             total: space.total,
-            store_bytes: cap.map(|_| dir_bytes(&root)),
+            store_bytes: cap.and(store_bytes),
             cap,
             floor_percent: store.free_floor_percent(),
         })
@@ -266,7 +278,9 @@ impl Hub {
                 since_measure += 1;
                 if since_measure >= MEASURE_EVERY_CHATS {
                     since_measure = 0;
-                    if let Some(measured) = self.store_pressure(store) {
+                    // The disk again (one `statvfs`), the store's bytes as freed: a walk of the
+                    // whole store each 16 chats was most of a pass's time on Leo's Mac.
+                    if let Some(measured) = self.store_space(store, now.store_bytes) {
                         now = measured;
                     }
                 }

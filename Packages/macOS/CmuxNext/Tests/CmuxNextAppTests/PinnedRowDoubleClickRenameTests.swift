@@ -254,7 +254,7 @@ struct PinnedRowDoubleClickRenameTests {
         if let more {
             #expect(editingRow.hoverMore.map { $0.convert($0.bounds, to: nil) } == more, "the more button moved while renaming")
         }
-        Self.expectNothingDrawnUnder(field, in: editingRow, besides: [editingRow.title, editingRow.icon, editingRow.pin])
+        Self.expectNothingDrawnUnder(field, in: editingRow, besides: [editingRow.title, editingRow.titleMarquee.label, editingRow.icon, editingRow.pin])
         if let dot { #expect(editingRow.convert(editingRow.rowBadge.frame, to: nil) == dot, "the trailing dot moved while renaming") }
 
         harness.clearIntents()
@@ -265,7 +265,7 @@ struct PinnedRowDoubleClickRenameTests {
                 "Return sent \(renames), not one rename of \(workspace.rawValue)")
         harness.settle()
         let after = try harness.pin(pinItem.id)
-        #expect(!after.title.isHidden && after.title.alphaValue == 1, "the pinned row's title stays hidden after the rename")
+        #expect(!after.title.isHidden && !after.titleMarquee.label.isHidden, "the pinned row's title stays hidden after the rename")
         Self.expectSameFrames(before, harness.frames, "after renaming")
     }
 
