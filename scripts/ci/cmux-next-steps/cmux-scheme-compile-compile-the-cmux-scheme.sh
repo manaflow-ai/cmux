@@ -4,12 +4,7 @@
 # the step's env: still sets every input, and the step runs it with `bash -e` as GitHub's default `bash -e {0}`
 # ran the inline block.
 set -euo pipefail
-# A glaeda runner's _work (and so RUNNER_TEMP) can be its own kernel-capped volume, /Volumes/glaeda-work-K, with a
-# 16 GiB quota; this job's disk p95 is 22.5-34.3 GiB (glaeda-job-needs.json), so a cold DerivedData there hit ENOSPC
-# with 57-69 GiB free on the host. Such a runner keeps its DerivedData in the per-runner cache below, which the
-# host's disk reclaim owns and caps, exactly like a glaeda-* runner.
-runner_temp_mount="$(df -P "${RUNNER_TEMP:-/tmp}" 2>/dev/null | awk 'NR==2 {print $NF}')"
-if [[ "$CMUX_NEXT_RUNNER" == glaeda-* || "$runner_temp_mount" == /Volumes/glaeda-work-* ]]; then
+if [[ "$CMUX_NEXT_RUNNER" == glaeda-* ]]; then
   derived_data="$HOME/Library/Caches/cmux-next-ci/cmux-scheme/${RUNNER_NAME:-runner}"
   # Why: note-487
   if [[ -d "$derived_data" ]] && (( $(du -sg "$derived_data" | cut -f1) > 12 )); then
