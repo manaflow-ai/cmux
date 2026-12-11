@@ -583,11 +583,16 @@ public final class ChiefSession {
     /// model is back. Does nothing without a failed newest turn.
     public func retryFailedTurn() {
         guard isConnected, let id = lastTurnFailureID, id != retriedFailureID,
-              let failed = store.messages.first(where: { $0.id == id }),
-              let asked = store.messages.last(where: { message in
-                  message.senderID == store.meID && !message.isUnsent && !message.isScheduled
-                      && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
-              }), let retry = ChiefRetryMessage(asked) else { return }
+              // The newest messages in memory: a window away from them (a reader far up in
+              // history) does not hold the failed turn, and Try Again did nothing there.
+              let failed = store.newestLoaded.last(where: { $0.id == id }) else { return }
+        let isAsked: (ConversationMessage) -> Bool = { [meID = store.meID] message in
+            message.senderID == meID && !message.isUnsent && !message.isScheduled
+                && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
+        }
+        // My message is with the newest ones, or (a long turn) in the window above them.
+        guard let asked = store.newestLoaded.last(where: isAsked) ?? store.messages.last(where: isAsked),
+              let retry = ChiefRetryMessage(asked) else { return }
         // Set this before send: the store notifies observers synchronously.
         retriedFailureID = id
         if !retry.send(to: store) { retriedFailureID = nil }
@@ -743,6 +748,11 @@ public final class ChiefSession {
     @ObservationIgnored private var newestMessage: ConversationMessage?
     /// The newest message seen in the open conversation, now; `seenMessageID` follows it.
     @ObservationIgnored private var seenNow: String?
+    /// The conversation `seenNow` was seen in. The session can move to another conversation
+    /// (another Chief, another account) with its screen off, where nothing is seen until the
+    /// screen shows it: the marker is written down under the conversation it belongs to, never
+    /// under the one the session shows now.
+    @ObservationIgnored private var seenConversationID: String?
     @ObservationIgnored private var listPublishTask: Task<Void, Never>?
     @ObservationIgnored private var listPublishedAt: ContinuousClock.Instant?
     /// While the conversation is on screen, the list hears of a new message this long after it
@@ -792,7 +802,7 @@ public final class ChiefSession {
     /// to the next launch, and the app cannot end without passing one of the moments above,
     /// short of a crash: a question seen in a conversation that crashed open asks again.
     private func keepSeen() {
-        guard let seen = seenNow, let id = conversationID, preferences.seenMessageID(id) != seen else { return }
+        guard let seen = seenNow, let id = seenConversationID, preferences.seenMessageID(id) != seen else { return }
         preferences.setSeenMessageID(seen, id)
     }
 
@@ -812,6 +822,7 @@ public final class ChiefSession {
     /// The conversation is on screen: what it shows now has been seen.
     public func markSeen() {
         seenNow = newestMessage?.id
+        seenConversationID = conversationID
         seenMessageID = seenNow
         guard let id = conversationID else { return }
         // Kept for the next launch (in memory only, every question seen
@@ -924,7 +935,10 @@ public final class ChiefSession {
         // or the app is left (``keepSeen()``). The list's own copy (`seenMessageID`) follows
         // with `lastMessage`: changed here, it would draw the list again for every message, and
         // for a moment call the message before it unseen.
-        if isVisible, seenNow != newest?.id { seenNow = newest?.id }
+        if isVisible, seenNow != newest?.id || seenConversationID != conversationID {
+            seenNow = newest?.id
+            seenConversationID = conversationID
+        }
         publishListSoon()
         let showsTyping = store.typingParticipantIDs.contains(identity.chiefID)
         if !showsTyping { liveTypingLingers = false }

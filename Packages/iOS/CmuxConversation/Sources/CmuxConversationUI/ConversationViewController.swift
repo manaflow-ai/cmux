@@ -1020,6 +1020,7 @@ public final class ConversationViewController: UIViewController {
         probeChange(change)
         defer { probeSection(.storeDidChange, since: probeStart) }
         detailsController?.storeDidChange(change)
+        announceArrivalBelowWindow()
         switch change {
         case .connection:
             updateConnectionStatus()
@@ -1406,6 +1407,8 @@ public final class ConversationViewController: UIViewController {
     private var windowTrim = ConversationWindowTrimPacing()
     /// The trim that waits was asked for by an arriving message (`trimAfterArrival`).
     private var windowTrimIsAfterArrival = false
+    /// The newest acknowledged message the store had at its last change (`announceArrivalBelowWindow`).
+    var newestHeardSeq: Int?
     /// Measured pages that wait for the trim's frame to end.
     private var landingsAfterWindowTrim: [CheckedContinuation<Void, Never>] = []
     private var rebuildSerial = 0
@@ -1765,6 +1768,10 @@ public final class ConversationViewController: UIViewController {
             motion = ConversationArrivalMotion.motion(
                 followsBottom: wasAtBottom,
                 arrivingHeight: wasAtBottom ? arrivingHeight(newRows, inserted: inserted, past: viewport) : 0,
+                arrivingMessages: wasAtBottom ? inserted.count(where: { path in
+                    if case .message = newRows[path.item] { return true }
+                    return false
+                }) : nil,
                 viewportHeight: viewport,
                 firstChangedIndex: changed.min(),
                 lastVisibleIndex: collectionView.indexPathsForVisibleItems.map(\.item).max()

@@ -543,7 +543,7 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Cloud Chief with the recent messages as context (``ChiefSources/askCloudChief(_:)``).
     private func askCloudChief() {
         let typed = composerTextView?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let mine = session.store.messages.last { $0.senderID == session.identity.meID }?.text ?? ""
+        let mine = session.store.newestLoaded.last { $0.senderID == session.identity.meID }?.text ?? ""
         let request = typed.isEmpty ? mine : typed
         guard !request.isEmpty else { return }
         Task { await ChiefSources.shared.askCloudChief(request) }

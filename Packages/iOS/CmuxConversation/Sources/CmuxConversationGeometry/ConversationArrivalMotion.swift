@@ -12,8 +12,9 @@ import CoreGraphics
 ///
 /// So the motion is kept for what the eye can follow, and anything else lands in place, in
 /// the frame it arrives in:
-/// - at the bottom, an arrival no taller than the viewport springs; a taller one lands with
-///   the newest message already at rest;
+/// - at the bottom, an arrival no taller than the viewport springs, and so does one message
+///   of any height (a long reply: one row, which the spring carries as it always did); several
+///   messages taller than the viewport together land with the newest already at rest;
 /// - away from the bottom, a change that touches a row on screen (or the one just below it)
 ///   animates in place; one that touches nothing on screen applies with no motion.
 ///
@@ -31,6 +32,8 @@ public enum ConversationArrivalMotion: Sendable, Equatable {
     ///   - followsBottom: the reader rests on the newest message, and follows it.
     ///   - arrivingHeight: the height of the rows the change inserts. The caller may stop
     ///     adding once it is past `viewportHeight`.
+    ///   - arrivingMessages: how many messages the change inserts; nil when not counted (the
+    ///     height alone decides).
     ///   - viewportHeight: the transcript's visible height, between its insets.
     ///   - firstChangedIndex: the lowest row position the change touches, among the old rows
     ///     for a row that goes or changes and among the new ones for a row that arrives; nil
@@ -39,11 +42,13 @@ public enum ConversationArrivalMotion: Sendable, Equatable {
     public static func motion(
         followsBottom: Bool,
         arrivingHeight: CGFloat,
+        arrivingMessages: Int? = nil,
         viewportHeight: CGFloat,
         firstChangedIndex: Int?,
         lastVisibleIndex: Int?
     ) -> ConversationArrivalMotion {
         if followsBottom {
+            if arrivingMessages == 1, viewportHeight > 0 { return .spring }
             return arrivingHeight <= max(0, viewportHeight) ? .spring : .none
         }
         guard let firstChangedIndex else { return .none }
