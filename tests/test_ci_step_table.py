@@ -3898,6 +3898,14 @@ class CrateResults(unittest.TestCase):
     }
     ARGS = ["-p", "a", "-p", "b", "--lib", "--test", "ta", "--test", "tb"]
 
+    def setUp(self):
+        # ci_steps.audited runs AUDIT_PERCENT of hits anyway, rolled on the key. A crate key carries ci/steps.toml's
+        # step fields, so an unrelated edit there moves it, and one key in twenty lands in the audit and runs. The
+        # reuse tests pin no audit; test_an_audited_hit_runs_and_posts_as_an_audit patches its own on top.
+        patcher = mock.patch.object(crate_results.ci_steps, "audited", lambda key, env: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def repo(self, changes: dict[str, str] | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
@@ -3947,8 +3955,7 @@ class CrateResults(unittest.TestCase):
 
     def test_a_crate_whose_key_passed_before_does_not_run(self):
         keys = self.keys()
-        # A key folds in the repo's cmux-next-daemon-tests step, so a step-table edit re-rolls the 5% audit:
-        # with it on, crate a ran anyway (Changed test files on #80161, 2026-12-11). Audits have their own test.
+        # The ordinary cache-hit contract is independent of the production audit sample.
         with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
             runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
         self.assertEqual(runs, ["-p", "b", "--lib", "--test", "tb"])
@@ -3959,6 +3966,7 @@ class CrateResults(unittest.TestCase):
 
     def test_every_crate_reused_runs_nothing(self):
         keys = self.keys()
+        # The ordinary cache-hit contract is independent of the production audit sample.
         with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
             runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
         self.assertEqual(runs, [])
