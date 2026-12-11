@@ -103,12 +103,11 @@
     }
 
     /// The items of `models` when they are `previous` (the models of the items handed out last, `last`, one item
-    /// each) with one run of at most `most` models taken out and/or put in: an insert or a remove of a few models
-    /// (Cmd-N in a session of 1,500 workspaces). Only the models of that run are visited: the removed stop their
-    /// observation, the inserted start theirs, every other item keeps its place. `changed` is false when the
-    /// run's items equal the ones it replaced. nil: not such a splice (a reorder, a large change, a model with no
-    /// item, an id listed twice); the caller passes over the list (``items(for:id:refresh:)``), which places every
-    /// item again whatever this left.
+    /// each) with one run of at most `most` models put in: an insert of a few models (Cmd-N in a session of 1,500
+    /// workspaces). Only the inserted models are visited: they start their observation, every other item keeps its
+    /// place. nil: not such a splice (a remove, a reorder, a large change, a model with no item, an id listed twice);
+    /// the caller passes over the list (``items(for:id:refresh:)``), which places every item again whatever this left.
+    /// A remove (a workspace's close) keeps that full pass, as before, until the close path's change is decided.
     public func splicedItems(_ models: [Model], previous: [Model], last: [Item], id: (Model) -> String,
                              most: Int = 8) -> (items: [Item], changed: Bool)? {
         guard listsEachIDOnce, last.count == previous.count else { return nil }
@@ -119,6 +118,7 @@
         while tail < shorter - head, models[models.count - 1 - tail] === previous[previous.count - 1 - tail] { tail += 1 }
         let removed = previous[head..<(previous.count - tail)]
         let inserted = models[head..<(models.count - tail)]
+        guard removed.isEmpty else { return nil } // a remove (a workspace's close) keeps the full pass
         guard removed.count + inserted.count <= most else { return nil }
         ObservationWork.visited(removed.count + inserted.count, "ObservedItems.list")
         guard !removed.isEmpty || !inserted.isEmpty else { return (last, false) }

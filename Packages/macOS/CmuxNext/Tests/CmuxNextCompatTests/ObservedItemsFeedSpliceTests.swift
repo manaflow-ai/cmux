@@ -5,8 +5,8 @@ import Testing
 /// Cmd-N at 1,500 workspaces (cmdn-instant): each workspace feed (``ObservedItemsFeed``: the New Tab page's places,
 /// the agent glow, the clipboard terminals, keep-awake, the browser host's tabs, the Chief's agents) passed over all
 /// 1,500 listed workspaces after the one insert, in the main-actor jobs between the new row's draw and the commit that
-/// shows it. A list change that inserts or removes a few models visits those models only: the count of listed models
-/// a change visits (``ObservationWork``) does not grow with the list.
+/// shows it. A list change that inserts a few models visits those models only: the count of listed models a change
+/// visits (``ObservationWork``) does not grow with the list. A remove (a workspace's close) keeps the full pass.
 @MainActor
 @Suite struct ObservedItemsFeedSpliceTests {
     @MainActor @Observable final class Place {
@@ -65,7 +65,9 @@ import Testing
         #expect(visited <= 4, "one insert into 1,500 visited \(visited) listed models")
     }
 
-    @Test func oneRemoveVisitsOnlyTheRemovedModelAndLaterChangesLandInTheirPlace() async {
+    /// A remove is a workspace's close: it keeps the full pass over the list (no visit bound here) until the close
+    /// path's change is decided. Its items, and later changes and inserts around it, still land in their places.
+    @Test func oneRemoveLandsAndLaterChangesLandInTheirPlace() async {
         let places = Places(1_500)
         let seen = Seen()
         let work = ObservationWork()
@@ -73,12 +75,9 @@ import Testing
         defer { feed.stop() }
         await settle { seen.all.count == 1 }
 
-        work.reset()
         places.list.remove(at: 10)
         await settle { seen.changes == 1 }
         #expect(seen.all.last == places.list.map(\.title))
-        let visited = work.byStep["ObservedItems.list", default: 0]
-        #expect(visited <= 4, "one remove from 1,500 visited \(visited) listed models")
 
         // A model past the removed one changes: its item lands in its new place.
         places.list[500].title = "renamed"
