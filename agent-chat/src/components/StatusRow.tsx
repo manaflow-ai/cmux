@@ -283,6 +283,26 @@ function fuzzyScore(name: string, query: string): number {
   return score + n.length / 1000;
 }
 
+export function ModelPickerFamily({ provider, searching }: { provider?: Provider; searching: boolean }) {
+  return (
+    <div className="model-picker-family" aria-live="polite">
+      {provider ? <ProviderIcon provider={provider} /> : null}
+      <span>{provider?.label ?? "Models"}</span>
+    </div>
+  );
+}
+
+export function ModelPickerRowIdentity({ item, searching }: { item: PickerModelItem; searching: boolean }) {
+  return (
+    <span className="model-row-main">
+      <span className="model-row-name">{item.label}</span>
+      <span className="model-row-subtitle">
+        {item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label}
+      </span>
+    </span>
+  );
+}
+
 export function HarnessModelPicker({
   provider,
   providers,
@@ -475,10 +495,7 @@ export function HarnessModelPicker({
                     </div>
                   ) : null}
                   <div className="model-picker-main">
-                    <div className="model-picker-family" aria-live="polite">
-                      {activeProvider ? <ProviderIcon provider={activeProvider} /> : null}
-                      <span>{activeProvider?.label ?? "Models"}</span>
-                    </div>
+                    <ModelPickerFamily provider={activeProvider} searching={Boolean(q)} />
                     <div className="model-picker-search">
                       <SearchIcon />
                       <input
@@ -525,12 +542,7 @@ export function HarnessModelPicker({
                             onMouseEnter={() => setActiveIndex(i)}
                             onClick={() => choose(item)}
                           >
-                            <span className="model-row-main">
-                              <span className="model-row-name">{item.label}</span>
-                              <span className="model-row-subtitle">
-                                {item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label}
-                              </span>
-                            </span>
+                            <ModelPickerRowIdentity item={item} searching={Boolean(q)} />
                             {item.selected ? <span className="mi-check selected"><Check /></span> : null}
                           </button>
                         );
