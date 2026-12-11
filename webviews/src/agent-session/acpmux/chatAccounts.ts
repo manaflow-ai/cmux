@@ -15,6 +15,8 @@ export type BuiltinAccountInfo = {
   plan?: string;
   /// Which account the login is (acpmux's `accountKey`: email and organization id).
   accountKey?: string;
+  /// The organization it signs in to, as acpmux names it (`Personal` for a person's own).
+  org?: string;
 };
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
@@ -30,6 +32,8 @@ export type ChatAccount = {
   /// Which account the route signs in as (acpmux's `accountKey`: email and organization id), so one
   /// email in two orgs lists, and switches, as two accounts.
   accountKey?: string;
+  /// The organization it signs in to (acpmux's `org`), which tells one email's two accounts apart.
+  org?: string;
   builtin?: boolean;
 };
 
@@ -123,6 +127,7 @@ type RawRouteRow = {
   email?: unknown;
   plan?: unknown;
   accountKey?: unknown;
+  org?: unknown;
   builtin?: unknown;
   anthropicBaseUrl?: unknown;
   openaiBaseUrl?: unknown;
@@ -162,6 +167,7 @@ function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
     ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
     ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
     ...(typeof row.accountKey === "string" && row.accountKey.trim() ? { accountKey: row.accountKey.trim() } : {}),
+    ...(typeof row.org === "string" && row.org.trim() ? { org: row.org.trim() } : {}),
   };
   return Object.keys(info).length > 0 ? info : undefined;
 }
@@ -279,6 +285,7 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
       ...(email ? { email } : {}),
       ...(plan ? { plan } : {}),
       ...(accountKey ? { accountKey } : {}),
+      ...(typeof route.org === "string" && route.org.trim() ? { org: route.org.trim() } : {}),
       ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
     });
   }
@@ -304,6 +311,7 @@ export type PickerAccountCandidate =
       signedIn: boolean;
       enabled: boolean;
       plan?: string;
+      org?: string;
     }
   | {
       kind: "route";
@@ -368,6 +376,7 @@ export function mergePickerAccounts({
       signedIn: resolvedBuiltinSignedIn,
       enabled: resolvedBuiltinEnabled,
       ...(builtinMeta?.plan ? { plan: builtinMeta.plan } : {}),
+      ...(builtinMeta?.org ? { org: builtinMeta.org } : {}),
     };
     entries.push({
       item: candidate,
