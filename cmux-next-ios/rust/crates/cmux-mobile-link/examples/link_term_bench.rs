@@ -72,6 +72,8 @@ struct Args {
     echoes: u32,
     redraws: u32,
     flood_kb: u64,
+    /// `--batch N`: the flood's lines go N to a link message (1: a message per PTY read).
+    batch: usize,
     limit_s: u64,
 }
 
@@ -89,6 +91,7 @@ fn args() -> Args {
         echoes: 80,
         redraws: 24,
         flood_kb: 1024,
+        batch: 1,
         limit_s: 120,
     };
     let mut iter = std::env::args().skip(1);
@@ -109,6 +112,7 @@ fn args() -> Args {
             "--echoes" => parsed.echoes = u32::try_from(number()).unwrap_or(u32::MAX),
             "--redraws" => parsed.redraws = u32::try_from(number()).unwrap_or(u32::MAX),
             "--flood-kb" => parsed.flood_kb = number(),
+            "--batch" => parsed.batch = usize::try_from(number()).unwrap_or(1).max(1),
             "--limit" => parsed.limit_s = number(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
@@ -449,6 +453,7 @@ async fn main() {
                     "term" => {
                         let Some(mut wrote) = wrote_rx.take() else { continue };
                         let interrupt = Arc::clone(&interrupt);
+                        let batch = args.batch;
                         tokio::spawn(async move {
                             let lines: Vec<&str> =
                                 CORPUS.lines().filter(|line| !line.trim().is_empty()).collect();
@@ -489,9 +494,16 @@ async fn main() {
                                                 ended = ('i', stopped);
                                                 break;
                                             }
-                                            let read = log(&lines, &mut logged, READ.min(left));
-                                            left -= read.len();
-                                            if sender.send(frame(output_line(&read, None))).await.is_err() {
+                                            let mut message = Vec::new();
+                                            for _ in 0..batch {
+                                                let read = log(&lines, &mut logged, READ.min(left));
+                                                left -= read.len();
+                                                message.extend_from_slice(&frame(output_line(&read, None)));
+                                                if left == 0 {
+                                                    break;
+                                                }
+                                            }
+                                            if sender.send(Bytes::from(message)).await.is_err() {
                                                 return;
                                             }
                                         }
@@ -713,7 +725,7 @@ async fn main() {
          \"compress\":{},\"out_lane\":\"{}\",\"input_lane\":{},\"path\":\"{:?}\",\"idle_ping_ms\":{},\
          \"echo_ms\":{},\"echo_sent\":{},\"echo_wire_bytes\":{},\
          \"redraw_ms\":{},\"redraw_sent\":{},\"redraw_wire_bytes\":{},\"redraw_text_bytes\":{},\
-         \"flood_kb\":{},\"flood_ms\":{},\"flood_wire_kb\":{:.1},\"flood_text_kb\":{:.1},\
+         \"flood_kb\":{},\"batch\":{},\"flood_ms\":{},\"flood_wire_kb\":{:.1},\"flood_text_kb\":{:.1},\
          \"interrupt_ms\":{},\"interrupt_ran\":{},\"interrupt_wire_kb\":{:.1},\
          \"chat_kbs_delivered\":{:.1},\"seconds\":{:.1},\"link_closed\":{}}}",
         args.row,
@@ -739,6 +751,7 @@ async fn main() {
             (after_redraw.1 - after_echo.1) / record.redraw_us.len() as u64
         },
         args.flood_kb,
+        args.batch,
         percentiles(&mut record.flood_us),
         (after_flood.0 - after_redraw.0) as f64 / 1024.0,
         (after_flood.1 - after_redraw.1) as f64 / 1024.0,

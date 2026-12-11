@@ -5,7 +5,8 @@
 #
 # Run from cmux-next-ios/rust on Linux or macOS. Prints one `CELL name mode {json}` line per
 # run. CELLS (a regex of cell names; default all), RUNS (times each cell runs; default 1),
-# FLOOD_KB (default 512), PARALLEL (cells at once; default 3).
+# FLOOD_KB (default 512), BATCH (flood lines per link message; default 1), PARALLEL (cells at
+# once; default 3).
 set -uo pipefail
 cargo build --release -p cmux-mobile-link --features testing --example link_term_bench 2>&1 | tail -3 || exit 1
 bench="${CARGO_TARGET_DIR:-target}/release/examples/link_term_bench"
@@ -17,7 +18,7 @@ cell() { # name mode flags...
   local name="$1" mode="$2"; shift 2
   [[ "$name" =~ ^(${CELLS:-.*})$ ]] || return 0
   for run in $(seq 1 "${RUNS:-1}"); do
-    ( out="$("$bench" --flood-kb "$flood" "$@" 2>/dev/null | tail -1)"; echo "CELL $name $mode ${out:-FAILED}" ) &
+    ( out="$("$bench" --flood-kb "$flood" --batch "${BATCH:-1}" "$@" 2>/dev/null | tail -1)"; echo "CELL $name $mode ${out:-FAILED}" ) &
     running=$((running + 1))
     if [ "$running" -ge "${PARALLEL:-3}" ]; then wait; running=0; fi
   done
