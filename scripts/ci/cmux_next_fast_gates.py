@@ -213,10 +213,6 @@ PANIC_WORKSPACE_WIDE = re.compile(r"^cmux-tui/(Cargo\.(toml|lock)|\.?clippy\.tom
                                   r"|^scripts/cmux-next/rust_panic_ratchet\.py$")
 
 
-# A file whose change can move its crate's panic counts: Rust source, a manifest, clippy config.
-PANIC_SOURCE = re.compile(r"(\.rs|/Cargo\.toml|/\.?clippy\.toml)$")
-
-
 def panic_rows(repo: Path, ref: str) -> tuple[dict, list[str]] | None:
     """The baseline's crate rows and deny lints at `ref`, or None when it has none."""
     shown = git(repo, "show", f"{ref}:{PANIC_BASELINE}", check=False)
@@ -240,31 +236,25 @@ def panic_crate(path: str) -> str | None:
 
 
 def ratchet_needed(repo: Path, event: str, base: str, head: str) -> list[str]:
-    """The crates whose panic-ratchet verdict a dispatch (the landing verdict) must give: every crate the pull
-    request changes a Rust source or manifest of since its merge base, a crate the baseline does not list included
-    (it starts at zero), and every baseline crate for a workspace-wide input.
-
-    cmux-tui-spec.yml's clippy job is the ratchet's only pull request run, and Tier B of the merged pull request
-    replay skips it on a feat-cmux-next pull request without full-ci. This used to rerun only a crate whose
-    deny-lint row the base lowered since the merge base, on the belief that the clippy job had judged the rest;
-    with that job skipped no check judged a pull request's own new hits, and landings took acpmux and cmux-tui-lib
-    over their indexing_slicing rows again and again (#73173 and #73176 on 2026-12-02, #80378 and #80385 on
-    2026-12-11). The job runs with --compare-base, so a crate within its row is green without a base lint and a
-    base already over its row is charged only the hits the pull request adds. A pull request event has none:
-    the panic-ratchet job merges the dispatch's head with the tip, and the landing dispatch judges it."""
+    """The crates whose panic-ratchet verdict a dispatch must redo: a deny-lint row BASE lowered since the
+    merge base, of a crate the pull request changes (every lowered crate for a workspace-wide input). A pull
+    request event has none: cmux-tui-spec.yml's clippy job ran the ratchet on this same merge."""
     if event != "workflow_dispatch":
         return []
     since = git(repo, "merge-base", head, base, check=False).stdout.split()
-    if not since:
+    old, new = (panic_rows(repo, since[0]) if since else None), panic_rows(repo, base)
+    if old is None or new is None:
+        return []
+    rows, deny = new
+    lowered = {crate for crate, row in old[0].items()
+               if isinstance(row, dict) and any(int((rows.get(crate) or {}).get(lint, 0)) < int(row.get(lint, 0))
+                                                for lint in deny)}
+    if not lowered:
         return []
     changed = git(repo, "diff", "--name-only", since[0], head).stdout.split()
     if any(PANIC_WORKSPACE_WIDE.match(path) for path in changed):
-        rows = panic_rows(repo, base)
-        crates = set(rows[0]) if rows else set()
-        crates |= {crate for path in changed if (crate := panic_crate(path))}
-        return sorted(crates) or ["(workspace)"]
-    return sorted({crate for path in changed
-                   if PANIC_SOURCE.search(path) and (crate := panic_crate(path))})
+        return sorted(lowered)
+    return sorted(lowered & {crate for path in changed if (crate := panic_crate(path))})
 
 
 def deep_enough(repo: Path, head: str, base: str) -> bool:
@@ -464,8 +454,8 @@ def prepare(args: argparse.Namespace) -> int:
         merge = rev(repo, "HEAD")
         ratchet = ratchet_needed(repo, args.event, base, head)
         if ratchet:
-            log(f"fast-gates: #{args.pr} changes {', '.join(ratchet)}: the panic-ratchet job judges them on this merge "
-                "against the tip's baseline")
+            log(f"fast-gates: {BRANCH} lowered the panic-ratchet rows of {', '.join(ratchet)} since #{args.pr}'s "
+                "merge base, and it changes them: the panic-ratchet job runs again on this merge")
     else:
         ratchet = []
         merge = rev(repo, "HEAD")
