@@ -218,6 +218,65 @@ check(fallbacks == {pick["env"]["BLACKSMITH_LABELS"].rsplit("'", 2)[-2]}
 check("--owned-classes std" in pick["run"],
       "the pick keeps verify and tip-dmg-build off the light owned class (its download is too slow)")
 build_steps = [step for step in build_job["steps"] if isinstance(step, dict)]
+
+# A stale tip must decide before downloading the large signed handoff. Drive the
+# actual feed step with a fake HTTP response and no archive on disk.
+def run_tip_freshness(status, candidate="", current=30, build="20"):
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        curl = tmp / "curl"
+        curl.write_text(
+            '#!/bin/bash\n'
+            'set -eu\n'
+            'echo called >> "$CURL_CALLS"\n'
+            'while [[ $# -gt 0 ]]; do\n'
+            '  if [[ "$1" == --output ]]; then cp "$FIXTURE_FEED" "$2"; shift; fi\n'
+            '  shift\n'
+            'done\n'
+            'printf "%s" "$FIXTURE_STATUS"\n'
+        )
+        curl.chmod(0o755)
+        fixture = tmp / "feed.xml"
+        source = Path(feed(current))
+        fixture.write_bytes(source.read_bytes())
+        source.unlink()
+        out = tmp / "output"
+        calls = tmp / "calls"
+        step = next(s for s in build_steps if s.get("id") == "feed")
+        env = dict(os.environ, PATH=f"{tmp}:{os.environ['PATH']}",
+                   TIP_WORK_DIR=str(tmp), GITHUB_OUTPUT=str(out),
+                   APP_ARCHIVE_NAME="cmux-NEXT-DEV.zip", TIP_BUILD=build,
+                   PR_HEAD_SHA=candidate, TIP_BASE_URL="https://example.invalid",
+                   TIP_APPCAST="appcast-arm64.xml", TIP_KEEP="3",
+                   CURL_CALLS=str(calls), FIXTURE_FEED=str(fixture),
+                   FIXTURE_STATUS=str(status))
+        result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT,
+                                env=env, capture_output=True, text=True, timeout=15)
+        return (result.returncode, out.read_text() if out.exists() else "",
+                calls.exists())
+
+for status, candidate, build, expected, called in (
+        (200, "", "20", "fresh=false\n", True),
+        (200, "", "30", "fresh=false\n", True),
+        (200, "", "40", "fresh=true\n", True),
+        (404, "", "40", "fresh=true\n", True),
+        (503, "candidate", "40", "fresh=true\n", False)):
+    result = run_tip_freshness(status, candidate, build=build)
+    check(result == (0, expected, called), f"feed decision without app: {status}/{candidate}/{build}: {result}")
+
+rc, out, called = run_tip_freshness(503)
+check(rc != 0 and not out and called, "feed failure refuses a DMG before download")
+rc, out, called = run_tip_freshness(200, build="bad")
+check(rc != 0 and not out and not called, "invalid build refuses before feed or download")
+download_index = next(i for i, s in enumerate(build_steps) if s.get("name") == "Download the signed app")
+feed_index = next(i for i, s in enumerate(build_steps) if s.get("id") == "feed")
+check(feed_index < download_index and build_steps[download_index].get("if") == "steps.feed.outputs.fresh == 'true'",
+      "stale feed and read failures never request the signed archive")
+build_body = next(s["run"] for s in build_steps if s.get("id") == "dmg")
+check(0 <= build_body.find('shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256"') < build_body.index("/usr/bin/ditto -x -k"),
+      "every fresh or candidate build still checks the signed archive before unpacking")
 fresh = [i for i, step in enumerate(build_steps) if 'rm -rf "$dir"' in str(step.get("run", ""))
          and '"$RUNNER_TEMP/' in str(step.get("run", ""))]
 removed = [i for i, step in enumerate(build_steps) if "always()" in str(step.get("if", ""))
