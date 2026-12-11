@@ -167,9 +167,10 @@ struct CustomSidebarDataContextStoreTests {
         first.setPanelAutomationLabel(panelId: panelId, label: "Build")
         try await waitForContext {
             guard let surfaces = workspaceValue(in: store, id: first.id)?.member("surfaces")?.iterationValues,
-                  let surface = surfaces.first(where: { $0.member("panelId") == .string(panelId.uuidString) })
+                  let surface = surfaces.first(where: { $0.member("panelId") == .string(panelId.uuidString) }),
+                  case let .string(title)? = surface.member("title")
             else { return false }
-            return surface.member("title")?.stringValue?.hasPrefix("Build · ") == true
+            return title.hasPrefix("Build · ")
         }
     }
 
