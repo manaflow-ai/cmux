@@ -6958,6 +6958,8 @@ jobs:
     permissions:
       contents: read
     steps:
+      - *github-token-for-git
+      - *nightly-source-admission-mirror-scripts
       - *checkout-nightly-source-admission
       - *ci-infra-scripts
       - name: Release the manual build source after split publication
