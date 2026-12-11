@@ -158,27 +158,62 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
-def not_checked_out(job: dict):
+_PREFETCH_SPARSE = re.compile(r"scripts/ci/prefetch-sparse-checkout\.sh\s*<\s*([A-Za-z0-9_./-]+)")
+
+
+def _laid_artifact_dir(step: dict) -> str | None:
+    uses = str(step.get("uses") or "")
+    if not uses.startswith("actions/download-artifact"):
+        return None
+    raw = str((step.get("with") or {}).get("path") or "").strip().strip("/")
+    return raw or None
+
+
+def not_checked_out(job: dict, root: Path | None = None):
     """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
     step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
     unconditional one replaces every alternative. Before any root checkout nothing is judged here
-    (script-before-checkout reads that)."""
+    (script-before-checkout reads that). Also accounts for RFD 0284 artifact overlays (actions/download-artifact
+    into a workspace directory) and prefetch-sparse-checkout.sh widening."""
     alts: list = []  # each: (cover, checkout step name)
+    laid_dirs: list[str] = []
+    widened_covers: list = []
     for i, step in enumerate(s for s in job.get("steps") or [] if isinstance(s, dict)):
         if _root_checkout(step):
             new = (_sparse_cover(step) if step.get("uses") else None, step.get("name") or f"step {i}")
             alts = [new] if not step.get("if") else alts + [new]
             continue
+        laid = _laid_artifact_dir(step)
+        if laid:
+            laid_dirs.append(laid)
+            continue
         if not alts:
             continue
-        for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
+        run_text = step.get("run") or ""
+        for path, _code, guarded in sim.scripts_invoked(run_text):
             bare = path[2:] if path.startswith("./") else path
             if guarded or not bare.startswith("scripts/"):
+                continue
+            if any(bare == d or bare.startswith(d + "/") for d in laid_dirs):
+                continue
+            if any(_covered(bare, wcover) for wcover in widened_covers):
                 continue
             for cover, who in alts:
                 if not _covered(bare, cover):
                     yield i, step, path, who
                     break
+        if root is not None:
+            m = _PREFETCH_SPARSE.search(run_text)
+            if m:
+                manifest = root / m.group(1)
+                if manifest.is_file():
+                    pats = tuple(
+                        line.strip()
+                        for line in manifest.read_text(encoding="utf-8").splitlines()
+                        if line.strip() and not line.strip().startswith("#")
+                    )
+                    if pats:
+                        widened_covers.append((pats, False))
 
 
 def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[str]:
@@ -262,7 +297,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 add("script-missing", name, msg)
             if step.get("id"):
                 seen.append(step["id"])
-        for i, step, path, who in not_checked_out(job):
+        for i, step, path, who in not_checked_out(job, root):
             add("script-not-checked-out", name, f"step {step.get('name') or i!r} runs {path}, which the sparse "
                                                 f"checkout {who!r} leaves out: exit 127 at run time; add "
                                                 f"/{path.removeprefix('./')} to its sparse-checkout list")

@@ -247,6 +247,17 @@ def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
             assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
 
 
+
+def test_sparse_checkout_respects_laid_artifact_and_prefetch_widening():
+    w = {"jobs": {"j": {"steps": [
+        {"uses": "actions/checkout@abc", "with": {"sparse-checkout": "scripts/ci/prefetch-sparse-checkout.sh\nscripts/ci/path-route-sparse-checkout.txt", "sparse-checkout-cone-mode": False}},
+        {"uses": "actions/download-artifact@def", "with": {"pattern": "ci-infra-overlay-*", "path": "scripts/ci"}},
+        {"run": "bash scripts/ci/reset-stale-submodules.sh"},
+        {"run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+        {"run": "bash scripts/cmux-next/pin-cmux-tui.sh probe"},
+    ]}}}
+    assert "script-not-checked-out" not in rules(w), lint.lint(w, ROOT, None)
+
 if __name__ == "__main__":
     import time
 
