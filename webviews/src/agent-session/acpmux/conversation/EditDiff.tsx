@@ -1,5 +1,5 @@
 // An opened edit inside the transcript: a card per changed file with its name, the lines added
-// and removed, Wrap lines and copy, and the change on @pierre/diffs, scrolling in an eight-line
+// and removed, Wrap lines and copy, and the change on @pierre/diffs, scrolling in a 24-line
 // box when it is long (BlockParts.tsx). A prose file (Markdown, text) wraps with a
 // hanging indent; code keeps its lines whole, its right edge fading while more lies past it. The
 // changes view (changes/EditBlock.tsx) draws the same edits at full size.
@@ -7,6 +7,7 @@ import { cornerAction } from "./cornerActions";
 import {
   lazy,
   Suspense,
+  useCallback,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -24,9 +25,11 @@ import { HEADER_TOGGLE_ATTRIBUTE, HEADER_TOGGLES_ATTRIBUTE, headerToggleClick } 
 import { useT } from "../i18n";
 import { fileBlockKind, useBlockWrap } from "./blockWrap";
 import { WrapButton } from "./BlockParts";
-import { usePreview, useSidewaysRef } from "./blockPartsModel";
+import { OUTPUT_SCROLL_BOX, useSidewaysRef } from "./blockPartsModel";
 import { FindReveal, foldFind } from "./chatFind";
 import { useMoreBelowOn } from "./moreBelow";
+import { watchOutputViewport } from "./outputViewport";
+import "./outputScrollBox.css";
 import { EditDiffLoading } from "./EditDiffLoading";
 import { EDIT_DIFF_VARS } from "./editDiffBox";
 import { useDiffPainted } from "./editDiffLoadingModel";
@@ -134,13 +137,14 @@ export function EditDiffFrame({
   // A file folds with the transcript's fold (fold.ts), as the card that holds it opens: its lines' height
   // and opacity on the shared token, the chevron turning with them (EditedFilesCard.css).
   const { present: drawn, ref: foldRef } = useFold(!folded, foldPlays);
-  const preview = usePreview(
-    whole
-      ? 0
-      : file.edits.reduce((sum, edit) => sum + edit.hunks.reduce((lines, hunk) => lines + hunk.lines.length, 0), 0),
-    reveal + found,
-  );
   const body = useSidewaysRef<HTMLDivElement>();
+  const edges = useCallback(
+    (node: HTMLDivElement | null) => {
+      body.current = node;
+      return node && !whole ? watchOutputViewport(node) : undefined;
+    },
+    [body, whole],
+  );
   const hunks = useRef<HTMLDivElement>(null);
   const painted = useDiffPainted(hunks);
   useMoreBelowOn(body, painted);
