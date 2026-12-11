@@ -1357,8 +1357,9 @@ def classify(rows: list[tuple[str, str]]) -> str:
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
     # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
-    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
-           for s, f in live):
+    if (any(live_swift_module(f) for _, f in live) and any(f.startswith(WEB_LIVE_PREFIX) for _, f in live)
+            and all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+                    for s, f in live)):
         return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
