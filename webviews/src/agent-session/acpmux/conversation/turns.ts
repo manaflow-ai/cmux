@@ -4251,7 +4251,12 @@ function steeredLiveTurn(
   // ends: `resumes` rises by one each pass, to rows.length at most.
   while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
   const sentAt = sentTime(steer, clockOffset);
-  const before = rows.slice(0, at);
+  // The pane can draw the steer before acpmux records it. Rows that arrived in that gap can
+  // therefore sit before the steer in `rows` even though their own timestamps are later. The
+  // send is the fixed point. Shape the earlier stretch from rows that began no later than the
+  // send, then continue with the later rows below the steer in their existing order.
+  const before = rows.slice(0, at).filter((row) => row.at <= sentAt);
+  const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
@@ -4298,7 +4303,7 @@ function steeredLiveTurn(
   const going = [
     ...shapedLiveTurn(
       steer,
-      rows.slice(resumes),
+      [...afterSend, ...rows.slice(resumes)],
       [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
       drawnTurn(expanded, true),
     ),
