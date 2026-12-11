@@ -111,11 +111,11 @@
       "after_minutes": 5
     },
     "CI_OVERFLOW_LINUX_L": {
-      "fallback": "unset by default, so the Rust build jobs that read it run on the cmux-linux literal",
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
       "after_minutes": 5
     },
     "CI_OVERFLOW_LINUX_XL": {
-      "fallback": "unset by default, so the Rust build jobs that read it run on the cmux-linux literal",
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
       "after_minutes": 5
     },
     "CI_GATE_LINUX": {
@@ -369,14 +369,6 @@
       "fallback": "another runner pool",
       "after_minutes": 10
     },
-    "CI_OVERFLOW_LINUX_L": {
-      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
-      "after_minutes": 5
-    },
-    "CI_OVERFLOW_LINUX_XL": {
-      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
-      "after_minutes": 5
-    },
     "CMUX_TUI_NIGHTLY_RUNNER": {
       "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
@@ -388,6 +380,10 @@
     },
     "CMUX_TUI_PUBLISH_RUNNER": {
       "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_CTL_LINUX": {
+      "fallback": "unset by default, so the job runs on the cmux-ctl-linux-x64 literal (many owned ctl slots); set it to move these container jobs to another pool",
       "after_minutes": 5
     }
   },

@@ -1,0 +1,44 @@
+name: Classic Nightly handoff
+on:
+  workflow_call:
+    inputs:
+      runner_label: {type: string, required: true}
+      nightly_build_only: {type: string, required: true}
+      nightly_seed_only: {type: string, required: true}
+      nightly_fast: {type: string, required: true}
+permissions: {}
+jobs:
+  nightly-handoff-gate:
+    # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
+    permissions: {}
+    # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-dry-pool-runs-on.md
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 10
+    steps:
+      - name: Require the classic NIGHTLY handoff for publication-capable main events
+        env:
+          CLASSIC_NIGHTLY_HANDOFF: ${{ vars.CLASSIC_NIGHTLY_HANDOFF }}
+          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
+          NIGHTLY_BUILD_ONLY: ${{ inputs.nightly_build_only }}
+          NIGHTLY_SEED_ONLY: ${{ inputs.nightly_seed_only }}
+          NIGHTLY_FAST: ${{ inputs.nightly_fast }}
+        run: |
+          python3 - <<'PY'
+          import os, sys
+          e = os.environ
+          blocked = (
+              e.get("GITHUB_REPOSITORY") == "manaflow-ai/cmux"
+              and e.get("GITHUB_REF") == "refs/heads/main"
+              and e.get("CLASSIC_NIGHTLY_HANDOFF") != "1"
+              and (
+                  e.get("GITHUB_EVENT_NAME") == "push"
+                  or (e.get("GITHUB_EVENT_NAME") == "schedule" and e.get("NIGHTLY_SCHEDULE") == "47 8 * * *")
+                  or (e.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and not any(e.get(k) == "true" for k in ("NIGHTLY_BUILD_ONLY", "NIGHTLY_SEED_ONLY", "NIGHTLY_FAST")))
+              )
+          )
+          if blocked:
+              print("::error title=Classic NIGHTLY handoff required::Set the CLASSIC_NIGHTLY_HANDOFF repository variable to 1 before a publication-capable main event.")
+              sys.exit(1)
+          print("Classic NIGHTLY handoff gate passed for this event (zero network)")
+          PY
+
