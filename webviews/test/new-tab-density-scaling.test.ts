@@ -5,55 +5,55 @@ import { chromium, webkit, type Browser, type BrowserType, type Page } from "pla
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
-// Visibility means the suggestion is mounted, not that its layout and icon
-// transitions have settled. Measure the final geometry without waiting for
-// any of the expected sizes (which would hide a real layout regression).
-async function waitForDensityLayout(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await document.fonts.ready;
-    const selectors = [
-      ".nt-composer",
-      ".nt-box",
-      ".nt-field",
-      ".nt-popover",
-      ".nt-row",
-      ".nt-row-glyph",
-      ".nt-row svg",
-      ".acpmux-newtab-plus .acpmux-icon",
-      ".acpmux-send .acpmux-icon",
-    ].join(", ");
-    const deadline = performance.now() + 10_000;
-    let previous = "";
-    let stable = 0;
-    while (performance.now() < deadline) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      const roots = [...document.querySelectorAll(".nt-composer, .nt-popover")];
-      const moving = roots.some((root) =>
-        root.getAnimations({ subtree: true }).some(
-          (animation) =>
-            (animation.pending || animation.playState === "running") &&
-            Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity),
-        ),
-      );
-      const geometry = JSON.stringify(
-        [...document.querySelectorAll(selectors)].map((element) => {
-          const { x, y, width, height } = element.getBoundingClientRect();
-          const style = getComputedStyle(element);
-          return [x, y, width, height, style.zoom, style.fontSize, style.strokeWidth];
-        }),
-      );
-      if (roots.length === 2 && !moving && geometry === previous) {
-        if (++stable >= 3) return;
-      } else {
-        stable = 0;
-      }
-      previous = geometry;
-    }
-    throw new Error("New Tab density layout did not settle within 10 seconds");
-  });
-}
-
 await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
+  // Visibility means the suggestion is mounted, not that its layout and icon
+  // transitions have settled. Measure the final geometry without waiting for
+  // any of the expected sizes (which would hide a real layout regression).
+  async function waitForDensityLayout(page: Page): Promise<void> {
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      const selectors = [
+        ".nt-composer",
+        ".nt-box",
+        ".nt-field",
+        ".nt-popover",
+        ".nt-row",
+        ".nt-row-glyph",
+        ".nt-row svg",
+        ".acpmux-newtab-plus .acpmux-icon",
+        ".acpmux-send .acpmux-icon",
+      ].join(", ");
+      const deadline = performance.now() + 10_000;
+      let previous = "";
+      let stable = 0;
+      while (performance.now() < deadline) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const roots = [...document.querySelectorAll(".nt-composer, .nt-popover")];
+        const moving = roots.some((root) =>
+          root.getAnimations({ subtree: true }).some(
+            (animation) =>
+              (animation.pending || animation.playState === "running") &&
+              Number.isFinite(animation.effect?.getComputedTiming().endTime ?? Infinity),
+          ),
+        );
+        const geometry = JSON.stringify(
+          [...document.querySelectorAll(selectors)].map((element) => {
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return [x, y, width, height, style.zoom, style.fontSize, style.strokeWidth];
+          }),
+        );
+        if (roots.length === 2 && !moving && geometry === previous) {
+          if (++stable >= 3) return;
+        } else {
+          stable = 0;
+        }
+        previous = geometry;
+      }
+      throw new Error("New Tab density layout did not settle within 10 seconds");
+    });
+  }
+
   setDefaultTimeout(300_000);
   const engines: [string, BrowserType][] = [];
   for (const engine of [
