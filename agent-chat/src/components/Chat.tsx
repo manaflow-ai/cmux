@@ -163,6 +163,7 @@ export function Chat() {
         <Blocks
           blocks={blocks}
           status={session?.status}
+          historyLoading={session?.mode === "transcript" && session.historyLoading === true}
           actions={actions}
           onFork={fork}
           forkPending={forkPending}

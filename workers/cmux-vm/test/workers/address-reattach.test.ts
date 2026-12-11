@@ -71,20 +71,46 @@ it("leaves start and resume as they were with the flag off", async () => {
   expect(f.upstream.vpcs).toEqual([]);
 });
 
+it("reads the provider for the network once: a held VM's next start sends no read before its start", async () => {
+  const f = await released(true);
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  expect(f.h.mesh.store.members.find((m) => m.vmId === f.vm.vmId)?.networkHeld).toBe(true);
+  f.upstream.state = "paused";
+  const before = f.h.upstreamRequests.length;
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  const calls = f.h.upstreamRequests.slice(before).map((c) => `${c.method} ${c.path}`);
+  expect(calls.filter((c) => c === `GET /v5/vms/${f.vm.upstreamId}` || c.endsWith("/networks"))).toEqual([]);
+  expect(calls.some((c) => c.startsWith(`POST /v5/vms/${f.vm.upstreamId}/start`))).toBe(true);
+});
+
+it("re-attaches again once the release sweep cleared the held mark", async () => {
+  const f = await released(true);
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  const row = f.h.mesh.store.members.find((m) => m.vmId === f.vm.vmId)!;
+  row.networkHeld = false;
+  f.upstream.state = "paused";
+  f.upstream.vpcs = [];
+  f.h.mesh.vmNetworks.delete(f.vm.upstreamId);
+  const before = f.h.upstreamRequests.length;
+  expect((await f.h.request(`/v1/vms/${f.vm.vmId}/start`, bearer(f.key), { method: "POST" })).status).toBe(200);
+  expect(f.h.upstreamRequests.slice(before).some((c) => c.method === "PUT" && c.path === `/v5/vms/${f.vm.upstreamId}/networks`)).toBe(true);
+  expect(f.upstream.vpcs).toEqual([{ vpc: f.vpc, vpcId: f.vpc, ipv4: f.recorded }]);
+});
+
 it.each(["resume", "start"])("%s reads the member row beside the ownership read, once, and still re-attaches", async (route) => {
   let hold: Promise<void> | null = null;
   let release = () => {};
   const f = await released(true, () => hold ?? Promise.resolve());
   hold = new Promise<void>((resolve) => { release = resolve; });
-  const reads = f.h.mesh.storeCallCountOf("memberOf");
+  const reads = f.h.mesh.storeCallCountOf("memberForStart");
   const before = f.h.upstreamRequests.length;
   const answer = f.h.request(`/v1/vms/${f.vm.vmId}/${route}`, bearer(f.key), { method: "POST" });
   // The ownership read is held open: the member row is read meanwhile, and nothing is sent to the provider's network.
-  await expect.poll(() => f.h.mesh.storeCallCountOf("memberOf"), { timeout: 2000 }).toBe(reads + 1);
+  await expect.poll(() => f.h.mesh.storeCallCountOf("memberForStart"), { timeout: 2000 }).toBe(reads + 1);
   expect(f.h.upstreamRequests.slice(before).filter((c) => c.path.endsWith("/networks") || c.path.includes("/start"))).toEqual([]);
   release();
   expect((await answer).status).toBe(200);
-  expect(f.h.mesh.storeCallCountOf("memberOf")).toBe(reads + 1);
+  expect(f.h.mesh.storeCallCountOf("memberForStart")).toBe(reads + 1);
   expect(f.upstream.vpcs).toEqual([{ vpc: f.vpc, vpcId: f.vpc, ipv4: f.recorded }]);
 });
 
