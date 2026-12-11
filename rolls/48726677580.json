@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48726677580",
+  "recorded_at": "2026-12-11T06:27:13Z",
+  "reason": "cmux-tui 2378950c9978 changes the image's cmux-tui (pinned 2657ae1f0935)",
+  "dry_run": false,
+  "cmux_tui": "2378950c9978477318af3ff55e25cf2d8fdfa636",
+  "fixes": [
+    {
+      "sha": "6e2795b5c4241d1fdc93cdc8939595978d7a0a90",
+      "mergedAt": "2026-12-11T05:01:28Z",
+      "subject": "Daemon: an app daemon on another HOME asks the account's acpmux (chat send never delivered) (#80018)"
+    },
+    {
+      "sha": "3c268cb4f3fbfb8782dd69dfb20c703b1d1f4474",
+      "mergedAt": "2026-12-10T21:00:17-08:00",
+      "subject": "acpmux layers: place 22 modules where they make the fewest upward references (194 -> 111) (#80135)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T06:27:13Z",
+    "snapshot_id": "sh-67474589f15b42e1a6053a13258281ea",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48726677580): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4fe60258ad5cfd9ca9d83f0c636aecf4961d3d3c",
+    "image": "cloud-native-auto-2378950c-48726677580-1",
+    "revision": "ci-48726677580-1",
+    "at": "2026-12-11T06:27:13Z"
+  },
+  "rolled_back": false
+}
