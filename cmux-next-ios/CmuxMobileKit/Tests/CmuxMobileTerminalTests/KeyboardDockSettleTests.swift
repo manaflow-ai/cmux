@@ -21,6 +21,20 @@ import UIKit
         try await settle(after: .milliseconds(2500))
     }
 
+    /// Display frames this host draws while the test waits.
+    private final class FrameCounter: NSObject {
+        private(set) var count = 0
+        private var link: CADisplayLink?
+        override init() {
+            super.init()
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        @objc private func tick() { count += 1 }
+        func stop() { link?.invalidate(); link = nil }
+    }
+
     private func settle(after gap: Duration) async throws {
         let center = NotificationCenter()
         let tracker = MobileKeyboardFrameTracker(notificationCenter: center)
@@ -72,10 +86,13 @@ import UIKit
         #expect(abs(view.convert(view.bounds, to: window).maxY - screen.maxY) < 0.5)
 
         // A few display frames later the bar sits on the keyboard.
+        let frames = FrameCounter()
         try await Task.sleep(for: .milliseconds(500))
+        frames.stop()
         bar.layer.removeAllAnimations()
         let barBottom = bar.convert(bar.bounds, to: window).maxY
-        #expect(abs(barBottom - shown.minY) < 0.5, "the bar's bottom \(barBottom) is on the keyboard's top \(shown.minY)")
+        #expect(abs(barBottom - shown.minY) < 0.5,
+                "the bar's bottom \(barBottom) is on the keyboard's top \(shown.minY) (display frames in 0.5 s: \(frames.count); guide \(dock.guide.layoutFrame.minY); view \(view.convert(view.bounds, to: window)))")
         withExtendedLifetime(dock) {}
         window.isHidden = true
     }
