@@ -54,7 +54,9 @@ final class PerfStallSampler: Sendable {
             guard hold.ms >= least else { return }
             // One line a hold, as before: the stack that took the most of it.
             let stack = hold.parts.max { $0.ms < $1.ms }?.stack ?? "no stack"
-            let line = String(format: "%.3f %.1f ", ProcessInfo.processInfo.systemUptime, hold.ms) + stack + "\n"
+            // The hold's own CPU time last: on a loaded host a hold with little of it was the host's.
+            let line = String(format: "%.3f %.1f ", ProcessInfo.processInfo.systemUptime, hold.ms) + stack
+                + String(format: " |cpu=%.1f", hold.cpuMs) + "\n"
             try? handle.seekToEnd()
             try? handle.write(contentsOf: Data(line.utf8))
         }
