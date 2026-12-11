@@ -32,6 +32,13 @@ _spec.loader.exec_module(soak)
 
 PROMPT = "cmux nightly canary ping"
 
+# The CLI's ordinary waiting action timeout is 45s (cli/app.rs), and
+# not-run refusals are retried inside its own budget (cli/app/run.rs).
+# Keep the existing 30s user-journey acceptance limit; give a failing
+# call enough time to return its structured refusal before killing it.
+NEW_PAGE_BUDGET_SECONDS = 30
+NEW_PAGE_DIAGNOSTIC_TIMEOUT = 55
+
 
 class Failed(Exception):
     pass
@@ -108,6 +115,18 @@ def agent_turn(acpmux_home, harness, cwd, timeout):
     return session
 
 
+def new_page(cli, socket_path):
+    started = time.monotonic()
+    made = subprocess.run([cli, "--app-socket", socket_path, "--json", "tab", "new-page"],
+                          capture_output=True, text=True, timeout=NEW_PAGE_DIAGNOSTIC_TIMEOUT)
+    elapsed = time.monotonic() - started
+    if made.returncode != 0:
+        detail = (made.stderr.strip() or made.stdout.strip())[-800:]
+        raise Failed(f"cmux tab new-page exited {made.returncode} after {elapsed:.1f}s: {detail}")
+    if elapsed > NEW_PAGE_BUDGET_SECONDS:
+        raise Failed(f"cmux tab new-page answered after {elapsed:.1f}s (budget {NEW_PAGE_BUDGET_SECONDS}s)")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--socket", required=True)
@@ -124,10 +143,7 @@ def main(argv=None):
         print(f"ok: window {window.get('id')} is visible")
 
         before = tabs(snapshot(args.socket))
-        made = subprocess.run([args.cli, "--app-socket", args.socket, "tab", "new-page"],
-                              capture_output=True, text=True, timeout=30)
-        if made.returncode != 0:
-            raise Failed(f"cmux tab new-page exited {made.returncode}: {made.stderr.strip()[-400:]}")
+        new_page(args.cli, args.socket)
         new = wait(lambda: {k: v for k, v in tabs(snapshot(args.socket)).items() if k not in before}, 20)
         if not new:
             raise Failed("cmux tab new-page answered but no new tab is in snapshot.get")
