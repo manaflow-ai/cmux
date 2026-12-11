@@ -72,3 +72,4 @@ nonisolated package final class FolderPresence: Sendable {
         }
     }
 }
+// typecheck timing sample
