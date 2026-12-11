@@ -139,8 +139,7 @@ final class AppServices {
             apiBaseURL: { [weak self] in guard let cfg = self?.cloud.configuration, cfg != .unavailable else { return nil }; return cfg.ownerAPIBaseURL() },
             accessToken: { [weak self] in await self?.cloud.auth.restoredAccessToken() },
             telemetryAllowed: { !reporter.policy.managedDisablesTelemetry && CrashReportingPolicy.telemetryOptIn(in: .standard) },
-            crashInstallID: id.installID, commit: id.commit,
-            transport: .daemon(machineIO: { [weak self] in self?.cloud.auth.machineIO }))
+            crashInstallID: id.installID, commit: id.commit, transport: .daemon(machineIO: { [weak self] in self?.cloud.auth.machineIO }))
         let sync: @MainActor () -> Void = { [weak store] in guard let store else { return }; reporter.setFeatureFlags(CrashFeatureFlags(env: store.effectiveEnvironment, flags: store.effectiveBooleanFlags().map { CrashFeatureFlag(key: $0.key, boolValue: $0.boolValue, revision: $0.revision, reason: $0.reason) })) }
         let gates: @MainActor () -> Void = { [weak store] in store.map { DesignSettings.shared.setReleaseGates($0.releaseGateValues()) } }; sync(); gates(); _ = store.observeUpdates(sync); _ = store.observeUpdates(gates); return store // + the release gates every page and native surface reads (DesignSettings.releaseGate)
     }()
