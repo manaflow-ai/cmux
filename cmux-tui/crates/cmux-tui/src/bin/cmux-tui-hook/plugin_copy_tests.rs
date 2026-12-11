@@ -54,15 +54,9 @@ fn any_launcher_plugin_session_start_claims_the_terminal_in_the_env_file() {
         format!("export {OWNER_ENV}=term_a/outer-1\n")
     );
     claim_terminal("claude", "SessionStart", Some("outer-1"), env(&[plugin, here, envfile]));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        format!("export {OWNER_ENV}=term_a/outer-1\n")
-    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("export {OWNER_ENV}=term_a/outer-1\n"));
     claim_terminal("claude", "SessionStart", Some("outer-2"), env(&[plugin, here, envfile]));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        format!("export {OWNER_ENV}=term_a/outer-2\n")
-    );
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("export {OWNER_ENV}=term_a/outer-2\n"));
     // The installed or shim copy of SessionStart claims too.
     let installed_file = dir.path().join("installed.sh");
     let installed_path = installed_file.to_str().unwrap();

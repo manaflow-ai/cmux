@@ -124,7 +124,8 @@ pub(super) fn claim_terminal(
     }
     let line = format!("export {OWNER_ENV}={terminal}/{session}\n");
     let _ = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new().read(true).write(true).create(true).open(file)?;
+        let mut file =
+            std::fs::OpenOptions::new().read(true).write(true).create(true).open(file)?;
         fs4::FileExt::lock_exclusive(&file)?;
         let mut contents = String::new();
         file.read_to_string(&mut contents)?;
