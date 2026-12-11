@@ -763,7 +763,7 @@ def apply_edits(tree, entry, files, folder=None):
             "seconds": time.monotonic() - began}
 
 
-PATCH_LINE = re.compile(r"patch\.py: (\S+\.dylib) (.*)")
+PATCH_LINE = re.compile(r"^patch\.py: (.+?\.dylib) (.*)$", re.MULTILINE)
 APPLIED_LINE = re.compile(r"applied (\S+) .*?load_ms=(\d+) at=([\d.]+)")
 
 
@@ -857,6 +857,32 @@ def edit_to_see(seconds):
         pass
 
 
+def wait_patch_receipt(log, offset, output, timeout=10.0):
+    """A published dylib can still be refused by the running app. Wait for its own receipt."""
+    found = PATCH_LINE.search(output)
+    if not found:
+        return "patch compiler gave no dylib name"
+    name = os.path.basename(found.group(1))
+    stem = name[:-len(".dylib")]
+    refused = re.compile(r"(?<![\w.-])" + re.escape(stem) + r"(?:\.dylib)? refused:")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with open(log, "rb") as f:
+                f.seek(offset if os.fstat(f.fileno()).st_size >= offset else 0)
+                text = f.read().decode(errors="replace")
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            if refused.search(line):
+                return line[-300:]
+            if any(patch in (name, stem) for patch, _, _ in APPLIED_LINE.findall(line)):
+                return None
+        if time.monotonic() >= deadline:
+            return f"no app receipt for {name} within {timeout:g} s"
+        time.sleep(0.05)
+
+
 def snapshot(args):
     """What a DEV live build compiles (scripts/reload.sh writes it before xcodebuild runs): a file that
     differs from it later patches in."""
@@ -942,12 +968,13 @@ def reload_patch(args):
     state = read_state(root)
     if state.get("mode") != "live" or state.get("kind") != "dev":
         return build("no live code build of this tag runs")
+    path = tagged_socket(slug(tag))
     try:
-        ident = identify(tagged_socket(slug(tag)))
-    except Refused as refusal:
+        ident = identify(path)
+        if binary_id(ident["app_bundle_path"]) != state.get("binary") or not ident.get("pid"):
+            return build("cannot identify the running tag's live code process")
+    except (OSError, ValueError, Refused) as refusal:
         return build(str(refusal))
-    if binary_id(ident["app_bundle_path"]) != state.get("binary"):
-        return build("the running app is not the tag's live code build")
     tree = Path(args.tree).resolve()
     if Path(state.get("tree") or "").resolve() != tree:
         return build(f"the running build is of {state.get('tree')}")
@@ -962,10 +989,26 @@ def reload_patch(args):
         return build(f"{len(waiting)} file(s) cannot patch in (new, deleted or another module): {', '.join(waiting[:3])}")
     if not patchable:
         return build("no Swift changed since its build")
-    applied = apply_edits(tree, entry, patchable, state_folder(state))
+    folder = state_folder(state)
+    log = folder / "live-code.log"
+    try:
+        offset = log.stat().st_size
+    except OSError:
+        offset = 0
+    applied = apply_edits(tree, entry, patchable, folder)
     if applied["exit"]:
         tail = applied["output"].splitlines()[-1:] or [""]
-        return build(f"the patch did not apply (exit {applied['exit']}: {tail[0]})")
+        return build(f"the patch did not compile (exit {applied['exit']}: {tail[0]})")
+    reason = wait_patch_receipt(log, offset, applied["output"])
+    if reason:
+        return build(reason)
+    try:
+        current = identify(path)
+        if (current.get("pid") != ident["pid"] or binary_id(current["app_bundle_path"]) != state["binary"]
+                or read_state(root).get("binary") != state["binary"]):
+            return build("the live app changed while applying the patch")
+    except (OSError, ValueError, Refused) as refusal:
+        return build(str(refusal))
     print(f"live patch: {len(patchable)} file(s) patched into the running cmux DEV {tag} in "
           f"{time.monotonic() - began:.1f} s, no build (--raw or CMUX_RELOAD_PATCH=0 builds)", flush=True)
     return 0
@@ -1158,6 +1201,11 @@ def stop_locked(args, path, ident, tag, root):
     return {**off, **result, "setting": setting, "into": what, "optimized": built}
 
 
+def watch_generation(state):
+    """Inputs held by one watcher; a replacement adoption must rebuild all of them."""
+    return tuple(state.get(key) for key in ("binary", "tree", "entry", "folder", "since"))
+
+
 def watch(args):
     """While live mode is on: patch each saved CmuxNextApp file in, and once saves go quiet for
     QUIET_S, make the optimized build of the edited checkout so stop is only a restart. Stop
@@ -1173,13 +1221,26 @@ def watch(args):
     except (OSError, ValueError):
         pass
     pid_file.write_text(f"{os.getpid()}\n")
-    state = read_state(root)
+    started = time.monotonic()
+    while time.monotonic() - started < WATCH_MAX_S:
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+                tree = Path(state.get("tree") or args.tree)
+                seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
+            break
+        except Refused:
+            # A start/adopt publishes state and baseline under this lock. Stay alive until
+            # both belong to the same adoption; its detached child may yield to our PID.
+            time.sleep(POLL_S)
+    else:
+        pid_file.unlink(missing_ok=True)
+        return 0
+    generation = watch_generation(state)
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
-    seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
     refused = {f for f in state.get("waiting") or [] if in_patched_module(f)}
     built_tree, last_save = None, time.monotonic()
-    started = time.monotonic()
     folder = state_folder(state)
     folder.mkdir(parents=True, exist_ok=True)
     # The build's command, read from its log once now, so the first save goes straight to the compile.
@@ -1194,10 +1255,21 @@ def watch(args):
         if heard is None:
             heard, paths = events.wait(pending.wait_s())
         pending.settle()
-        state = read_state(root)
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+        except Refused:
+            time.sleep(POLL_S)
+            continue  # retain the event until adoption finishes
         app = state.get("app")
         if state.get("mode") != "live" or not app or not Path(app).exists() or binary_id(app) != state.get("binary"):
             break
+        if watch_generation(state) != generation:
+            # adopt's new child may already have yielded to this PID. Keep that PID, but replace
+            # its event stream, compile inputs, source baseline and pending receipts together.
+            # exec also releases the old native FSEvents callbacks before a new stream starts.
+            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "watch",
+                                     "--tag", tag, "--tree", str(state.get("tree") or args.tree)])
         if heard is not None:
             now_sources = swift_sources(tree, seen) if paths is None else rescanned(tree, seen, paths)
             patchable, waiting = changed_sources(seen, now_sources)
