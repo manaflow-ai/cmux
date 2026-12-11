@@ -5,6 +5,7 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
 
   ios_internal_builder.py plan --head SHA [--repo DIR]   decide (GitHub Actions, needs GH_TOKEN)
   ios_internal_builder.py dispatch --sha SHA [--base B]  start the build plan chose (needs GH_TOKEN)
+  ios_internal_builder.py twin --sha SHA [--base B]      from INTERNAL's run: start cmux's TestFlight build of it
   ios_internal_builder.py stamp [--project-yml FILE]     print MARKETING_VERSION and the build number
   ios_internal_builder.py admit                          runner job-started hook; exit 1 refuses
   ios_internal_builder.py watch [--loop]                 one health tick on the builder mini
@@ -47,6 +48,8 @@ import urllib.request
 
 REPO = "manaflow-ai/cmux"
 BUILD_WORKFLOW = ".github/workflows/ios-internal-nightly.yml"
+# The plain cmux record's (com.cmux.app) TestFlight build of each head INTERNAL builds (dispatched beside it).
+CMUX_TESTFLIGHT_WORKFLOW = ".github/workflows/ios-cmux-testflight.yml"
 BUILD_JOB = "archive"
 BUILDER_REF = "refs/heads/rc/cnx-ios-builder"
 MIN_FREE_BYTES = 40 * 1024 ** 3
@@ -240,6 +243,27 @@ def failure_backoff(streak: int) -> dt.timedelta:
     return min(FAILURE_BACKOFF_MAX, FAILURE_BACKOFF_START * 2 ** min(streak - 2, 16))
 
 
+# After this many nightly builds fail in a row, the trigger's decide job fails (red on every feat-cmux-next push)
+# instead of only backing off. 2026-12-03: seven INTERNAL builds failed the App Store rules check one after
+# another for 15 hours (#73277 restored a PrivateFrameworks path) while every decide run stayed green, so no
+# one saw that cmux INTERNAL had stopped shipping. One or two failures stay quiet: the backoff retries infra.
+STALL_STREAK = 3
+
+
+def stall_alarm(runs: list[dict]) -> str | None:
+    """The alarm text when the nightly builder has failed STALL_STREAK or more times in a row, else None."""
+    nightly = sorted((r for r in runs if not r.get("yolo") and r.get("conclusion") not in ("cancelled", "skipped")),
+                     key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    streak, newest = failure_streak(nightly)
+    if streak < STALL_STREAK or newest is None:
+        return None
+    last_ok = next((r for r in nightly if r.get("conclusion") == "success"), None)
+    since = f"since run {last_ok.get('id')} ({last_ok['created_at']})" if last_ok else "with no success on record"
+    return (f"cmux INTERNAL is not shipping: {streak} builds failed in a row {since}; newest failure "
+            f"https://github.com/{REPO}/actions/runs/{newest.get('id')} on {newest['sha'][:12]}. Fix its cause; "
+            "this trigger stays red until a build uploads")
+
+
 # A run that has not started: a newer run in the builder's concurrency group replaces it.
 WAITING_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
 
@@ -327,12 +351,41 @@ def plan(head: str, runs: list[dict], changed: list[str] | None, has_cmux_next_i
     return Decision(False, f"nothing that ships in the app changed since {base[:12]}", base)
 
 
+def twin(sha: str, runs: list[dict], now: dt.datetime) -> Decision:
+    """Whether cmux INTERNAL's build of `sha` starts its cmux TestFlight twin (CMUX_TESTFLIGHT_WORKFLOW).
+
+    INTERNAL's plan already picked the head (its change rules, MIN_UPLOAD_GAP and backoff), so the twin builds the
+    same heads; on its own runs (newest first, as builder_runs reads them) it keeps INTERNAL's head rules: never a
+    head already uploaded, queued or running, a failed head waits FAILURE_BACKOFF_MAX, and failures in a row back
+    off like INTERNAL's (failure_backoff). Aziz, 2026-12-05: "make sure ... that CI for it is set up just exactly
+    like INTERNAL ios"."""
+    runs = sorted((r for r in runs if r.get("conclusion") not in ("cancelled", "skipped")),
+                  key=lambda r: (_parse(r["created_at"]), r.get("id", 0)), reverse=True)
+    mine = [r for r in runs if r["sha"] == sha]
+    if any(r.get("conclusion") == "success" for r in mine):
+        return Decision(False, f"{sha[:12]} is already in cmux (com.cmux.app)", None)
+    if any(r.get("status") != "completed" for r in mine):
+        return Decision(False, f"a cmux build of {sha[:12]} is already queued or running", None)
+    failed = next((r for r in mine if r.get("conclusion") == "failure"), None)
+    if failed and now - _parse(failed["created_at"]) < FAILURE_BACKOFF_MAX:
+        return Decision(False, f"the cmux build of {sha[:12]} failed (run {failed.get('id')}); it retries after "
+                               f"{FAILURE_BACKOFF_MAX}", None)
+    streak, newest = failure_streak(runs)
+    wait = failure_backoff(streak)
+    if newest and now - _parse(newest["created_at"]) < wait:
+        return Decision(False, f"BLOCKED: {streak} cmux builds failed in a row (newest run {newest.get('id')}); "
+                               f"backing off {wait} after it", None)
+    return Decision(True, f"cmux INTERNAL builds {sha[:12]}", None)
+
+
 def admit(env: dict, free_bytes: int, min_free: int = MIN_FREE_BYTES) -> tuple[bool, str]:
-    """Admit only the builder's archive job, dispatched on rc/cnx-ios-builder in manaflow-ai/cmux."""
+    """Admit only a builder's archive job (cmux INTERNAL's, or its cmux TestFlight twin's: the same feat-cmux-next
+    commit, no secret), dispatched on rc/cnx-ios-builder in manaflow-ai/cmux."""
     workflow_ref = env.get("GITHUB_WORKFLOW_REF", "")
     checks = [
         (env.get("GITHUB_REPOSITORY", "") == REPO, f"repository {env.get('GITHUB_REPOSITORY') or '<unset>'} is not {REPO}"),
-        (workflow_ref.startswith(f"{REPO}/{BUILD_WORKFLOW}@"), f"workflow {workflow_ref or '<unset>'} is not {BUILD_WORKFLOW}"),
+        (any(workflow_ref.startswith(f"{REPO}/{w}@") for w in (BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW)),
+         f"workflow {workflow_ref or '<unset>'} is not {BUILD_WORKFLOW} or {CMUX_TESTFLIGHT_WORKFLOW}"),
         (env.get("GITHUB_JOB", "") == BUILD_JOB, f"job {env.get('GITHUB_JOB') or '<unset>'} is not {BUILD_JOB}"),
         (env.get("GITHUB_EVENT_NAME", "") == "workflow_dispatch",
          f"event {env.get('GITHUB_EVENT_NAME') or '<unset>'} is not workflow_dispatch"),
@@ -342,7 +395,8 @@ def admit(env: dict, free_bytes: int, min_free: int = MIN_FREE_BYTES) -> tuple[b
     for ok, reason in checks:
         if not ok:
             return False, reason
-    return True, "admitted: cmux-next INTERNAL iOS archive"
+    lane = "cmux TestFlight" if workflow_ref.startswith(f"{REPO}/{CMUX_TESTFLIGHT_WORKFLOW}@") else "INTERNAL"
+    return True, f"admitted: cmux-next {lane} iOS archive"
 
 
 # ---- GitHub Actions side: plan ----
@@ -437,10 +491,11 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 
-def builder_runs(runner=subprocess.run, sleep=time.sleep) -> list[dict]:
-    """Recent builds; each run's title is "cmux-next-ios INTERNAL <sha> ..." (the workflow's run-name)."""
+def builder_runs(runner=subprocess.run, sleep=time.sleep, workflow: str = BUILD_WORKFLOW) -> list[dict]:
+    """Recent builds; each run's title is "cmux-next-ios INTERNAL <sha> ..." (the workflow's run-name), or
+    "cmux-next-ios cmux TestFlight <sha>" for CMUX_TESTFLIGHT_WORKFLOW."""
     try:
-        data = _gh_json([f"repos/{REPO}/actions/workflows/ios-internal-nightly.yml/runs?per_page=50"],
+        data = _gh_json([f"repos/{REPO}/actions/workflows/{Path(workflow).name}/runs?per_page=50"],
                         runner=runner, sleep=sleep)
     except subprocess.CalledProcessError as error:
         # GitHub answers 404 until the workflow's first run registers it.
@@ -679,7 +734,22 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     if decision.reason.startswith("BLOCKED"):
         # An annotation on the decide run; for a failure backoff the builder's own newest run stays red.
         print(f"::error title=cmux INTERNAL builder held::{decision.reason}")
+    _write_stall(stall_alarm(runs))
     return 0
+
+
+def _write_stall(alarm: str | None) -> None:
+    """stalled=true and an error annotation; the workflow's last step fails the decide job on it."""
+    if alarm:
+        print(f"::error title=cmux INTERNAL stalled::{alarm}")
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out:
+        with open(out, "a") as fh:
+            fh.write(f"stalled={'true' if alarm else 'false'}\n")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if alarm and summary:
+        with open(summary, "a") as fh:
+            fh.write(f"**{alarm}**\n")
 
 
 def _dispatch_once(args: list[str], runner, sleep):
@@ -703,27 +773,56 @@ def _dispatch_once(args: list[str], runner, sleep):
 
 
 def cmd_dispatch(sha: str, base: str, runner=subprocess.run, sleep=time.sleep, clock=time.time,
-                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False) -> int:
+                 api_wait: dt.timedelta = DISPATCH_API_WAIT, submittable: bool = False,
+                 workflow: str = BUILD_WORKFLOW) -> int:
     """Dispatch BUILD_WORKFLOW on BUILDER_REF for `sha`, waiting out a spent or failing API like the plan does
     (a bare `gh workflow run` meets the same limit and loses the head the plan just picked). `submittable`: the
-    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off)."""
-    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(BUILD_WORKFLOW).name}/dispatches",
+    build App Review may take, gated as an internal-submission (the builder's own input; nightlies leave it off).
+    `workflow`: another builder on BUILDER_REF that takes the same sha and base, CMUX_TESTFLIGHT_WORKFLOW (the
+    plain cmux record's TestFlight build of the same head)."""
+    if workflow not in (BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW):
+        raise ValueError(f"dispatch: {workflow} is not a builder on {BUILDER_REF}")
+    if submittable and workflow != BUILD_WORKFLOW:
+        raise ValueError("dispatch: --submittable is cmux INTERNAL's App Review build only")
+    args = ["-X", "POST", f"repos/{REPO}/actions/workflows/{Path(workflow).name}/dispatches",
             "-f", f"ref={BUILDER_REF.removeprefix('refs/heads/')}", "-f", f"inputs[sha]={sha}",
             "-f", f"inputs[base]={base}"] + (["-f", "inputs[submittable]=true"] if submittable else [])
     try:
         with_api_wait(lambda: _dispatch_once(args, runner, sleep), api_wait, f"the dispatch of {sha[:12]}",
                       runner=runner, sleep=sleep, clock=clock)
     except GitHubUnavailable as error:
-        print(f"::error title=cmux INTERNAL dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
+        what = "cmux INTERNAL" if workflow == BUILD_WORKFLOW else "cmux TestFlight"
+        print(f"::error title={what} dispatch lost::{sha[:12]}: GitHub API unavailable for {api_wait}: "
               f"{str(error)[:200]}; the next push plans again")
         return 1
-    line = f"dispatched cmux-next-ios INTERNAL {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
+    lane = "INTERNAL" if workflow == BUILD_WORKFLOW else "cmux (com.cmux.app)"
+    line = f"dispatched cmux-next-ios {lane} {sha} (base {base or 'none'}){' (submittable)' if submittable else ''}"
     print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:
             fh.write(line + "\n")
     return 0
+
+
+def cmd_twin(sha: str, base: str, runner=subprocess.run, sleep=time.sleep,
+             now: dt.datetime | None = None) -> int:
+    """cmux INTERNAL's builder run starts the cmux TestFlight build of the same commit (twin() says whether). An
+    unreadable run list dispatches anyway: the twin's concurrency group keeps one build running and one waiting."""
+    try:
+        runs = builder_runs(runner=runner, sleep=sleep, workflow=CMUX_TESTFLIGHT_WORKFLOW)
+    except (GitHubUnavailable, subprocess.CalledProcessError, OSError, ValueError) as error:
+        print(f"::warning::could not read the cmux TestFlight builds ({str(error)[:200]}); dispatching {sha[:12]}")
+        runs = []
+    decision = twin(sha, runs, now or dt.datetime.now(dt.timezone.utc))
+    print(f"cmux (com.cmux.app) twin of {sha[:12]}: {'build' if decision.build else 'skip'}: {decision.reason}")
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as fh:
+            fh.write(f"cmux (com.cmux.app) TestFlight twin of {sha[:12]}: {decision.reason}\n")
+    if not decision.build:
+        return 0
+    return cmd_dispatch(sha, base, runner=runner, sleep=sleep, workflow=CMUX_TESTFLIGHT_WORKFLOW)
 
 
 def cmd_stamp(project_yml: Path, last: str | None) -> int:
@@ -750,7 +849,7 @@ KEEP = {"_diag": 7 * 86400, "_work/_temp": 86400}
 OUTPUT_KEEP_S = 3 * 86400
 KEEP_OUTPUTS = 5  # newest *-testflight build folders; older ones beyond these go too (3-day rule aside)
 # The pre-rename build root (cnx -> cmux-mobile, 2026-10-20). Nothing reads it any more, but its
-# cargo target, xcframeworks and SwiftPM checkouts stayed on disk (cmux23 fell to 39.9 GiB free
+# cargo target, xcframeworks and SwiftPM checkouts stayed on disk (the builder mini fell to 39.9 GiB free
 # on 2026-10-22 and refused every archive job).
 LEGACY_ROOTS = (HOME / "cnx-ios-builds",)
 # Below this, an idle builder also trims its caches: failed builds' .work (source and DerivedData),
@@ -808,7 +907,7 @@ def _by_age(folder: Path, suffix: str = "") -> list[Path]:
 
 
 # Any of these means a build may be using the caches. `Runner.Worker` is matched anywhere: after a
-# self-update the runner starts it from `bin.<version>/`, not `bin/`, and cmux23 has no other runner.
+# self-update the runner starts it from `bin.<version>/`, not `bin/`, and the builder mini has no other runner.
 BUSY_PATTERNS = ("Runner.Worker", "testflight-build.sh", "build-xcframework.sh")
 
 
@@ -932,6 +1031,11 @@ def main(argv: list[str]) -> int:
     d.add_argument("--sha", required=True)
     d.add_argument("--base", default="")
     d.add_argument("--submittable", action="store_true", help="the App Review candidate build (gated internal-submission)")
+    d.add_argument("--workflow", default=BUILD_WORKFLOW, choices=(BUILD_WORKFLOW, CMUX_TESTFLIGHT_WORKFLOW),
+                   help="the builder to dispatch (default cmux INTERNAL's)")
+    tw = sub.add_parser("twin", help="from cmux INTERNAL's builder run: start the cmux TestFlight build of the same sha")
+    tw.add_argument("--sha", required=True)
+    tw.add_argument("--base", default="")
     s = sub.add_parser("stamp")
     s.add_argument("--project-yml", type=Path, default=Path(PROJECT_YML))
     s.add_argument("--last", default=None)
@@ -945,7 +1049,9 @@ def main(argv: list[str]) -> int:
     if args.cmd == "plan":
         return cmd_plan(args.head, args.repo, force=args.force)
     if args.cmd == "dispatch":
-        return cmd_dispatch(args.sha, args.base, submittable=args.submittable)
+        return cmd_dispatch(args.sha, args.base, submittable=args.submittable, workflow=args.workflow)
+    if args.cmd == "twin":
+        return cmd_twin(args.sha, args.base)
     if args.cmd == "stamp":
         return cmd_stamp(args.project_yml, args.last)
     if args.cmd == "admit":

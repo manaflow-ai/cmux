@@ -58,6 +58,7 @@ pub(crate) fn tools() -> Value {
                     "name": {"type": "string", "description": "A short name for it among your sub-sessions, e.g. \"tests\" (default: from the prompt)."},
                     "harness": {"type": "string", "description": "The agent to run it, e.g. claude or codex. Default: the same agent as yours."},
                     "model": {"type": "string", "description": "The model. Default: the agent's default."},
+                    "effort": {"type": "string", "description": "Thinking effort supported by the chosen harness and model, e.g. low, medium or high. Default: the harness's default. Selects a separate session when fork is omitted; cannot be combined with fork: true."},
                     "cwd": {"type": "string", "description": "Absolute folder to work in (default: yours). An untrusted folder waits on a Trust / Not now card in your chat; Not now refuses (do not ask again)."},
                     "host": {"type": "string", "description": "This machine only. \"auto\" first checks this machine has room (free RAM, busy cores, disk, lane limit; as `cmux agent new --machine auto`) and the result's line says why (\"placed on ...\"); past its room it starts anyway with a warning. \"auto-build\" also requires a build machine, else refused. Default: unchecked."},
                     "fork": {"type": "boolean", "description": "Fork this chat with its history. Default for your own chat with history and fork support. Set false for a separate session. Giving a harness, model, effort, cwd or worktree selects a separate session when fork is omitted."},
@@ -66,14 +67,16 @@ pub(crate) fn tools() -> Value {
                 "required": ["prompt"]
             }
         },
+        // AutoCloud (`on: "auto"`) is behind the `labs.autoCloud` flag, not ready for launch: the
+        // tool offers local and cloud; the daemon refuses auto while the flag is off.
         {
             "name": "move_chat",
-            "description": "Move this chat between Local (this Mac), Cloud (runs in cmux Cloud and stays there) and AutoCloud (here while the Mac is up, in the Cloud while it sleeps). You may move your own chat off the Mac (to cloud or auto) only while the person's AutoCloud setting is on, and back to local at any time, also from the Cloud machine it runs on (it arrives on the Mac as auto). A move you may not make changes nothing and returns status needs_person with the command the person runs (cmux chat move ID --on PLACE): tell them, do not retry. Say why in reason.",
+            "description": "Move this chat between Local (this Mac) and Cloud (your cmux Cloud machine): the app's Move to Cloud or Bring Back Local, as `cmux chat move --on local|cloud`. Answers once the chat has landed (up to 20 minutes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "on": {"type": "string", "enum": ["local", "cloud", "auto"], "description": "Where the chat should run."},
-                    "reason": {"type": "string", "description": "One line on why, shown to the person and logged."}
+                    "on": {"type": "string", "enum": ["local", "cloud"], "description": "Where the chat should run."},
+                    "reason": {"type": "string", "description": "One line on why, logged with the move."}
                 },
                 "required": ["on"]
             }
@@ -314,13 +317,7 @@ fn moved_text(r: &Value) -> String {
     let to = r["to"].as_str().unwrap_or("?");
     match r["status"].as_str() {
         Some("moved") => format!("Moved this chat to {to}."),
-        Some("moving") => format!("This chat is on its way to {to}."),
-        Some("already") => format!("This chat already runs {to}."),
-        _ => format!(
-            "Not moved: {}. Ask the person to run: {}",
-            r["why"].as_str().unwrap_or("the person decides this move"),
-            r["command"].as_str().unwrap_or_default()
-        ),
+        _ => format!("Not moved: {}.", r["error"].as_str().unwrap_or("the move failed")),
     }
 }
 
@@ -377,11 +374,14 @@ async fn call(daemon: &Client, session: &str, params: &Value) -> Value {
             Err(e) => refusal(e),
         },
         "move_chat" => {
-            let mut p = args;
-            p["sessionId"] = json!(session);
-            match request(method::MUX_CHAT_MOVE, p).await {
-                Ok(r) => ok(moved_text(&r), r),
-                Err(e) => refusal(e),
+            let Some(to) = args["on"].as_str().and_then(crate::chat_place::Place::parse) else {
+                return error_result("on takes local or cloud".to_owned());
+            };
+            let r = crate::chat_place::move_now(session, to).await;
+            if r["status"] == "moved" {
+                ok(moved_text(&r), r)
+            } else {
+                error_result(moved_text(&r))
             }
         }
         "wait_for_sessions" => wait(daemon, &args).await,

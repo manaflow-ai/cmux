@@ -105,9 +105,15 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
     #[cfg(unix)]
     if mux.serves_agent_session_start() {
         capabilities.push(AGENT_SESSION_START_CAPABILITY);
+        capabilities.push(
+            agent_session_attach::agent_session_start::AGENT_SESSION_START_APP_TAB_CAPABILITY,
+        );
         capabilities.push(AGENT_SESSION_START_NO_CWD_CAPABILITY);
         capabilities.push(AGENT_SESSION_TRUST_CAPABILITY);
         capabilities.push(AGENT_SESSION_TRUST_VM_KIND_CAPABILITY);
+        capabilities.push(
+            agent_session_attach::agent_session_trust::AGENT_SESSION_TRUST_APP_TAB_CAPABILITY,
+        );
         capabilities.push(AGENT_SESSION_FOLDERS_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_KEYED_REASON_CAPABILITY);
         capabilities.push(AGENT_SESSION_START_VM_KIND_CAPABILITY);
@@ -175,6 +181,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(agent_transfer::AGENT_TRANSFER_SHARES_CAPABILITY);
         capabilities.extend_from_slice(agent_transfer::AGENT_TRANSFER_BUNDLE_FILE_CAPABILITIES);
         capabilities.push(agent_transfer::AGENT_TRANSFER_HISTORY_LATER_CAPABILITY);
+        capabilities.push(agent_transfer::AGENT_TRANSFER_PREFLIGHT_CAPABILITY);
     }
     #[cfg(unix)]
     if mux.on_cloud_host() {
@@ -327,6 +334,9 @@ pub(super) fn advertised_capabilities(
         split_kind::SPLIT_AROUND_CAPABILITY,
         crate::mux::SPLIT_DIVIDER_VISIBILITY_CAPABILITY,
         split_kind::SPLIT_BEFORE_CAPABILITY,
+        crate::SPLIT_SIZING_POLICY_CAPABILITY,
+        crate::CLOSE_SIZING_POLICY_CAPABILITY,
+        crate::LAYOUT_REVISION_FENCE_CAPABILITY,
         creating_input::TERMINAL_INPUT_WHILE_CREATING_CAPABILITY,
         creating_input::CREATING_INPUT_CANCEL_CAPABILITY,
         cmd_terminal_io::SEND_EXPECT_FOREGROUND_CAPABILITY,
@@ -335,6 +345,8 @@ pub(super) fn advertised_capabilities(
         send_once::SEND_KEY_CAPABILITY,
         WORKSPACE_REGISTRY_CAPABILITY,
         DAEMON_HANDOFF_FORCE_CAPABILITY,
+        #[cfg(unix)]
+        DAEMON_TAKEOVER_CAPABILITY,
         GUARDED_BROWSER_POINTER_CAPABILITY,
         VIEWPORT_SPLITS_CAPABILITY,
         VIEWPORT_COLUMN_RESIZE_CAPABILITY,
@@ -442,6 +454,7 @@ pub(super) fn advertised_capabilities(
         WORKSPACE_NAME_SOURCE_CAPABILITY,
         TAB_SPLIT_RESPAWN_CAPABILITY,
         TAB_SPLIT_KEEP_FOCUS_CAPABILITY,
+        TAB_SPLIT_CLIENT_PANE_CAPABILITY,
         TAB_COLUMN_RESPAWN_CAPABILITY,
         TAB_COLUMN_CLIENT_PANE_CAPABILITY,
         NOTIFICATION_ACK_CAPABILITY,
@@ -449,6 +462,7 @@ pub(super) fn advertised_capabilities(
         SAVED_TAB_GROUPS_CAPABILITY,
         TERMINAL_ENV_CAPABILITY,
         LOOPBACK_FORWARD_CAPABILITY,
+        super::loopback_forward::REMOTE_EGRESS_CAPABILITY,
         SESSION_IDENTITY_CAPABILITY,
         PROFILES_CAPABILITY,
         personal::SESSION_ICON_CAPABILITY,
@@ -508,9 +522,13 @@ pub(super) fn advertised_capabilities(
         LIST_WORKSPACES_KNOWN_CAPABILITY,
         LIST_WORKSPACES_LIMIT_CAPABILITY,
         LIST_WORKSPACES_PAGE_CAPABILITY,
+        LIST_WORKSPACES_OMIT_EMPTY_CAPABILITY,
+        LIST_WORKSPACES_SLIM_CAPABILITY,
+        LIST_WORKSPACES_SNAPSHOT_CAPABILITY,
         WORKSPACE_LIST_DELTA_CAPABILITY,
         STATE_RESOURCES_CAPABILITY,
         WINDOW_RECORDS_CAPABILITY,
+        crate::state::window_record_route::WINDOW_RECORD_PATCH_CAPABILITY,
         TERMINAL_STATE_CAPABILITY,
         FRONTEND_BROWSER_OWNER_CAPABILITY,
         crate::state::frontend_browser_keys::FRONTEND_BROWSER_TAB_KEYS_CAPABILITY,

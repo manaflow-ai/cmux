@@ -1,7 +1,11 @@
+import CmuxNextDesign
+
 /// Chromium's own page commands that cmux names in its palette and menus:
 /// Save Page As, Cast, Create QR Code and Translate (`browser.savePageAs`,
 /// `browser.cast`, `browser.createQRCode`, `browser.translate`). Each runs
-/// what the row of Chromium's page menu runs (`cmux_shim_page_command`).
+/// what the row of Chromium's page menu runs (`cmux_shim_page_command`),
+/// except Save Page As on in-tree pages where Chromium's `SavePackageFilePicker`
+/// cannot run safely through CEF's `OnFileDialog` (filter index 0 SIGTRAP).
 public struct BrowserPageCommand {
     /// `cmux_shim_page_command_t`.
     public enum Command: Int32, CaseIterable, Sendable {
@@ -38,7 +42,11 @@ public struct BrowserPageCommand {
     /// False when the tab cannot run it now: another engine (WebKit has no
     /// such panels), no page, a shim without the call, or Chromium refused it.
     public func run(_ command: Command) -> Bool {
-        guard let tab = tab as? CEFTab, let id = tab.browserID, let call = tab.runtime.shim?.pageCommand else { return false }
+        guard let tab = tab as? CEFTab, let id = tab.browserID else { return false }
+        if command == .saveAs, InTreePages.shared.isActive {
+            return tab.promptSavePage()
+        }
+        guard let call = tab.runtime.shim?.pageCommand else { return false }
         return call(id, command.rawValue) == 1
     }
 }

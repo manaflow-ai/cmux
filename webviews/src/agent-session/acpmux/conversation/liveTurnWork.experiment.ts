@@ -13,7 +13,7 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// path, `shapeTurn`). A steer or a reply mid-turn then
 /// changes nothing above it (Leo, 2026-11-21 05:47Z, on runs folding around his steers: "why are
 /// you folding these after my message while you're in teh middle of a turn? i thought we dont fold
-/// while you're still going. but my steers affect these. they shouldn't be like this. it's fucking
+/// while you're still going. but my steers affect these. they shouldn't be like this. it's
 /// weird. the behaiour is odd."). `runs` draws a running turn as the Codex app does: each finished
 /// run folds into its summary line as soon as a reply or a steer ends it, which a click opens, and
 /// the turn's thinking shows as it goes (Lucas, 2026-11-12: under `line` "no thinking at all, until

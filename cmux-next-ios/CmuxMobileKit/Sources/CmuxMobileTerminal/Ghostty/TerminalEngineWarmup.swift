@@ -1,11 +1,14 @@
 #if os(iOS)
+import CmuxMobileDesign
 import Foundation
 import OSLog
 import QuartzCore
 
 /// Starts the terminal engine (`ghostty_init`, the app's config, `ghostty_app_new`) once, when the
 /// main thread first goes idle after the shell is on screen, instead of inside the first tap that
-/// opens a terminal. The first terminal's open then pays only for its own surface.
+/// opens a terminal. The first terminal's open then pays only for its own surface. When the shell came
+/// in by a change of screen (sign-in, setup's end), it waits for that motion to finish
+/// (`ScreenHandoff`).
 ///
 /// Once per process: the first `schedule()` adds one run-loop observer that removes itself the first
 /// time it fires; every later call returns at once. A terminal opened before then starts the engine
@@ -19,14 +22,17 @@ public final class TerminalEngineWarmup {
 
     private init() {}
 
-    /// Starts the engine the next time the main run loop is about to wait (nothing else queued).
+    /// Starts the engine the next time the main run loop is about to wait (nothing else queued), or,
+    /// while a change of screen is moving, once it has finished (`ScreenHandoff.whenStill`).
     public func schedule() {
         guard !scheduled else { return }
         scheduled = true
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 0) { observer, _ in
             CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
             // main-proof: the observer is on the main run loop.
-            MainActor.assumeIsolated { TerminalEngineWarmup.shared.warm() }
+            MainActor.assumeIsolated {
+                ScreenHandoff.whenStill("terminal-engine") { TerminalEngineWarmup.shared.warm() }
+            }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     }

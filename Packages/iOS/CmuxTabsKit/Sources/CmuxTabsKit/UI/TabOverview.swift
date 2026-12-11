@@ -15,14 +15,20 @@ struct TabsScreenSpace {
 /// show the same layout, so a zoom is one rect over one layout.
 struct ScaledContent<Content: View>: View {
     var pageSize: CGSize
+    /// The part of the page's width shown across this view (`OverviewLayout.shownMinX`,
+    /// `shownWidth`): the whole page unless a card shows its band.
+    var shownMinX: CGFloat = 0
+    var shownWidth: CGFloat? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         GeometryReader { geo in
-            let scale = pageSize.width > 0 ? geo.size.width / pageSize.width : 1
+            let across = shownWidth ?? pageSize.width
+            let scale = across > 0 ? geo.size.width / across : 1
             content
                 .frame(width: pageSize.width, height: pageSize.height, alignment: .top)
                 .scaleEffect(scale, anchor: .topLeading)
+                .offset(x: -shownMinX * scale)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
                 .clipped()
         }
@@ -30,9 +36,66 @@ struct ScaledContent<Content: View>: View {
     }
 }
 
+/// A bar's band over the grid's scroll view (`safeAreaBar`): empty and untouchable, it only
+/// tells the scroll view where its edge effect goes; the grid's controls are drawn above it.
+struct EdgeBand: View {
+    var height: CGFloat
+    /// The top band carries the stand-in element (`EdgeBandElement`); the bottom one stays empty, as
+    /// before (its edge is `BottomEdgeFade`, Aziz 2026-12-06: only the top edge changes).
+    var element = true
+    var body: some View {
+        Group {
+            if element { EdgeBandElement() } else { Color.clear }
+        }
+        .frame(height: max(0, height)).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// The grid's fade into the bottom bar: clear `lead` points above the bar's band, then the
+/// grid's own background, three quarters at the bar's controls and whole at the screen's edge.
+/// Drawn by hand, as before (Aziz, 2026-12-06: "i only care about the scroll edge effect from the
+/// top"; iOS 27.2 also draws no bottom scroll edge for this band). Listed in
+/// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
+struct BottomEdgeFade: View {
+    static let lead: CGFloat = 24
+    var color: Color
+    var height: CGFloat
+    var body: some View {
+        LinearGradient(stops: [.init(color: color.opacity(0), location: 0),
+                               .init(color: color.opacity(0.75), location: height > 0 ? min(1, Self.lead * 2 / height) : 0),
+                               .init(color: color, location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: max(0, height))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The bar's stand-in element: a label that draws nothing, spanning the band. UIKit shapes a scroll
+/// edge effect to the elements in its container ("labels, images, glass views, and controls",
+/// UIScrollEdgeElementContainerInteraction.h); the bar's own glass controls cannot sit in it (they
+/// would scale and blur with the grid). So the top band carries this element and its edge is the
+/// system's (`TopBarEdgeShelf` does the same in UIKit), with no fade drawn by hand (Aziz, 2026-12-05).
+private struct EdgeBandElement: UIViewRepresentable {
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        // A space: the label draws nothing.
+        label.text = " "
+        label.isAccessibilityElement = false
+        label.isUserInteractionEnabled = false
+        return label
+    }
+
+    func updateUIView(_ uiView: UILabel, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+}
+
 /// The card's close button: a 22 pt circle with a 9.5 pt semibold cross,
 /// 4 pt from the card's top and trailing edges (device screenshot: 66 px
-/// circle, 12 px insets at 3x). The zoom draws
+/// circle, 12 px insets at 3x; `OverviewLayout.closeInset`). The zoom draws
 /// the same glyph on the moving card.
 struct CardCloseGlyph: View {
     @Environment(\.tabsKitTheme) private var theme
@@ -50,9 +113,14 @@ struct TabCard<Content: View>: View {
     var title: String
     var systemImage: String
     var pageSize: CGSize
+    /// The part of the page's width the card shows (`OverviewLayout.shownMinX`, `shownWidth`).
+    var shownMinX: CGFloat = 0
+    var shownWidth: CGFloat? = nil
     var width: CGFloat
     var height: CGFloat
     var radius: CGFloat
+    /// The close button's distance from the card's top and trailing edges (`OverviewLayout.closeInset`).
+    var closeInset: CGFloat = OverviewLayout.closeInset
     var showsClose: Bool
     /// Close buttons and title rows (`CardChrome`).
     var closeOpacity: Double
@@ -74,7 +142,11 @@ struct TabCard<Content: View>: View {
             // live page on its card) draws it, and a hidden chat card kept
             // re-rendering every streamed token under the page.
             ZStack {
-                if !contentHidden { ScaledContent(pageSize: pageSize) { content.environment(\.tabsKitCardPageSize, pageSize) } }
+                if !contentHidden {
+                    ScaledContent(pageSize: pageSize, shownMinX: shownMinX, shownWidth: shownWidth) {
+                        content.environment(\.tabsKitCardPageSize, pageSize)
+                    }
+                }
             }
                 .frame(width: width, height: height)
                 .clipShape(.rect(cornerRadius: radius, style: .continuous))
@@ -110,10 +182,12 @@ struct TabCard<Content: View>: View {
             if showsClose {
                 Button(action: onClose) {
                     CardCloseGlyph()
-                        .padding(4)
+                        .padding(OverviewLayout.closeInset)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                // Past Safari's 4 pt (a rounder corner), the button moves in, its hit area the same.
+                .padding([.top, .trailing], closeInset - OverviewLayout.closeInset)
                 .opacity(closeOpacity * (contentHidden ? 0 : 1))
                 .allowsHitTesting(closeOpacity > 0.5 && !contentHidden)
                 .accessibilityLabel("Close")
@@ -166,6 +240,7 @@ struct TabOverview<Source: TabsDataSource>: View {
     var onPressChanged: (String?) -> Void = { _ in }
 
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.tabsKitLeadingCorner) private var leadingCorner
     /// A card dragged from its lifted context-menu preview to another slot.
     @State private var dragging: String?
     /// Select Tabs mode and its selection.
@@ -181,6 +256,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// The settle animation's scale and blur (`TabTransitionVariant`).
     var transition: TabTransitionVariant = .safari
 
+    /// The bars' bands (`OverviewLayout.topEdgeBand`, `bottomEdgeBand`).
+    private var edges: (top: CGFloat, bottom: CGFloat) { (layout.topEdgeBand, layout.bottomEdgeBand) }
+
     var body: some View {
         let tabs = source.tabs
         ZStack(alignment: .topLeading) {
@@ -194,7 +272,8 @@ struct TabOverview<Source: TabsDataSource>: View {
                     ForEach(gridCards(), id: \.tab.id) { card in gridCardView(card) }
                     if let pending {
                         let r = layout.card(tabs.count)
-                        TabCard(title: pending.title, systemImage: pending.systemImage, pageSize: layout.size, width: r.width, height: r.height,
+                        TabCard(title: pending.title, systemImage: pending.systemImage, pageSize: layout.size,
+                                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
                                 radius: layout.cardRadius, showsClose: false, closeOpacity: chrome.closeOpacity,
                                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset, onClose: {}) {
                             theme.colors.pageBackground
@@ -224,13 +303,20 @@ struct TabOverview<Source: TabsDataSource>: View {
                     if !interactive { endSelecting() }
                 }
                 .onChange(of: dragging) { _, owner in onPressChanged(owner) }
+                // The bars' bands are the scroll view's insets (`safeAreaBar` below, for the
+                // system's scroll edge effect); the content is drawn where the full-screen grid
+                // lays it out, so every card keeps its place and the grid scrolls as far.
+                .offset(y: -edges.top)
+                .frame(width: layout.size.width, height: max(0, layout.contentHeight - edges.top - edges.bottom), alignment: .topLeading)
             }
             .scrollPosition($position)
             // The content's place comes from the scroll view's own offset,
             // not a frame read under the grid's zoom scale (`GridScrollTracker`).
-            .onScrollGeometryChange(for: GridScrollTracker.Reading.self, of: {
-                GridScrollTracker.Reading(offset: $0.contentOffset.y + $0.contentInsets.top, insetTop: $0.contentInsets.top,
-                                          offsetX: $0.contentOffset.x)
+            // The top bar's inset is drawn over (the content is moved up by it), so it does not
+            // move the content's screen origin.
+            .onScrollGeometryChange(for: GridScrollTracker.Reading.self, of: { [edges] geometry in
+                GridScrollTracker.Reading(offset: geometry.contentOffset.y + geometry.contentInsets.top,
+                                          insetTop: geometry.contentInsets.top - edges.top, offsetX: geometry.contentOffset.x)
             }) { [scroll, residency] _, reading in
                 scroll.apply(reading)
                 // Builds and releases cards as they near or leave the
@@ -245,21 +331,21 @@ struct TabOverview<Source: TabsDataSource>: View {
                 onScrolling(phase.isScrolling)
             }
             .scrollIndicators(.hidden)
+            // Safari's edges: the cards scroll under the status bar and the top row, and under
+            // the bottom bar, and soften there instead of staying sharp to the screen's edge
+            // (Aziz, 2026-12-05: "The safari grid is affected by top and bottom boundaries"; a
+            // drawn band stopped at the top row and the bottom bar had none). The bars are the
+            // bands the controls sit in, the top one holding only a stand-in element (`EdgeBand`): the
+            // controls are drawn above the grid. At the top the system's soft scroll edge does it.
+            .safeAreaBar(edge: .top, spacing: 0) { EdgeBand(height: edges.top) }
+            .safeAreaBar(edge: .bottom, spacing: 0) { EdgeBand(height: edges.bottom, element: false) }
+            .scrollEdgeEffectStyle(.soft, for: .vertical)
             .ignoresSafeArea()
-            // Safari's top edge: cards scrolled under the status bar and the
-            // top controls blur and fade into the background.
-            .overlay(alignment: .top) {
-                ZStack {
-                    Rectangle().fill(.ultraThinMaterial)
-                        .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
-                    LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewTop.opacity(0.6), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-                // Down to the grid's first row, under the top controls.
-                .frame(height: layout.safeTop + 12 + theme.metrics.overviewTopControl)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            // At the bottom the grid fades into its own background under the controls
+            // (`BottomEdgeFade`: iOS 27.2 draws no edge there).
+            .overlay(alignment: .bottom) {
+                BottomEdgeFade(color: theme.colors.overviewBottom, height: edges.bottom + BottomEdgeFade.lead)
+                    .ignoresSafeArea()
             }
             .scaleEffect(transition.gridScale(shown: shown))
             .blur(radius: transition.gridBlur(shown: shown))
@@ -276,10 +362,14 @@ struct TabOverview<Source: TabsDataSource>: View {
             if !parked || controlsInteractive || swipeInteractive || gridInteractive {
             Group {
                 Group {
-                    if selecting { selectControls } else { topControls }
+                    // A host bar draws the grid's More as its own item (`TabsView`'s isRequestingCloseAll).
+                    if selecting { selectControls } else if !(theme.metrics.hostBar && theme.metrics.barEdge == .top) { topControls }
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
+                // Safari's bottom bar, (+), "N Tabs" and Done, in every toolbar placement (Aziz,
+                // 2026-12-04: "the position of the + shouldn't have been changed; it should remain
+                // in the bottom left"; "there was an N tabs label and checkmark").
                 bottomBar(count: tabs.count)
                     .opacity(shown)
                     .allowsHitTesting(controlsInteractive)
@@ -362,12 +452,24 @@ struct TabOverview<Source: TabsDataSource>: View {
         }
     }
 
+    /// The close button's inset on this grid's cards (`OverviewLayout.closeInset`).
+    private var closeInset: CGFloat { layout.closeInset(radius: layout.cardRadius, close: theme.metrics.cardClose) }
+
+    /// The close button's hit area in a card (its glyph and 4 pt around it), which the card's
+    /// UIKit interaction passes to it.
+    private func closeHitRect(card: CGSize) -> CGRect {
+        let side = theme.metrics.cardClose + 2 * OverviewLayout.closeInset
+        let inset = closeInset - OverviewLayout.closeInset
+        return CGRect(x: card.width - inset - side, y: inset, width: side, height: side)
+    }
+
     @ViewBuilder private func tabCardView(_ card: GridCard) -> some View {
         let tab = card.tab, index = card.index
         let r = card.departed?.rect ?? layout.card(index)
         let copy = { DepartingCard(id: tab.id, tab: tab, rect: r) }
-        TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size, width: r.width, height: r.height,
-                radius: layout.cardRadius, showsClose: !selecting, closeOpacity: chrome.closeOpacity,
+        TabCard(title: tab.title, systemImage: tab.systemImage, pageSize: layout.size,
+                shownMinX: layout.shownMinX, shownWidth: layout.shownWidth, width: r.width, height: r.height,
+                radius: layout.cardRadius, closeInset: closeInset, showsClose: !selecting, closeOpacity: chrome.closeOpacity,
                 titleOpacity: chrome.titleOpacity, titleOffset: chrome.titleOffset,
                 contentHidden: tab.id == hiddenTabId, onOpen: { onSelect(tab.id) },
                 onClose: { Task { _ = await closeTapped(tab.id) } }) {
@@ -385,10 +487,12 @@ struct TabOverview<Source: TabsDataSource>: View {
         .overlay(alignment: .topLeading) {
             CardInteraction(
                 card: r.size, radius: layout.cardRadius,
-                passThrough: selecting ? nil : CGRect(x: r.width - 30, y: 0, width: 30, height: 30),
+                passThrough: selecting ? nil : closeHitRect(card: r.size),
                 menu: { selecting ? [] : menuSections(tab) },
                 preview: { scale in
-                    AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius) {
+                    AnyView(CardMenuPreview(scale: scale, card: r.size, radius: layout.cardRadius,
+                                            page: layout.wholePageCards ? layout.size : nil,
+                                            shownMinX: layout.shownMinX, shownWidth: layout.shownWidth) {
                         source.card(for: tab)
                             .offset(y: -source.cardContentOffset(for: tab.id, visibleHeight: layout.cardPageHeight))
                     }
@@ -501,6 +605,9 @@ struct TabOverview<Source: TabsDataSource>: View {
     private var selectControls: some View {
         let d = theme.metrics.overviewTopControl
         let y = layout.safeTop + 4 + d / 2
+        // Inside a side inset, and past the part of the window controls' corner beyond it.
+        let leadingX = layout.bandMinX + ToolbarLayout.topLeading(
+            metrics: theme.metrics, rowY: y - d / 2, corner: ToolbarLayout.bandCorner(leadingCorner, safeLeading: layout.bandMinX))
         let keys = selection.keys(in: source.tabs.map(\.id))
         let links = source.links(for: keys)
         return ZStack(alignment: .topLeading) {
@@ -538,23 +645,24 @@ struct TabOverview<Source: TabsDataSource>: View {
             .padding(.horizontal, 6)
             .glassEffect(.regular.interactive(), in: .capsule)
             .fixedSize()
-            // Leading edge 20 pt in, whatever the group's width at this size.
-            .frame(width: layout.size.width - 40, alignment: .leading)
-            .position(x: layout.size.width / 2, y: y)
+            // Leading edge 20 pt in (past the iPad window controls' corner, as the page's Back),
+            // whatever the group's width at this size (inside a side inset).
+            .frame(width: layout.bandMaxX - 20 - leadingX, alignment: .leading)
+            .position(x: (leadingX + layout.bandMaxX - 20) / 2, y: y)
             Button { endSelecting() } label: {
                 Image(systemName: "checkmark").font(.system(size: theme.metrics.doneGlyph, weight: .semibold)).foregroundStyle(.white)
                     .frame(width: d, height: d).contentShape(.circle)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("Done")
             Text(selection.title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(theme.colors.label)
                 .padding(.horizontal, 12).frame(height: 28)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: layout.top + 14)
+                .position(x: layout.bandMidX, y: layout.top + 14)
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -573,8 +681,9 @@ struct TabOverview<Source: TabsDataSource>: View {
                     .contentShape(.circle)
             }
             .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: layout.size.width - 20 - d / 2, y: y)
+            .position(x: layout.bandMaxX - 20 - d / 2, y: y)
             .accessibilityLabel("More")
+            .accessibilityIdentifier("tabs.overview.more")
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
@@ -595,7 +704,6 @@ struct TabOverview<Source: TabsDataSource>: View {
 
     private func bottomBar(count: Int) -> some View {
         let bar = layout.barRect
-        let options = source.newTabOptions
         // One glass container for the bar: the controls share one backdrop
         // capture, re-rendered on every scroll frame (spacing 0: they never
         // blend into one shape).
@@ -603,29 +711,11 @@ struct TabOverview<Source: TabsDataSource>: View {
         ZStack(alignment: .topLeading) {
             // Glass ignores inherited opacity: out of the hierarchy while selecting.
             if !selecting {
-            Group {
-                if options.count > 1 {
-                    // Several kinds: (+) asks which.
-                    Menu {
-                        ForEach(options) { option in
-                            Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
-                        }
-                    } label: {
-                        plusGlyph
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                } else {
-                    Button { if let first = options.first { onNewTab(first) } } label: { plusGlyph }
-                        .buttonStyle(.plain)
-                        .disabled(options.isEmpty)
-                }
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .position(x: 38 + 24, y: bar.midY)
-            // Several kinds make (+) a menu: "New", with a hint naming them.
-            .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
-            .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
+            // Several kinds: (+) asks which.
+            newTabButton
+                .glassEffect(.regular.interactive(), in: .circle)
+                .position(x: layout.bandMinX + 38 + 24, y: bar.midY)
+                .accessibilityIdentifier("tabs.overview.new")
             }
 
             // One glass shape per control (nested glass reads as a double background).
@@ -635,10 +725,11 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .padding(.horizontal, 22)
                 .frame(height: theme.metrics.overviewTopControl)
                 .glassEffect(.regular, in: .capsule)
-                .position(x: layout.size.width / 2, y: bar.midY)
+                .position(x: layout.bandMidX, y: bar.midY)
                 // Safari swaps the count at once (no crossfade).
                 .contentTransition(.identity)
                 .transaction { $0.animation = nil }
+                .accessibilityIdentifier("tabs.overview.count")
 
             if !selecting {
             Button(action: onDone) {
@@ -648,12 +739,37 @@ struct TabOverview<Source: TabsDataSource>: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.tint(theme.colors.accent).interactive(), in: .circle)
-            .position(x: layout.size.width - 38 - 24, y: bar.midY)
+            .position(x: layout.bandMaxX - 38 - 24, y: bar.midY)
             .accessibilityLabel("Done")
+            .accessibilityIdentifier("tabs.overview.done")
             }
         }
         .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
         }
+    }
+
+    /// (+): one kind makes it at once; several make it a menu ("New", with a hint naming them).
+    @ViewBuilder private var newTabButton: some View {
+        let options = source.newTabOptions
+        Group {
+            if options.count > 1 {
+                Menu {
+                    ForEach(options) { option in
+                        Button(option.title, systemImage: option.systemImage) { onNewTab(option) }
+                    }
+                } label: {
+                    plusGlyph
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+            } else {
+                // With no option, (+) stays and a tap says why (`TabsDataSource.newTabUnavailable`).
+                Button { if let first = options.first { onNewTab(first) } else { source.newTabUnavailable() } } label: { plusGlyph }
+                    .buttonStyle(.plain)
+            }
+        }
+        .accessibilityLabel(options.count > 1 ? "New" : "New Tab")
+        .accessibilityHint(options.count > 1 ? "Shows " + options.map(\.title).joined(separator: " and ") : "")
     }
 
     private var plusGlyph: some View {
@@ -669,10 +785,17 @@ struct CardMenuPreview<Content: View>: View {
     var scale: CGFloat
     var card: CGSize
     var radius: CGFloat
+    /// A card of the page's band (`OverviewLayout.wholePageCards`): the content is laid out at the
+    /// page's size and cropped to the band, as the grid's card is, so the lifted card shows what the
+    /// card showed. nil: laid out at the card's own size (Safari's iPhone card).
+    var page: CGSize? = nil
+    var shownMinX: CGFloat = 0
+    var shownWidth: CGFloat? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScaledContent(pageSize: CGSize(width: card.width * scale, height: card.height * scale)) { content }
+        ScaledContent(pageSize: page ?? CGSize(width: card.width * scale, height: card.height * scale),
+                      shownMinX: page == nil ? 0 : shownMinX, shownWidth: page == nil ? nil : shownWidth) { content }
             .frame(width: card.width * scale, height: card.height * scale, alignment: .top)
             .clipShape(.rect(cornerRadius: radius * scale, style: .continuous))
     }

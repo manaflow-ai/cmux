@@ -25,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+TEXT = nightly_text()
 DOC = yaml.safe_load(TEXT)
 JOBS = DOC["jobs"]
 failures: list[str] = []
@@ -52,8 +54,10 @@ else:
     # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
     for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
         body += "\n" + (ROOT / script).read_text()
-    for piece in ("git/ref/heads/nightly-next", '"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
-                  "gh workflow run nightly.yml"):
+    # The head read may be the API ref, the step's ref_sha helper (git ls-remote, then the API) or cmux-gh's cache.
+    if not any(read in body for read in ("git/ref/heads/nightly-next", "ref_sha nightly-next", "cmux-gh")):
+        failures.append("retry-nightly-next must check the head, cap at two and dispatch (read the nightly-next head)")
+    for piece in ('"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=", "gh workflow run nightly.yml"):
         if piece not in body:
             failures.append(f"retry-nightly-next must check the head, cap at two and dispatch ({piece})")
     # A push can land between the head check and the dispatch and lose its pending place to the retry;

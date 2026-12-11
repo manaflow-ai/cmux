@@ -1211,6 +1211,8 @@ pull_request_base_key() {
 # origin has now are checked too.
 refuse_unpushed_source() {
   [[ -n "${GITHUB_ACTIONS:-}" || -n "${CI_JOB_DIR:-}" ]] && return 0
+  # An explicit CMUX_TUI_TREE_KEY names a published tree to bundle: nothing waits on this commit being published.
+  [[ -n "${CMUX_TUI_TREE_KEY:-}" ]] && return 0
   [[ "$(git -C "$repo_root" rev-parse --is-shallow-repository 2>/dev/null)" == false ]] || return 0
   [[ -n "$(git -C "$repo_root" for-each-ref --count=1 refs/remotes 2>/dev/null)" ]] || return 0
   local last
@@ -1253,11 +1255,15 @@ on_origin_branch() {
 # True when <binary> reports a build commit whose tree key is this
 # checkout's: the fleet compiled it from this source.
 local_build_matches() {
-  local binary="$1" commit
+  local binary="$1" commit built_key head_key
   [[ -n "$binary" && -x "$binary" ]] || return 1
   commit="$("$binary" --version 2>/dev/null | head -n 1 | sed -n 's/.*(\([0-9a-f]\{40\}\).*/\1/p')"
   [[ -n "$commit" ]] || return 1
-  [[ "$(tree_key "$commit" 2>/dev/null)" == "$(tree_key HEAD)" ]]
+  # A missing object, partial clone or failed key process is a cache miss.
+  # Comparing substitutions directly accepted two empty (failed) keys.
+  built_key="$(tree_key "$commit" 2>/dev/null)" || return 1
+  head_key="$(tree_key HEAD)" || return 1
+  [[ "$built_key" =~ ^[0-9a-f]{40}$ && "$head_key" == "$built_key" ]]
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>
@@ -1813,6 +1819,23 @@ resolve_exact_tree() {
 # (no sha256; a failed read counts as not published), 2 published but
 # unverifiable. resolve-newest-published and verify-key (the tree-commit
 # marker writer, scripts/cmux-next/tree-commit-marker.sh) share it.
+manifest_has_universal_darwin() {
+  python3 -c '
+import json, re, sys
+bins = json.load(open(sys.argv[1])).get("binaries") or {}
+for name in ("cmux-tui-aarch64-apple-darwin", "cmux-tui-x86_64-apple-darwin"):
+    v = bins.get(name, "")
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise SystemExit(1)
+' "$1" 2>/dev/null
+}
+
+verify_commit_manifest_universal() {
+  local rev="$1" dir="$2"
+  download "$BASE/$rev/manifest.json?t=$(date +%s)" "$dir/commit-manifest.json" 2>/dev/null || return 1
+  manifest_has_universal_darwin "$dir/commit-manifest.json" || return 2
+}
+
 verify_published_key() {
   local key="$1" dir="$2"
   verified_commit="" verified_sha="" verified_manifest_sha=""
@@ -1828,6 +1851,9 @@ verify_published_key() {
     verified_manifest_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["binaries"].get(sys.argv[2], ""))' "$dir/manifest.json" "cmux-tui-$TARGET" 2>/dev/null || true)"
   fi
   [[ -n "$verified_manifest_sha" && "$verified_manifest_sha" == "$verified_sha" ]] || return 2
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+    manifest_has_universal_darwin "$dir/manifest.json" || return 3
+  fi
 }
 
 # Prints commit=<publishing commit> for a verified published tree <key>
@@ -1869,8 +1895,8 @@ verify_key_command() {
 # No commit needs a green "cmux-next Release compile (Xcode 26)": the nightly
 # compiles the app at the resolved commit itself and publishes nothing when
 # that fails, so the feed keeps its last good build (the same rule as the
-# promote guard since #25786). Leo, 2026-10-26: "SKIP THE OLD FUCKING NIGHTLY
-# BUILDS THEN WE'RE JSUT BUILDING FROM THE TIP" and "Just fucking compile on
+# promote guard since #25786). Leo, 2026-10-26: "Skip the old nightly
+# builds then we're jsut building from the tip" and "Just compile on
 # Linux." CMUX_TUI_TREE_REQUIRE_RELEASE_GREEN, which nightly.yml set to make a
 # fallback commit wait for that Mac job, is ignored with a notice: nightly-next
 # run 40427307041 failed here when the only published tree in the window,
@@ -1914,7 +1940,7 @@ probe_cache_put_keys() { # <rev> <keys...>
 probe_cache_file() {
   local dir
   dir="$(probe_cache_dir)" || return 1
-  printf '%s/probes-%s-%s.tsv' "$dir" "$TARGET" "$(printf '%s' "$BASE" | cksum | cut -d' ' -f1)"
+  printf '%s/probes-%s-%s%s.tsv' "$dir" "$TARGET" "${CMUX_TUI_TREE_REQUIRE_X86_64:+x86_64-}" "$(printf '%s' "$BASE" | cksum | cut -d' ' -f1)"
 }
 # probe_cache_get <key>: prints "good <commit>" or "absent" for a usable verdict; 1 on a miss.
 probe_cache_get() {
@@ -2058,7 +2084,15 @@ resolve_newest_published_tree() {
     # they stay valid fallbacks for the nightly. key becomes the key actually
     # published, as fetch and resolve-commit report it.
     commit=""
+    # When universal darwin binaries are required (RC / Intel builds), a commit's own
+    # published manifest (built on rc/* or main with CMUX_TUI_DARWIN_X86_64=1) carries
+    # both arm64 and x86_64 even if the shared tree/<key>/source.json was first written
+    # by an arm64-only feat-cmux-next commit.
+    if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]] && verify_commit_manifest_universal "$rev" "$temp_dir"; then
+      commit="$rev"
+    fi
     for candidate in "$key" $legacy_keys; do
+      [[ -z "$commit" ]] || break
       [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || continue
       [[ "$bad_keys" == *" $candidate "* ]] && continue
       # A verified tree is checked once.
@@ -2077,6 +2111,11 @@ resolve_newest_published_tree() {
       fi
       if (( vrc == 1 )); then
         echo "tree $candidate (${rev:0:12}): not published" >&2
+        bad_keys+="$candidate "; continue
+      fi
+      if (( vrc == 3 )); then
+        echo "tree $candidate (${rev:0:12}): arm64-only (manifest of ${verified_commit:0:12} lacks cmux-tui-x86_64-apple-darwin); skipping" >&2
+        skips+="  ${rev:0:12}: tree ${candidate:0:12} arm64-only (no x86_64-apple-darwin)"$'\n'
         bad_keys+="$candidate "; continue
       fi
       if (( vrc != 0 )); then
@@ -2143,6 +2182,61 @@ resolve_newest_published_or_await_tip() {
   (( rc == 1 )) || exit "$rc"
   tip="$(git -C "$repo_root" rev-parse HEAD)"
   key="$(tree_key HEAD)" || { echo "error: cannot compute the tree key of the tip ${tip:0:12}" >&2; exit 1; }
+  if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
+    local wait_dir deadline waited=0 poll=20 check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}" next_check
+    wait_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tip-x86.XXXXXX")"
+    # FAIL_FAST_ARM64_ONLY: the commit manifest is write-once. Once it exists without x86_64 no run can add it, so the
+    # wait below could only time out (Nightly 48672197757 on rc/v2.0.0 waited 50 min, 48660048621 longer). Fail now.
+    arm64_only() {
+      local vrc=0
+      verify_commit_manifest_universal "$tip" "$wait_dir" || vrc=$?
+      if (( vrc == 2 )); then
+        rm -rf "$wait_dir"
+        echo "error: https://files.cmux.com/cmux-tui/$tip/manifest.json is published without cmux-tui-x86_64-apple-darwin, and a commit manifest is write-once: no run can make it universal. The RC head was a feat-cmux-next tip; cut the RC with its own commit (scripts/release/cut-rc.sh)." >&2
+        exit 1
+      fi
+      return "$vrc"
+    }
+    if ! arm64_only; then
+      state="$(artifacts_runs_state "$tip")"
+      if [[ "$state" != active && "$state" != unknown ]]; then
+        rm -rf "$wait_dir"
+        {
+          echo "error: the tip ${tip:0:12} has no universal (arm64 + x86_64) cmux-tui manifest and no cmux-tui artifacts run is publishing it."
+          case "$state" in
+            none) echo "  No cmux-tui artifacts run exists for $tip." ;;
+            *) echo "  Its runs ended without publishing a universal manifest: ${state#ended }." ;;
+          esac
+        } >&2
+        exit 1
+      fi
+      echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tip ${tip:0:12} (artifacts runs: $state)" >&2
+      deadline=$((SECONDS + wait_seconds))
+      next_check=$((SECONDS + check_every))
+      while ! arm64_only; do
+        if (( SECONDS >= deadline )); then
+          rm -rf "$wait_dir"
+          echo "error: timed out after ${wait_seconds}s waiting for universal cmux-tui manifest of ${tip:0:12}" >&2
+          exit 1
+        fi
+        if (( SECONDS >= next_check )); then
+          state="$(artifacts_runs_state "$tip")"
+          if [[ "$state" != active && "$state" != unknown ]]; then
+            rm -rf "$wait_dir"
+            echo "error: cmux-tui artifacts run for ${tip:0:12} ended without publishing a universal manifest (${state#ended })" >&2
+            exit 1
+          fi
+          next_check=$((SECONDS + check_every))
+        fi
+        sleep "$poll"
+        waited=$((waited + poll))
+      done
+    fi
+    rm -rf "$wait_dir"
+    echo "the tip's universal cmux-tui manifest for ${tip:0:12} is published; resolving again" >&2
+    CMUX_TUI_TREE_PROBE_CACHE="" resolve_newest_published_tree
+    return 0
+  fi
   if ! tree_published "$key"; then
     state="$(artifacts_runs_state "$tip")"
     # Fail fast only on a confirmed miss: the tip's runs read and none active, and

@@ -13,6 +13,7 @@ import CmuxNextPages
 import CmuxNextRemoteLocalhostService
 import CmuxNextSettings
 import CmuxNextTabs
+import CmuxNextWakeups
 /// Tabs a page asks for: a link opened in a new tab (Cmd-click, middle
 /// click, `target=_blank` handled as a URL), a popup or `window.open` that
 /// needs its opener (the engine already created the page), and
@@ -49,7 +50,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             openers.inheritsFromOpener = { [weak self] child, opener, foreground in
                 guard let services = self?.services, let tab = services.locateTab(surface: opener) else { return }
                 if foreground, let made = services.locateTab(surface: child), let pane = services.locateTab(model: made)?.1 { services.paneController(for: pane)?.state?.selection.closeRule.linkOpened(in: pane.id) } // no close opener (TabCloseSelection.linkOpened)
-                CloudFrontedChats.inheritBoundTab(child: child, openerTabID: tab.id, services: services)
+                CloudChatFocus.inheritBoundTab(child: child, openerTabID: tab.id, services: services)
                 guard services.cache.agentDrivenTabs.contains(tab.id) else { return }
                 services.cache.markAgentDriven(surface: child, session: services.cache.agentMarks.sessions[tab.id]) // its visits name its opener's session
                 if let key = services.locateTab(surface: child)?.id, services.cache.existingBrowser(key) != nil {
@@ -80,11 +81,15 @@ final class BrowserPageRequests: BrowserTabDelegate {
     let openers = BrowserTabOpeners()
     /// Background tabs whose title changed (the strip's unread dot).
     let titleAttention = BrowserTitleAttention()
+    /// Command-clicked links' texts, their background tabs' titles while they load.
+    let linkTitles = BrowserLinkTitles()
     /// Closed tabs' histories, for Reopen Closed Tab.
     let closedHistories = ClosedBrowserHistories()
     /// Pages created by an engine for a daemon tab that is still being
     /// created, by the new tab's surface. `TabContentCache` takes them.
     private var adoptions: [SurfaceID: any BrowserTab] = [:]
+    /// The wait of a background tab's page for its daemon tab's record (``mountPage(on:daemon:)``).
+    private var pageMounts: [SurfaceID: ObservationDeadline] = [:]
     /// Adopted pages that closed before their daemon tab existed (an
     /// extension's chrome.tabs.remove right after chrome.tabs.create).
     /// Weak: a page closed by its user (already uninstalled) lands here too
@@ -146,9 +151,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if case .close = intent, let services, services.cache.key(of: page) == nil {
-            // Not installed yet: its daemon tab is still being created.
-            return pageClosedBeforeAdoption(page)
+        if let services, services.cache.key(of: page) == nil {
+            if case .close = intent { return pageClosedBeforeAdoption(page) }
+            if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
         if runMenuRow(intent, of: page) { return }
         guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
@@ -180,11 +185,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A page's new tabs stay in its browser profile (its cookies, and the
         // store an engine-made child page already uses).
         let profile = services.cache.tabModel(key).map(services.browserProfiles.profileID(ofTab:))
-        if CloudFrontedChats.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
+        if CloudChatFocus.handleBoundIntent(intent, openerKey: key, page: page, services: services, place: { [weak self] url, disposition, child in
             guard let self else { return child.close() }
             if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
             else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
         }) { return }
+        linkTitles.noteLink(of: intent, from: page)
         switch intent {
         case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
         case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
@@ -205,12 +211,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
                                                          entries: services.registry.browserPageAfterEngineMenu,
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
-                                                     services: services) + host.items + PageShareMenu.items(for: page.state.url)
+                                                     services: services) + ActionRegistry.foldersLast(host.items + PageShareMenu.items(for: page.state.url))
             host.removeAllItems()
             // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
             // The engine's menu puts a separator before the extra rows; one more only after rows of ours.
             let customize = services.registry.customizeMenuItem(for: .browserPage).map { extra.isEmpty ? [$0] : [NSMenuItem.separator(), $0] } ?? []
-            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize)
+            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize, leavingOut: BrowserContextMenuItem.leftOutChromiumRows)
         case .notice(let text):
             services.cache.existingBrowser(key)?.state.showNotice(text)
         case .download(let item):
@@ -246,11 +252,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.verificationAutofill.pageWaiting(page)
         case .designMode(let message):
             services.designMode.receive(message, from: page)
-        case .devTools, .goToHistoryEntry:
-            break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
             drm.failed(page, media)
-        case .unhandledEscape, .resizePopup:
+        case .devTools, .goToHistoryEntry, .unhandledEscape, .resizePopup:
             break
         case .takeFocus:
             services.focusAddressBarAfterPage(key)
@@ -303,7 +307,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         guard BrowserNewTabPage.isNewTabPage(page.state.url), let (key, pane) = home(of: page) else { return false }
         return pane.tabs.last?.id == key
     }
-    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTabOnAnyMachine(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
+    private func home(of page: any BrowserTab) -> (String, PaneModel)? { services.flatMap { services in services.cache.key(of: page).flatMap { key in services.locateTab(key).map { (key, $0.1) } } } } // `page`'s tab key and the pane that lists it: the one lookup of both typed-navigation rules
 
     /// The omnibar's modified commit (Cmd-Return, Shift-Cmd-Return,
     /// Option-Return, Shift-Return, a modified suggestion click) takes the
@@ -352,7 +356,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
         let address = child == nil ? (url?.absoluteString ?? "about:blank") : BrowserNewTabPage.blankURL
         WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: address, engine: choice.engine, profileID: profile), profile: room) { [weak self] _, created in
             await browserTabs.opened(choice, created.surface, on: daemon)
-            if let child { await self?.adopt(child, surface: created.surface) }
+            if let child { await self?.adopt(child, surface: created.surface, on: daemon) }
         }, services: services, newWindow: newWindow, window: window)
     }
 
@@ -421,7 +425,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
                 let surface = try await openers.open(opener, foreground: !background, in: pane, browserTabs: browserTabs) { after in
                     try await browserTabs.open(choice, in: pane, url: address, profile: profile, activate: !background, after: after)
                 }
-                if let child { self?.adopt(child, surface: surface) }
+                let daemon = self?.services?.daemon(for: pane)
+                if let child { self?.adopt(child, surface: surface, on: daemon) } else if background { self?.mountPage(on: surface, daemon: daemon) }
                 return nil
             } catch {
                 child?.close()
@@ -441,7 +446,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// `page` belongs to the daemon tab on `surface`. When that tab's page
     /// was already created (the tree arrived before the create reply), the
     /// adopted page replaces it.
-    func adopt(_ page: any BrowserTab, surface: SurfaceID) {
+    func adopt(_ page: any BrowserTab, surface: SurfaceID, on daemon: DaemonService? = nil) {
         guard let services else { page.close(); return }
         if let index = closedBeforeAdoption.firstIndex(where: { $0.page === page }) {
             // The page closed while its tab was created: no ghost tab.
@@ -452,7 +457,38 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.cache.replacePage(of: tab, with: page)
         } else {
             adoptions[surface] = page
+            mountPage(on: surface, daemon: daemon)
         }
+    }
+
+    /// The page of the browser tab on `surface` joins its tab as soon as the tab's record exists, not when the tab
+    /// is first shown: an engine's page (`adoptions`) that loads already, else a new page of the record's address.
+    /// A background tab then loads now, as in Chrome, and its strip item and record follow the load (the spinner,
+    /// then its title and favicon); it never reads "New Tab" (Lawrence 2026-12-02: a Command-click's tab showed
+    /// its bare address, then New Tab, and loaded nothing a person could see until it was selected). A hidden page
+    /// loads at its engine's background priority and takes no focus.
+    /// `daemon`: the machine whose pane holds the tab (a surface id is its daemon's own), the local one by default.
+    func mountPage(on surface: SurfaceID, daemon: DaemonService? = nil) {
+        guard let store = (daemon ?? services?.daemon)?.store else { return }
+        if let tab = store.tab(surface: surface) { return mount(tab) }
+        pageMounts.removeValue(forKey: surface)?.cancel()
+        let wait = ObservationDeadline(owner: "BrowserPageRequests.pageMount")
+        pageMounts[surface] = wait
+        // task-owner: `wait` (cancelled with its surface's adoption or a newer wait); event-driven (Observation).
+        // Weak: a wait keeps neither the store nor this object past their app (a closed window, a test's teardown).
+        // A tab whose record never comes (closed or refused first) is not waited for past 30 s.
+        Task { @MainActor [weak self, weak store] in
+            await wait.until({ [weak store] in _ = store?.tabListRevision; return store?.tab(surface: surface) != nil }, limit: .seconds(30))
+            // Only the surface's current wait (an adoption or a newer wait cancelled this one) ends and mounts.
+            guard let self, pageMounts[surface] === wait, pageMounts.removeValue(forKey: surface) != nil, let tab = store?.tab(surface: surface) else { return }
+            mount(tab)
+        }
+    }
+
+    private func mount(_ tab: TabModel) {
+        guard let services, tab.kind == .browser else { return }
+        titleAttention.awaitsFirstTitle(tab.id)
+        _ = services.cache.browser(for: tab, loadInBackground: true)
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.
@@ -473,7 +509,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// The page made for daemon tab `tab` before it appeared, else a
     /// restored WebKit page for a reopened tab with a saved history (cx-d0d.59).
     func takeAdoption(for tab: TabModel) -> (any BrowserTab)? {
-        if let page = adoptions.removeValue(forKey: tab.surface) { return page }
+        if let page = adoptions.removeValue(forKey: tab.surface) { pageMounts.removeValue(forKey: tab.surface)?.cancel(); return page }
         // A person's new tab (a stand-in) is never a reopen: no closed tab's history (#37384).
         guard tab.browserEngine != BrowserEngineTag.cef.rawValue, !ProvisionalTab.isProvisional(surface: tab.surface),
               let services, services.machines.daemon(forTab: tab).isLocal,
@@ -498,6 +534,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     private func pageClosedBeforeAdoption(_ page: any BrowserTab) {
         if let surface = adoptions.first(where: { $0.value === page })?.key {
             adoptions[surface] = nil
+            pageMounts.removeValue(forKey: surface)?.cancel()
             closeDaemonTab(on: surface)
         } else {
             closedBeforeAdoption.removeAll { $0.page == nil || $0.page === page }

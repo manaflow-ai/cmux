@@ -10,18 +10,16 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use super::catalog::{self, Catalog, Package, Sources};
 use super::egress::Fetcher;
 use super::grants::{Gestures, Grant};
-use super::host::HostProcess;
 use super::mirror::{self, Effect, Mirror, Op, Origin, Record, SetOp};
 use super::storage::Storage;
-use super::timer::{TimerId, Timers};
-use crate::backoff::Backoff;
+use super::timer::Timers;
 use crate::panic_free::RecoverPoison;
 use cmux_json::JsonSet as _;
 
@@ -139,6 +137,20 @@ pub trait OpRouter: Send + Sync {
         let _ = (key, value);
         Err(ApiError::new("apps.setting.unavailable", "no settings owner"))
     }
+    /// Opens stream op `op` (`terminal.attach`) for `app` (`streams.rs`): Ok is the open's ABI ok
+    /// body (`{value}`), Err the ABI error body; items go to `sink` once it starts.
+    fn open_stream(
+        &self,
+        app: &str,
+        op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        let _ = (app, params, sink);
+        Err(
+            json!({ "code": "operation.unsupported", "message": format!("{op} cannot stream here"), "retryable": false }),
+        )
+    }
 }
 
 pub struct Config {
@@ -209,40 +221,7 @@ pub(super) enum HostState {
     Waiting,
 }
 
-pub(super) struct Host {
-    pub generation: u64,
-    pub process: Option<Arc<HostProcess>>,
-    pub state: HostState,
-    pub grant: Grant,
-    pub subs: HashMap<u64, String>,
-    pub runs: HashMap<u64, Responder>,
-    /// The gesture token of each run that has one, revoked at its `done`.
-    pub run_gestures: HashMap<u64, String>,
-    /// Unsent runs for the replacement, separate from the outgoing process's responders.
-    pub queued_runs: Vec<super::runs::PendingRun>,
-    pub next_cb: u64,
-    pub idle: Option<TimerId>,
-    pub backoff: Backoff,
-    pub crashes: u32,
-    /// When the current process answered `ready`; a crash after a long
-    /// healthy run starts the backoff over.
-    pub ready_at: Option<Instant>,
-    /// App calls being worked on (at most the VM's 64; the supervisor checks
-    /// again because the VM is untrusted).
-    pub inflight: usize,
-    /// A local app's folder fingerprint when this process loaded it: a
-    /// mount without an error keeps those files as the last good version
-    /// (`rollback.rs`). `None` for other apps.
-    pub print: Option<u64>,
-    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
-    /// when the app may no longer run in the background.
-    pub background: bool,
-    /// The last `state` the host sent (`cmux.state`), in memory only. A
-    /// restart of this record (a local reload, a grant change) hands it to
-    /// the next host's `init`; a crash drops it, and it goes with the record
-    /// when the app stops, is removed or idles out.
-    pub kept_state: Option<Value>,
-}
+pub(super) use super::hosts::Host;
 
 #[derive(Debug, Clone)]
 pub(super) struct LogLine {
