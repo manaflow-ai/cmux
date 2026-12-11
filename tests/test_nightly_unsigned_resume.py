@@ -246,6 +246,8 @@ class WorkflowRoutingTests(unittest.TestCase):
         condition = re.sub(r"!(?!=)", " not ", condition)
         return eval(condition, {"__builtins__": {}}, {"always": lambda: True, "success": lambda: True,
                                                       "failure": lambda: False, "cancelled": lambda: False,
+                                                      # GitHub's startsWith ignores case (the RC route's refs/heads/rc/).
+                                                      "startsWith": lambda text, prefix: str(text).lower().startswith(str(prefix).lower()),
                                                       "true": True, "false": False})
 
     def enabled(self, step, resuming):

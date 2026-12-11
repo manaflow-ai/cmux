@@ -9,6 +9,7 @@ only, no tag, release, feed or appcast). An rc/<version> ref still publishes, an
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -38,14 +39,18 @@ require(path.resolve(file))({ require, __original_require__: require, github, oc
 """
 
 
-def decide(ref: str, event: str = "push") -> dict:
+def decide(ref: str, event: str = "push", rc_dry: str = "", ok: bool = True) -> dict:
+    env = {k: v for k, v in os.environ.items() if k != "RC_DRY"}
+    if rc_dry:
+        env["RC_DRY"] = rc_dry
     with tempfile.TemporaryDirectory() as tmp:
         harness = Path(tmp) / "harness.js"
         harness.write_text(HARNESS, encoding="utf-8")
         out = subprocess.run(["node", str(harness), str(DECIDE), ref, event], capture_output=True, text=True,
-                             check=True, timeout=120, stdin=subprocess.DEVNULL)
+                             check=True, timeout=120, stdin=subprocess.DEVNULL, env=env)
     result = json.loads(out.stdout.strip().splitlines()[-1])
-    assert "__threw" not in result and "__failed" not in result, result
+    if ok:
+        assert "__threw" not in result and "__failed" not in result, result
     return result
 
 
@@ -63,6 +68,25 @@ class RcDryRunTests(unittest.TestCase):
             self.assertEqual(d["rc_dry_run"], "true")
             # No secrets: the signing and publishing jobs' environment is empty.
             self.assertEqual(d["environment"], "", ref)
+
+    def test_rc_dry_input_on_feat_cmux_next_is_the_rc_dry_run(self) -> None:
+        # rc-intel-dry-run.yml dispatches nightly.yml on feat-cmux-next with rc_dry=intel (decide reads RC_DRY):
+        # moving an rc-dry/ ref to the tip needs the workflows scope, which the App token must not get.
+        d = decide("refs/heads/feat-cmux-next", "workflow_dispatch", rc_dry="intel")
+        self.assertEqual(d["track"], "rc")
+        self.assertEqual(json.loads(d["variants"]), ["universal", "arm64", "x86_64"])
+        self.assertEqual(d["compile_archs"], "arm64 x86_64")
+        self.assertEqual(d["should_build"], "true")
+        self.assertEqual(d["should_publish"], "false")
+        self.assertEqual(d["rc_dry_run"], "true")
+        self.assertEqual(d["environment"], "")
+
+    def test_rc_dry_input_only_counts_on_dispatch_and_known_values(self) -> None:
+        d = decide("refs/heads/feat-cmux-next", "push", rc_dry="intel")
+        self.assertEqual(d["rc_dry_run"], "false")
+        self.assertEqual(d["track"], "nightly")
+        d = decide("refs/heads/feat-cmux-next", "workflow_dispatch", rc_dry="arm", ok=False)
+        self.assertIn("rc_dry", d.get("__failed", ""))
 
     def test_a_versioned_rc_still_publishes(self) -> None:
         d = decide("refs/heads/rc/v2.0.0")

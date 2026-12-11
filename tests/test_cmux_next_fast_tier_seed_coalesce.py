@@ -15,6 +15,14 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SEED = ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml"
 PER_PUSH = ("due", "ghostty-next-gitdir", "toolchains", "playwright-apt")
+# RFD 0284 step 2 (cmux#78543): the job that fetches cmux-infra's scripts/ci at ci-stable for the jobs that read it. A
+# few-second fetch that builds nothing, so it is plumbing beside the coalesce gate, not a per-push job behind it.
+OVERLAY = "ci-infra-overlay"
+
+
+def needs_of(job: dict) -> list[str]:
+    needs = job.get("needs")
+    return [needs] if isinstance(needs, str) else list(needs or [])
 
 
 def jobs() -> dict:
@@ -38,7 +46,7 @@ class FastTierSeedCoalesceTests(unittest.TestCase):
         for name in PER_PUSH:
             with self.subTest(job=name):
                 job = all_jobs[name]
-                self.assertEqual(job["needs"], "coalesce")
+                self.assertEqual([n for n in needs_of(job) if n != OVERLAY], ["coalesce"])
                 self.assertIn("!cancelled()", job["if"])
                 self.assertIn("needs.coalesce.outputs.run != 'false'", job["if"])
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job["if"])
@@ -47,9 +55,11 @@ class FastTierSeedCoalesceTests(unittest.TestCase):
         for name, job in jobs().items():
             if name == "coalesce":
                 continue
+            if name == OVERLAY:
+                self.assertEqual(job.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+                continue
             with self.subTest(job=name):
-                needs = job.get("needs")
-                needs = [needs] if isinstance(needs, str) else (needs or [])
+                needs = needs_of(job)
                 self.assertTrue("coalesce" in needs or any(n in PER_PUSH for n in needs), name)
 
 

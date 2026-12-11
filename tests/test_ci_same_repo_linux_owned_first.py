@@ -106,8 +106,9 @@ def strip_comment(value: str) -> str:
 
 def same_repository(value: str, event: str) -> str:
     """`value` as a same-repository `event` run on attempt 1 sees it."""
-    # x['y-z'] reads x.y_z: an unknown context either way, in a form the evaluator's tokenizer reads.
-    value = re.sub(r"\['([A-Za-z_][A-Za-z0-9_-]*)'\]", lambda m: "." + m.group(1).replace("-", "_"), value)
+    # x['y-z'] reads x.y_z: an unknown context either way, in a form the evaluator's tokenizer reads. A key may hold a
+    # check name, slash and all (CI_LINUX_SPLIT['ci/fast-guards'], cmux#79936): each non-word character reads as `_`.
+    value = re.sub(r"\['([A-Za-z_][A-Za-z0-9_./-]*)'\]", lambda m: "." + re.sub(r"\W", "_", m.group(1)), value)
     value = value.replace("github.event.pull_request.head.repo.full_name", "'manaflow-ai/cmux'")
     value = re.sub(r"\bgithub\.repository\b(?![_.])", "'manaflow-ai/cmux'", value)
     value = value.replace("github.event_name", f"'{event}'")

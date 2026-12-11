@@ -57,7 +57,13 @@ class HandoffQueue(unittest.TestCase):
         self.assertIn(VAR + " && github.event.pull_request.head.sha || github.run_id", qkey)
 
     def test_every_callee_queues_per_head_on_a_handoff(self) -> None:
-        calls = {k: v for k, v in self.wf["jobs"].items() if str(v.get("uses", "")).startswith("./")}
+        # ci-infra-overlay (RFD 0284, cmux#78543) is a few-second fetch of cmux-infra's scripts/ci, no pipeline: a
+        # cancel of it costs nothing, and pr_router.py's NOT_ROUTED sets it aside the same way.
+        overlay = self.wf["jobs"].get("ci-infra-overlay")
+        if overlay is not None:
+            self.assertEqual(overlay.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+        calls = {k: v for k, v in self.wf["jobs"].items()
+                 if str(v.get("uses", "")).startswith("./") and k != "ci-infra-overlay"}
         self.assertGreater(len(calls), 20)
         for name, job in calls.items():
             conc = job.get("concurrency")

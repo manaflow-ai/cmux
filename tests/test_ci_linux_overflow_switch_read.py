@@ -306,7 +306,8 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
                         f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || 'cmux-linux' }}}} # frozen-label: credentialed job",
                         f"${{{{ {OWNER} || 'cmux-fleet-linux-x64' }}}}",
-                        "${{ " + OWNER + " || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX"
+                        # A size-word set reads its class's overflow pool while the switch is on (RFD 0185 5.12).
+                        "${{ " + OWNER + " || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l"
                         " || fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}",
                         "macos-26",
                         "cmux-linux-arm"):
@@ -315,14 +316,16 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
 
     def test_tui_spec_acpmux_sim_reads_the_switch(self) -> None:
         """2026-12-09: acpmux-sim waited on cmux-linux,cmux-l with the owned pool held under pressure and no
-        overflow read; it takes the L overflow label while the switch is on and keeps its size class owned."""
+        overflow read; it takes the L overflow pool while the switch is on and keeps its size class owned."""
         text = (WORKFLOWS / "cmux-tui-spec.yml").read_text(encoding="utf-8")
         body = re.search(r"^  acpmux-sim:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
         self.assertIsNotNone(body)
         runs_on = re.search(r"^    runs-on: (.*)$", body.group(1), re.M)
         self.assertIsNotNone(runs_on)
         self.assertRegex(runs_on.group(1), OVERFLOW_SWITCH)
-        self.assertIn("vars.CI_OVERFLOW_LINUX_L", runs_on.group(1))
+        # The L overflow pool, read from RUNNER_POOLS (it was vars.CI_OVERFLOW_LINUX_L), behind the switch.
+        self.assertIn("vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l", runs_on.group(1))
+        self.assertTrue(runs_on.group(1).rstrip().endswith("""fromJSON('["cmux-linux","cmux-l"]') }}"""), runs_on.group(1))
 
     def test_backend_gates_that_block_a_push_read_the_switch(self) -> None:
         text = (WORKFLOWS / "backend.yml").read_text(encoding="utf-8")

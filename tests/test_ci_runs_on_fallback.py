@@ -612,6 +612,12 @@ def session_label_problems(text: str) -> list[str]:
 # label: on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on
 # glaeda-side-std-xcode-26.6 (build 4086860262501 published 12:18Z, smoked from 13:14Z).
 CASCADE_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): ("pick", "launch-smoke")}
+# Placed jobs whose Blacksmith macOS arm cmux#75070 folded out with the switch that gated it: CI_BLACKSMITH_MACOS is set
+# nowhere (the Blacksmith macOS off switch, note-350), so `vars.CI_BLACKSMITH_MACOS == 'on' && (<slot reads>) || ...` read
+# as `...` on every run. Their placement still lists them, so setting the switch again means putting the slot reads back,
+# and a runs-on that reads a slot output again is held to the whole rule below.
+BLACKSMITH_MACOS_FOLDED = {("nightly-next-launch-smoke.yml", "smoke"): "cmux#75070 folded vars.CI_BLACKSMITH_MACOS (unset)"}
+SLOT_READ = re.compile(r"\bneeds\.[\w-]+\.outputs\.blacksmith_\d+_jobs\b|\bvars\.CI_BLACKSMITH_MACOS\b")
 
 
 def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key: str) -> list[str]:
@@ -627,6 +633,7 @@ def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key
         if key not in str(env.get(variable) or "").split():
             failures.append(f"{name} {placer}: {variable} does not list {key}")
     side = runs_on.find("CI_SIDE_LANE_RUNNER")
+    folded = (name, job_id) in BLACKSMITH_MACOS_FOLDED and not SLOT_READ.search(runs_on)
     for output, label, pool in (("blacksmith_12_jobs", "blacksmith-12vcpu-macos-26", "fromJSON(vars.RUNNER_POOLS).macos_26_large"),
                                 ("blacksmith_6_jobs", "blacksmith-6vcpu-macos-26", "fromJSON(vars.RUNNER_POOLS).macos_26")):
         if f"${{{{ steps.{place.get('id')}.outputs.{output} }}}}" != str((jobs[placer].get("outputs") or {}).get(output)):
@@ -636,6 +643,8 @@ def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key
         at = runs_on.find(read_prefix + pool)
         if at < 0:
             at = runs_on.find(read_prefix + "'" + label + "'")
+        if folded:
+            continue
         if at < 0 or (side >= 0 and at > side):
             failures.append(f"{name} {job_id}: runs-on does not take `{label}` for {key} ahead of the side label")
     # A re-run of the job alone keeps the placing job's outputs from the attempt before: a slot read then.
@@ -680,6 +689,17 @@ class CascadePlacedSideJobs(unittest.TestCase):
         for (name, job_id), (placer, key) in CASCADE_PLACED.items():
             failures += cascade_placed_failures(name, job_id, load(WORKFLOWS / name)["jobs"], placer, key)
         self.assertEqual(failures, [], "a placed side job reads its Blacksmith slot before the side label")
+
+    def test_a_folded_job_reads_no_slot_or_takes_the_whole_rule(self) -> None:
+        self.assertLessEqual(set(BLACKSMITH_MACOS_FOLDED), set(CASCADE_PLACED))
+        jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
+        self.assertNotRegex(runs_on_text(jobs["smoke"]), SLOT_READ)
+        # A slot read put back after the side label is caught again, folded entry or not.
+        late = {**jobs, "smoke": workflow_jobs.copy_job(jobs["smoke"], {"runs-on": "${{ vars.CI_SIDE_LANE_RUNNER || "
+                                                                        "needs.pick.outputs.placed_attempt == format('{0}', github.run_attempt) && "
+                                                                        "contains(needs.pick.outputs.blacksmith_6_jobs, ' launch-smoke ') && "
+                                                                        "fromJSON(vars.RUNNER_POOLS).macos_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}"})}
+        self.assertTrue(cascade_placed_failures("nightly-next-launch-smoke.yml", "smoke", late, "pick", "launch-smoke"))
 
     def test_the_rule_catches_a_job_left_on_the_side_label(self) -> None:
         jobs = load(WORKFLOWS / "nightly-next-launch-smoke.yml")["jobs"]
