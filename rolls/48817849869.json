@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48817849869",
+  "recorded_at": "2026-12-11T16:08:25Z",
+  "reason": "cmux-tui b8488feb4a74 changes the image's cmux-tui (pinned 23f09e176f1f)",
+  "dry_run": false,
+  "cmux_tui": "b8488feb4a74c211d6c78a8d77906d80cb31debd",
+  "fixes": [
+    {
+      "sha": "b8488feb4a74c211d6c78a8d77906d80cb31debd",
+      "mergedAt": "2026-12-11T14:50:40Z",
+      "subject": "registry WAL: a checkpoint the commits outrun holds the writer gate, so the WAL stays at its limit (#75978)"
+    },
+    {
+      "sha": "23029acf56ccb454bc26514d2ffbe3241d83b26b",
+      "mergedAt": "2026-12-11T14:40:19Z",
+      "subject": "Experiment: action catalog retrieval over a child daemon socket (#48148)"
+    },
+    {
+      "sha": "b0d9ec3d3adeb4a88a697fc6d6e0a9136cd57f01",
+      "mergedAt": "2026-12-11T14:37:04Z",
+      "subject": "cmux-design-core: picture legibility (a light theme's automatic veil) with its C ABI (#80422)"
+    },
+    {
+      "sha": "52dc00048b41b32939f3d8a55a9de6bad482c4ab",
+      "mergedAt": "2026-12-11T14:21:36Z",
+      "subject": "acpmux: bound peer liveness by active agents (hq#11835) (#44890)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T16:08:25Z",
+    "snapshot_id": "sh-f65469dd6ccc4601b720e9eb9e06a1b4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48817849869): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6bf5f43aad5b1abac4330f1ce0202a737ed5a2f7",
+    "image": "cloud-native-auto-b8488feb-48817849869-1",
+    "revision": "ci-48817849869-1",
+    "at": "2026-12-11T16:08:25Z"
+  },
+  "rolled_back": false
+}
