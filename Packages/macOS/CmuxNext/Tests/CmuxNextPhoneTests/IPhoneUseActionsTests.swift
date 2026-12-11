@@ -47,7 +47,8 @@ import Testing
         let agent = IPhoneUseAgent(session: "chat:a", name: "Claude Code")
         let remembering = IPhoneUseApprovalPrompt.spec(IPhoneUseQuestion(id: "q1", phone: phone, phoneName: "Foldable", agent: agent, remember: true))
         #expect(remembering.buttons.map(\.id) == ["once", "session", "always", "never", "deny"])
-        #expect(remembering.buttons.filter { $0.id != "deny" && $0.id != "never" }.allSatisfy(\.personOnly))
+        let allows = remembering.buttons.filter { $0.id != "deny" && $0.id != "never" }
+        #expect(allows.allSatisfy { $0.personOnly })
         #expect(remembering.title.contains("Claude Code") && remembering.title.contains("Foldable"))
         let once = IPhoneUseApprovalPrompt.spec(IPhoneUseQuestion(id: "q2", phone: phone, phoneName: "Foldable", agent: agent, remember: false))
         #expect(once.buttons.map(\.id) == ["once", "session", "deny"])
