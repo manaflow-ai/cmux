@@ -443,6 +443,14 @@ def trust_then_session(pane, seconds=60):
             return chat_state(pane).get("sessionId")
         got = wait(answered, "the chat session", seconds)
         note("the host folder's trust question; answering Trust folder", clicks=clicks[:3], session=got)
+        if not got and not clicks:
+            # rs-chatp-3 run 1, rs-chatp-4 run 12: acp.trust.get answered "undecided" and no Trust folder button was
+            # found for 2 minutes; keep what the page drew to tell a card not drawn from a card this query misses.
+            body = next(iter((chat("query", pane=pane, selector="body") or {}).get("elements") or []), {})
+            shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-no-trust-card.png")})
+            note("no Trust folder button found", body=(body.get("text") or "")[:1500],
+                 buttons=[e.get("text") or e.get("label") for e in (chat("query", pane=pane, selector="button").get("elements") or [])][:40],
+                 snapshot=shot.get("path") or shot.get("error"))
     return got
 
 
