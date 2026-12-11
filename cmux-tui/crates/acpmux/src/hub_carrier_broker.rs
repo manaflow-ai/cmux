@@ -97,6 +97,10 @@ const FIRST_LINE_MAX: usize = 4 * 1024 * 1024;
 /// (a slot is only taken once the line is read, so an idle stream costs no budget).
 const FIRST_LINE_WAIT: Duration = Duration::from_secs(60);
 
+/// The longest one stream may hold its slot (above the longest call lane-gh makes, a merge's 1805 s
+/// timeout): past it the stream is cut and the slot goes back, so a dead holder never keeps one.
+pub(crate) const STREAM_MAX_HOLD: Duration = Duration::from_secs(1900);
+
 /// How long a stream's caller side may stay open after the broker's side has ended (its answer
 /// is out and it closed) before the stream ends and its slot goes back.
 const ANSWERED_GRACE: Duration = Duration::from_secs(5);
@@ -191,10 +195,10 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            cheap_slots: 64,
-            bulk_slots: 8,
-            caller_cheap_inflight: 16,
-            caller_bulk_inflight: 3,
+            cheap_slots: 128,
+            bulk_slots: 32,
+            caller_cheap_inflight: 48,
+            caller_bulk_inflight: 12,
             caller_cheap_per_min: 1200,
             caller_bulk_per_min: 120,
             create_reserve: 2,
@@ -511,7 +515,8 @@ where
     let Some(first) = read_first_line(&mut client).await else { return };
     let line = first.split(|b| *b == b'\n').next().unwrap_or_default();
     let Classified { cost, lane, fetch, create } = classify(line);
-    let admitted = budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
+    let admitted =
+        budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
     let _admitted = match admitted {
         Ok(admitted) => admitted,
         Err(busy) => {
@@ -560,16 +565,21 @@ where
         let _ = tokio::io::copy(&mut broker_read, &mut client_write).await;
         let _ = client_write.shutdown().await;
     };
-    tokio::pin!(up);
-    tokio::pin!(down);
-    tokio::select! {
-        () = &mut down => {
-            let _ = tokio::time::timeout(ANSWERED_GRACE, &mut up).await;
+    // And the whole stream is bounded: a broker side that never ends (no answer, no close) would
+    // otherwise keep the slot for good, so past STREAM_MAX_HOLD the stream is cut either way.
+    let _ = tokio::time::timeout(STREAM_MAX_HOLD, async move {
+        tokio::pin!(up);
+        tokio::pin!(down);
+        tokio::select! {
+            () = &mut down => {
+                let _ = tokio::time::timeout(ANSWERED_GRACE, &mut up).await;
+            }
+            () = &mut up => {
+                down.await;
+            }
         }
-        () = &mut up => {
-            down.await;
-        }
-    }
+    })
+    .await;
 }
 
 /// No unix sockets: no broker to reach.

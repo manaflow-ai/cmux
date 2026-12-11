@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
+use cmux_mobile_host::config::{AcpmuxTarget, ChiefSocket, ServiceConfig};
 use cmux_mobile_host::control::Event;
 use cmux_mobile_host::host::{AnswerContext, IceSource, serve_signaling};
 use cmux_mobile_host::pairing::{
@@ -203,7 +203,10 @@ async fn fixture_trust(fake: FakeOptions, pairing: bool, loaded: bool) -> Fixtur
     let browser_launches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let surface_inputs = fake_surface_source::Inputs::default();
     let services = ServiceConfig {
-        chief_socket: Some(sockets.path().join("chief.sock")),
+        chief_socket: Some(ChiefSocket {
+            path: sockets.path().join("chief.sock"),
+            app_acpmux: Some(sockets.path().join("acpmux.sock")),
+        }),
         tui_socket_dir: sockets.path().to_path_buf(),
         default_session: "main".into(),
         default_socket: None,
@@ -583,6 +586,8 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         Some(ChannelEvent::Data(data)) => {
             let value: serde_json::Value = serde_json::from_slice(&data).unwrap();
             assert_eq!(value["echo"]["method"], "initialize");
+            // A phone draws no time breakdown: the host asks acpmux for none (`acpmux_lean.rs`).
+            assert_eq!(value["echo"]["params"]["_meta"]["acpmux"]["omitTimeBreakdown"], true);
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -603,7 +608,9 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
     }
     let echoed: serde_json::Value = serde_json::from_slice(&echoed).unwrap();
     assert_eq!(echoed["echo"]["params"]["data"].as_str().map(str::len), Some(600_000));
-    let expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    // The host adds what it asks acpmux for on a phone's behalf (`acpmux_lean.rs`), nothing else.
+    let mut expected: serde_json::Value = serde_json::from_str(&big).unwrap();
+    expected["params"]["_meta"] = serde_json::json!({"acpmux": {"omitTimeBreakdown": true}});
     assert!(echoed["echo"] == expected, "fragmented ACP payload changed");
 
     // daemon: a phone's agent tab gets this Mac's host.

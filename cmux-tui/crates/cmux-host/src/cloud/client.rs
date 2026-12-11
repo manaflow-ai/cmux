@@ -898,7 +898,9 @@ impl<H: Http> CloudClient<H> {
     }
 
     /// `cmux machine keep-warm` as this machine's `vm` install (`keep_warm.rs`, checked before it
-    /// gets here): the op names this machine, never the caller's.
+    /// gets here): the op names this machine, never the caller's. A keep-warm sets the hold's end,
+    /// so one that got no answer (or a 5xx) is asked again for [`PATIENCE`]: cmux VM run
+    /// 48596825725 answered the agent `machine.unreachable` on one lost send.
     pub fn machine_keep_warm(
         &mut self,
         ask: &super::keep_warm::KeepWarmAsk,
