@@ -7,7 +7,8 @@ import { SplitEdge } from "../../ui/SplitEdge";
 import type { Strings } from "../shared/i18n";
 import type { DebugSettingsStore } from "./store";
 import { TunableControlView } from "./TunableControl";
-import type { DebugSettingsState, HangsInfo, TunableRow } from "./types";
+import { DEV_KNOBS_TITLE, DevKnobsHud, DevKnobsPanel, PresetBar, changedKnobCount, knobCount } from "./DevKnobs";
+import { DEV_KNOBS_SELECTION, type DebugSettingsState, type HangsInfo, type TunableRow } from "./types";
 
 /** `%lld` and `%@` placeholders of the shared Swift catalog, in order. */
 export function fill(text: string, ...args: Array<string | number>): string {
@@ -23,6 +24,7 @@ function title(state: DebugSettingsState, query: string, t: Strings["t"]): strin
   if (query.trim()) return `“${query}”`;
   if (state.selection === "all") return t("debugSettings.all");
   if (state.selection === "changed") return t("debugSettings.changed");
+  if (state.selection === DEV_KNOBS_SELECTION && state.devKnobs) return DEV_KNOBS_TITLE;
   return state.sections.find((section) => section.id === state.selection)?.title ?? t("debugSettings.all");
 }
 
@@ -154,8 +156,13 @@ export function DebugSettingsPage({ store, strings }: { store: DebugSettingsStor
       </div>
     );
   }
+  const devKnobs = state.devKnobs;
+  if (devKnobs && state.view === "hud")
+    return <DevKnobsHud devKnobs={devKnobs} store={store} error={snap.error} connection={snap.connection} />;
   const query = snap.query;
   const searching = query.trim() !== "";
+  // Dev knobs (DEV builds): their own selection, drawn from the Rust catalog instead of the rows.
+  const knobs = devKnobs && !searching && state.selection === DEV_KNOBS_SELECTION ? devKnobs : undefined;
   const section = state.sections.find((entry) => entry.id === state.selection);
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (plain(event) && event.key === "Escape" && query) {
@@ -180,6 +187,16 @@ export function DebugSettingsPage({ store, strings }: { store: DebugSettingsStor
               data-testid="ds.search"
             />
           </div>
+          {devKnobs ? (
+            <SidebarRow
+              label={DEV_KNOBS_TITLE}
+              count={knobCount(devKnobs)}
+              changed={changedKnobCount(devKnobs)}
+              selected={!searching && state.selection === DEV_KNOBS_SELECTION}
+              onSelect={() => void store.select(DEV_KNOBS_SELECTION)}
+              testId="ds.section.dev-knobs"
+            />
+          ) : null}
           <SidebarRow
             label={t("debugSettings.all")}
             count={state.total}
@@ -220,59 +237,65 @@ export function DebugSettingsPage({ store, strings }: { store: DebugSettingsStor
       </div>
       <main className="ds-main">
         <header className="ds-toolbar" data-titlebar="">
+          {devKnobs ? <PresetBar devKnobs={devKnobs} store={store} /> : null}
           <div className="ds-title-row">
             <h1 className="ds-title">{title(state, query, t)}</h1>
-            <span className="ds-title-count">{fill(t("debugSettings.count"), state.visible)}</span>
+            <span className="ds-title-count">
+              {fill(t("debugSettings.count"), knobs ? knobCount(knobs) : state.visible)}
+            </span>
           </div>
-          <div className="ds-actions">
-            <button
-              type="button"
-              className="ds-button"
-              onClick={() => void store.copy("json")}
-              data-testid="ds.copyJSON"
-            >
-              {t("debugSettings.copyJSON")}
-            </button>
-            <button
-              type="button"
-              className="ds-button"
-              onClick={() => void store.copy("swift")}
-              data-testid="ds.copySwift"
-            >
-              {t("debugSettings.copySwift")}
-            </button>
-            {section ? (
+          {knobs ? null : (
+            <div className="ds-actions">
               <button
                 type="button"
                 className="ds-button"
-                disabled={section.changed === 0}
-                onClick={() => void store.reset({ section: section.id })}
-                data-testid="ds.resetSection"
+                onClick={() => void store.copy("json")}
+                data-testid="ds.copyJSON"
               >
-                {t("debugSettings.resetSection")}
+                {t("debugSettings.copyJSON")}
               </button>
-            ) : null}
-            <button
-              type="button"
-              className="ds-button ds-destructive"
-              disabled={state.changed === 0}
-              onClick={() => void store.reset({ all: true })}
-              data-testid="ds.resetAll"
-            >
-              {t("debugSettings.resetAll")}
-            </button>
-          </div>
+              <button
+                type="button"
+                className="ds-button"
+                onClick={() => void store.copy("swift")}
+                data-testid="ds.copySwift"
+              >
+                {t("debugSettings.copySwift")}
+              </button>
+              {section ? (
+                <button
+                  type="button"
+                  className="ds-button"
+                  disabled={section.changed === 0}
+                  onClick={() => void store.reset({ section: section.id })}
+                  data-testid="ds.resetSection"
+                >
+                  {t("debugSettings.resetSection")}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ds-button ds-destructive"
+                disabled={state.changed === 0}
+                onClick={() => void store.reset({ all: true })}
+                data-testid="ds.resetAll"
+              >
+                {t("debugSettings.resetAll")}
+              </button>
+            </div>
+          )}
           {state.notice || snap.error ? <output className="ds-notice">{snap.error ?? state.notice}</output> : null}
         </header>
         <div className="ds-scroll">
-          {state.groups.length === 0 ? (
+          {knobs ? <DevKnobsPanel devKnobs={knobs} store={store} strings={strings} /> : null}
+          {knobs ? null : state.groups.length === 0 ? (
             <p className="ds-none">
               {state.selection === "changed" && !searching
                 ? t("debugSettings.nothingChanged")
                 : t("debugSettings.noResults")}
             </p>
           ) : null}
-          {state.groups.map((group) => (
+          {(knobs ? [] : state.groups).map((group) => (
             <Fragment key={group.id}>
               <section className="ds-card" aria-label={group.title}>
                 <h2 className="ds-card-title">{group.title}</h2>

@@ -104,7 +104,102 @@ export interface DebugSettingsState {
   notice?: string;
   /** Absent in an app without hang files. */
   hangs?: HangsInfo;
+  /** The DEV build's dev knobs (cmux-config dev_knobs.rs); absent in NIGHTLY and Release. */
+  devKnobs?: DevKnobsState;
+  /** `hud`: the small always-on-top dev knobs panel. Absent: the page. */
+  view?: "page" | "hud";
 }
+
+// Dev knobs: the Rust catalog (`devKnobs.catalog`) and the file's values (`devKnobs.read`), as the
+// Swift provider passes them through. The page draws every knob from the catalog's data.
+
+export type DevKnobKind = "toggle" | "int" | "choice" | "name" | "flags";
+export type DevKnobWired = "live" | "partial" | "stub";
+/** A knob's value: a toggle's bool, an int, a choice or name's string, a flags object. */
+export type DevKnobValue = boolean | number | string | Record<string, boolean>;
+
+export interface DevKnob {
+  key: string;
+  section: string;
+  title: string;
+  help: string;
+  kind: DevKnobKind;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  choices?: string[];
+  default: DevKnobValue;
+  wired: DevKnobWired;
+  /** What applies it: `app`, `process`, `daemon`, `disk`, `relaunch`. */
+  consumer: string;
+}
+
+export interface DevKnobSection {
+  id: string;
+  title: string;
+  knobs: DevKnob[];
+}
+
+export interface DevKnobPreset {
+  id: string;
+  title: string;
+  summary: string;
+  values: Record<string, DevKnobValue>;
+}
+
+export interface DevKnobsCatalog {
+  version: number;
+  sections: DevKnobSection[];
+  presets: DevKnobPreset[];
+}
+
+export interface DevKnobProblem {
+  /** The knob it names; null for the file as a whole. */
+  key: string | null;
+  message: string;
+}
+
+export interface DevKnobsRead {
+  /** Every knob's value, defaults included. */
+  values: Record<string, DevKnobValue>;
+  /** The values that differ from their defaults. */
+  changed: Record<string, DevKnobValue>;
+  /** The preset the values are exactly (`off` when nothing is changed), else null. */
+  preset: string | null;
+  active: boolean;
+  problems: DevKnobProblem[];
+}
+
+/** A helper process the app runs for the knobs (`load`: CPU and RAM, `agents`: fake agents). */
+export interface DevKnobProcess {
+  id: "load" | "agents" | (string & {});
+  running: boolean;
+  pid?: number;
+  error?: string;
+}
+
+export interface DevKnobsState {
+  catalog: DevKnobsCatalog;
+  read: DevKnobsRead;
+  processes: DevKnobProcess[];
+  /** Why a part of the plan could not be made, as a person reads it. */
+  notes: string[];
+  /** The data profile the app runs on; `default` is the build's own. */
+  profile: string;
+  /** `dev-knobs.json`'s path, when the file exists. */
+  file: string | null;
+}
+
+/** The sidebar selection of the dev knobs. */
+export const DEV_KNOBS_SELECTION = "dev-knobs";
+
+export const DevKnobsOps = {
+  set: "cmux.debug.knobs.set",
+  preset: "cmux.debug.knobs.preset",
+  profile: "cmux.debug.knobs.profile",
+  hud: "cmux.debug.knobs.hud",
+} as const;
 
 export const DebugTunablesOps = {
   state: "cmux.debug.tunables.state",

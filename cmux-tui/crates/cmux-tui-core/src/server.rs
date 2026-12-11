@@ -193,6 +193,8 @@ mod stop_if_idle;
 #[cfg(any(target_vendor = "apple", target_os = "linux"))]
 pub use starter_exit::{Starter, exit_with_process};
 mod pending_handoff;
+// A DEV build's injected faults (`dev.faults`); the owner allows them at start.
+pub mod dev_faults;
 mod renderer_grant;
 use line_connection::{handle_connection_with_permit, serve_line_connection};
 mod app_features;
