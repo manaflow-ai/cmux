@@ -583,6 +583,10 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   // An account was picked here for this chat: the sign-in the chat last reported (`signIn`) is the
   // one before the switch until its agent restarts on the new one.
   const [picked, setPicked] = useState(false);
+  // Preserve mutation order within a scope and ignore replies to superseded picks.
+  // Different scopes can proceed independently.
+  const pickEpoch = useRef(0);
+  const pendingPicks = useRef(new Map<string, Promise<boolean>>());
   const sessionId = account?.sessionId;
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
@@ -619,13 +623,26 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   // Another chat's or family's accounts never show for this one.
   useEffect(() => {
     pickFor.current = scopeKey;
+    pickEpoch.current++;
     setList(undefined);
     setSwitchFailed(false);
     setPicked(false);
   }, [scopeKey]);
-  const pick = async (routeId: string | null): Promise<boolean> => {
-    if (!accounts) return false;
+  const pick = async (routeId: string | null): Promise<boolean | undefined> => {
+    if (!accounts || !scopeKey) return false;
     const forScope = scopeKey;
+    const epoch = ++pickEpoch.current;
+    const isLatest = () => pickFor.current === forScope && pickEpoch.current === epoch;
+    const runInOrder = async (apply: () => Promise<boolean>): Promise<boolean> => {
+      const previous = pendingPicks.current.get(forScope);
+      const pending = previous ? previous.then(apply, apply) : apply();
+      pendingPicks.current.set(forScope, pending);
+      try {
+        return await pending;
+      } finally {
+        if (pendingPicks.current.get(forScope) === pending) pendingPicks.current.delete(forScope);
+      }
+    };
     if (sessionId) {
       setPicked(true);
       setList((old) =>
@@ -641,15 +658,14 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const ok = await applySessionAccountPick(accounts, sessionId, routeId, targetFamily);
-      if (pickFor.current === forScope) {
-        if (ok) {
-          setSwitchFailed(false);
-        } else {
-          setSwitchFailed(true);
-          // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
-          setReloadTick((tick) => tick + 1);
-        }
+      const ok = await runInOrder(() => applySessionAccountPick(accounts, sessionId, routeId, targetFamily));
+      if (!isLatest()) return undefined;
+      if (ok) {
+        setSwitchFailed(false);
+      } else {
+        setSwitchFailed(true);
+        // Read where the chat really is at once, so the rows never fall back to the CLI login alone.
+        setReloadTick((tick) => tick + 1);
       }
       return ok;
     }
@@ -665,24 +681,23 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const ok = await applyFamilyAccountPick(accounts, targetFamily, routeId);
-    if (pickFor.current === forScope) {
-      if (ok) {
-        setSwitchFailed(false);
-        // Again after the switch: a list read that was running when the person picked can land in
-        // between with the old account active.
-        setList((old) =>
-          old
-            ? {
-                ...old,
-                ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
-              }
-            : old,
-        );
-      } else {
-        setSwitchFailed(true);
-        setReloadTick((tick) => tick + 1);
-      }
+    const ok = await runInOrder(() => applyFamilyAccountPick(accounts, targetFamily, routeId));
+    if (!isLatest()) return undefined;
+    if (ok) {
+      setSwitchFailed(false);
+      // Again after the switch: a list read that was running when the person picked can land in
+      // between with the old account active.
+      setList((old) =>
+        old
+          ? {
+              ...old,
+              ...(routeId ? { active: routeId, scope: "family" } : { active: undefined, scope: undefined }),
+            }
+          : old,
+      );
+    } else {
+      setSwitchFailed(true);
+      setReloadTick((tick) => tick + 1);
     }
     return ok;
   };
