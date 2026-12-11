@@ -518,7 +518,8 @@ fi
 if ! awk '
   /^      - name: Assemble legacy nightly names/ { in_legacy=1; next }
   in_legacy && /^      - name:/ { in_legacy=0 }
-  in_legacy && /read -ra variants <<< "\$\{NIGHTLY_PUBLISH_VARIANTS:-arm64\}"/ { saw_variants=1 }
+  # The moved step uses process substitution, while older inline copies used a here-string.
+  in_legacy && /read -ra variants/ && /NIGHTLY_PUBLISH_VARIANTS:-arm64/ { saw_variants=1 }
   in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-\$\{variant\}\.dmg"/ { saw_variant_dmg=1 }
   in_legacy && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
   in_legacy && /if \[\[ " \$\{variants\[\*\]\} " == \*" universal "\* \]\]/ { saw_universal_guard=1 }
