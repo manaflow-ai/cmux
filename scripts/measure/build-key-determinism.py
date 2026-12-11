@@ -17,8 +17,8 @@ Variants (comma separated, each builds once):
   commit:SHA       another commit (NIGHTLY after NIGHTLY: the previous nightly's commit)
 
   scripts/measure/build-key-determinism.py [variants=path-a,path-b] [packages=acpmux] [edit=FILE] [out=DIR]
-  scripts/measure/build-key-determinism.py compare A.json B.json     # two keys files, e.g. from two machines
-  scripts/measure/build-key-determinism.py check A.json B.json        # exit 1 when a unit's key differs
+  scripts/measure/build-key-determinism.py compare A.json B.json     # advisory replay prediction plus proof fields
+  scripts/measure/build-key-determinism.py check A.json B.json        # strict evidence check, nonzero unless proven
 
 On the fleet: cmux-ci run --class light --measurement --os linux --timeout 7200 \
     --script scripts/measure/build-key-determinism.py --ref SHA [--arg variants=path-a,path-b]
@@ -28,7 +28,16 @@ second machine's keys can be compared with `compare`.
 import base64, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
+CAPTURE_SCHEMA = 2
 ENV_SKIP = {"CARGO_MAKEFLAGS", "CARGO_TARGET_TMPDIR", "CARGO_BUILD_JOBS", "CARGO_HOME", "CARGO_TARGET_DIR"}
+PATH_ENV_NAMES = {
+    "CARGO_HOME", "CARGO_MANIFEST_DIR", "CARGO_TARGET_DIR", "OUT_DIR", "HOME", "RUSTC_WRAPPER",
+}
+CAPTURE_FIELDS = ("capture_schema", "unit", "key", "bkey", "out_paths", "secs", "comp", "parts", "outs", "incomplete")
+
+
+class CaptureError(ValueError):
+    """The capture cannot support a trustworthy comparison."""
 
 
 def sha(data: bytes) -> str:
@@ -48,16 +57,79 @@ def roots():
     for item in os.environ.get("BKD_ROOTS", "").split("\x1f"):
         if "=" in item:
             tok, path = item.split("=", 1)
-            if path:
-                out.append((path.rstrip("/"), tok))
+            path = os.path.realpath(path).rstrip("/")
+            if path and path != "/":
+                out.append((path, tok))
     out.sort(key=lambda p: -len(p[0]))
     return out
 
 
-def norm(text: str, rs) -> str:
+def norm_path(text: str, rs) -> str:
+    text = str(text)
+    candidate = os.path.realpath(text) if os.path.isabs(text) else text
     for path, tok in rs:
-        text = text.replace(path, tok)
+        if candidate == path:
+            return tok
+        if candidate.startswith(path + "/") or candidate.startswith(path + "\\"):
+            return tok + candidate[len(path):]
     return text
+
+
+def norm(text: str, rs) -> str:
+    """Normalize path arguments without rewriting a path-looking substring in a value."""
+    for path, tok in rs:
+        text = re.sub(rf"(?<![A-Za-z0-9_.-]){re.escape(path)}(?=$|[/\\])", tok, text)
+    return text
+
+
+def digest_env(name, value, rs):
+    if value is None:
+        return None
+    if name in PATH_ENV_NAMES or name.endswith(("_DIR", "_PATH", "_LINKER")):
+        value = norm_path(value, rs)
+    return sha(value.encode())
+
+
+def command_output(argv):
+    try:
+        result = subprocess.run(argv, check=False, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def executable_identity(value, rs):
+    if not value:
+        return {"path": None, "sha": None}
+    path = shutil.which(value) or value
+    return {"path": norm_path(os.path.abspath(path), rs), "sha": file_sha(path)}
+
+
+def toolchain_receipt(rs, wrapper, env):
+    rustc = shutil.which(env.get("RUSTC", "rustc")) or env.get("RUSTC", "rustc")
+    version = command_output([rustc, "-vV"])
+    sysroot = command_output([rustc, "--print", "sysroot"])
+    sdk_path = command_output(["xcrun", "--show-sdk-path"])
+    sdk_version = command_output(["xcrun", "--show-sdk-version"])
+    cache_names = ("SCCACHE", "CARGO_NET_OFFLINE", "CARGO_REGISTRIES", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER")
+    cache = {}
+    for name, value in sorted(env.items()):
+        if name.startswith(cache_names) or name in {"CARGO_INCREMENTAL", "CARGO_TARGET_DIR"}:
+            cache[name] = digest_env(name, value, rs)
+    return {
+        "schema": CAPTURE_SCHEMA,
+        "compiler": {"identity": executable_identity(rustc, rs), "version": version, "version_sha": sha(version.encode()) if version else None},
+        "toolchain": {"rustup_toolchain": digest_env("RUSTUP_TOOLCHAIN", env.get("RUSTUP_TOOLCHAIN"), rs)},
+        "sysroot": {"path": norm_path(sysroot, rs) if sysroot else None,
+                    "path_sha": sha(norm_path(sysroot, rs).encode()) if sysroot else None},
+        "sdk": {"path": norm_path(sdk_path, rs) if sdk_path else None,
+                "path_sha": sha(norm_path(sdk_path, rs).encode()) if sdk_path else None, "version": sdk_version},
+        "linker": {"env": {name: digest_env(name, value, rs) for name, value in sorted(env.items()) if name.endswith("_LINKER")}},
+        "wrapper": executable_identity(wrapper, rs),
+        "cache": cache,
+    }
 
 
 def parse_depinfo(path: Path):
@@ -65,16 +137,38 @@ def parse_depinfo(path: Path):
     try:
         lines = path.read_text(errors="replace").splitlines()
     except OSError:
-        return deps, envs
+        return deps, envs, ["dep-info-missing"]
+    reasons = []
+    rule_lines = []
+    continuation = False
     for line in lines:
         if line.startswith("# env-dep:"):
             kv = line[len("# env-dep:"):]
             k, _, v = kv.partition("=")
             envs[k] = v if _ else None
-        elif line and not line.startswith("#") and ":" in line and not deps:
-            target, _, rest = line.partition(": ")
-            deps = [d.replace("\\ ", " ") for d in re.split(r"(?<!\\) ", rest.strip()) if d]
-    return deps, envs
+        elif line and not line.startswith("#"):
+            if not rule_lines and ":" in line:
+                _, _, rest = line.partition(":")
+                rule_lines.append(rest)
+                continuation = line.rstrip().endswith("\\")
+            elif rule_lines and continuation:
+                rule_lines.append(line)
+                continuation = line.rstrip().endswith("\\")
+    if rule_lines:
+        joined = " ".join(part.rstrip().rstrip("\\").strip() for part in rule_lines)
+        deps = [d.replace("\\ ", " ") for d in re.split(r"(?<!\\) +", joined) if d]
+    if not deps:
+        reasons.append("dep-info-has-no-dependencies")
+    return deps, envs, reasons
+
+
+def linker_identity(args, rs):
+    for i, value in enumerate(args[:-1]):
+        if value == "-C" and args[i + 1].startswith("linker="):
+            linker = args[i + 1].split("=", 1)[1]
+            resolved = shutil.which(linker) or linker
+            return {"value": norm_path(os.path.abspath(resolved), rs), "sha": file_sha(resolved)}
+    return {"value": None, "sha": None}
 
 
 def wrap(argv):
@@ -103,53 +197,112 @@ def wrap(argv):
             feats.append(nxt)
     name, outdir = a.get("--crate-name", "?"), a.get("--out-dir", ".")
     rs = roots()
-    deps, envdeps = parse_depinfo(Path(outdir) / f"{name}{extra}.d")
+    depinfo = Path(outdir) / f"{name}{extra}.d"
+    deps, envdeps, incomplete = parse_depinfo(depinfo)
     env = {k: v for k, v in os.environ.items() if k.startswith("CARGO_") and k not in ENV_SKIP}
     for k in envdeps:
         env[k] = os.environ.get(k)
-    env_n = {k: (norm(v, rs) if v is not None else None) for k, v in sorted(env.items())}
-    srcs = {norm(os.path.abspath(d), rs): file_sha(d) for d in deps}
-    # A dependency is keyed by its producer's key (what a populated cache returns for it: the first machine's
-    # bytes), and separately by its bytes here (what a cache that hashes --extern files sees after a local miss).
-    producers = {}
-    try:
-        with open(log) as f:
-            for line in f:
-                r = json.loads(line)
-                for o in r.get("out_paths", []):
-                    producers[o] = r["key"]
-    except OSError:
-        pass
-    ext_bytes = {norm(str(Path(e).resolve()), rs): file_sha(e) for e in externs}
-    ext = {k: producers.get(k, "bytes:" + v) for k, v in ext_bytes.items()}
+    env_n = {k: digest_env(k, v, rs) for k, v in sorted(env.items())}
+    srcs = {norm_path(os.path.abspath(d), rs): file_sha(os.path.abspath(d)) for d in deps}
+    missing_sources = sorted(k for k, value in srcs.items() if value == "missing")
+    incomplete.extend(f"source-missing:{path}" for path in missing_sources)
+    # Keep raw external bytes in each receipt. Producer edges are resolved once in chain_keys after capture,
+    # so every rustc wrapper call is O(1) in the log size and cannot read a concurrently appended JSON line.
+    ext_bytes = {norm_path(str(Path(e).resolve()), rs): file_sha(e) for e in externs}
+    incomplete.extend(f"extern-missing:{path}" for path, value in ext_bytes.items() if value == "missing")
     args_n = [norm(x, rs) for x in args]
-    parts = {"args": args_n, "env": env_n, "srcs": srcs, "externs": ext,
-             "cwd": norm(os.getcwd(), rs)}
+    try:
+        capture = json.loads(os.environ.get("BKD_TOOLCHAIN_JSON", "{}"))
+    except json.JSONDecodeError:
+        capture = {}
+        incomplete.append("toolchain-receipt-invalid")
+    if not isinstance(capture, dict) or not capture:
+        capture = {}
+        incomplete.append("toolchain-receipt-missing")
+    capture = dict(capture)
+    capture.update({"schema": CAPTURE_SCHEMA, "target": a.get("--target", "host"), "linker": linker_identity(args, rs)})
+    parts = {"args": args_n, "env": env_n, "srcs": srcs, "externs": ext_bytes,
+             "cwd": norm_path(os.getcwd(), rs), "toolchain": capture}
     outs, out_paths = {}, []
     for p in sorted(Path(outdir).glob(f"*{name}{extra}*")):
         if p.is_file() and not p.name.endswith(".d"):
             outs[p.name] = file_sha(str(p))
             out_paths.append(norm(str(p.resolve()), rs))
+    if not out_paths:
+        incomplete.append("compiler-output-missing")
     pkg = f"{os.environ.get('CARGO_PKG_NAME','?')}@{os.environ.get('CARGO_PKG_VERSION','?')}"
     unit = f"{pkg}:{name}:{','.join(ctypes) or 'bin'}:{a.get('--target','host')}:{sha(' '.join(sorted(feats)).encode())[:6]}"
     if "build_script_build" in name or name.startswith("build_script_"):
         unit += ":build-script"
-    bparts = dict(parts, externs=ext_bytes)
-    rec = {"unit": unit, "key": sha(json.dumps(parts, sort_keys=True).encode()),
-           "bkey": sha(json.dumps(bparts, sort_keys=True).encode()), "out_paths": out_paths, "secs": secs,
+    rec = {"capture_schema": CAPTURE_SCHEMA, "unit": unit, "key": sha(json.dumps(parts, sort_keys=True).encode()),
+           "bkey": sha(json.dumps(parts, sort_keys=True).encode()), "out_paths": out_paths, "secs": secs,
            "comp": {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in parts.items()},
-           "parts": parts, "outs": outs}
-    with open(log, "a") as f:
-        f.write(json.dumps(rec) + "\n")
+           "parts": parts, "outs": outs, "incomplete": sorted(set(incomplete))}
+    payload = (json.dumps(rec, sort_keys=True) + "\n").encode()
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        written = 0
+        while written < len(payload):
+            written += os.write(fd, payload[written:])
+    finally:
+        os.close(fd)
     return rc
 
 
 def load(path):
+    capture_path = Path(path)
+    try:
+        lines = capture_path.read_text().splitlines()
+    except OSError as exc:
+        raise CaptureError(f"capture unreadable: {capture_path}: {exc}") from exc
+    if not any(line.strip() for line in lines):
+        raise CaptureError(f"capture empty: {capture_path}")
     units = {}
-    for line in Path(path).read_text().splitlines():
-        if line.strip():
+    for lineno, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        try:
             r = json.loads(line)
-            units[r["unit"]] = r
+        except json.JSONDecodeError as exc:
+            raise CaptureError(f"capture malformed: {capture_path}:{lineno}: {exc.msg}") from exc
+        if not isinstance(r, dict):
+            raise CaptureError(f"capture record is not an object: {capture_path}:{lineno}")
+        missing = [field for field in CAPTURE_FIELDS if field not in r]
+        if missing:
+            raise CaptureError(f"capture record incomplete: {capture_path}:{lineno}: missing {','.join(missing)}")
+        if r["capture_schema"] != CAPTURE_SCHEMA:
+            raise CaptureError(f"capture schema mismatch: {capture_path}:{lineno}: {r['capture_schema']}")
+        unit = r["unit"]
+        if not isinstance(unit, str) or not unit:
+            raise CaptureError(f"capture unit missing: {capture_path}:{lineno}")
+        if unit in units:
+            raise CaptureError(f"capture duplicate unit: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["parts"], dict) or not isinstance(r["parts"].get("toolchain"), dict):
+            raise CaptureError(f"capture toolchain missing: {capture_path}:{lineno}: {unit}")
+        required_parts = {"args", "env", "srcs", "externs", "cwd", "toolchain"}
+        if not required_parts.issubset(r["parts"]):
+            missing_parts = sorted(required_parts - set(r["parts"]))
+            raise CaptureError(f"capture parts incomplete: {capture_path}:{lineno}: {','.join(missing_parts)}")
+        if not isinstance(r["parts"]["args"], list) or any(not isinstance(value, str) for value in r["parts"]["args"]):
+            raise CaptureError(f"capture args malformed: {capture_path}:{lineno}: {unit}")
+        for name in ("env", "srcs", "externs"):
+            if not isinstance(r["parts"][name], dict):
+                raise CaptureError(f"capture {name} malformed: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["out_paths"], list) or not isinstance(r["outs"], dict):
+            raise CaptureError(f"capture output fields malformed: {capture_path}:{lineno}: {unit}")
+        if not r["out_paths"] or not r["outs"]:
+            raise CaptureError(f"capture output missing: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["incomplete"], list):
+            raise CaptureError(f"capture incomplete reasons malformed: {capture_path}:{lineno}: {unit}")
+        units[unit] = r
+    if not units:
+        raise CaptureError(f"capture empty: {capture_path}")
+    output_owner = {}
+    for unit, row in units.items():
+        for output in row["out_paths"]:
+            if output in output_owner:
+                raise CaptureError(f"capture output ambiguous: {capture_path}: {output}")
+            output_owner[output] = unit
     chain_keys(units)
     return units
 
@@ -169,7 +322,7 @@ def chain_keys(units):
         ext = {}
         for path, value in parts["externs"].items():
             dep = producer.get(path)
-            ext[path] = key(dep, depth + 1) if dep and dep != u and depth < 200 else value
+            ext[path] = key(dep, depth + 1) if dep and dep != u and depth < 200 else "bytes:" + value
         parts["externs"] = ext
         comp = {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in parts.items()}
         keys[u] = sha(json.dumps(parts, sort_keys=True).encode())
@@ -181,11 +334,12 @@ def chain_keys(units):
 
 
 def compare(a, b):
-    """Per unit of b: hit when a has the unit with the same key. A miss is a root cause when only args, env or
-    sources differ and the externs agree; a cascade when only the externs (a dependency's output) differ."""
+    """Return an advisory replay prediction plus the independent evidence proof."""
+    a_rows = {u: r for u, r in a.items() if not u.startswith("__")}
+    b_rows = {u: r for u, r in b.items() if not u.startswith("__")}
     hit, miss, roots_, cascades, out_diff = 0, [], {}, 0, []
-    for u, rb in sorted(b.items()):
-        ra = a.get(u)
+    for u, rb in sorted(b_rows.items()):
+        ra = a_rows.get(u)
         if ra is None:
             miss.append({"unit": u, "why": "new-unit"})
             continue
@@ -206,22 +360,41 @@ def compare(a, b):
             detail["srcs"] = sorted(k for k in set(pa["srcs"]) | set(pb["srcs"]) if pa["srcs"].get(k) != pb["srcs"].get(k))[:8]
         if "cwd" in diff:
             detail["cwd"] = [pa["cwd"], pb["cwd"]]
+        if "toolchain" in diff:
+            detail["toolchain"] = True
         kind = "cascade" if diff == ["externs"] else "root"
         if kind == "cascade":
             cascades += 1
         else:
             roots_[u] = {"differs": diff, **detail}
         miss.append({"unit": u, "why": kind, "differs": diff})
-    n = len(b)
-    bhits = sum(1 for u, rb in b.items() if u in a and a[u].get("bkey") == rb.get("bkey"))
+    missing_from_b = sorted(set(a_rows) - set(b_rows))
+    for u in missing_from_b:
+        miss.append({"unit": u, "why": "missing-unit"})
+    n = len(b_rows)
+    bhits = sum(1 for u, rb in b_rows.items() if u in a_rows and a_rows[u].get("bkey") == rb.get("bkey"))
     # Compile seconds: what the misses cost (b's own time per unit), so a miss of cmux-tui-lib counts as what it is.
-    total = sum(r.get("secs", 0) for r in b.values())
-    hit_secs = sum(r.get("secs", 0) for u, r in b.items() if u in a and a[u]["key"] == r["key"])
+    total = sum(r.get("secs", 0) for r in b_rows.values())
+    hit_secs = sum(r.get("secs", 0) for u, r in b_rows.items() if u in a_rows and a_rows[u]["key"] == r["key"])
+    all_rows = list(a_rows.values()) + list(b_rows.values())
+    incomplete = sorted({reason for row in all_rows for reason in row.get("incomplete", [])})
+    metadata = {json.dumps(row.get("parts", {}).get("toolchain"), sort_keys=True) for row in a_rows.values()}
+    metadata_b = {json.dumps(row.get("parts", {}).get("toolchain"), sort_keys=True) for row in b_rows.values()}
+    metadata_consistent = len(metadata) == 1 and len(metadata_b) == 1
+    metadata_match = metadata_consistent and metadata == metadata_b
+    same_units = set(a_rows) == set(b_rows)
+    proof = {"nonempty": bool(a_rows and b_rows), "same_units": same_units, "metadata_match": metadata_match,
+             "metadata_consistent": metadata_consistent, "complete": not incomplete, "no_misses": not miss,
+             "no_output_mismatches": not out_diff,
+             "same_input_proven": bool(a_rows and b_rows and same_units and metadata_match and not incomplete and not miss and not out_diff)}
+    prediction = {"kind": "advisory-replay-prediction", "hit_units": hit, "miss_units": len(miss),
+                  "byte_extern_hit_units": bhits}
     return {"units": n, "hits": hit, "byte_extern_hits": bhits,
             "compile_secs": round(total, 1), "hit_secs_pct": round(100.0 * hit_secs / total, 1) if total else None, "hit_pct": round(100.0 * hit / n, 1) if n else 0.0,
             "misses": len(miss), "root_misses": len(roots_), "cascade_misses": cascades,
-            "same_key_different_output": len(out_diff), "roots": roots_,
-            "out_diff_units": out_diff[:40], "miss_units": [m["unit"] for m in miss]}
+            "same_key_different_output": len(out_diff), "roots": roots_, "incomplete": incomplete,
+            "metadata_match": metadata_match, "proof": proof, "prediction": prediction,
+            "out_diff_units": out_diff[:40], "missing_from_b": missing_from_b, "miss_units": [m["unit"] for m in miss]}
 
 
 def sh(cmd, **kw):
@@ -238,15 +411,16 @@ def populate_submodules(root: Path, tree: Path):
         sub = line.split()[1]
         src = root / sub
         if not (src / ".git").exists():
-            continue
+            raise CaptureError(f"submodule source unavailable: {sub}")
         pin = subprocess.run(["git", "-C", str(tree), "ls-tree", "HEAD", sub], capture_output=True, text=True).stdout.split()
+        if len(pin) < 3 or pin[1] != "commit":
+            raise CaptureError(f"submodule pin unavailable: {sub}")
         dst = tree / sub
         shutil.rmtree(dst, ignore_errors=True)
         sh(["git", "clone", "-q", "--shared", "--no-checkout", str(src), str(dst)])
-        want = pin[2] if len(pin) >= 3 else "HEAD"
+        want = pin[2]
         if subprocess.run(["git", "-C", str(dst), "checkout", "-q", "--detach", want]).returncode != 0:
-            print(f"BKD-NOTE submodule {sub}: {want} not in the job checkout; using its HEAD", flush=True)
-            sh(["git", "-C", str(dst), "checkout", "-q", "--detach", "HEAD"])
+            raise CaptureError(f"submodule pin unavailable: {sub} {want}")
 
 
 def run(opts):
@@ -269,6 +443,11 @@ def run(opts):
     stamp = opts.get("stamp", "") == "1"
     cargo_home = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
     wrapper = Path(__file__).resolve()
+    source_env = dict(os.environ)
+    rustc = shutil.which(source_env.get("RUSTC", "rustc")) or source_env.get("RUSTC", "rustc")
+    sysroot = command_output([rustc, "--print", "sysroot"])
+    sdk_path = command_output(["xcrun", "--show-sdk-path"])
+    cache_path = source_env.get("SCCACHE_DIR")
     results = {}
     for v in variants:
         commit = v.split(":", 1)[1] if v.startswith("commit:") else head
@@ -297,12 +476,17 @@ def run(opts):
         target = work / ("tgt-" + place)
         log = work / f"keys-{re.sub(r'[^a-z0-9-]', '_', v)}.jsonl"
         log.unlink(missing_ok=True)
-        env = {k: val for k, val in os.environ.items()
+        env = {k: val for k, val in source_env.items()
                if k not in ("RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "SCCACHE_DIR")}
         env.update({"RUSTC_WRAPPER": str(wrapper), "BKD_LOG": str(log), "CARGO_TARGET_DIR": str(target),
                     "CARGO_INCREMENTAL": "0",
                     "BKD_ROOTS": "\x1f".join([f"$ROOT={tree}", f"$TARGET={target}", f"$CARGO_HOME={cargo_home}",
-                                              f"$HOME={Path.home()}"])})
+                                              f"$HOME={Path.home()}", f"$WRAPPER={wrapper}"]
+                                             + ([f"$SYSROOT={sysroot}"] if sysroot else [])
+                                             + ([f"$SDK={sdk_path}"] if sdk_path else [])
+                                             + ([f"$CACHE={cache_path}"] if cache_path else []))})
+        receipt_roots = [(path, token) for token, path in (item.split("=", 1) for item in env["BKD_ROOTS"].split("\x1f"))]
+        env["BKD_TOOLCHAIN_JSON"] = json.dumps(toolchain_receipt(receipt_roots, wrapper, {**source_env, **env}), sort_keys=True)
         if stamp:
             sha_v = subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
             env.update({"CMUX_TUI_BUILD_COMMIT": sha_v, "CMUX_TUI_GHOSTTY_COMMIT": sha_v, "CMUX_GIT_SHORT_SHA": sha_v[:9],
@@ -326,7 +510,7 @@ def run(opts):
         row = compare(load(results[base]["log"]), load(results[v]["log"]))
         row.update({"a": base, "b": v, "host": os.uname().nodename, "packages": packages})
         print("BKD-ROW " + json.dumps({k: row[k] for k in row if k not in ("miss_units",)}))
-        if v == "path-b" and row["root_misses"]:
+        if v == "path-b" and not row["proof"]["same_input_proven"]:
             rc = 1
     return rc
 
@@ -335,9 +519,13 @@ def main():
     if os.environ.get("BKD_LOG") and len(sys.argv) > 1 and os.path.basename(sys.argv[1]).startswith("rustc"):
         return wrap(sys.argv[1:])
     if len(sys.argv) > 1 and sys.argv[1] in ("compare", "check"):
-        row = compare(load(sys.argv[2]), load(sys.argv[3]))
+        try:
+            row = compare(load(sys.argv[2]), load(sys.argv[3]))
+        except (CaptureError, IndexError) as exc:
+            print(f"BKD-ERROR {exc}", file=sys.stderr)
+            return 2
         print(json.dumps(row, indent=1))
-        return 1 if sys.argv[1] == "check" and row["root_misses"] else 0
+        return 1 if sys.argv[1] == "check" and not row["proof"]["same_input_proven"] else 0
     opts = {}
     for arg in sys.argv[1:]:
         k, _, v = arg.partition("=")
