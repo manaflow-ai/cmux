@@ -465,5 +465,47 @@ class UniversalPublisherWaitTests(unittest.TestCase):
                 self.assertEqual(result.stdout.strip(), expected)
 
 
+    def test_real_progress_keeps_retries_and_reports_terminal_fallback_failure(self) -> None:
+        import json
+        import tempfile
+
+        script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^artifacts_run_progress\(\) \{\n.*?^\}", script)
+        self.assertIsNotNone(match)
+        old_stamp = "2026-01-01T00:00:00Z"
+        intel_red = {"name": "build / build x86_64-apple-darwin", "conclusion": "failure", "status": "completed"}
+        planner_red = {"name": "plan the macOS fallback build", "conclusion": "failure", "status": "completed"}
+        planner_wait = {"name": "plan the macOS fallback build", "status": "queued", "created_at": old_stamp}
+        intel_wait = {"name": intel_red["name"], "status": "queued", "created_at": old_stamp}
+        def run(id, attempt):
+            return {"id": id, "run_attempt": attempt, "status": "in_progress", "created_at": old_stamp}
+
+        fixtures = [
+            ([(run(1, 3), [intel_red, planner_red])],
+             "failed plan the macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, planner_wait])], "stalled plan the macOS fallback build"),
+            ([(run(1, 3), [intel_red, planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+        ]
+        for runs, expected in fixtures:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp)
+                (path / "runs").write_text(json.dumps({"workflow_runs": [r for r, _ in runs]}))
+                for r, jobs in runs:
+                    (path / str(r["id"])).write_text(json.dumps({"jobs": jobs}))
+                api_stub = (
+                    'github_get() { case "$1" in */workflows/*) cat "$FIXTURE/runs";; '
+                    '*/runs/1/jobs*) cat "$FIXTURE/1";; */runs/2/jobs*) cat "$FIXTURE/2";; '
+                    '*) return 1;; esac; }\n'
+                )
+                runner = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", api_stub + match.group(0) + "\nartifacts_run_progress fixture"],
+                    env={**os.environ, "FIXTURE": tmp}, cwd=ROOT / "scripts/cmux-next",
+                    text=True, capture_output=True, check=True, timeout=5,
+                )
+                self.assertTrue(runner.stdout.startswith(expected), runner.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
