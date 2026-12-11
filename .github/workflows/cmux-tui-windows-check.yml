@@ -173,6 +173,7 @@ on:
       - "samples/apps/hello-python/**"
       - "samples/apps/standup/**"
       - "scripts/ci/cargo-test-selected.sh"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/cargo-test-wine.sh"
       - "scripts/ci/cloud_capture_provision.py"
       - "scripts/ci/apt-retry.sh"
@@ -197,6 +198,8 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
 
 concurrency:
