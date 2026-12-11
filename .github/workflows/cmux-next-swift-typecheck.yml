@@ -50,11 +50,18 @@ jobs:
       SHA: ${{ github.event.pull_request.head.sha || inputs.ref }}
       PR: ${{ github.event.pull_request.number || '' }}
       REPORT_CHECK: swift isolation typecheck
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Typecheck the changed targets on a fleet Mac
         run: |
           set -uo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error title=swift typecheck::ref must be 40 hex"; exit 2; }
+          # The controller runs only a ci/steps.toml step that is already on feat-cmux-next, so the PR that adds the step
+          # (cmux#80148) could only ever post a red check. Until the step is there, post nothing and say why.
+          if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/ci/steps.toml?ref=feat-cmux-next" 2>/dev/null | grep -q '^\[step.swift-isolation-typecheck\]'; then
+            echo "::notice title=swift typecheck::ci/steps.toml on feat-cmux-next has no swift-isolation-typecheck step yet; nothing to submit"
+            exit 0
+          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           "$client" run --help 2>/dev/null | grep -q -- --detach || { echo "::error title=swift typecheck::this runner's cmux-ci cannot detach; no typecheck verdict can come"; exit 1; }
           log="$RUNNER_TEMP/swift-typecheck.log"
