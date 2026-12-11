@@ -38,6 +38,7 @@ enum SettingsControl {
             .mainActor("computer_use.status") { [weak services] _ in
                 .value(services?.onboarding.computerUseSetup.pageJSON ?? .null)
             },
+            .mainActor("themes.backdrop") { [weak services] _ in .value(services.map { $0.terminalTheme.backdropClock.backdropsReport(of: $0.windows.controllers.map(\.window)) } ?? .null) }, // each window's shown background, NIGHTLY too (cmux wallpaper show)
         ]
     }
 }

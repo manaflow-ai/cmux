@@ -1118,16 +1118,34 @@ fn mode_keys(mode: &str) -> &'static [&'static str] {
     }
 }
 
+/// The backdrop a `themes.backdrop` / `debug.themes` report shows: the key window's, else the
+/// first window's that shows a picture, else the first window's.
+fn shown_backdrop(report: &Value) -> Option<Value> {
+    let windows = report.get("windows")?.as_array()?;
+    let shows = |w: &&Value| {
+        w.pointer("/backdrop/picture").and_then(Value::as_str).is_some_and(|p| !p.is_empty())
+    };
+    windows
+        .iter()
+        .find(|w| w.get("key").and_then(Value::as_bool) == Some(true))
+        .or_else(|| windows.iter().find(shows))
+        .or_else(|| windows.first())
+        .and_then(|w| w.get("backdrop").cloned())
+}
+
 /// What the running app shows: `{running, picture?, next_change?}`.
 fn app_now(global: &GlobalArgs) -> Value {
     let Ok(mut stream) = super::app::connect_command(global) else {
         return json!({ "running": false });
     };
-    let reply = super::app::request(&mut stream, "debug.themes", json!({}), Duration::from_secs(2));
-    let backdrop = match &reply {
-        Ok(Ok(report)) => report.pointer("/windows/0/backdrop").cloned(),
-        _ => None,
-    };
+    // `themes.backdrop` is served by release builds too; `debug.themes` only by DEV builds
+    // (an app from before `themes.backdrop`).
+    let backdrop = ["themes.backdrop", "debug.themes"].iter().find_map(|method| {
+        match super::app::request(&mut stream, method, json!({}), Duration::from_secs(2)) {
+            Ok(Ok(report)) => shown_backdrop(&report),
+            _ => None,
+        }
+    });
     let field =
         |name: &str| backdrop.as_ref().and_then(|b| b.get(name)).filter(|v| v.is_string()).cloned();
     json!({
