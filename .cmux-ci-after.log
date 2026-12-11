@@ -1,0 +1,17 @@
+warning: fetch normally indicates which branches had a forced update,
+but that check has been disabled; to re-enable, use '--show-forced-updates'
+flag or run 'git config fetch.showForcedUpdates true'
+cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/a011858901d54baaaa722250d023fdee.json
+cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
+cmux-ci test: bundle 82a52332784d1a86765ceb0485ca8eb30e4528a9a6511eff3316ad550cd299ac (10462 bytes, self-contained) for snapshot 8e40bd2950d6e83aaa7cc9e02cc5b4e8900bdea7
+cmux-ci test: fleet job 0a36addf0b7889f9861a6a65 on the Linux pool, an owned Mac when no pool VM takes it; log: cmux-ci log 0a36addf0b7889f9861a6a65
+cmux-ci: waiting for job 0a36addf0b7889f9861a6a65 up to 7200 s (deadline 2026-12-11T09:00Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:45Z: its placement SLO 2026-12-11T07:30:42Z + its class p90 run time 8m48s
+0a36addf0b7889f9861a6a65 state=queued worker=unassigned total_seconds=0.27 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+0a36addf0b7889f9861a6a65 state=leased worker=cmux-linux-pool-1211-065446-dc6f301b total_seconds=39.43 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:26Z: started 2026-12-11T07:01Z + its declared timeout 15m00s + 10m00s
+0a36addf0b7889f9861a6a65 state=running worker=cmux-linux-pool-1211-065446-dc6f301b total_seconds=40.75 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 1m00s; still waiting (deadline 2026-12-11T07:26Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 2m00s; still waiting (deadline 2026-12-11T07:26Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 3m00s; still waiting (deadline 2026-12-11T07:26Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 4m00s; still waiting (deadline 2026-12-11T07:26Z)
