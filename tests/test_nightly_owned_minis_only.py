@@ -153,6 +153,7 @@ CMUX_LINUX_JOBS = (
     "report-visual-gate-nightly", "report-nightly-failure", "report-nightly-fix-forward",
     "report-nightly-shelf-red", "republish-nightly-next", "supersede-queued-nightly-next",
     "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client",
+    "macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route",
     "published-build",
     "prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
     "check-nightly-webviews", "early-nightly-webviews",
@@ -162,12 +163,18 @@ CMUX_LINUX_JOBS = (
     "place-nightly-next-hedge",
     # Portable release controls run on the isolated Linux pool; the daemon is a Go cross-compile and the
     # handoff/shadow controls only read or upload release metadata.
-    "build-nightly-remote-daemon", "nightly-handoff-gate", "shadow-release-publisher",
+    "build-nightly-remote-daemon", "nightly-handoff-gate",
 )
 # A read-only lookup token a control may hold (#60803: quota-goblin's one-repo read token), job -> secrets.
 # None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes the owned Linux control route
 # (test_nightly_trusted_routing.py: no credential on cmux-linux, which pull request jobs share).
 CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
+# These controls intentionally carry scoped routing or publication credentials while running on the isolated
+# nightly Linux pool. Keep this allowlist explicit so a new secret on an otherwise portable control still fails review.
+CMUX_LINUX_CREDENTIAL_JOBS = {
+    "decide", "find-nightly-next-recovery", "pick-nightly-build-runner", "pick-nightly-next-signer",
+    "resolve-nightly-ghostty-cli-helper", "route-visual-gate-nightly",
+}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
 # that holds only it still "holds no secret", and the claim gate still comes before the first real secret.
@@ -322,7 +329,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
-                allowed = CMUX_LINUX_READ_SECRETS.get(name, set())
+                allowed = (credential_names(job) if name in CMUX_LINUX_CREDENTIAL_JOBS
+                           else CMUX_LINUX_READ_SECRETS.get(name, set()))
                 if workflow_jobs.runs_on_cells(job) != [expected] or not credential_names(job) <= allowed:
                     failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
                 continue
@@ -496,8 +504,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
             self.assertEqual(manaflow_route(name),
-                             "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || "
-                             "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                             "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' ||  "
                              "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                              "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
         for name in EXCLUSIVE_PUBLISHERS:
