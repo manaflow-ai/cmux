@@ -7,7 +7,11 @@ fell back to the 723 MB GitHub artifact at about 1 MB/s and timed out, and Leo's
 `Publish the prebuilt app to R2` runs right after `Pack the prebuilt app`, in the shared prebuild steps (so both
 `nightly-next-prebuild` and `nightly-next-build` run it). It has no `continue-on-error`: a publish that fails
 (missing keys, endpoint, bucket, or an upload error) turns the build job red with the error annotation from
-`nightly_prebuild.py publish`, instead of handing the signer a GitHub-only copy it cannot download in time.
+`nightly_prebuild.py publish`, instead of handing the signer a GitHub-only copy it cannot download in time. The
+step uses the `NIGHTLY_NEXT_R2_ACCESS_KEY_ID`, `NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY`, and
+`NIGHTLY_NEXT_R2_ACCOUNT_ID` repository secrets because the `ci-routing-agent` environment leaves the legacy
+`CI_CACHE_R2_*` secret names empty. Run 48793725119 proved the old mapping by reporting missing AWS credentials and
+an endpoint of `https://.r2.cloudflarestorage.com`.
 
 The signer side (cmux-infra overlay `nightly_prebuild.py take`) reads only R2 or the direct LAN hand-off, never the
 GitHub artifact download.

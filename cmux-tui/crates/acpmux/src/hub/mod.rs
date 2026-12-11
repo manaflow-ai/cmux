@@ -49,10 +49,10 @@ mod auto_background;
 // Idle chats leave this machine on their own while it stays over budget (`autoEvacuate`).
 pub(crate) mod auto_evacuate;
 pub(crate) mod auto_resume;
-// Chats settle alone: a merged or closed PR, idle days
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "abi_hello_tests.rs"]
 mod abi_hello_tests;
+// Chats settle alone: a merged or closed PR, idle days
 pub(crate) mod auto_settle;
 mod away_recap;
 mod background_cause;
@@ -77,6 +77,9 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "indexed_kinds_tests.rs"]
+mod indexed_kinds_tests;
 mod resume_gate;
 mod shared_row;
 
