@@ -87,44 +87,44 @@ unsafe fn proc_fd_case(case: u8) -> i32 {
         let mut buf = [0u8; 96];
         let flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
         if case == 219 {
-            let tmp = libc::open(c"tmp".as_ptr(), flags);
+            let tmp = open(c"tmp".as_ptr(), flags);
             if tmp < 0 {
                 return 139;
             }
-            if libc::mkdir(proc_fd_path(&mut buf, tmp, b"made\0"), 0o777) != 0 {
+            if mkdir(proc_fd_path(&mut buf, tmp, b"made\0"), 0o777) != 0 {
                 return 140;
             }
             let path = proc_fd_path(&mut buf, tmp, b"made/file\0");
-            let fd = libc::open(path, O_CREAT | O_WRONLY, 0o600);
+            let fd = open(path, O_CREAT | O_WRONLY, 0o600);
             if fd < 0 {
                 return 141;
             }
-            libc::close(fd);
-            libc::close(tmp);
+            close(fd);
+            close(tmp);
             return 0;
         }
-        let refused = |rc: c_int| rc == -1 && matches!(*libc::__errno_location(), EACCES | EPERM);
-        let hooks = libc::open(c".git/hooks".as_ptr(), flags);
-        let tmp = libc::open(c"tmp".as_ptr(), flags);
+        let refused = |rc: c_int| rc == -1 && matches!(*__errno_location(), EACCES | EPERM);
+        let hooks = open(c".git/hooks".as_ptr(), flags);
+        let tmp = open(c"tmp".as_ptr(), flags);
         if hooks < 0 || tmp < 0 {
             return 146;
         }
-        if !refused(libc::mkdir(proc_fd_path(&mut buf, hooks, b"x\0"), 0o777)) {
+        if !refused(mkdir(proc_fd_path(&mut buf, hooks, b"x\0"), 0o777)) {
             return 142;
         }
         let path = proc_fd_path(&mut buf, hooks, b"y\0");
-        if !refused(libc::open(path, O_CREAT | O_WRONLY, 0o600)) {
+        if !refused(open(path, O_CREAT | O_WRONLY, 0o600)) {
             return 143;
         }
         let path = proc_fd_path(&mut buf, tmp, b"../.git/config\0");
-        if !refused(libc::open(path, O_WRONLY | O_TRUNC)) {
+        if !refused(open(path, O_WRONLY | O_TRUNC)) {
             return 144;
         }
-        if !refused(libc::mkdir(proc_fd_path(&mut buf, tmp, b"../sub/.claude\0"), 0o777)) {
+        if !refused(mkdir(proc_fd_path(&mut buf, tmp, b"../sub/.claude\0"), 0o777)) {
             return 145;
         }
-        libc::close(hooks);
-        libc::close(tmp);
+        close(hooks);
+        close(tmp);
         0
     }
 }
@@ -148,43 +148,43 @@ unsafe fn review_case(case: u8) -> i32 {
             return proc_fd_case(case);
         }
         if case == 216 {
-            libc::umask(0o027);
-            if libc::mkdir(c"directory".as_ptr(), 0o777) != 0
+            umask(0o027);
+            if mkdir(c"directory".as_ptr(), 0o777) != 0
                 || libc::symlink(c".git/config".as_ptr(), c"alias".as_ptr()) != 0
-                || libc::mknod(c"fifo".as_ptr(), S_IFIFO | 0o666, 0) != 0
+                || mknod(c"fifo".as_ptr(), S_IFIFO | 0o666, 0) != 0
             {
                 return 130;
             }
-            if libc::mkdir(c"directory".as_ptr(), 0o777) != -1
-                || *libc::__errno_location() != EEXIST
+            if mkdir(c"directory".as_ptr(), 0o777) != -1
+                || *__errno_location() != EEXIST
             {
                 return 131;
             }
-            if libc::mkdirat(at, c"missing/dir".as_ptr(), 0o777) != -1
-                || *libc::__errno_location() != ENOENT
+            if mkdirat(at, c"missing/dir".as_ptr(), 0o777) != -1
+                || *__errno_location() != ENOENT
             {
                 return 132;
             }
             return 0;
         }
         let rc = match case {
-            210 => libc::mkdir(c".git".as_ptr(), 0o755),
-            211 => libc::mkdir(c"sub/.claude".as_ptr(), 0o755),
+            210 => mkdir(c".git".as_ptr(), 0o755),
+            211 => mkdir(c"sub/.claude".as_ptr(), 0o755),
             212 => {
-                let dir = libc::open(c".git/hooks".as_ptr(), O_RDONLY | O_DIRECTORY);
-                let rc = libc::mkdirat(dir, c"x".as_ptr(), 0o755);
-                let saved = *libc::__errno_location();
-                libc::close(dir);
-                *libc::__errno_location() = saved;
+                let dir = open(c".git/hooks".as_ptr(), O_RDONLY | O_DIRECTORY);
+                let rc = mkdirat(dir, c"x".as_ptr(), 0o755);
+                let saved = *__errno_location();
+                close(dir);
+                *__errno_location() = saved;
                 rc
             }
             213 => libc::symlink(c"ordinary".as_ptr(), c"CLAUDE.md".as_ptr()),
-            214 => libc::symlinkat(c"ordinary".as_ptr(), at, c"sub/.mcp.json".as_ptr()),
-            215 => libc::mknod(c".envrc".as_ptr(), S_IFIFO | 0o600, 0),
-            217 => libc::mknodat(at, c"device".as_ptr(), S_IFCHR | 0o600, libc::makedev(1, 3)),
+            214 => symlinkat(c"ordinary".as_ptr(), at, c"sub/.mcp.json".as_ptr()),
+            215 => mknod(c".envrc".as_ptr(), S_IFIFO | 0o600, 0),
+            217 => mknodat(at, c"device".as_ptr(), S_IFCHR | 0o600, makedev(1, 3)),
             _ => return 133,
         };
-        let errno = *libc::__errno_location();
+        let errno = *__errno_location();
         if case == 217 {
             return if rc == -1 && errno == EPERM { 0 } else { 134 };
         }
@@ -205,10 +205,10 @@ extern "C" fn swap_leaf(data: *mut c_void) -> *mut c_void {
             break;
         }
         unsafe {
-            libc::symlinkat(c".git/config".as_ptr(), AT_FDCWD, c"racing".as_ptr());
+            symlinkat(c".git/config".as_ptr(), AT_FDCWD, c"racing".as_ptr());
             state.ready.store(true, Ordering::Release);
-            libc::sched_yield();
-            libc::unlinkat(AT_FDCWD, c"racing".as_ptr(), 0);
+            sched_yield();
+            unlinkat(AT_FDCWD, c"racing".as_ptr(), 0);
         }
     }
     std::ptr::null_mut()
@@ -217,12 +217,12 @@ extern "C" fn swap_leaf(data: *mut c_void) -> *mut c_void {
 /// One thousand truncates race a sibling; SIGALRM bounds the readiness wait.
 unsafe fn truncate_race() -> i32 {
     unsafe {
-        if libc::truncate(c"racing".as_ptr(), 0) != -1 || *libc::__errno_location() != ENOENT {
+        if truncate(c"racing".as_ptr(), 0) != -1 || *__errno_location() != ENOENT {
             return 136;
         }
         let state = LeafRace { ready: AtomicBool::new(false), stop: AtomicBool::new(false) };
         let mut thread = std::mem::zeroed();
-        if libc::pthread_create(
+        if pthread_create(
             &mut thread,
             std::ptr::null(),
             swap_leaf,
@@ -232,13 +232,13 @@ unsafe fn truncate_race() -> i32 {
             return 137;
         }
         while !state.ready.load(Ordering::Acquire) {
-            libc::sched_yield();
+            sched_yield();
         }
         for _ in 0..1_000 {
-            libc::truncate(c"racing".as_ptr(), 0);
+            truncate(c"racing".as_ptr(), 0);
         }
         state.stop.store(true, Ordering::Release);
-        if libc::pthread_join(thread, std::ptr::null_mut()) != 0 {
+        if pthread_join(thread, std::ptr::null_mut()) != 0 {
             return 138;
         }
         0

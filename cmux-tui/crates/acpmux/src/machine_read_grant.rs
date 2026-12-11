@@ -48,6 +48,15 @@ impl ReadGrant {
     fn live(&self, now: u64) -> bool {
         self.expires_at.is_none_or(|at| now < at)
     }
+
+    /// Whether this grant holds at least until a grant ending at `until` would.
+    fn outlasts(&self, until: Option<u64>) -> bool {
+        match (self.expires_at, until) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(own), Some(other)) => own >= other,
+        }
+    }
 }
 
 /// This machine's read-grant file: the grants, the asks the app here shows as a card, and the
@@ -300,10 +309,40 @@ impl Store {
         self.approvals.retain(|a| now < a.until);
     }
 
+    /// The live grant of `machine`'s that covers `folder` at `now`, if any.
+    pub fn covering(&self, machine: &str, folder: &Path, now: u64) -> Option<&ReadGrant> {
+        self.grants
+            .iter()
+            .find(|g| g.machine == machine && g.live(now) && folder.starts_with(&g.folder))
+    }
+
+    /// Adds `made`; when a live grant of the same machine already covers its folder for at least
+    /// as long, adds nothing and returns that grant. One folder is never granted twice.
+    pub fn add_grant(&mut self, made: ReadGrant, now: u64) -> ReadGrant {
+        if let Some(held) = self.grants.iter().find(|g| {
+            g.machine == made.machine
+                && g.live(now)
+                && made.folder.starts_with(&g.folder)
+                && g.outlasts(made.expires_at)
+        }) {
+            return held.clone();
+        }
+        self.grants.push(made.clone());
+        made
+    }
+
     /// Record `ask` (its `id` is used only when it is new); the id of the ask now pending for it.
     /// The same ask again (one machine's read of a folder, or its same owner call) moves its time.
+    /// A read ask for a folder a live grant of that machine already covers records nothing and
+    /// gives the grant's id: a read under a granted folder of a path that does not resolve (a
+    /// file not there yet) asks for that same folder, and a card for it would only grant it again.
     pub fn ask(&mut self, ask: Ask, now: u64) -> String {
         self.prune(now);
+        if ask.kind == AskKind::Read
+            && let Some(held) = self.covering(&ask.machine, &ask.folder, now)
+        {
+            return held.id.clone();
+        }
         if let Some(same) = self.asks.iter_mut().find(|a| {
             a.kind == ask.kind
                 && a.machine == ask.machine
@@ -356,8 +395,7 @@ impl Store {
                         && a.machine == made.machine
                         && a.folder.starts_with(&made.folder))
                 });
-                self.grants.push(made.clone());
-                Ok(Some(made))
+                Ok(Some(self.add_grant(made, now)))
             }
             AskKind::Owner => {
                 self.asks.remove(at);

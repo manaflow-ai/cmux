@@ -75,8 +75,8 @@ final class WorkspaceRowView: SidebarRowView {
     /// when the same workspace's work finishes (`configureBadges`), never on a first configure or a
     /// row the pool hands to another workspace (cleared in `prepareForReuse`).
     var shownBadges: (workspace: WorkspaceID, states: [StatusIndicatorState])?
-    /// The state a waiting row's glow stands in for, and its halo (WorkspaceRowView+NeedsYouGlow).
-    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?
+    /// The state a waiting row's glow stands in for, its halo (WorkspaceRowView+NeedsYouGlow), its list's kept badge rules.
+    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?, badgeRules: WorkspaceRowBadgeRules?
     /// The glow cleared the marks (`hideMarksForNeedsYouGlow`): the layout brings them back once it stops.
     var marksHiddenForGlow = false
     /// The window is on screen and not covered, as the list tracks it for the rows' indicators

@@ -130,8 +130,8 @@ struct QuitSessionsTests {
 
     /// End Sessions, Keep Layout on a daemon with
     /// `end-terminals-keep-layout-v1`: every terminal ends, the next owner
-    /// keeps both panes and the split ratio with dead tabs parked until shown, and
-    /// the show restarts a shell in each IN PLACE (`restart-tab`: the
+    /// keeps both panes and the split ratio while hidden parked tabs restart in
+    /// the background, in place (`restart-tab`: the
     /// same tab and terminal ids, no tab added, moved or closed), in the
     /// directory the store recorded, without changing the layout. A pinned
     /// cmux-tui without the capabilities skips the check.
@@ -176,15 +176,13 @@ struct QuitSessionsTests {
             #expect(keptTabs.count == 2 && keptTabs.allSatisfy(\.dead), "\(keptTabs)")
             #expect(keptTabs.allSatisfy { $0.relaunch?.cwd != nil }, "the store's keep-layout records: \(keptTabs.map(\.relaunch))")
             #expect(Self.shape(kept) == Self.shape(before))
-            // Kept shells start on their workspace's first show (`relaunch.onShow`), not at
-            // connect: a session with hundreds of workspaces nobody opens took a PTY for each (a913).
             #expect(keptTabs.allSatisfy { $0.relaunch?.onShow == true }, "\(keptTabs.map(\.relaunch))")
+            // The app's connect-time relaunch includes parked tabs, even though this test never
+            // shows their workspace. `restart-tab` answers when each worker started.
             let first = try await next.relaunchKeptTabs()
-            #expect(first.relaunched == 0 && first.failures.isEmpty, "a kept shell started at connect: \(first.failures)")
-            // The show (`DaemonService.wakeParkedTabs`): one `restart-tab` per parked tab.
-            for tab in keptTabs { _ = try await next.request(RestartTabRequest(surface: tab.surface)) }
-            // `restart-tab` answers when its worker started: attach only once the tree events
-            // report both kept tabs running (before that the tab has no surface to attach to).
+            #expect(first.relaunched == 2 && first.failures.isEmpty, "a kept shell did not start at connect: \(first)")
+            // Attach only once the tree events report both kept tabs running (before that the tab
+            // has no surface to attach to).
             let keptIDs = keptTabs.compactMap(\.tabResourceID)
             #expect(keptIDs.count == 2, "\(keptTabs)")
             try await store.waitUntil("both kept tabs run again", timeout: .seconds(20)) {

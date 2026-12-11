@@ -256,3 +256,155 @@ fn lane_gh_carrier_takes_machine_names_or_none() {
         "off by default"
     );
 }
+
+// The fallback on `broker.sock`: served over the carrier while no one else serves it.
+
+const FAST: Duration = Duration::from_millis(50);
+
+fn spawn_fallback(
+    socket: PathBuf,
+    owners: Vec<String>,
+    daemon: PathBuf,
+) -> tokio::task::JoinHandle<()> {
+    let owners: Arc<dyn Fn() -> Vec<String> + Send + Sync> = Arc::new(move || owners.clone());
+    let records = socket.with_file_name("owners.json");
+    tokio::spawn(fallback(socket, owners, daemon, Some(records), FAST, FAST))
+}
+
+async fn call(socket: &Path) -> Option<String> {
+    let conn = UnixStream::connect(socket).await.ok()?;
+    let mut client = BufReader::new(conn);
+    client.get_mut().write_all(b"{\"op\":\"call\",\"tool\":\"get\"}\n").await.ok()?;
+    let mut back = String::new();
+    tokio::time::timeout(Duration::from_secs(5), client.read_line(&mut back)).await.ok()?.ok()?;
+    Some(back)
+}
+
+async fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !f() {
+        assert!(started.elapsed() < Duration::from_secs(10), "never: {what}");
+        tokio::time::sleep(FAST).await;
+    }
+}
+
+#[tokio::test]
+async fn a_dead_broker_socket_is_taken_and_carried_to_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let socket = dir.path().join("broker.sock");
+    // A stale socket file no one listens on (the dead `ssh -R` forward's).
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    assert_eq!(read_socket(&socket), SocketRead::Dead);
+    let task = spawn_fallback(socket.clone(), names(&["cp-1"]), daemon);
+    until("served", || read_socket(&socket) == SocketRead::Listening).await;
+    assert_eq!(call(&socket).await.unwrap(), "cp-1:{\"op\":\"call\",\"tool\":\"get\"}\n");
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_missing_broker_socket_is_taken_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let socket = dir.path().join("broker.sock");
+    assert_eq!(read_socket(&socket), SocketRead::Dead);
+    let task = spawn_fallback(socket.clone(), names(&["cp-1"]), daemon);
+    until("served", || read_socket(&socket) == SocketRead::Listening).await;
+    task.abort();
+}
+
+#[tokio::test]
+async fn a_listening_broker_socket_is_never_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let socket = dir.path().join("broker.sock");
+    let ssh = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    ssh.set_nonblocking(true).unwrap();
+    let before = socket_id(&socket);
+    let task = spawn_fallback(socket.clone(), names(&["cp-1"]), daemon);
+    tokio::time::sleep(FAST * 8).await;
+    assert_eq!(socket_id(&socket), before, "the same file is there");
+    // The probe connections are what reached it, never a carried call.
+    task.abort();
+}
+
+#[tokio::test]
+async fn the_fallback_yields_when_the_ssh_forward_rebinds_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let socket = dir.path().join("broker.sock");
+    let task = spawn_fallback(socket.clone(), names(&["cp-1"]), daemon);
+    until("served", || read_socket(&socket) == SocketRead::Listening).await;
+    // The broker's prepare step: `rm -f vm_socket`, then `ssh -R` binds a new one.
+    std::fs::remove_file(&socket).unwrap();
+    let ssh = UnixListener::bind(&socket).unwrap();
+    let ssh_id = socket_id(&socket);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut conn, _)) = ssh.accept().await else { return };
+            let _ = conn.write_all(b"ssh\n").await;
+        }
+    });
+    tokio::time::sleep(FAST * 8).await;
+    assert_eq!(socket_id(&socket), ssh_id, "the fallback left the rebound socket alone");
+    assert_eq!(call(&socket).await.unwrap(), "ssh\n", "calls go to the ssh forward");
+    task.abort();
+}
+
+#[tokio::test]
+async fn with_no_owner_nothing_is_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![]);
+    let socket = dir.path().join("broker.sock");
+    let task = spawn_fallback(socket.clone(), vec![], daemon);
+    tokio::time::sleep(FAST * 8).await;
+    assert!(std::fs::symlink_metadata(&socket).is_err(), "no socket file");
+    task.abort();
+}
+
+#[tokio::test]
+async fn an_owner_whose_ping_failed_is_still_served() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = daemon(dir.path(), vec![("cp-1", Broker::Good)]);
+    let socket = dir.path().join("broker.sock");
+    // The last progress check said down (pings can time out while calls answer): the fallback
+    // still serves it.
+    let seeded = Owners::new(&names(&["cp-1"]), Some(socket.with_file_name("owners.json")));
+    seeded.note("cp-1", Err("no ping answer within 5 s".into()));
+    seeded.save();
+    let task = spawn_fallback(socket.clone(), names(&["cp-1"]), daemon);
+    until("served", || read_socket(&socket) == SocketRead::Listening).await;
+    assert_eq!(call(&socket).await.unwrap(), "cp-1:{\"op\":\"call\",\"tool\":\"get\"}\n");
+    task.abort();
+}
+
+#[test]
+fn not_a_broker_client_runs_no_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!is_broker_client(&dir.path().join("lane-gh").join("broker.sock")));
+    std::fs::create_dir(dir.path().join("lane-gh")).unwrap();
+    assert!(is_broker_client(&dir.path().join("lane-gh").join("broker.sock")));
+    let scope = cmux_scope::Scope::new("test");
+    assert!(!start_fallback(&scope, Some(false), Arc::new(Vec::new)), "laneGhFallback=false");
+}
+
+#[test]
+fn fallback_owners_are_lane_gh_carrier_else_the_advertised_peers() {
+    let advertised = || names(&["key-a", "key-b"]);
+    assert_eq!(fallback_owners(Some(&names(&["cp-1"])), &advertised), names(&["cp-1"]));
+    assert_eq!(fallback_owners(None, &advertised), names(&["key-a", "key-b"]));
+    assert_eq!(fallback_owners(Some(&[]), &advertised), names(&["key-a", "key-b"]));
+}
+
+#[test]
+fn lane_gh_fallback_takes_true_false_or_none() {
+    let mut config = crate::config::Config::default();
+    assert_eq!(config.lane_gh_fallback, None);
+    config.set("lane_gh_fallback", "false").unwrap();
+    assert_eq!(config.lane_gh_fallback, Some(false));
+    config.set("lane-gh-fallback", "on").unwrap();
+    assert_eq!(config.lane_gh_fallback, Some(true));
+    assert!(config.set("lane_gh_fallback", "maybe").is_err());
+    config.set("lane_gh_fallback", "none").unwrap();
+    assert_eq!(config.lane_gh_fallback, None);
+}

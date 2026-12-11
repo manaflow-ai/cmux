@@ -22,6 +22,7 @@ ORIGINAL = "layer?.backgroundColor = nil"
 # first patch also insets it: the color then shows as a border around the chat (a fleet still of
 # try-pr-live-code.sh at 71936c52 counted 0 red pixels without it).
 FILL, INSET = "transcript.frame = bounds\n", "transcript.frame = bounds.insetBy(dx: 80, dy: 80)\n"
+HOME_EXTENSION = "extension HomeHostView {\n"
 
 
 def pixels(png):
@@ -64,7 +65,7 @@ def main():
     live = tempfile.mkdtemp(prefix="cmux-live-code.")
     live_log = os.path.join(live, "live-code.log")
     source = open(VIEW).read()
-    for needed in (ORIGINAL, FILL):
+    for needed in (ORIGINAL, FILL, HOME_EXTENSION):
         if needed not in source:
             sys.exit(f"live-code-app: {VIEW} no longer has {needed.strip()}")
     result = {"build_s": opts.build_seconds, "generations": []}
@@ -152,12 +153,12 @@ def main():
         # A bad patch (red again, standing in for one a probe fails), then its rollback: blue again.
         result["generations"].append(patch(3, blue, red))
         result["generations"].append(roll_back(4))
-        # Generation 5: the colour comes from a NEW `static let` in an extension and a new file-level `let`
-        # (stored state, but constants: the patch brings its own copy and the app's functions repoint to it).
-        # live_apply.py calls this diff swift-live, not a rebuild (cmux#STATIC_LET).
+        # Generation 5 adds a `static let` to an existing extension and a file-level `let`.
+        # The constants come with the patch. A new extension would also test a declaration change.
         before_static = open(VIEW).read()
         static_edit = patch(5, red, "layer?.backgroundColor = Self.liveStaticFill",
-                            append="\nextension HomeHostView {\n    static let liveStaticFill: CGColor = liveFileFill\n}\n\nlet liveFileFill: CGColor = NSColor.systemRed.cgColor\n")
+                            (HOME_EXTENSION, HOME_EXTENSION + "    static let liveStaticFill: CGColor = liveFileFill\n"),
+                            append="\nlet liveFileFill: CGColor = NSColor.systemRed.cgColor\n")
         static_edit["classifier"] = static_verdict(before_static, open(VIEW).read())
         result["generations"].append(static_edit)
         # Live means the same process all along (cmuxterm-hq#7149 L3: same pid).

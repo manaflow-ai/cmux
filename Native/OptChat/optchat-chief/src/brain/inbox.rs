@@ -260,9 +260,28 @@ impl Brain {
                 self.settle_acks();
             }
         } else if message.edited_at.is_some() {
+            if !self.queue.iter().any(is_it) {
+                return;
+            }
             let text = message_text(message);
+            let parent_lookup = if message.reply_to.is_some() {
+                self.reply_parent_message(&message.conversation, message, None)
+            } else {
+                super::replies::ReplyParentLookup::Unavailable
+            };
+            let parent_message = match &parent_lookup {
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
+                _ => None,
+            };
+            let framed = self.reply_framed(
+                self.summary.as_ref(),
+                &message.conversation,
+                message,
+                parent_message,
+                &text,
+            );
             for q in self.queue.iter_mut().filter(|q| is_it(q)) {
-                q.text = super::images::logged_text(&text, &q.images);
+                q.text = super::images::logged_text(&framed, &q.images);
             }
         }
     }
@@ -360,8 +379,17 @@ impl Brain {
         }
         self.handled = message.seq;
         self.note_main_message(&message);
-        // A reply's parent first, so the log holds what the reply points at.
-        self.note_reply_parent(&message);
+        // A reply's parent first, so the log holds what the reply points at and
+        // the queued user message carries the inline reply context.
+        let reply_parent = if message.reply_to.is_some()
+            && message.author != self.settings.membership.participant
+            && message.retracted_at.is_none()
+        {
+            self.reply_parent_message(&message.conversation, &message, None)
+        } else {
+            super::replies::ReplyParentLookup::Unavailable
+        };
+        self.note_reply_parent(&message, &reply_parent);
         if message.author == self.settings.membership.participant {
             // a455: the Chief learns of a bubble posted in its name that it did not write.
             self.note_host_post(&message);
@@ -478,6 +506,17 @@ impl Brain {
             } else {
                 framed
             };
+            let parent_msg = match &reply_parent {
+                super::replies::ReplyParentLookup::Found(m) => Some(&**m),
+                _ => None,
+            };
+            let framed = self.reply_framed(
+                Some(summary),
+                &message.conversation,
+                &message,
+                parent_msg,
+                &framed,
+            );
             let logged =
                 super::files::logged_text(&super::images::logged_text(&framed, &images), &files);
             self.posted

@@ -368,6 +368,8 @@ export class MockSettingsProvider {
   private readonly chatFolders: ListRow["folders"];
   private actionRan: boolean;
   private readonly failing: Partial<Record<string, string>>;
+  /** Ops a test answers itself (`override`), in place of the mock's own handler. */
+  private readonly overrides = new Map<string, (params: Params) => unknown>();
   private readonly refusals: NonNullable<MockOptions["refusals"]>;
   private readonly values = new Map<string, unknown>();
   private readonly managed: Map<string, { value: unknown } & ManagedInfo>;
@@ -617,10 +619,6 @@ export class MockSettingsProvider {
         const menus = this.host.context_menus;
         if (menus)
           this.setHost({ ...this.host, context_menus: { ...menus, show_customize_item: params.show === true } });
-        return {};
-      },
-      "cmux.settings.voice_input.set": (params) => {
-        if (this.host.voice_input) this.setHost({ ...this.host, voice_input: { on: params.on === true } });
         return {};
       },
       // Agents > Chiefs (ChiefsCard): the host's page relay to the Chief owner and harness center.
@@ -1507,7 +1505,7 @@ export class MockSettingsProvider {
         }
         const failure = this.failing[op];
         if (failure) throw new ProtocolError(failure, `${op} failed`);
-        return handler((params ?? {}) as Params);
+        return (this.overrides.get(op) ?? handler)((params ?? {}) as Params);
       });
     }
     provide("cmux.settings.changed", (ctx) => this.track(this.changed, ctx));
@@ -1554,6 +1552,11 @@ export class MockSettingsProvider {
   private readonly modelsChanged = new Set<EventSourceContext>();
 
   /** Replaces Settings > Models and tells the page, like the app's acpmux change push. */
+  /** Answers `op` with `handler` from now on, in place of the mock's own (a host that answers differently). */
+  override(op: string, handler: (params: Params) => unknown): void {
+    this.overrides.set(op, handler);
+  }
+
   setModels(models: ModelsState): void {
     this.models = models;
     for (const ctx of this.modelsChanged) ctx.emit(models);
@@ -2766,8 +2769,6 @@ export class MockSettingsProvider {
       ],
       activity: [{ time: "2026-10-22T07:12:00Z", what: "Added", subject: "mini-7" }],
     },
-    // A DEV build: the home.voiceInput tunable exists, on as Leo set it.
-    voice_input: { on: true },
     context_menus: mockContextMenus(),
     browser_profiles: [
       { id: "p-default", name: "Default", color: null, icon: null, is_default: true, source: null },

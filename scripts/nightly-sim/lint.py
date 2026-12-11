@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""nightly-sim lint: the structural mistakes that make a nightly skip or fail with no error in the workflow file.
+
+Rules (each one a class of break the expression evaluator in expr.py makes precise):
+- needs-missing: `needs:` names a job the workflow does not have (GitHub refuses the whole file).
+- needs-not-direct: an expression reads `needs.X...` in a job that does not list X in its own `needs:`. GitHub's
+  needs context holds direct needs only, so the read is null and the condition silently goes one way.
+- output-undefined: `needs.X.outputs.Y` where job X declares no output Y: always null.
+- step-undefined: `steps.S...` where S is no earlier step id of the same job (or, in job outputs, of the job): null.
+- script-missing: a step starts a script (bash X, python3 X, ./X) that is not in the tree, with no `[ -f ]` guard:
+  the runner exits 127 (bash) or 2 (python), as "Claim the whole Mac for signing" did.
+- script-before-checkout: in a job whose root checkout is skipped on self-hosted runners
+  (`runner.environment != 'self-hosted'`), a step starts a workspace-relative script (scripts/X, ./scripts/X) before
+  the self-hosted root checkout puts the tree there. The file is in the tree, but not yet in that runner's workspace:
+  exit 127, as "Adopt the Nightly build source reservation" did. Start it from
+  .publish-tooling/ or $PUBLISH_TOOLING/ instead, or guard it with `[ -f ]`.
+- script-not-checked-out: a step starts a workspace-relative script (scripts/X) that is in the tree, but a root
+  checkout the step can follow is sparse and its list leaves X out: exit 127, as decide's "Read the Node pins"
+  (inline-01) did on nightly-next on 2026-12-11 (run 48679416459). Add X to that checkout's sparse-checkout list.
+- label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
+- actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
+  --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
+
+Usage: lint.py [--workflow .github/workflows/nightly.yml] [--root REPO] [--runners FILE|--runners-gh]
+       [--actionlint BIN] [--json]. Exit 1 on any finding of the rules above.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import expr  # noqa: E402
+import sim  # noqa: E402
+
+NEEDS_REF = re.compile(r"\bneeds\.([A-Za-z0-9_-]+)(?:\.outputs\.([A-Za-z0-9_-]+))?")
+STEPS_REF = re.compile(r"\bsteps\.([A-Za-z0-9_-]+)\.")
+
+
+def expressions(value, where=""):
+    """(where, expression text) for every expression under value: `if:` values whole, `${{ }}` pieces elsewhere."""
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k == "if" and isinstance(v, (str, bool)):
+                text = expr.condition_text(v)
+                if text:
+                    yield f"{where}.if", text
+            else:
+                yield from expressions(v, f"{where}.{k}")
+    elif isinstance(value, list):
+        for i, v in enumerate(value):
+            yield from expressions(v, f"{where}[{i}]")
+    elif isinstance(value, str) and "${{" in value:
+        for is_expr, text in expr._pieces(value):
+            if is_expr:
+                yield where, text
+
+
+def literal_labels(runs_on) -> set[str]:
+    out = set()
+    if isinstance(runs_on, list):
+        for v in runs_on:
+            out |= literal_labels(v)
+    elif isinstance(runs_on, dict):
+        out |= literal_labels(runs_on.get("labels", []))
+    elif isinstance(runs_on, str):
+        if "${{" not in runs_on:
+            out.add(runs_on)
+        else:
+            for is_expr, text in expr._pieces(runs_on):
+                if not is_expr:
+                    continue
+                for kind, value in expr.tokenize(text):
+                    if kind == "str" and re.fullmatch(r"[a-z0-9][a-z0-9._-]*", value or "") and "-" in value \
+                            and value not in ("manaflow-ai",) and not value.startswith(("refs", "nightly-next")):
+                        out.add(value)
+    return out
+
+
+SELF_HOSTED_SKIP = re.compile(r"runner\.environment\s*!=\s*'self-hosted'")
+SELF_HOSTED_ONLY = re.compile(r"runner\.environment\s*==\s*'self-hosted'")
+
+
+def _root_checkout(step: dict) -> bool:
+    """A step that checks this repository out at the workspace root (no `path:`)."""
+    if (step.get("with") or {}).get("path"):
+        return False
+    uses = step.get("uses") or ""
+    if uses:
+        return "checkout" in uses
+    # A run: step checks the tree out only as the warm checkout of a self-hosted runner ("Checkout build ref (warm
+    # nightly-next builder)"); "Bring the mirror-checkout action" and the like put no tree at the root.
+    return ("checkout" in (step.get("name") or "").lower() and bool(step.get("run"))
+            and bool(SELF_HOSTED_ONLY.search(str(step.get("if") or ""))))
+
+
+def before_self_hosted_checkout(job: dict):
+    """(index, step, path) for each workspace-relative script a step starts on a self-hosted runner before any
+    root checkout has run there. Only jobs with a root checkout gated off self-hosted runners are read: there the
+    tree reaches the workspace root later (a warm checkout), so every bare scripts/ path before it is missing."""
+    steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+    gated = False
+    for i, step in enumerate(steps):
+        cond = str(step.get("if") or "")
+        if _root_checkout(step):
+            if SELF_HOSTED_SKIP.search(cond):
+                gated = True
+                continue
+            return  # a root checkout that runs on self-hosted runners too (or only there): the tree is in place
+        if not gated:
+            continue
+        for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
+            bare = path[2:] if path.startswith("./") else path
+            if bare.startswith("scripts/") and not guarded:
+                yield i, step, path
+
+
+
+def _sparse_cover(step: dict):
+    """What a root checkout step puts in the workspace: None for the whole tree, else (patterns, cone)."""
+    w = step.get("with") or {}
+    raw = w.get("sparse-checkout")
+    if not raw:
+        return None
+    pats = [p.strip() for p in str(raw).splitlines() if p.strip() and not p.strip().startswith("#")]
+    cone = str(w.get("sparse-checkout-cone-mode", "true")).strip().lower() != "false"
+    return (tuple(pats), cone)
+
+
+def _covered(rel: str, cover) -> bool:
+    if cover is None:
+        return True
+    pats, cone = cover
+    if cone:
+        if "/" not in rel:
+            return True  # cone mode always has the root's files
+        return any(rel.startswith(p.strip("/") + "/") for p in pats)
+    hit = False
+    for p in pats:
+        neg = p.startswith("!")
+        q = p[1:] if neg else p
+        q = q.lstrip("/")
+        if q.endswith("/"):
+            m = rel.startswith(q) or (q.endswith("*/") and False)
+        else:
+            m = fnmatch.fnmatch(rel, q) or rel.startswith(q + "/") or ("/" not in q and fnmatch.fnmatch(rel.rsplit("/", 1)[-1], q))
+        if m:
+            hit = not neg
+    return hit
+
+
+def not_checked_out(job: dict):
+    """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
+    step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
+    unconditional one replaces every alternative. Before any root checkout nothing is judged here
+    (script-before-checkout reads that)."""
+    alts: list = []  # each: (cover, checkout step name)
+    for i, step in enumerate(s for s in job.get("steps") or [] if isinstance(s, dict)):
+        if _root_checkout(step):
+            new = (_sparse_cover(step) if step.get("uses") else None, step.get("name") or f"step {i}")
+            alts = [new] if not step.get("if") else alts + [new]
+            continue
+        if not alts:
+            continue
+        for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
+            bare = path[2:] if path.startswith("./") else path
+            if guarded or not bare.startswith("scripts/"):
+                continue
+            for cover, who in alts:
+                if not _covered(bare, cover):
+                    yield i, step, path, who
+                    break
+
+
+def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
+    findings = []
+    jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+
+    def add(rule, job, message):
+        findings.append({"rule": rule, "job": job, "message": message})
+
+    for name, job in jobs.items():
+        needs = sim.Sim._needs_of(job)
+        for n in needs:
+            if n not in jobs:
+                add("needs-missing", name, f"needs {n!r}, which is not a job of this workflow")
+        step_ids = [s.get("id") for s in job.get("steps") or [] if isinstance(s, dict)]
+        # job-level expressions (if, runs-on, outputs, env, concurrency, with) and step expressions
+        for where, text in expressions({k: v for k, v in job.items() if k != "steps"}, name):
+            for m in NEEDS_REF.finditer(text):
+                x, y = m.group(1), m.group(2)
+                if x == "*" or x not in jobs and x in ("result", "outputs"):
+                    continue
+                if x not in needs:
+                    add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x} "
+                                                  "(GitHub's needs context has direct needs only: always null)")
+                elif y and y not in (jobs[x].get("outputs") or {}):
+                    add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
+            if where.startswith(f"{name}.outputs"):
+                for m in STEPS_REF.finditer(text):
+                    if m.group(1) not in step_ids:
+                        add("step-undefined", name, f"{where}: steps.{m.group(1)} is no step id of {name}")
+        seen: list[str] = []
+        for i, step in enumerate(job.get("steps") or []):
+            if not isinstance(step, dict):
+                continue
+            for where, text in expressions(step, f"{name}.steps[{i}]"):
+                for m in NEEDS_REF.finditer(text):
+                    x, y = m.group(1), m.group(2)
+                    if x not in needs:
+                        add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x}")
+                    elif y and y not in (jobs[x].get("outputs") or {}):
+                        add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
+                for m in STEPS_REF.finditer(text):
+                    if m.group(1) not in seen:
+                        later = m.group(1) in step_ids
+                        add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
+                                                    f"{'a later step' if later else 'no step id of ' + name}: null here")
+            for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
+                rel = sim.repo_path(path)
+                if rel and not guarded and (rel in missing or not (root / rel).exists()):
+                    add("script-missing", name, f"step {step.get('name') or i!r} runs {path}, not in the tree: "
+                                                f"exit {code} at run time")
+            if step.get("id"):
+                seen.append(step["id"])
+        for i, step, path, who in not_checked_out(job):
+            add("script-not-checked-out", name, f"step {step.get('name') or i!r} runs {path}, which the sparse "
+                                                f"checkout {who!r} leaves out: exit 127 at run time; add "
+                                                f"/{path.removeprefix('./')} to its sparse-checkout list")
+        for i, step, path in before_self_hosted_checkout(job):
+            add("script-before-checkout", name, f"step {step.get('name') or i!r} runs {path} before the self-hosted "
+                                                "root checkout: a self-hosted runner's workspace has no such file yet "
+                                                "(exit 127); start it from .publish-tooling/ or $PUBLISH_TOOLING/")
+        if live is not None:
+            for label in sorted(literal_labels(job.get("runs-on"))):
+                if re.fullmatch(r"(ubuntu|macos|windows)-[\w.-]+", label):
+                    continue  # GitHub-hosted: the fork branch of a runs-on, never a self-hosted label
+                if not any(fnmatch.fnmatch(label, pat) for pat in live):
+                    add("label-not-live", name, f"runs-on can name {label!r}; no live runner carries it")
+    return findings
+
+
+def live_labels_from_gh() -> list[str] | None:
+    # One bounded page per call through scripts/ci/gh_pages.py, never gh's paginate flag (tests/test_gh_pages.py).
+    try:
+        out = subprocess.run([sys.executable, str(HERE.parent / "ci" / "gh_pages.py"),
+                              "repos/manaflow-ai/cmux/actions/runners"],
+                             capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    try:
+        runners = json.loads(out.stdout)
+    except ValueError:
+        return None
+    return sorted({label["name"] for r in runners if isinstance(r, dict) and r.get("status") == "online"
+                   for label in r.get("labels") or [] if isinstance(label, dict) and label.get("name")})
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--workflow", type=Path, default=sim.DEFAULT_WORKFLOW)
+    ap.add_argument("--root", type=Path, default=sim.REPO)
+    ap.add_argument("--runners", type=Path, help="live runner labels: JSON list or one per line (globs allowed)")
+    ap.add_argument("--runners-gh", action="store_true", help="read online runners' labels with gh (needs admin)")
+    ap.add_argument("--actionlint", help="actionlint binary")
+    ap.add_argument("--actionlint-strict", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+    wf = sim.load_yaml(args.workflow)
+    live = None
+    if args.runners:
+        text = args.runners.read_text()
+        live = json.loads(text) if text.lstrip().startswith("[") else text.split()
+    elif args.runners_gh:
+        live = live_labels_from_gh()
+        if live is None:
+            print("label-not-live: not checked (gh could not list the repository's runners)", file=sys.stderr)
+    findings = lint(wf, args.root.resolve(), live)
+    # The reusable workflows it calls, each read the same way.
+    for job_name, job in wf["jobs"].items():
+        uses = job.get("uses") if isinstance(job, dict) else None
+        if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+            called = args.root.resolve() / uses[2:]
+            if not called.exists():
+                findings.append({"rule": "needs-missing", "job": job_name, "message": f"calls {uses}, not in the tree"})
+                continue
+            for f in lint(sim.load_yaml(called), args.root.resolve(), live):
+                f["job"] = f"{called.name}:{f['job']}"
+                findings.append(f)
+    notes = []
+    if args.actionlint:
+        proc = subprocess.run([args.actionlint, "-no-color", "-oneline", str(args.workflow)], capture_output=True,
+                              text=True)
+        for line in proc.stdout.splitlines():
+            notes.append(line)
+            if args.actionlint_strict:
+                findings.append({"rule": "actionlint", "job": "", "message": line})
+    if args.json:
+        print(json.dumps({"findings": findings, "actionlint": notes}, indent=1))
+    else:
+        for f in findings:
+            print(f"{f['rule']}: [{f['job']}] {f['message']}")
+        for n in notes:
+            print(f"actionlint (info): {n}")
+        print(f"nightly-sim lint: {len(findings)} finding(s) in {args.workflow}")
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

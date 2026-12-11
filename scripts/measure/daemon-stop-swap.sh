@@ -309,7 +309,7 @@ end_left() {
   left_count=0
   while read -r pid cmd; do
     [[ -n "$pid" && "$pid" != "$$" ]] || continue
-    echo "DSS-KILL pid=$pid SIGTERM cmd=${cmd:0:400}"
+    ( trap '' PIPE; echo "DSS-KILL pid=$pid SIGTERM cmd=${cmd:0:400}" ) || true
     kill -TERM "$pid" 2>/dev/null || true
     left_count=$((left_count + 1))
   done < <(left_of "$1" || true)
@@ -321,7 +321,7 @@ end_left() {
   done
   while read -r pid cmd; do
     [[ -n "$pid" && "$pid" != "$$" ]] || continue
-    echo "DSS-KILL pid=$pid SIGKILL cmd=${cmd:0:400}"
+    ( trap '' PIPE; echo "DSS-KILL pid=$pid SIGKILL cmd=${cmd:0:400}" ) || true
     kill -KILL "$pid" 2>/dev/null || true
   done < <(left_of "$1" || true)
 }
@@ -371,7 +371,7 @@ end_child() {
   pids="$(tree_of "$child_pid" || true)"
   for pid in $pids; do
     runs "$pid" || continue
-    echo "DSS-KILL pid=$pid SIGTERM cmd=$(ps -ww -o command= -p "$pid" 2>/dev/null | cut -c1-400)"
+    ( trap '' PIPE; echo "DSS-KILL pid=$pid SIGTERM cmd=$(ps -ww -o command= -p "$pid" 2>/dev/null | cut -c1-400)" ) || true
     kill -TERM "$pid" 2>/dev/null || true
     sent=1
   done
@@ -379,7 +379,7 @@ end_child() {
     sleep 3
     for pid in $pids; do
       runs "$pid" || continue
-      echo "DSS-KILL pid=$pid SIGKILL cmd=$(ps -ww -o command= -p "$pid" 2>/dev/null | cut -c1-400)"
+      ( trap '' PIPE; echo "DSS-KILL pid=$pid SIGKILL cmd=$(ps -ww -o command= -p "$pid" 2>/dev/null | cut -c1-400)" ) || true
       kill -KILL "$pid" 2>/dev/null || true
     done
   fi

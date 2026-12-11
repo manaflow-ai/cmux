@@ -455,7 +455,10 @@ def plan(root: Path, base: str, head: str, files: list[str] | None, shards: int,
             # package's every test target, as the everything plan runs them.
             targets = {pkg: swift_test_targets(root, pkg) for pkg in swift_packages(root)}
         web_python: list[str] = []
-        named_swift, named_web, named_python = tests_naming(root, focused.get("docs", []))
+        # Every changed doc or plans file, not only focused_tests' "docs" (those no Python test names): a
+        # Python test naming plans/cmux-next/actions.md took it out of "docs", and the Swift target that
+        # reads it (CmuxNextActionsTests) then ran in no plan.
+        named_swift, named_web, named_python = tests_naming(root, [f for f in files if focused_tests.is_doc(f)])
         for pkg, names in named_swift.items():
             targets.setdefault(pkg, []).extend(names)
         p.swift({k: sorted(set(v)) for k, v in targets.items() if v}, focused["swift_deferred"] or "test targets that import a changed target")

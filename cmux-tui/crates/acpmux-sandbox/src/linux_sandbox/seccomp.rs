@@ -635,7 +635,7 @@ mod tests {
 
     #[test]
     fn supervisor_filter_notifies_write_opens_and_preserves_denials() {
-        let program = super::filter(true).unwrap();
+        let program = filter(true).unwrap();
         // One element on aarch64 (no SYS_open), two on x86_64.
         #[allow(clippy::single_element_loop)]
         for (nr, flag_arg) in [
@@ -650,7 +650,7 @@ mod tests {
                 args[flag_arg] = flags as u64;
                 assert_eq!(evaluate(&program, ARCH, nr as u32, args), SECCOMP_RET_USER_NOTIF);
                 assert_eq!(
-                    evaluate(&super::filter(false).unwrap(), ARCH, nr as u32, args),
+                    evaluate(&filter(false).unwrap(), ARCH, nr as u32, args),
                     SECCOMP_RET_ALLOW
                 );
             }
@@ -699,7 +699,7 @@ mod tests {
 
     #[test]
     fn review_creators_notify_on_both_architectures() {
-        let program = super::filter(true).unwrap();
+        let program = filter(true).unwrap();
         #[allow(unused_mut)]
         let mut numbers = vec![SYS_mkdirat, SYS_mknodat, SYS_symlinkat];
         #[cfg(target_arch = "x86_64")]
@@ -712,8 +712,8 @@ mod tests {
 
     #[test]
     fn mutation_filter_notifies_every_name_and_metadata_operation() {
-        let notify = super::filter(true).unwrap();
-        let deny_only = super::filter(false).unwrap();
+        let notify = filter(true).unwrap();
+        let deny_only = filter(false).unwrap();
         // New syscall numbers are shared by x86_64 and aarch64; this libc
         // version does not expose all three constants on both architectures.
         for nr in [

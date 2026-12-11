@@ -256,7 +256,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         slots = DesignSettings.shared.themeSlots
         fontSmoothing = Self.pageSmoothing(DesignSettings.shared.fontSmoothing, native: .chrome)
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
-        experiments = DesignSettings.shared.experiments
+        experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
     }
 
@@ -332,8 +332,8 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         style.id = 'cmux-theme';
         // ui.animations.web off (or the master switch off): every CSS transition and animation of
         // the page ends at once, so a page needs no code of its own to work with no motion.
-        var still = 'html[data-cmux-motion="off"]';
-        style.textContent = 'html{background:var(--cmux-surface-background) !important}' +
+        var still = 'html[data-cmux-motion="off"]', fill = 'var(--cmux-surface-background)';
+        style.textContent = 'html{background:' + (window.cmuxSeeThroughPage ? 'linear-gradient(' + fill + ',' + fill + ')' : fill) + ' !important}' +
           'body{background:transparent !important}' +
           still + ' *,' + still + ' *::before,' + still + ' *::after,' + still +
           '{transition-duration:0s !important;transition-delay:0s !important;animation-duration:0s !important;' +

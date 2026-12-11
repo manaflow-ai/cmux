@@ -127,12 +127,12 @@ RELEASE_PUBLICATION_JOBS = {
 # exempt above, or here with why it keeps the owner fork branch like any other job.
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
-    "nightly-next-deltas": "signs and publishes post-feed deltas on the signing Mac; starts with the owner fork branch",
+    "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
-    "generate-nightly-deltas": "builds Sparkle deltas on the nightly mini; starts with the owner fork branch",
-    "republish-nightly-deltas": "re-uploads deltas to the release; starts with the owner fork branch",
+    "generate-nightly-deltas": "signs Sparkle deltas on the nightly build route; starts with the owner fork branch",
+    "republish-nightly-deltas": "re-uploads deltas from the nightly build route; starts with the owner fork branch",
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
@@ -1414,7 +1414,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("cmux-next-media.yml", "route"), reads)
+        # cmux-next-media.yml's tour read `route` ahead of its fork branch until #77729 put the fork's hosted
+        # macos-26 first, which made it fork-safe. test-ios.yml's ios-simulator-build is a fork-excluded job that
+        # still reads its picker ahead of the fork branch.
+        self.assertIn(("test-ios.yml", "runner"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:
         fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "

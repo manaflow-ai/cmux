@@ -102,6 +102,10 @@
       "after_minutes": 10,
       "note": "Kept in the maintainers' notes."
     },
+    "CI_LINUX_SPLIT": {
+      "fallback": "unset by default (the {} map), so each job falls through to CI_OVERFLOW_LINUX, then the cmux-linux literal; the HQ ci-overflow watchdog rewrites it every 5 min and sets only nscloud or cmux-linux",
+      "after_minutes": 5
+    },
     "CI_OVERFLOW_LINUX": {
       "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5
@@ -365,8 +369,20 @@
       "fallback": "another runner pool",
       "after_minutes": 10
     },
-    "SIGNER_HANDOFF_RUNNER": {
-      "fallback": "none by design: unset skips the one-shot job (its if: needs the variable), and the keys must land on the one signing Mac named, so no other pool may take it",
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_NIGHTLY_RUNNER": {
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CMUX_TUI_PUBLISH_RUNNER": {
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
       "after_minutes": 5
     }
   },

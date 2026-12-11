@@ -352,6 +352,25 @@ pub fn zig_env_global_cache(output: &str) -> Option<PathBuf> {
 /// The file in a host cache entry that holds its full key (checked on every hit).
 pub const VT_CACHE_KEY_FILE: &str = "key";
 /// How many libghostty-vt builds the host cache keeps (about 36 MB each), newest used first.
+/// The shared store's lane for libghostty-vt entries (`CMUX_ARTIFACT_LANE` of `cmux-artifact`).
+pub const VT_SHARED_LANE: &str = "ghostty-vt";
+
+/// The shared store's command (`CMUX_GHOSTTY_VT_SHARED`): none when it is `0` or `off`, the
+/// setting when it names a program, else `cmux-artifact` when that is on PATH.
+pub fn vt_shared_tool(setting: Option<&str>) -> Option<String> {
+    match setting.map(str::trim) {
+        Some("" | "0" | "off") => None,
+        Some(tool) => Some(tool.to_owned()),
+        None => {
+            let path = std::env::var_os("PATH")?;
+            std::env::split_paths(&path)
+                .map(|dir| dir.join("cmux-artifact"))
+                .find(|candidate| candidate.is_file())
+                .map(|found| found.to_string_lossy().into_owned())
+        }
+    }
+}
+
 pub const VT_CACHE_KEEP: usize = 6;
 
 /// The host cache folder for finished libghostty-vt builds: CMUX_GHOSTTY_VT_CACHE when set to a path,
