@@ -20,6 +20,7 @@ Two checks, sharing the same crate closure and canonical pin reader as check-app
      (2026-12-03) failed every macOS Nightly that way, marking every Swift-called op stale after
      an uncalled cmux-cloud-start-core moves/ edit. Used by Nightly (app-build-release.sh) so
      Nightly never builds or publishes a DMG linking a stale FFI behind a merged op fix.
+     Also verifies that the linked pane policy admits New Tab's family account-switch request.
 
 Usage:
     python3 -I scripts/cmux-next/check_app_ffi_ops.py [--repo DIR] [--rev REF] [--check-modified] [--report]
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -40,6 +42,8 @@ PIN_FILE = "Packages/macOS/CmuxNext/app-ffi-pin.json"
 SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
 APP_FFI_CRATE = "cmux-tui/crates/cmux-app-ffi"
 WORKSPACE_CARGO = "cmux-tui/Cargo.toml"
+PANE_POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
+PICKER_DEFAULT_REQUEST = "_acpmux/route/default.set"
 
 INPUTS = (
     PIN_FILE,
@@ -658,6 +662,25 @@ def ensure_commit_available(repo: Path, sha: str) -> bool:
     return git_run(repo, ["cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
 
 
+def pane_policy_pin_findings(head: Tree, pinned: Tree, pin_sha: str) -> list[str]:
+    """A linked pane must accept the New Tab account-pick request the current policy admits."""
+    current_text = head.read(PANE_POLICY)
+    if current_text is None:
+        return []
+    current = json.loads(current_text)
+    if PICKER_DEFAULT_REQUEST not in current.get("requests", []):
+        return []  # Older release branches intentionally refuse this operation.
+    pinned_text = pinned.read(PANE_POLICY)
+    old = json.loads(pinned_text) if pinned_text is not None else {}
+    old_params = old.get("known_params", {}).get(PICKER_DEFAULT_REQUEST, {}).get("params", [])
+    if PICKER_DEFAULT_REQUEST in old.get("requests", []) and {"scope", "routeId"} <= set(old_params):
+        return []
+    return [
+        f"red: New Tab Claude/Codex account switch needs {PICKER_DEFAULT_REQUEST} "
+        f"with scope and routeId, which pinned native pane policy {pin_sha[:12]} does not allow"
+    ]
+
+
 def check_repo(
     repo: Path,
     code_root: Path,
@@ -702,6 +725,7 @@ def check_repo(
 
         stale_modified: list[str] = []
         if check_modified:
+            findings.extend(pane_policy_pin_findings(head_tree, pin_tree, pin_sha))
             changed_by_crate = changed_built_ffi_files(repo, pin_sha, rev, head_graph, not_built_dirs)
             changed_files = [path for paths in changed_by_crate.values() for path in paths]
             if changed_files:
