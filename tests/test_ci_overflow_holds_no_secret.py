@@ -196,6 +196,13 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                          "'ubuntu-24.04' }}"), [])
         self.assertEqual(foreign_runners("${{ github.run_attempt == 1 && 'cmux-need-gate' || 'depot-ubuntu-24.04' }}"),
                          ["depot-ubuntu-24.04"])
+        split = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                 "fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next-batch/debounce'] || vars.CI_OVERFLOW_LINUX || "
+                 "'cmux-linux' }}")
+        self.assertEqual(foreign_runners(split), [])
+        self.assertEqual(foreign_runners(split.replace("'cmux-linux'", "'depot-ubuntu-24.04'")), ["depot-ubuntu-24.04"])
+        self.assertEqual(foreign_runners("${{ fromJSON(vars.X || '[\"depot-ubuntu-24.04\"]')[0] || 'cmux-linux' }}"),
+                         ['["depot-ubuntu-24.04"]'])
         self.assertEqual(kept_secret({}, {"env": {"K": "${{ secrets.APPLE_SIGNING_P12 }}"}}), "secrets.APPLE_SIGNING_P12")
         self.assertEqual(kept_secret({}, {"environment": "production"}), "environment production")
         self.assertIsNone(kept_secret({}, {"env": {"K": "${{ secrets.CMUX_BOT_APP_KEY }}"}}))
