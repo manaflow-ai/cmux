@@ -2396,6 +2396,10 @@ final class ChatScrollBench: NSObject {
             if let at = stats.eventAtMs { event["atMs"] = num(at, 0) }
             if !stats.eventDid.isEmpty { event["did"] = stats.eventDid }
             line["event"] = event
+            if ChatShiftRecorder.keepsNotes {
+                line["notes"] = ChatShiftRecorder.noteLog
+                ChatShiftRecorder.noteLog = []
+            }
         }
         if watches {
             var seen: [String: Any] = ["kind": "none"]

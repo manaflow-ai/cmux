@@ -662,6 +662,14 @@ final class ChatTranscriptCollectionView: UICollectionView {
     /// An animated scroll is starting and where it ends (`ChatTranscriptList.picturesToward`).
     var animatedTarget: ((CGFloat) -> Void)?
 
+    override var bounds: CGRect {
+        didSet {
+            // A bench run that keeps notes: who moved the page by more than a snap.
+            guard ChatShiftRecorder.keepsNotes, abs(bounds.origin.y - oldValue.origin.y) > 40 else { return }
+            ChatShiftRecorder.cause(String(format: "page %.0f>%.0f by ", Double(oldValue.origin.y), Double(bounds.origin.y)) + ChatShiftRecorder.callers())
+        }
+    }
+
     override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
         if animated { animatedTarget?(contentOffset.y) }
         if animated, ChatMotionLog.isOn {
