@@ -484,7 +484,7 @@ impl Mux {
                 let checkpoint_key = format!("auto_checkpoint_{head}");
                 steps
                     .time("checkpoint", || {
-                        self.create_journal_checkpoint("journal-maintenance", &checkpoint_key)
+                        self.create_journal_boundary("journal-maintenance", &checkpoint_key)
                     })?
                     .checkpoint
                     .source_sequence
@@ -854,10 +854,43 @@ impl Mux {
         }
     }
 
+    /// A checkpoint that stores the session's state (version 1): what a client asks for with
+    /// `session.journal.checkpoint.create`. It is refused past the terminal limit.
     pub(crate) fn create_journal_checkpoint(
         &self,
         origin: &str,
         idempotency_key: &str,
+    ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
+        self.create_checkpoint_row(
+            origin,
+            idempotency_key,
+            crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
+            crate::journal_checkpoint::capture,
+        )
+    }
+
+    /// A boundary checkpoint (version 2, `journal_checkpoint/boundary.rs`): the daemon's own,
+    /// for journal maintenance, a terminal host's reconnect and shutdown. It stores no session
+    /// state and has no terminal limit, so its cost does not grow with the session.
+    pub(crate) fn create_journal_boundary(
+        &self,
+        origin: &str,
+        idempotency_key: &str,
+    ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
+        self.create_checkpoint_row(
+            origin,
+            idempotency_key,
+            crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION,
+            crate::journal_checkpoint::capture_boundary,
+        )
+    }
+
+    fn create_checkpoint_row(
+        &self,
+        origin: &str,
+        idempotency_key: &str,
+        reducer_version: u32,
+        capture: fn(&Mux) -> anyhow::Result<crate::journal_checkpoint::CapturedCheckpoint>,
     ) -> anyhow::Result<crate::workspace_registry::JournalCheckpointCommit> {
         let mut last_error = None;
         for attempt in 0..crate::journal_checkpoint::MAX_CHECKPOINT_CAPTURE_ATTEMPTS {
@@ -869,7 +902,7 @@ impl Mux {
             {
                 return Ok(commit);
             }
-            let captured = match crate::journal_checkpoint::capture(self) {
+            let captured = match capture(self) {
                 Ok(captured) => captured,
                 Err(error)
                     if crate::journal_checkpoint::capture_error_is_retryable(&error)
@@ -888,7 +921,7 @@ impl Mux {
                 .unwrap_or_else(PoisonError::into_inner)
                 .create_journal_checkpoint(
                     captured.source_sequence,
-                    crate::journal_checkpoint::JOURNAL_REDUCER_VERSION,
+                    reducer_version,
                     &captured.state,
                     &captured.blobs,
                     origin,
@@ -927,7 +960,15 @@ impl Mux {
             .unwrap()
             .journal_checkpoint(selector)?
             .with_context(|| format!("journal checkpoint {selector:?} does not exist"))?;
-        let mut reducer = crate::journal_checkpoint::RestoreReducer::new(&checkpoint)?;
+        let mut reducer =
+            if checkpoint.reducer_version == crate::journal_checkpoint::JOURNAL_BOUNDARY_VERSION {
+                // A boundary row stored no state: it is built now, and the records from the row
+                // to it are read for their terminal streams (`journal_checkpoint/boundary.rs`).
+                let built = crate::journal_checkpoint::built_state(self)?;
+                crate::journal_checkpoint::RestoreReducer::from_built_state(&checkpoint, built)?
+            } else {
+                crate::journal_checkpoint::RestoreReducer::new(&checkpoint)?
+            };
 
         let database_path = self
             .workspace_registry

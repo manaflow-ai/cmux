@@ -121,11 +121,10 @@ public final class HomeChiefSettingsView: NSView {
     var listedAnswer: CmuxNextSettings.JSONValue?
     /// The harness ids ``listedAnswer`` offers, for the brain's own titles.
     var listedHarnesses: [String] { listedAnswer.map { HomeChiefBackendList.parse($0).map(\.id) } ?? [] }
-    /// The harness ids the person has set up (``HomeChiefBackendList/setUp(models:harnesses:)``), which
-    /// the Harness picker offers alone, as Settings > Chief does; nil or empty offers every harness. The app sets it.
-    public var setUpHarnesses: @MainActor () async -> Set<String>? = { nil }
-    /// What ``setUpHarnesses`` last returned.
-    var setUp: Set<String>?
+    /// This Mac's model catalog (`_acpmux/models`): the Model and Effort rows until the brain lists its own.
+    package var listModels: @MainActor () async -> CmuxNextSettings.JSONValue? = { nil }
+    /// What ``listModels`` last returned, as the daemon's JSON type the catalog readers take.
+    var catalog: CmuxNextDaemon.JSONValue?
     /// Connect other models…, the Harness picker's last item: the app opens Settings > Models.
     public var onConnectModels: () -> Void = {}
     /// Renames the Chief: the daemon's set-title op for a Chief of this Mac, the account's
@@ -295,18 +294,6 @@ public final class HomeChiefSettingsView: NSView {
         hostSeparator.isHidden = hidden
         guard hostSwitch.isHidden != hidden else { return }
         hostSwitch.isHidden = hidden
-        onResize()
-    }
-
-    /// The Harness row only for a brain whose harness the owner picks (not a hosted cloud Chief's).
-    func showHarnessRow() {
-        let hidden = !source.choosesHarness
-        guard let row = harness.superview, row.isHidden != hidden else { return }
-        row.isHidden = hidden
-        if hidden {
-            harnessHint.isHidden = true
-            harnessHintContainer?.isHidden = true
-        }
         onResize()
     }
 

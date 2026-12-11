@@ -36,6 +36,10 @@ SESSION_VARS = ("IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
 
 # reach HOST CMD: the broker relay. Over CAP bytes it refuses, as the relay does; it never passes stdin on.
 REACH = f"""#!/usr/bin/env bash
+if [[ "$1" == unreachable ]]; then
+  echo "reach: unreachable: the broker relay refused this host" >&2
+  exit 1
+fi
 shift
 cmd="$*"
 n="$(printf %s "$cmd" | wc -c | tr -d ' ')"
@@ -147,6 +151,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertGreaterEqual((self.co / "scripts/ios-live/host.sh").stat().st_size, 100_000)
         r = self.ok("slots")
         self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: 1 of 1\n", r.stdout)
         self.assertEqual(r.stderr, "")
         big = self.sizes()
         self.assertEqual(len(big), 1)  # one round trip
@@ -155,6 +160,19 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.ok("slots")
         self.assertEqual(self.sizes(), big)
         self.assertLess(big[0], 4096)
+
+    def test_slots_marks_partial_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable,fakehost")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: unknown (1 of 1 on 1 of 2 hosts)\n", r.stdout)
+        self.assertIn("unreachable did not report slots", r.stderr)
+
+    def test_slots_marks_unavailable_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout, "free: unknown (no host reported slots)\n")
+        self.assertIn("unreachable did not report slots", r.stderr)
 
     def test_cached_by_sha_then_no_git_needed(self) -> None:
         sha = git(self.co, "rev-parse", "HEAD")

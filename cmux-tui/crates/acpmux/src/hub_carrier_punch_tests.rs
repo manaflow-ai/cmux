@@ -27,11 +27,42 @@ fn candidates_are_lan_v4_global_v6_and_the_mapping_never_tailscale_or_link_local
             .map(|ip| ip.parse().unwrap())
             .collect();
     let candidates = local_candidates(40000, addresses, Some(mapped));
-    let want: Vec<SocketAddr> = ["198.51.100.4:41000", "[2001:db8::5]:40000", "192.168.1.20:40000"]
-        .iter()
-        .map(|a| a.parse().unwrap())
-        .collect();
-    assert_eq!(candidates, want, "the mapping first, then IPv6, then LAN IPv4, once each");
+    let want: Vec<SocketAddr> =
+        ["100.64.0.1:40000", "198.51.100.4:41000", "[2001:db8::5]:40000", "192.168.1.20:40000"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect();
+    assert_eq!(candidates, want, "tailnet first, then the mapping, IPv6, LAN IPv4, once each");
+}
+
+/// Two machines whose only working path is the tailnet (their public and LAN addresses drop
+/// every SYN) punch over it: each offers its tailnet address first, ahead of a cap that 15 VM
+/// bridge addresses would otherwise fill, and the other opens toward it. Leo, 2026-12-10: "if
+/// they have access to our wifi/tailnet then they can communicate. simple".
+#[test]
+fn tailnet_addresses_are_offered_first_and_opened_toward() {
+    for ip in ["100.88.1.2", "100.127.255.1", "fd7a:115c:a1e0::9d36:c942"] {
+        assert!(tailnet_ip(ip.parse().unwrap()), "{ip}");
+        assert!(
+            !candidate_ip(ip.parse().unwrap()),
+            "{ip}: offered as tailnet, not as LAN or public"
+        );
+    }
+    for ip in ["100.63.0.1", "100.128.0.1", "10.0.0.1", "fd01:cafe::1"] {
+        assert!(!tailnet_ip(ip.parse().unwrap()), "{ip}");
+    }
+    let mut addresses: Vec<IpAddr> = vec!["203.0.113.9".parse().unwrap()];
+    addresses.extend((0..15).map(|i| format!("fd01:cafe:{i:x}::1").parse::<IpAddr>().unwrap()));
+    addresses.push("100.88.1.2".parse().unwrap());
+    addresses.push("fd7a:115c:a1e0::5".parse().unwrap());
+    let offered = local_candidates(47791, addresses, None::<SocketAddr>);
+    assert_eq!(offered.len(), MAX_CANDIDATES);
+    assert_eq!(offered[0], "100.88.1.2:47791".parse().unwrap());
+    assert_eq!(offered[1], "[fd7a:115c:a1e0::5]:47791".parse().unwrap());
+    let toward = usable_toward_from(&offered, |_| false);
+    assert_eq!(&toward[..2], &offered[..2], "the far side opens toward the tailnet first");
+    let own: IpAddr = "100.88.1.2".parse().unwrap();
+    assert!(!usable_toward_from(&offered, |ip| ip == own).contains(&offered[0]), "never our own");
 }
 
 #[test]

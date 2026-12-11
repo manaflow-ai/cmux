@@ -86,7 +86,7 @@ pub struct Slot {
     pub parent: Option<String>,
     pub frame: Frame,
     pub kind: Kind,
-    /// A group header whose group is collapsed (it may still show a kept member row under it).
+    /// A group header whose group is collapsed (it draws no member row under it).
     #[serde(default)]
     pub collapsed: bool,
 }
