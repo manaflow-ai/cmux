@@ -66,6 +66,51 @@ class ElasticRunnerClaim(unittest.TestCase):
         self.assertEqual((pathlib.Path(disk) / "target/release/obj.o").read_text(), "built\n")
         self.assertFalse((self.root / "host-2-el-0a1b2c3d").exists())
 
+    def leave_recorded_cross_tree(
+        self, owner: str, stamp: str, age: int, *, pruned: bool = False
+    ) -> pathlib.Path:
+        disk = self.root / owner / TRIPLE
+        target = disk / "target"
+        target.mkdir(parents=True)
+        (target / ".machine-channel-warm-source").write_text("a" * 40 + "\n")
+        (target / ".machine-channel-warm-toolchain").write_text(stamp)
+        if not pruned:
+            obj = target / TRIPLE / "release/deps/libfixture.rlib"
+            obj.parent.mkdir(parents=True)
+            obj.write_text(owner)
+        os.utime(disk, (age, age))
+        return disk
+
+    def test_compatible_older_tree_beats_newer_unusable_tree(self) -> None:
+        for pruned in (False, True):
+            with self.subTest(pruned=pruned):
+                older = self.leave_recorded_cross_tree("host-2-el-old", "fixture", 100)
+                newer = self.leave_recorded_cross_tree(
+                    "host-2-el-newer", "fixture" if pruned else "other", 200, pruned=pruned
+                )
+                disk = pathlib.Path(self.pool_dir(
+                    "host-2-el-current", MACHINE_CHANNEL_WARM_TOOLCHAIN="fixture"
+                ))
+                self.assertEqual(
+                    (disk / "target" / TRIPLE / "release/deps/libfixture.rlib").read_text(),
+                    "host-2-el-old",
+                )
+                self.assertFalse(older.exists())
+                self.assertTrue(newer.exists())
+                shutil.rmtree(self.root)
+
+    def test_compatible_live_tree_stays_with_its_owner(self) -> None:
+        live = self.leave_recorded_cross_tree("host-2-el-live", "fixture", 200)
+        self.leave_recorded_cross_tree("host-2-el-older", "fixture", 100)
+        disk = pathlib.Path(self.pool_dir(
+            "host-2-el-current", MACHINE_CHANNEL_WARM_TOOLCHAIN="fixture", ALIVE="host-2-el-live"
+        ))
+        self.assertTrue(live.exists())
+        self.assertEqual(
+            (disk / "target" / TRIPLE / "release/deps/libfixture.rlib").read_text(),
+            "host-2-el-older",
+        )
+
     def test_a_live_units_tree_is_never_taken(self) -> None:
         obj = self.leave_tree("host-2-el-0a1b2c3d")
         disk = self.pool_dir("host-2-el-3193b694", ALIVE="host-2-el-0a1b2c3d")

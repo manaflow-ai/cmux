@@ -103,22 +103,41 @@ unit_gone() {
     [[ "$state" == inactive || "$state" == failed ]] || return 1
   done
 }
-# The newest tree a gone elastic unit left for TRIPLE moves (one rename, so two jobs never get the same one) to
-# this unit's own path; pool_disk and the rest key on RUNNER_NAME as for any pool slot.
+# Prefer a compatible cross-target payload before taking the newest abandoned tree.
+# A recorded tree may have been pruned, or built with another toolchain. The
+# fallback still permits recovering partial/unrecorded state as before.
+claim_candidate_ready() {
+  local target="$1/target" triple="$2" recorded=""
+  [[ -f "$target/.machine-channel-warm-source" && ! -L "$target/.machine-channel-warm-source" \
+     && -d "$target/$triple" && ! -L "$target/$triple" \
+     && -n "$(ls -A "$target/$triple" 2>/dev/null)" ]] || return 1
+  if [[ -f "$target/.machine-channel-warm-toolchain" && ! -L "$target/.machine-channel-warm-toolchain" ]]; then
+    recorded="$(head -c 4096 "$target/.machine-channel-warm-toolchain" 2>/dev/null)" || return 1
+  fi
+  [[ "$recorded" == "${MACHINE_CHANNEL_WARM_TOOLCHAIN:-}" ]]
+}
+
+# One rename, so two jobs never claim the same tree. Within each tier, newest
+# comes first. Never move a live unit's tree, even when its cache is compatible.
 claim_tree() {
-  local mine cand owner
+  local mine cand owner tier
   mine="$(pool_root)/$RUNNER_NAME/$1"
   [[ ! -e "$mine" ]] && elastic_runner && command -v systemctl >/dev/null 2>&1 || return 0
-  while IFS= read -r cand; do
-    owner="$(basename "$(dirname "$cand")")"
-    [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
-    mkdir -p "$(dirname "$mine")"
-    if mv -T "$cand" "$mine" 2>/dev/null; then
-      rmdir "$(dirname "$cand")" 2>/dev/null || true
-      echo "pool warm target: claimed the tree $owner left" >&2
-      return 0
-    fi
-  done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+  for tier in ready fallback; do
+    while IFS= read -r cand; do
+      if [[ "$tier" == ready ]]; then
+        claim_candidate_ready "$cand" "$1" || continue
+      fi
+      owner="$(basename "$(dirname "$cand")")"
+      [[ "$owner" != "$RUNNER_NAME" && "$owner" == *-el-* ]] && unit_gone "$owner" || continue
+      mkdir -p "$(dirname "$mine")"
+      if mv -T "$cand" "$mine" 2>/dev/null; then
+        rmdir "$(dirname "$cand")" 2>/dev/null || true
+        echo "pool warm target: claimed the tree $owner left" >&2
+        return 0
+      fi
+    done < <(ls -1dt "$(pool_root)"/*/"$1" 2>/dev/null)
+  done
 }
 
 if [[ "${1:-}" == pool-dir ]] && (($# == 2)); then
