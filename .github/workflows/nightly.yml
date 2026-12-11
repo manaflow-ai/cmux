@@ -7031,7 +7031,8 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
-        if: *same-if-54
+        # Why: docs/ci/nightly-workflow-notes/2026-12-11-a-built-signer-finishes.md
+        if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && needs.nightly-next-build.outputs.app_sha256 == ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: *pool-spares-r1
