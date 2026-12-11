@@ -170,7 +170,7 @@ fn words_before(text: &[u16], start: usize, max: usize) -> Vec<String> {
         while at > 0 {
             match ascii(unit(text, at - 1)) {
                 Some(b' ' | b'\t' | b'`' | b'*' | b'(' | b'"' | b'\'' | b'=' | b',' | b'#') => {
-                    at -= 1
+                    at -= 1;
                 }
                 Some(b':') => at -= 1,
                 _ => break,
@@ -398,7 +398,7 @@ impl Store {
                 }
                 (_, Some(repo)) => out.push(ProseId { start, end, kind: IdKind::Commit { repo } }),
                 (Some(false), None) => {
-                    out.push(ProseId { start, end, kind: IdKind::Commit { repo: None } })
+                    out.push(ProseId { start, end, kind: IdKind::Commit { repo: None } });
                 }
                 (None, None) => {}
             }
