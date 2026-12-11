@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == workflow_dispatch
+    if: github.event_name == 'workflow_dispatch'
     # The callee declares attestation permissions for its npm attest job, which this bench never runs
     # (package_npm false); GitHub still checks the caller allows them at startup.
     permissions:
