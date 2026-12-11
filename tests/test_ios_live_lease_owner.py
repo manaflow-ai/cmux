@@ -78,7 +78,10 @@ class IosLiveLeaseOwner(unittest.TestCase):
                         XDG_CACHE_HOME=str(self.tmp / "cache"), IOS_LIVE_HOSTS="fakehost",
                         IOS_LIVE_SLOTS_PER_HOST="3",
                         # No launchd supervisor: on a Mac, slot-take would load one for the scratch host's HOME.
-                        IOS_LIVE_SUPERVISE="0")
+                        IOS_LIVE_SUPERVISE="0",
+                        # A test run starts here, whatever Security session runs these tests (a root one starts it in
+                        # the GUI domain: the test below).
+                        IOS_LIVE_TEST_SESSION="here")
         self.checkouts = {}
         for name in ("a", "b"):
             d = self.tmp / f"checkout-{name}"
@@ -175,6 +178,34 @@ class IosLiveLeaseOwner(unittest.TestCase):
         self.assertEqual(r.stdout.strip().splitlines()[-1], "roomy/2", r.stderr)
         self.assertIn("ios-live: full: Data 12 GiB free, under the 40 GiB floor; no new slot here", r.stderr)
 
+    def test_a_controller_member_host_takes_no_slot_and_runs_nothing(self) -> None:
+        # A signing-only Mac that holds a build controller member's secrets, still named in ios-live's pool list: a take
+        # could build and run any agent's patch beside those secrets. host.sh sees the member's directory
+        # (IOS_LIVE_MEMBER_DIR here) and takes no slot, starts no test run and warms nothing; the take goes on to the
+        # next host and says why.
+        hosts = self.tmp / "hosts"
+        hosts.mkdir()
+        (self.tmp / "bin" / "reach").write_text(
+            '#!/usr/bin/env bash\nh="$1"; shift\nmkdir -p "$FAKE_HOSTS/$h"\n'
+            'HOME="$FAKE_HOSTS/$h" IOS_LIVE_MEMBER_DIR="$FAKE_HOSTS/$h.member" '
+            'CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec bash -c "$*"\n')
+        env = dict(FAKE_HOSTS=str(hosts), IOS_LIVE_HOSTS="member,other")
+        # Before: with no member directory the first host serves a slot.
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "member/1")
+        (hosts / "member.member").mkdir()
+        r = self.call("b", "lease", "take", **env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip().splitlines()[-1], "other/1")
+        self.assertIn("ios-live: member: signing_only: a build controller member holds its secrets here", r.stderr)
+        self.assertNotIn("every slot is held", r.stderr)
+        # The holder there runs no test, and her next take moves her to the next host.
+        r = self.call("a", "test", "--ref", "0" * 40, "test", **env)
+        self.assertEqual(r.returncode, 3, f"{r.stdout}\n{r.stderr}")
+        self.assertIn("signing_only: a build controller member holds its secrets here", r.stderr)
+        self.assertIn("no test run here", r.stderr)
+        self.assertFalse((hosts / "member" / "ios-live" / "slots" / "1" / "tests").exists())
+        self.assertEqual(self.ok("a", "lease", "take", **env).splitlines()[-1], "other/2")
+
     # A slot test run that ends with no result. aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free, the run
     # died, and writing tests/ID/rc failed too ("No space left on device"), so `ios-live test` polled for 30-60 min. Each
     # of these hung the client before (or read a run that never tested as a test result); now the client stops with
@@ -269,6 +300,46 @@ class IosLiveLeaseOwner(unittest.TestCase):
         (run,) = list(tests.iterdir())
         self.assertEqual((run / "rc").read_text().strip(), "4")
         self.assertFalse((run / "rc.pending").exists())
+
+    def test_a_root_security_session_starts_the_run_in_the_gui_domain(self) -> None:
+        # cmux28/2, run 20261205T231944Z-13980: reach landed in a Tailscale SSH login, the root Security session, so
+        # the run's Mac app read the system domain's default keychain (System.keychain) and every Keychain write got
+        # errSecWrPerm (-61): "paired phones not saved: keychainRefused". Such a run now starts as a one-shot launchd
+        # job in the user's GUI domain, with the caller's environment, and is booted out once it has ended.
+        log = self.tmp / "launchctl.log"
+        fake = self.tmp / "launchd-bin"
+        fake.mkdir()
+        (fake / "launchctl").write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, plistlib, subprocess, sys\n"
+            "a = sys.argv[1:]\n"
+            "with open(os.environ['FAKE_LAUNCHCTL_LOG'], 'a') as f:\n"
+            "    f.write(' '.join(a[:2] + ([plistlib.load(open(a[2], 'rb'))['Label']] if a[0] == 'bootstrap' else []))"
+            " + '\\n')\n"
+            "if a[0] == 'bootstrap':\n"
+            "    job = plistlib.load(open(a[2], 'rb'))\n"
+            "    assert oct(os.stat(a[2]).st_mode & 0o777) == '0o600'\n"
+            "    subprocess.Popen(job['ProgramArguments'], env=job['EnvironmentVariables'], cwd=job['WorkingDirectory'],\n"
+            "                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "                     start_new_session=True)\n")
+        (fake / "launchctl").chmod(0o755)
+        client, tests = self.start_test(IOS_LIVE_TEST_SESSION="gui", FAKE_STEP_RC="4", FAKE_LAUNCHCTL_LOG=str(log),
+                                        PATH=f"{fake}{os.pathsep}{self.env['PATH']}")
+        self.wait_started(client)
+        (self.tmp / "go").touch()
+        rc, out, err = self.finish(client)
+        self.assertEqual(rc, 4, f"{out}\n{err}")
+        self.assertRegex(out, r"ios-live: test \S+ exit 4; waited ")
+        (run,) = list(tests.iterdir())
+        self.assertEqual((run / "rc").read_text().strip(), "4")
+        self.assertIn("the run starts in gui/", (run / "run.log").read_text())
+        label = f"com.cmux.ios-live.test.{run.name}"
+        calls = log.read_text().splitlines()
+        self.assertIn(f"bootstrap gui/{os.getuid()} {label}", calls)
+        self.assertIn(f"bootout gui/{os.getuid()}/{label}", calls)
+        # The plist held the caller's environment: gone once launchd has it; the label goes with the bootout.
+        self.assertFalse((run / "launchd.plist").exists())
+        self.assertFalse((run / "launchd-label").exists())
 
     def host_status(self, run: Path, **extra: str) -> subprocess.CompletedProcess:
         """host.sh test-status for slot 1's run RUN, as the client's reach call runs it on the host."""

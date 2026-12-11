@@ -173,12 +173,53 @@ impl Stopped {
 /// Run until the process is stopped, reconnecting with backoff. Returns only when
 /// retrying cannot help ([`Stopped`]).
 pub async fn run(config: HostConfig) -> Result<Stopped> {
-    run_with_changes(config, crate::netwatch::changes()).await
+    run_with_changes(config, crate::netwatch::changes(), control::going_offline_requests()).await
+}
+
+/// How long hostd waits for the service to keep a `going_offline` before it answers the app
+/// anyway: under the app's own wait (a quit has a deadline), and far over a healthy round trip.
+pub const OFFLINE_WAIT: Duration = Duration::from_millis(250);
+
+/// Says each `going_offline` the app sends on the signaling socket that is open then, and answers
+/// the app `went_offline` (PROTOCOL.md "Why a Mac is offline"). With no socket open there is
+/// nothing to say it on: answered at once, not kept.
+async fn say_offline(
+    signaling: tokio::sync::watch::Receiver<Option<SignalingClient>>,
+    mut requests: tokio::sync::broadcast::Receiver<control::OfflineReason>,
+) {
+    loop {
+        let reason = match requests.recv().await {
+            Ok(reason) => reason,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+        };
+        let current = signaling.borrow().clone();
+        let noted = said_offline(current, reason).await;
+        control::emit(&Event::WentOffline { reason, noted });
+    }
+}
+
+/// Says `reason` on `signaling` and waits up to [`OFFLINE_WAIT`] for the service to keep it.
+async fn said_offline(signaling: Option<SignalingClient>, reason: control::OfflineReason) -> bool {
+    let Some(signaling) = signaling else {
+        tracing::info!(reason = reason.as_str(), "going offline with no signaling socket; nothing to tell");
+        return false;
+    };
+    let started = std::time::Instant::now();
+    let note = signaling.going_offline(reason.as_str(), OFFLINE_WAIT).await;
+    tracing::info!(
+        reason = reason.as_str(),
+        ?note,
+        waited_ms = started.elapsed().as_millis() as u64,
+        "said going offline"
+    );
+    matches!(note, cmux_mobile_link::signaling::OfflineNote::Noted(_))
 }
 
 async fn run_with_changes(
     config: HostConfig,
     mut changes: tokio::sync::watch::Receiver<u64>,
+    offline: tokio::sync::broadcast::Receiver<control::OfflineReason>,
 ) -> Result<Stopped> {
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
@@ -220,6 +261,8 @@ async fn run_with_changes(
     // This Mac reaching the person's other machines through the same warm
     // socket (`link_socket.rs`); only with the app, which holds the identity key.
     let (signaling_now, signaling_watch) = tokio::sync::watch::channel(None::<SignalingClient>);
+    // The app's word before it lets hostd go, said on the socket open then.
+    let _offline = AbortTask(tokio::spawn(say_offline(signaling_watch.clone(), offline)));
     let _machine_link = services.pairing.as_ref().map(|pairing| {
         let dialer = Arc::new(crate::link_socket::Dialer {
             device_id: config.device_id.clone(),
@@ -235,6 +278,8 @@ async fn run_with_changes(
         });
         let path = crate::link_socket::socket_path(&services.daemon_socket());
         AbortTask(tokio::spawn(async move {
+            // A cold Mac: its folder is the daemon's, which a daemon still starting may not have made.
+            crate::daemon_ready::ready().await;
             if let Err(error) = crate::link_socket::serve(path, dialer).await {
                 tracing::warn!("machine link socket stopped: {error:#}");
             }
@@ -341,6 +386,7 @@ async fn connect_once(
         .await
         .context("POST /v1/devices")?;
     tracing::info!(device = %device, "registered");
+    crate::standby_setup::mark_registered();
     let signaling = SignalingClient::connect_in(
         &config.base_url,
         &token,
@@ -463,7 +509,7 @@ fn mailbox_for(
         applier: Arc::new(crate::mailbox_apply::LiveApplier {
             acpmux: services.acpmux.clone(),
             daemon_socket,
-            chief_socket: services.chief_socket.clone(),
+            chief_socket: services.chief_socket.as_ref().map(|chief| chief.path.clone()),
             session_exposure,
         }),
     }))
@@ -734,21 +780,8 @@ async fn answer_session(
         _ => None,
     };
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
-    let mut drops = control::drops();
     let removable = connected.link.clone();
-    let phone = peer.device_id.to_lowercase();
-    let drop_watch = tokio::spawn(async move {
-        loop {
-            match drops.recv().await {
-                Ok(id) if id == phone => {
-                    removable.close("removed");
-                    return;
-                }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(_) => return,
-            }
-        }
-    });
+    let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
         if first {
@@ -779,9 +812,67 @@ async fn answer_session(
     control::emit(&Event::PhoneDown { session_id, reason });
 }
 
+/// Runs `close` once the app removes `phone` ([`control::drops`]): the phone's link ends, and with
+/// it every channel spliced over it, its daemon lane included (T45: a removed phone keeps no lane
+/// into the Mac's agents). A missed removal may have been for this phone, so a lagged watch
+/// closes too: a new auth checks the current approved-device list before any more channels open.
+fn close_on_removal(phone: &str, close: impl FnOnce() + Send + 'static) -> tokio::task::JoinHandle<()> {
+    let mut drops = control::drops();
+    let phone = phone.to_lowercase();
+    tokio::spawn(async move {
+        if drop_watch_requires_reauthentication(&mut drops, &phone).await {
+            close();
+        }
+    })
+}
+
+async fn drop_watch_requires_reauthentication(
+    drops: &mut tokio::sync::broadcast::Receiver<String>,
+    phone: &str,
+) -> bool {
+    loop {
+        match drops.recv().await {
+            Ok(id) if id == phone => return true,
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return true,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T45: removing a phone ends its link (and so its daemon lane); another phone's removal
+    /// leaves it, and the id matches whatever its case.
+    #[tokio::test]
+    async fn removing_a_phone_closes_its_link_and_no_other() {
+        let (closed_tx, mut closed) = tokio::sync::oneshot::channel();
+        let watch = close_on_removal("4F1C2B7A-T45-REMOVAL", move || {
+            let _ = closed_tx.send(());
+        });
+        tokio::task::yield_now().await;
+        control::drop_phone_for_test("another-t45-phone");
+        let other = tokio::time::timeout(std::time::Duration::from_millis(100), &mut closed).await;
+        assert!(other.is_err(), "another phone's removal closed this link");
+        control::drop_phone_for_test("4f1c2b7a-t45-removal");
+        tokio::time::timeout(std::time::Duration::from_secs(5), closed)
+            .await
+            .expect("the removal closed the link")
+            .unwrap();
+        watch.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lagged_drop_watch_requires_reauthentication() {
+        let (sender, mut drops) = tokio::sync::broadcast::channel(2);
+        sender.send("removed-phone".to_owned()).unwrap();
+        sender.send("other-phone-1".to_owned()).unwrap();
+        sender.send("other-phone-2".to_owned()).unwrap();
+
+        assert!(drop_watch_requires_reauthentication(&mut drops, "removed-phone").await);
+    }
 
     #[test]
     fn a_4002_close_is_a_removal() {

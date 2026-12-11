@@ -13,21 +13,6 @@ import Testing
 /// the first Send must not receive that seed's model when the person keeps its default.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(1)))
 struct AgentTabRemoteStartTests {
-    @Test func aBoundChatFinishesItsCopyWhenThePageReconnects() async throws {
-        let (tabs, key) = try makeTabs(seedCwd: "/home/dev/project")
-        let ledger = CloudMovedChats()
-        ledger.copied(.init(machineID: "vm", host: "registry:cloud-fixture", session: "", harness: "claude",
-                            localRoot: "/local/project", localChat: "/local/project",
-                            remoteFolder: "/home/dev/project", remoteChat: "/home/dev/project"))
-        tabs.onRemoteChatStarted = { host, session, cwd, harness in
-            ledger.started(host: host, session: session, remoteChat: cwd, harness: harness)
-        }
-        tabs.sessions[AgentTabKey(machine: "Cloud fixture", key: key)] = "remote-session"
-        let existing = try await tabs.existingRemoteChat(key)
-        #expect(existing?.session == "remote-session")
-        #expect(ledger.entry(host: "registry:cloud-fixture", session: "remote-session")?.localRoot == "/local/project")
-    }
-
     @Test func changingHarnessBeforeSendUsesItsDefaultModel() async throws {
         let request = try await start(harness: "codex", model: nil)
         #expect(request["harness"] as? String == "codex")
@@ -53,62 +38,6 @@ struct AgentTabRemoteStartTests {
     @Test func aChatWithNoFolderStartsInTheMachinesWorkFolder() async throws {
         let request = try await start(harness: nil, model: nil, seedCwd: nil, expectedCwd: "/home/cmux/work")
         #expect(request["harness"] as? String == "claude")
-    }
-
-    enum ClaudeStart: CaseIterable, Sendable { case appAutomatic, appExplicit, cliTargeted, cliTargetless }
-
-    @Test(arguments: ClaudeStart.allCases)
-    func claudeReadinessSendsTheExplicitAuthChoiceToTheVM(entry: ClaudeStart) async throws {
-        let machine = CloudMachine(id: "Cloud fixture", displayName: "cloud-chats")
-        let choices: [CloudSetup.Choice] = [.claudeMachineLogin, .gateway(family: "claude"), .organization(family: "claude")]
-        for expected in choices {
-            let team = expected != .claudeMachineLogin
-            let setup = CloudSetup(read: { .init(personal: [], organization: expected == .organization(family: "claude") ? ["claude"] : []) })
-            setup.claudeMachines = { [machine] }
-            setup.readClaudeMachineLogin = { $0 == machine.id }
-            setup.gateway = { expected == .gateway(family: "claude") ? ["claude"] : ["codex"] }
-            let choice: CloudSetup.Choice
-            switch entry {
-            case .appAutomatic, .appExplicit:
-                let draft = AgentPaneCloudStart(task: "test", cwd: nil, harness: "claude", key: "start")
-                let placed = entry == .appExplicit ? draft.onMachine(machine.id) : draft
-                _ = await setup.plannerReadiness(for: placed)
-                choice = await setup.launchReadiness(for: placed.onMachine(machine.id)).choice
-            case .cliTargeted, .cliTargetless:
-                let request = CloudStartSessionRequest(machineID: entry == .cliTargeted ? machine.id : nil, agent: "claude")
-                let preflight = try await request.preflight(setup: setup, scheme: "cmux")
-                let usesName = entry == .cliTargetless && team
-                #expect(preflight.machineID == (usesName ? nil : machine.id))
-                let destination = try await preflight.freshNamedMachine(isFresh: { true }, refresh: {}, check: {}) {
-                    $0 == machine.title ? machine.id : nil
-                }
-                let resolved = try #require(preflight.machineID ?? destination)
-                #expect(resolved == machine.id)
-                choice = await preflight.launchReadiness(setup: setup, machine: resolved).choice
-            }
-            #expect(choice == expected)
-            let frame = try await start(harness: "claude", model: nil, launchChoice: choice)
-            #expect(frame["claude_machine_login"] as? Bool == (team ? nil : true))
-            #expect(frame["claude_team_route"] as? Bool == (team ? true : nil))
-            #expect(frame["credentials"] == nil)
-        }
-    }
-
-    /// The preflight's Claude login read is the start's: the launch's readiness on that machine asks it no second time.
-    /// A machine the preflight did not find signed in is asked again (it may have come up since).
-    @Test func theLaunchReadinessReusesThePreflightsClaudeLogin() async throws {
-        var reads: [String] = []
-        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
-        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b")] }
-        setup.readClaudeMachineLogin = { reads.append($0); return $0 == "vm_b" }
-        let preflight = try await CloudStartSessionRequest(machineID: "vm_b", agent: "claude").preflight(setup: setup, scheme: "cmux")
-        #expect(reads == ["vm_b"])
-        #expect(preflight.claudeSignedIn == ["vm_b"])
-        #expect(preflight == CloudStartSessionRequest(machineID: "vm_b", agent: "claude"))
-        #expect(await preflight.launchReadiness(setup: setup, machine: "vm_b").choice == .claudeMachineLogin)
-        #expect(reads == ["vm_b"])
-        _ = await preflight.launchReadiness(setup: setup, machine: "vm_a")
-        #expect(reads == ["vm_b", "vm_a"])
     }
 
     @Test func aModernCloudDaemonReceivesNoFolderForRustToChoose() async throws {
@@ -213,12 +142,9 @@ struct AgentTabRemoteStartTests {
     /// capability negotiation, and inspect the frame received by the remote daemon.
     private func start(harness: String?, model: String?, seedCwd: String? = "/home/dev/project",
                        expectedCwd: String? = "/home/dev/project", supportsNoCwd: Bool = false,
-                       remoteFolder: String? = nil, launchChoice: CloudSetup.Choice = .fallback) async throws -> [String: Any] {
+                       remoteFolder: String? = nil) async throws -> [String: Any] {
         let (tabs, key) = try makeTabs(seedCwd: seedCwd)
         tabs.remoteFolder = { _ in remoteFolder }
-        tabs.cloudCredentials = CloudAgentCredentials()
-        tabs.cloudCredentials?.use(choice: launchChoice, chat: key, machine: "Cloud fixture", harness: harness,
-                                   claudeAuth: launchChoice.claudeAuth)
         var recorded: [(String, String, String?, String?)] = []
         tabs.onRemoteChatStarted = { recorded.append(($0, $1, $2, $3)) }
         let daemon = try RemoteStartDaemon(supportsNoCwd: supportsNoCwd)

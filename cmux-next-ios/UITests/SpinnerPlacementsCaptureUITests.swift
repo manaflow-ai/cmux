@@ -48,17 +48,6 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         steps([{ openCmux(app) }, { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs button") }])
     }
 
-    @MainActor
-    private static func openTaskComposer(_ app: XCUIApplication) -> String? {
-        steps([
-            { tap(any(app, "workspaces.newTask"), "New Task button") },
-            { any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
-            { let next = app.buttons["Continue"].firstMatch
-              if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-              return nil },
-        ])
-    }
-
     /// Taps until `shows` appears (a tap that lands while the screen still moves is lost): the
     /// short "sending" states last only 2 s, so the hold starts once the state is on screen.
     @MainActor
@@ -117,16 +106,13 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         Place(id: "workspace-row-working", args: list, hold: 4),
         // AgentChatScreen.swift:670, New Workspace's agent chat starting ("Starting Claude…").
         Place(id: "agent-chat-starting", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
-            tap(any(app, "workspaces.new"), "New Workspace button")
+            steps([{ tap(any(app, "workspaces.new"), "New Workspace compose button") },
+                   { tap(any(app, "workspaces.new.primary"), "New Workspace") }])
         },
         // WorkspaceScreen.swift:206, a new tab on its way (the toast over the grid).
         Place(id: "new-tab-pending", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
             steps([{ openGrid(app) }, { tap(app.buttons["New"].firstMatch, "New") },
                    { tap(label(app, contains: "New Terminal"), "New Terminal") }])
-        },
-        // TaskComposerScreen.swift:324, New Task's agent pill while the Mac's agents load.
-        Place(id: "task-agents-loading", args: list + ["-cmux-mobile-fresh-task-setup", "-cmux-mobile-task-catalog", "slow"], hold: 4) { app in
-            openTaskComposer(app)
         },
         // AgentChooser.swift:50, New Agent Chat With… while the Mac's agents load.
         Place(id: "agent-chooser-loading", args: list + ["-cmux-mobile-task-catalog", "slow"], hold: 4) { app in
@@ -149,10 +135,10 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         Place(id: "list-paging-footer", args: ["-cmux-mobile-paged-lab", "down:stall", "-cmux-mobile-paged-lab-clean"], settle: 2, hold: 4) { app in
             flingDown(app, times: 3)
         },
-        // ListPullToRefresh.swift:269, the pull's wheel while a refresh runs (Home's list).
-        Place(id: "pull-to-refresh", args: ["-cmux-mobile-demo", "home-pull-refresh"], env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"],
+        // ListPullToRefresh.swift, the pull's wheel while a refresh runs (the Workspaces list).
+        Place(id: "pull-to-refresh", args: list, env: ["CMUX_MOBILE_LIST_REFRESH_SECONDS": "60"],
               settle: 3, hold: 4) { app in
-            steps([{ wait(app.buttons["home.row.stress-4"], "home rows", timeout: 30) }, { fullPull(app) }])
+            steps([{ wait(app.buttons["workspace.row.ws-cmux"], "workspace rows", timeout: 30) }, { fullPull(app) }])
         },
 
         // MARK: Terminal
@@ -165,8 +151,21 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // MARK: Agent chat
         // ChatRowView.swift:180, a sent turn before its first token (the working row, held).
         Place(id: "chat-first-token", env: runningChat.merging(["CMUX_MOBILE_LIST_LEAVE_NEWEST": "0"]) { $1 }, settle: 6, hold: 4),
-        // AgentChatScreen.swift:727, the jump button's working badge (scrolled away from a running turn).
+        // AgentChatScreen.swift:753, the jump button scrolled away from a running turn: its arrow alone, no
+        // spinner badge (Aziz, 2026-12-04: "Jump to bottom buttons should never have these spinners").
         Place(id: "chat-jump-running", env: runningChat, settle: 7, hold: 4),
+        // The same circle on the agent chat gallery's running transcript (`jump-running`): a long chat whose
+        // last turn runs a command, read from two screens up. No list rig, so the base's send hang can't stop it.
+        Place(id: "chat-jump-gallery", args: ["-cmux-mobile-agent-chat-gallery", "jump-running"], settle: 1, hold: 4) { app in
+            steps([
+                { wait(any(app, "chatGallery.ready.jump-running"), "gallery jump-running", timeout: 30) },
+                { let list = app.collectionViews.firstMatch
+                  guard list.waitForExistence(timeout: 5) else { return "no transcript" }
+                  for _ in 0..<2 { list.swipeDown(velocity: .fast) }
+                  return nil },
+                { pause(1.2); return wait(app.buttons["Jump to bottom"].firstMatch, "Jump to bottom", timeout: 5) },
+            ])
+        },
         // ToolViews.swift:100 and :345, a turn running its tools (the mock agent's own turn).
         Place(id: "chat-tool-running", args: idleChat, env: agentWait, settle: 6, hold: 5) { app in
             steps([{ chatSend(app, "Summarize the transport layer") }, { pause(1.5); return nil }])
@@ -197,7 +196,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
                                             "CMUX_MOBILE_LIST_PASSES": "0", "CMUX_MOBILE_LIST_SETTLE": "0"], settle: 2, hold: 4),
 
         // MARK: Chief
-        // ConversationsHome.swift:1156 / ConversationViewController.swift:121, a Chief's history on its way (5 s); first, before
+        // ChiefHome.swift / ConversationViewController.swift:121, a Chief's history on its way (5 s); first, before
         // any other place keeps the mock Chief's transcript (a kept one shows at once).
         Place(id: "chief-history-loading", args: ["-cmux-mobile-demo", "chief-open", "-cmux-mobile-chief-slow-history"], settle: 1, hold: 3),
         // ChiefLiveBubble.swift:289, the Chief at work (its typing indicator).
@@ -211,9 +210,9 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
                 { tap(app.buttons["conversation.composer.send"], "send") },
             ])
         },
-        // ConversationsHome.swift:1078 (TypingBubble), a working Chief's typing bubble on its pinned avatar.
-        Place(id: "chief-home-typing", args: ["-cmux-mobile-demo", "home-pull-refresh"], settle: 3, hold: 4) { app in
-            wait(app.buttons["home.row.stress-4"], "home rows", timeout: 30)
+        // ChiefLiveBubble.swift, the main Chief at work on the Chief tab's root (no conversation pushed).
+        Place(id: "chief-root-working", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-chief-live"], settle: 5, hold: 4) { app in
+            wait(app.textViews["conversation.composer.text"], "the Chief tab's composer", timeout: 30)
         },
         // CloudMachinesScreen.swift:137 and :192, machines starting and being made.
         Place(id: "cloud-machines-busy", args: ["-cmux-mobile-recovery-gallery", "cloudmachines"], settle: 2, hold: 4),

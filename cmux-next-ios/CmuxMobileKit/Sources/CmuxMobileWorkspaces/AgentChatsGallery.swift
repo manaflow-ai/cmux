@@ -11,10 +11,11 @@ import SwiftUI
 /// looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat),
 /// `live` (CHATS-LIVE: the toolbar's Work button has `chat-0` start working, then need you, and its New
-/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone).
-/// The list's status line over the rows held (``ListStatusRow``), with the search field as the app's
-/// page has it and the first page of chats held from an earlier open: `refreshing` (the newest page
-/// never answers: "Updating…"), `reconnecting` (the Mac can't be reached: "Reconnecting to your
+/// button starts a chat on the Mac, each told to the open list as acpmux tells a phone), `instant` (the
+/// first page answers at once: a pull to refresh still turns for `RefreshPacer.minimumVisible`).
+/// The list's status line over the rows held (its top toast, ``AgentChatsList``), with the search field
+/// as the app's page has it and the first page of chats held from an earlier open: `refreshing` (the
+/// newest page never answers: "Updating…" once it has waited 10 s), `reconnecting` (the Mac can't be reached: "Reconnecting to your
 /// Mac…", which stays), `offline` (the same Mac, on to "Showing chats from earlier" past the bound),
 /// `offlinenone` (none held: the page's words for an unreachable Mac), `refreshfail` (the Mac refuses
 /// the newest page: the alert over the rows held), `plain` (the newest page answers: no line). Their
@@ -132,8 +133,8 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
-        // `hold`: the first page never comes while a capture looks at the loading state.
-        try await Task.sleep(for: cursor == nil ? (scenario == "hold" ? .seconds(600) : .milliseconds(600))
+        // `hold`: the first page never comes while a capture looks at the loading state; `instant`: it comes at once.
+        try await Task.sleep(for: cursor == nil ? (scenario == "hold" ? .seconds(600) : scenario == "instant" ? .zero : .milliseconds(600))
                              : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
         if Self.statusScenarios.contains(scenario), cursor == nil {

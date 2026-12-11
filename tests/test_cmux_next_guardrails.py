@@ -116,6 +116,13 @@ CASES = {
                     "let row = PaletteCommand(id: \"newTab\", symbol: \"plus.square\") // a menu row's icon, not a control\n"),
     "undo-text-write": ("func build() {\n    textView.allowsUndo = true\n}\n",
                         "func build() {\n    textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText\n}\n"),
+    "default-closure-await": ("public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: @escaping @Sendable (String) async throws -> Int = { try await Link.dial($0) }) {\n"
+                              "        self.dial = dial\n    }\n}\n",
+                              "public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: (@Sendable (String) async throws -> Int)? = nil, ready: @escaping () async -> Bool = { true }) {\n"
+                              "        self.dial = dial ?? { try await Link.dial($0) }\n"
+                              "        let run: @Sendable () async -> Void = { await Link.warm() }\n    }\n}\n"),
     "raw-observation": ("@MainActor func watch(_ store: Store) {\n    withObservationTracking { _ = store.tabs } onChange: { print(1) }\n}\n",
                         "@MainActor func watch(_ store: Store) -> Task<Void, Never> {\n"
                         "    Task { for await _ in ObservationStream({ ObservationTrigger(store.tab.title) }) { print(1) } }\n}\n"),
@@ -211,6 +218,49 @@ class RuleTests(Fixture):
                 self.write(path, text)
                 self.commit("tiles")
                 hits = [h for r, hs in self.check()[0] if r.id == "phone-width" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_renderer_reads_the_iphone_app_only(self):
+        # Aziz, 2026-12-04: `ImageRenderer` drew a chat's More button as a yellow prohibited sign in every
+        # dock still and grid card picture; `TabsKitStill` draws them as the page does.
+        path = "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Stills.swift"
+        bad = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+               "    let renderer = ImageRenderer(content: v)\n    return renderer.uiImage\n}\n")
+        good = ("import SwiftUI\n@MainActor func still(_ v: some View) -> UIImage? {\n"
+                "    TabsKitStill.image(v, layout: CGSize(width: 10, height: 10), scale: 2)\n}\n")
+        escaped = ("import SwiftUI\n@MainActor func still(_ v: Text) -> UIImage? {\n"
+                   "    // still-renderer-allow: a glyph of plain Text, drawn the same anywhere\n"
+                   "    ImageRenderer(content: v).uiImage\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, escaped, 0),
+                                     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Stills.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Stills.swift", bad, 0),
+                                     (f"{KIT}/Stills.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("stills")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-renderer" for h in hs]
+                self.assertEqual(len(hits), refused, [h.text for h in hits])
+
+    def test_still_spinner_reads_an_indeterminate_progress_view_in_the_iphone_app(self):
+        # Aziz, 2026-12-04: the zoomed-out tab grid drew every running spinner as a prohibited sign;
+        # `CmuxSpinner` draws its frame at rest in a still.
+        path = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/Loading.swift"
+        bad = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView() }\n}\n"
+        good = "import SwiftUI\nstruct Loading: View {\n    var body: some View { CmuxSpinner(role: .page) }\n}\n"
+        determinate = "import SwiftUI\nstruct Loading: View {\n    var body: some View { ProgressView(value: 0.5) }\n}\n"
+        escaped = ("import SwiftUI\nstruct Loading: View {\n"
+                   "    // still-spinner-allow: a sheet's button, never in a tab's preview\n"
+                   "    var body: some View { ProgressView() }\n}\n")
+        for where, text, refused in ((path, bad, 1), (path, good, 0), (path, determinate, 0), (path, escaped, 0),
+                                     ("Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Loading.swift", bad, 1),
+                                     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/Loading.swift", bad, 0),
+                                     (f"{KIT}/Loading.swift", bad, 0)):
+            with self.subTest(path=where, refused=refused):
+                self.git("reset", "--quiet", "--hard", self.base)
+                self.write(where, text)
+                self.commit("loading")
+                hits = [h for r, hs in self.check()[0] if r.id == "still-spinner" for h in hs]
                 self.assertEqual(len(hits), refused, [h.text for h in hits])
 
     def test_expect_keypath_call_reads_tests_and_only_an_expanded_call(self):

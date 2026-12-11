@@ -164,7 +164,9 @@ fn found(targets: Value) -> Live {
 /// owner from the same file (`respawn`), or none comes back.
 struct FakeDaemon {
     pid: Cell<i32>,
-    exe: PathBuf,
+    exe: std::cell::RefCell<PathBuf>,
+    /// Where the next owner runs from, when the app starts it from somewhere else than `exe`.
+    next_exe: Option<PathBuf>,
     respawn: bool,
     terminated: Cell<u32>,
     /// `server status` cannot tell (it timed out, or the daemon is wedged).
@@ -175,7 +177,8 @@ impl FakeDaemon {
     fn new(exe: PathBuf, respawn: bool) -> Self {
         Self {
             pid: Cell::new(100),
-            exe,
+            exe: std::cell::RefCell::new(exe),
+            next_exe: None,
             respawn,
             terminated: Cell::new(0),
             probe_fails: Cell::new(false),
@@ -188,11 +191,14 @@ impl Daemon for FakeDaemon {
         if self.probe_fails.get() {
             return Err("server status gave no answer in 10 s".to_owned());
         }
-        Ok((self.pid.get() > 0).then(|| (self.pid.get(), self.exe.clone())))
+        Ok((self.pid.get() > 0).then(|| (self.pid.get(), self.exe.borrow().clone())))
     }
     fn terminate(&self, pid: i32) {
         assert_eq!(pid, self.pid.get(), "only the current owner is signalled");
         self.terminated.set(self.terminated.get() + 1);
+        if let Some(next) = &self.next_exe {
+            *self.exe.borrow_mut() = next.clone();
+        }
         self.pid.set(if self.respawn { pid + 1 } else { 0 });
     }
     fn owner_wait(&self) -> Duration {
@@ -215,12 +221,33 @@ fn live_files(fixture: &Fixture, live: &Live) -> Vec<live::Wanted> {
 fn app_try_parse_reads_try_undo_status_and_dry_run() {
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["--dry-run", "lane/app-try", "--app", "/A.app"])).unwrap(),
-        Command::Try { target: "lane/app-try".into(), dry_run: true, app: Some("/A.app".into()) }
+        Command::Try {
+            target: "lane/app-try".into(),
+            dry_run: true,
+            app: Some("/A.app".into()),
+            beside: true
+        }
     );
+    assert_eq!(
+        parse(&words(&["lane/app-try", "--in-place"])).unwrap(),
+        Command::Try { target: "lane/app-try".into(), dry_run: false, app: None, beside: false }
+    );
+    assert_eq!(
+        parse(&words(&["43455", "--beside"])).unwrap(),
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: true }
+    );
+    assert_eq!(
+        parse(&words(&["ours/next"])).unwrap(),
+        Command::Try { target: "ours/next".into(), dry_run: false, app: None, beside: true }
+    );
+    assert!(parse(&words(&["ours/next", "--in-place"])).is_err());
+    assert!(parse(&words(&["lane/x", "--beside", "--in-place"])).is_err());
+    assert!(parse(&words(&["status", "--beside"])).is_err());
+    assert!(parse(&words(&[".", "--in-place"])).is_err());
     assert_eq!(parse(&words(&["undo"])).unwrap(), Command::Undo { dry_run: false });
     assert_eq!(parse(&words(&["undo", "--dry-run"])).unwrap(), Command::Undo { dry_run: true });
     assert_eq!(parse(&words(&["status"])).unwrap(), Command::Status);
@@ -361,6 +388,22 @@ fn nightly_live_channel_takes_daemon_from_past_the_whole_app_floor() {
     assert!(error.contains("daemon_from does not start"), "{error}");
 }
 
+#[test]
+fn a_cli_outside_its_app_finds_the_app_through_the_bundled_cli_path() {
+    let nightly = "/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
+    let clone = Path::new("/Users/u/.local/lib/cmux-copy/cmux");
+    let app = Some(PathBuf::from("/Applications/cmux NIGHTLY.app"));
+    // The bundle's own CLI is its app, whatever the variable says.
+    let stable = "/Applications/cmux.app/Contents/Resources/bin/cmux";
+    assert_eq!(super::exe_app(Some(Path::new(nightly)), Some(stable.as_ref())), app);
+    // A copy outside the bundle is the app the variable names.
+    assert_eq!(super::exe_app(Some(clone), Some(nightly.as_ref())), app);
+    // Neither: no app, as before.
+    assert_eq!(super::exe_app(Some(clone), None), None);
+    assert_eq!(super::exe_app(Some(clone), Some("".as_ref())), None);
+    assert_eq!(super::exe_app(Some(clone), Some("/usr/local/bin/cmux".as_ref())), None);
+}
+
 fn copy_of(tree: &str, from: Option<&str>, action: CopyAction, dry_run: bool) -> Command {
     let source = CopySource::Tree(tree.into());
     Command::Copy { source, from: from.map(PathBuf::from), action, dry_run }
@@ -376,7 +419,7 @@ fn app_try_pr_with_a_copy_flag_is_the_pr_in_a_copy() {
     // A bare PR stays a try: its build first, the copy only when there is none (run_try).
     assert_eq!(
         parse(&words(&["43455"])).unwrap(),
-        Command::Try { target: "43455".into(), dry_run: false, app: None }
+        Command::Try { target: "43455".into(), dry_run: false, app: None, beside: false }
     );
     assert_eq!(
         parse(&words(&["43455", "--stop"])).unwrap(),
@@ -994,6 +1037,50 @@ fn app_try_refuses_a_daemon_that_is_not_this_apps() {
     assert_eq!(daemon.terminated.get(), 0);
 }
 
+/// A daemon started from Sparkle's staging copy (deleted after the install), or whose file is gone
+/// or unnamed, is replaceable: the hand-over runs it again from the app's own bin.
+#[test]
+fn app_try_hands_over_a_daemon_from_sparkle_staging_or_a_gone_file() {
+    let staging = "Library/Caches/com.cmuxterm.app.nightly/org.sparkle-project.Sparkle/Installation/u5z/w8/cmux NIGHTLY.app/Contents/Resources/bin/cmux";
+    for stale in
+        [PathBuf::from(staging), PathBuf::from("/gone/cmux NIGHTLY.app/bin/cmux"), PathBuf::new()]
+    {
+        let fixture = fixture();
+        let files = live_files(&fixture, &found(good_targets()));
+        let mut daemon = FakeDaemon::new(stale.clone(), true);
+        daemon.next_exe = Some(fixture.app.join(live::BIN).join("cmux"));
+        let applied = try_live(
+            &fixture.app,
+            &files,
+            None,
+            &fixture.store,
+            &daemon,
+            &NoSigning,
+            &mut Phases::default(),
+        )
+        .unwrap_or_else(|error| panic!("{}: {error}", stale.display()));
+        assert!(applied.changed);
+        assert_eq!(read(&fixture.app, "cmux").as_deref(), Some(NEW_CMUX));
+        assert_eq!(daemon.terminated.get(), 1, "{}", stale.display());
+        assert_eq!(applied.steps["daemon"], "app handoff");
+    }
+}
+
+#[test]
+fn app_try_replaceable_exe_names_staging_gone_and_unnamed_only() {
+    let fixture = fixture();
+    let live_exe = fixture.app.join(live::BIN).join("cmux");
+    fs::create_dir_all(live_exe.parent().unwrap()).unwrap();
+    fs::write(&live_exe, b"x").unwrap();
+    assert!(!live::replaceable_exe(&live_exe));
+    assert!(live::replaceable_exe(Path::new("")));
+    assert!(live::replaceable_exe(Path::new("/nowhere/cmux")));
+    let staged = fixture.store.root.join("org.sparkle-project.Sparkle/Installation/a/cmux");
+    fs::create_dir_all(staged.parent().unwrap()).unwrap();
+    fs::write(&staged, b"x").unwrap();
+    assert!(live::replaceable_exe(&staged), "present, but a staging copy");
+}
+
 #[test]
 fn app_try_reads_the_short_commit_and_status_pid() {
     let fixture = fixture();
@@ -1088,6 +1175,35 @@ fn compare_body(status: &str, ahead_by: u64) -> Vec<u8> {
                     listed(C1, &[C0]), listed(C3, &[C2])],
     }))
     .unwrap()
+}
+
+/// A landed commit CI built no live file of its own for takes the oldest later commit's that contains
+/// it: base-coalesce builds one commit per window, so most landed commits have none (2026-12-07: 29 of
+/// the newest 40 feat-cmux-next commits answered 404 for cmux-tui/<sha>/mac-live.json).
+#[test]
+fn app_try_takes_the_nearest_later_live_build_that_contains_the_commit() {
+    let descent = resolve::descent_in(C0, 200, &compare_body("ahead", 4)).unwrap();
+    let asked = std::cell::RefCell::new(Vec::new());
+    let read = |sha: &str| {
+        asked.borrow_mut().push(sha.to_owned());
+        match sha {
+            C2 | C3 => Live::Found(Box::new(
+                live::verify(&envelope(&payload(live::PURPOSE, sha, good_targets())), &keys(), sha)
+                    .unwrap(),
+            )),
+            C1 => Live::Refused("bad signature".to_owned()),
+            _ => Live::Missing,
+        }
+    };
+    let (sha, found) = resolve::nearest_live_in(C0, &descent, read).unwrap();
+    assert_eq!(sha, C2, "the oldest later build, not the newest");
+    assert!(matches!(found, Live::Found(ref payload) if payload.commit == C2));
+    // The commit itself is never asked again, a refused file is passed over, and the walk stops at the first.
+    assert_eq!(*asked.borrow(), vec![C1.to_owned(), C2.to_owned()]);
+    // The merged side branch's commit never contains it, so it is never asked.
+    assert!(!asked.borrow().iter().any(|sha| sha == SIDE));
+    // No later build at all: none.
+    assert!(resolve::nearest_live_in(C0, &descent, |_| Live::Missing).is_none());
 }
 
 #[test]
@@ -2194,4 +2310,59 @@ fn a_set_from_before_pack_names_no_zstd_copy() {
     let files = live_files(&fixture, &found(good_targets()));
     let signed = live::team_signed(files, TREE, &completion, &fixture.base).unwrap();
     assert!(signed.iter().all(|wanted| wanted.zst_size.is_none()));
+}
+
+#[test]
+fn a_team_signed_app_holds_every_live_try_to_its_own_team() {
+    // 2026-12-06: `cmux app try SHA` by hand (not the channel) swapped the ad-hoc bin/cmux into
+    // a Team-signed NIGHTLY. The app's own Team ID decides, whoever runs the try.
+    use super::{LiveTeam, live_team};
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), false),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(
+        live_team(Some("7WLXT3NR37".to_owned()), true),
+        LiveTeam::App("7WLXT3NR37".to_owned())
+    );
+    assert_eq!(live_team(None, true), LiveTeam::ThisBuild);
+    assert_eq!(live_team(None, false), LiveTeam::None);
+    assert!(LiveTeam::None.check(Path::new("/nonexistent")).is_ok());
+}
+
+#[test]
+fn a_stale_try_repo_is_named_with_why() {
+    // 2026-12-07: a CMUX_APP_TRY_REPO named a worktree whose repository was deleted, and the
+    // refusal asked to set the variable that was already set.
+    let root = std::env::temp_dir().join(format!("cmux-try-repo-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let tree = root.join("tree");
+    fs::create_dir_all(&tree).unwrap();
+    let gone = root.join("gone/.git/worktrees/tree");
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", gone.display())).unwrap();
+    assert_eq!(
+        copy::checkout_problem(&tree),
+        format!(
+            "CMUX_APP_TRY_REPO={} is not a git checkout (its .git points at missing {})",
+            tree.display(),
+            gone.display()
+        )
+    );
+    let nowhere = root.join("nowhere");
+    assert_eq!(
+        copy::checkout_problem(&nowhere),
+        format!("CMUX_APP_TRY_REPO={} does not exist", nowhere.display())
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_ad_hoc_file_fails_the_apps_team_check() {
+    // The test binary is linker-signed ad hoc, as CI's published mac-live binaries are.
+    let exe = std::env::current_exe().unwrap();
+    assert_eq!(cmux_link::app_caller::team_of_path(&exe).unwrap(), None);
+    let error = super::LiveTeam::App("7WLXT3NR37".to_owned()).check(&exe).unwrap_err();
+    assert!(error.contains("not signed by the app's team 7WLXT3NR37"), "{error}");
+    assert!(super::LiveTeam::App("not a team".to_owned()).check(&exe).is_err());
 }

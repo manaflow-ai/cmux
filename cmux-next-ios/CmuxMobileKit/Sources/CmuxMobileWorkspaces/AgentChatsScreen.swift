@@ -2,6 +2,7 @@
 import CmuxAgentBrands
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import CmuxSpinner
 import Observation
 import SwiftUI
@@ -386,10 +387,27 @@ struct AgentChatsScreen: View {
         content
             .navigationTitle(model.scope == .archived ? "Archived Chats" : "Agent Chats")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.visible, for: .navigationBar)
+            .navigationBarOwned(.visible)
             .searchable(text: $model.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search chats")
             .toolbar {
-                AgentChatsTopBar.items(model: model, confirmingStopAll: $confirmingStopAll)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("Show", selection: $model.scope) {
+                            ForEach(AgentChatScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.inline)
+                        Section {
+                            // The Mac's Stop All Agents: every chat working now on this Mac.
+                            Button("Stop All Agents", systemImage: "stop.circle", role: .destructive) { confirmingStopAll = true }
+                                .disabled(model.activeChats.isEmpty || model.stoppingAll)
+                                .accessibilityIdentifier("agentChats.stopAll")
+                        }
+                    } label: {
+                        Label("Filter", systemImage: model.scope == .archived ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
+                    }
+                    .accessibilityLabel("Filter")
+                    .accessibilityIdentifier("agentChats.filter")
+                }
             }
             .task { await model.load() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
@@ -451,23 +469,36 @@ struct AgentChatsList: View {
     let macName: String
     let openHere: (AgentChatListing) async -> String?
     let openNew: (AgentChatListing) async -> String?
+    /// Holds "Updating…" until the newest page has been read for ``QuietStatusGate/threshold``: it
+    /// has nothing to tap, so a quick read says nothing.
+    @State private var updatingGate = QuietStatusGate()
+
+    /// The list's one status line, in the same top toast as every connection line (Aziz,
+    /// 2026-12-05: "we already have a toast in the app that's also used in chief and says
+    /// "Reconnecting", so we should use that same toast as well when updating is happening"; it
+    /// was the rows' section header). Showing chats from earlier wins over Reconnecting, which wins
+    /// over Updating. Reconnecting and the rows from earlier wait their own bounds in the model
+    /// (``ConnectionPatience``); a pull to refresh shows only its wheel (it sets no `refreshing`).
+    private var statusToast: ConnectionBannerState? {
+        guard model.refreshing || model.reconnecting else { return nil }
+        if model.stale {
+            return .page(String(localized: "Can't reach your Mac. Showing chats from earlier."),
+                         symbol: ToastSymbol.warning, id: "agentChats.stale")
+        }
+        if model.reconnecting {
+            return .page(String(localized: "Reconnecting to your Mac…"), spinner: true, id: "agentChats.reconnecting")
+        }
+        return updatingGate.isShown ? .updating(id: "agentChats.updating") : nil
+    }
 
     var body: some View {
         let rows = model.visible
         List {
-            // The kept rows show while the Mac's newest page loads (a pull to refresh has its own).
-            // The line is the rows' section header, not a row: it sits a header's spacing under the
-            // search field, and the rows' rounded group starts at the first chat (a row above it
-            // made a tall gap and squared the group's top corners, Aziz 2026-12-04).
+            // The kept rows show while the Mac's newest page loads, with no line over them: the top
+            // toast says it (``statusToast``). Their explicit section keeps the rounded group.
             Section {
                 ForEach(rows) { chat in
                     row(chat)
-                }
-            } header: {
-                if model.refreshing || model.reconnecting {
-                    ListStatusRow(model.stale ? .stale : model.reconnecting ? .reconnecting : .updating)
-                        .accessibilityIdentifier(model.stale ? "agentChats.stale"
-                                                 : model.reconnecting ? "agentChats.reconnecting" : "agentChats.updating")
                 }
             }
             if model.nextCursor != nil {
@@ -495,8 +526,10 @@ struct AgentChatsList: View {
                 emptyState.allowsHitTesting(false)
             }
         }
-        .refreshable { await model.load(pulled: true) }
+        .cmuxRefreshable { await model.load(pulled: true) }
         .accessibilityIdentifier("agentChats.list")
+        .cmuxMobileBanner(statusToast)
+        .onChange(of: model.refreshing, initial: true) { _, on in updatingGate.update(down: on) }
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }
@@ -584,13 +617,11 @@ struct AgentChatRow: View {
                     .foregroundStyle(theme.colors.label.color)
                     .lineLimit(large ? 3 : 1)
                 // No blank line under the title when there is nothing to say (no status, no folder).
-                if Self.status(chat) != nil || !subtitle.isEmpty {
+                if chat.isActive || !subtitle.isEmpty {
                     HStack(spacing: 6) {
-                        // The state is the dot alone, as the Mac's status marks are (its rows draw no
-                        // status word): VoiceOver reads the dot's word.
-                        if let status = Self.status(chat) {
-                            Circle().fill(status == .needsYou ? Color.orange : Color.green).frame(width: 6, height: 6)
-                                .accessibilityLabel(status.rawValue)
+                        if chat.isActive {
+                            Circle().fill(chat.status == "waiting" ? Color.orange : Color.green).frame(width: 6, height: 6)
+                                .accessibilityHidden(true)
                         }
                         Text(subtitle)
                             .font(.footnote)
@@ -621,25 +652,11 @@ struct AgentChatRow: View {
         }
     }
 
-    /// A working or waiting chat's state, which its dot shows; nil for a chat at rest.
-    enum Status: String {
-        case working = "Working"
-        case needsYou = "Needs you"
-    }
-
-    static func status(_ chat: AgentChatListing) -> Status? {
-        switch chat.status {
-        case "waiting": .needsYou
-        case "running": .working
-        default: nil
-        }
-    }
-
-    private var subtitle: String { Self.subtitle(chat) }
-
-    /// Line 2's words: the folder. The state is the dot beside it, never a word as well.
-    static func subtitle(_ chat: AgentChatListing) -> String {
-        folder(chat.cwd)
+    private var subtitle: String {
+        var parts: [String] = []
+        if chat.status == "waiting" { parts.append("Needs you") } else if chat.status == "running" { parts.append("Working") }
+        parts.append(Self.folder(chat.cwd))
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     /// `~/x` for a folder in a home folder, as the Mac's chats page abbreviates it.

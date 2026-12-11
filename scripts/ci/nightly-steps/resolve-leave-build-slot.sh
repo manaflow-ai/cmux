@@ -51,15 +51,51 @@ poll_head() {
   fi
 }
 moved() { [[ "$1" =~ ^[0-9a-f]{40}$ && "$1" != "$TIP_SHA" ]]; }
+# The run of the commit nightly-next moved to, so a yielded run names what built instead of reading as a plain success.
+newer_run_url() {
+  gh_bounded run list --repo "$REPOSITORY" --workflow nightly.yml --branch nightly-next --limit 20 --json headSha,url \
+    --jq ".[] | select(.headSha == \"$1\") | .url" 2>/dev/null | head -n 1 || true
+}
 leave() {
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
-  echo "::notice title=Superseded::nightly-next moved from $TIP_SHA to $1; the newer push's run builds it"
+  yielded_to="$(newer_run_url "$1")"
+  # Not "${yielded_to:-...'s...}": macOS /bin/bash 3.2 reads an apostrophe inside ${...} in double quotes as a quote
+  # and the whole script stops parsing (signing-keychain-macos.yml bash32-syntax, after cmux#75676).
+  [[ -n "$yielded_to" ]] || yielded_to="the newer push's run"
+  {
+    echo "### Yielded, built nothing"
+    echo "- this run's commit \`$TIP_SHA\` yielded to \`$1\` ($yielded_to); nothing from this run is published."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::warning title=Yielded, nothing published::nightly-next moved from $TIP_SHA to $1; this run built nothing and yielded to $yielded_to"
   exit 0
 }
+# Another run can publish while this job waits for the signer. Recheck the resolved
+# source before starting the build. A running sibling cannot prove publication.
+if [[ -n "${IN_SLOT:-}" && -n "${BUILD_SHA:-}" ]] &&
+    bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$BUILD_SHA"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
+  echo "::notice title=Nightly already published::the required feeds already contain $BUILD_SHA; leaving the signer slot"
+  exit 0
+fi
 current="$(next_head)"
 if moved "$current" && [[ -n "${LOOP_RETRY:-}" || "${SUPERSEDE_SKIP:-}" == 1 ]]; then
   leave "$current"
+fi
+# Another run at this commit already published it, or is building it past its own leave step: a second build of
+# the same commit holds the signer and publishes nothing new (e32a221ab, 517fad3d8 on 2026-12-07;
+# scripts/ci/nightly_next_same_sha_run.py; nightly_next_same_sha.py is the sha-only appcast proof since
+# cmux-infra#1777). Unread counts as not published: the run builds as before.
+if same="$(python3 "$here/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+  echo "superseded=true" >> "$GITHUB_OUTPUT"
+  if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
+  {
+    echo "### Same commit, built nothing"
+    echo "- run ${same##* } (${same% *}) already has \`$TIP_SHA\`; this run left the slot and published nothing."
+  } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  echo "::notice title=Same commit, nothing built::run ${same##* } (${same% *}) already has $TIP_SHA; this run built nothing"
+  exit 0
 fi
 minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.now(d.timezone.utc)-d.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00"))).total_seconds()//60))' "$1" 2>/dev/null; }
 # Whole minutes from ISO time $1 to ISO time $2; nothing when either is not a time.
@@ -70,7 +106,7 @@ if [[ -n "${IN_SLOT:-}" ]]; then
   # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
   # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
   # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
-  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
+  # 02:33:47 on the signer Mac, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
   # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
   # With no start time in the answer (an older reading), it counts to now as before.
   if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
@@ -150,6 +186,8 @@ else:
     *) echo down ;;
   esac
 }
+# A newer commit counts once its tree is ready: its tree-commit marker, else its own Rust-input tree published
+# (tree-commit-marker.sh ready, RFD 0279), so a commit whose marker job is still queued does not hold this run back.
 newer_marked() {
   local marker="$here/../../cmux-next/tree-commit-marker.sh" shas sha rc deadline left
   [[ -f "$marker" ]] || return 0
@@ -165,7 +203,7 @@ newer_marked() {
     (( left > 0 )) || return 0
     (( left <= ${GH_CALL_SECONDS:-30} )) || left=${GH_CALL_SECONDS:-30}
     [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 0
-    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" check "$sha" >/dev/null 2>&1 || rc=$?
+    rc=0; bash "$here/../timeout.sh" "$left" bash "$marker" ready "$sha" >/dev/null 2>&1 || rc=$?
     case "$rc" in
       0)
         left=$(( deadline - $(date -u +%s) ))
@@ -182,32 +220,21 @@ newer_marked() {
   echo none
 }
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # Already promoted: the newer push's run builds it.
+  # Already promoted: the newer push's run builds it (one read, in the job's first minute).
   current="$(poll_head)"
   moved "$current" && leave "$current"
-  newer="$(newer_marked)"
-  [[ -z "$newer" ]] || echo "newer buildable commits: $newer"
-  # Main's tick, now: it counts this run as building nothing (LEAVE_ONE_STEP) and promotes the newest buildable commit.
+  # A run that reached the signer builds (2026-12-06). It used to leave here for a newer commit on feat-cmux-next
+  # that nightly-next had not taken yet: run 47630050893 of 51c9810f3 read "waited 54 min at the slot" on its
+  # rerun (resolve's end came from attempt 1, which had built, signed and notarized), left the free signing Mac at
+  # 09:51 and a retry started the build over. With NIGHTLY_NEXT_SLOTS signer slots the newer commit builds beside
+  # this one, so leaving frees a Mac nothing waits for and costs a whole build. Main's tick is still asked at once,
+  # so the newest buildable commit is promoted and builds in another slot meanwhile.
   if gh_bounded workflow run nightly-next-tick.yml --repo "$REPOSITORY" --ref main; then
     echo "asked main's nightly-next tick to promote the newest buildable commit"
   else
     echo "::warning::could not ask main's nightly-next tick; wake-nightly-next-tick asks again when this job ends"
   fi
-  if [[ "$newer" == none ]]; then
-    echo "$stale, and feat-cmux-next is at $tip, but no commit after $TIP_SHA has a published tree: the tick has nothing newer to promote, so building $TIP_SHA now"
-    echo "superseded=false" >> "$GITHUB_OUTPUT"
-    exit 0
-  fi
-  tries=0
-  if [[ "${LOOP_RETRY:-}" =~ ^[0-9]+$ ]]; then tries="$LOOP_RETRY"; fi
-  if (( tries < 2 )); then
-    echo "superseded=true" >> "$GITHUB_OUTPUT"
-    echo "pending=true" >> "$GITHUB_OUTPUT"
-    echo "LEFT_SLOT=1" >> "$GITHUB_ENV"
-    echo "::notice title=Left the slot::$stale, and feat-cmux-next is at $tip: the signing Mac is free now. Main's tick promotes the newest buildable commit; wake-nightly-next-tick retries $TIP_SHA (retry $(( tries + 1 )) of 2) unless nightly-next moves"
-    exit 0
-  fi
-  echo "$stale, and feat-cmux-next is at $tip, but this is the loop's last retry: building $TIP_SHA now"
+  echo "$stale, and feat-cmux-next is at $tip; nightly-next has not moved past $TIP_SHA: building it now (a run at the signer never leaves for an unpromoted commit)"
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
 fi

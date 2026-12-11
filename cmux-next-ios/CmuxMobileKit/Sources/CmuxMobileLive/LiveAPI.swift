@@ -1,6 +1,7 @@
 import CMUXAuthCore
 import CmuxEgress
 import Foundation
+import struct CmuxMobileModel.MacPresenceReading
 import struct CmuxMobileModel.ServiceFailureMessage
 import struct CmuxMobileModel.TeamAppearance
 import enum CmuxMobileModel.UserFacingError
@@ -37,9 +38,25 @@ public struct LiveAPI: Sendable {
         public var removed: Bool?
         /// The computer the Mac runs on (added 2026-10-21): shared by its cmux builds of one account; lists do not group by it.
         public var machineId: String?
+        /// The service's verdict on whether an online Mac is awake (API 0.21.0, PROTOCOL.md "Mac liveness"): true when its
+        /// socket pinged within 45 s, false when it pings but went quiet (asleep, the socket half open). Nil when the service
+        /// has no verdict (a host that never pinged, an older service, or an offline Mac): no excuse either way.
+        public var awake: Bool?
+        /// How long ago (ms, capped at 10 minutes) the service last heard the Mac's ping, when `awake` is set.
+        public var lastPingAgeMs: Int?
+        /// The Mac's standby helper is connected (`mac-standby-v1`): cmux is not open there, but a paired phone can start it.
+        public var standby: Bool?
+        /// Why the Mac is offline, as it said before it let go (PROTOCOL.md "Why a Mac is offline"): `quit`, `sleep`,
+        /// `connections_off`, `signed_out`. Only on an offline Mac, and on an online one with `sleep` (asleep, its socket
+        /// still half open). Read it through ``reading``, never on its own.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601), beside ``offlineReason``.
+        public var offlineAt: String?
 
         public init(deviceId: String, name: String, online: Bool, lastSeenAt: String? = nil, ownerUserId: String? = nil, teamId: String? = nil, removed: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, awake: Bool? = nil, lastPingAgeMs: Int? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
+            self.awake = awake
+            self.lastPingAgeMs = lastPingAgeMs
             self.deviceId = deviceId
             self.name = name
             self.online = online
@@ -48,9 +65,25 @@ public struct LiveAPI: Sendable {
             self.teamId = teamId
             self.removed = removed
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
         }
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
+
+        /// What the connection ledger is told about the Mac (``MacLivenessTracker``). A Mac that said it sleeps is asleep
+        /// (listed online or not): its own word beats the hub's ping inference in `awake`.
+        public var livenessInput: (online: Bool, awake: Bool?) {
+            reading.offlineReason == .sleep ? (online: true, awake: false) : (online: online, awake: awake)
+        }
+
+        /// Whether the phone treats the Mac as online, and why it is not (``MacPresenceReading``):
+        /// a Mac listed online that said it sleeps is asleep.
+        public var reading: MacPresenceReading { MacPresenceReading(online: online, offlineReason: offlineReason) }
+
+        /// When the Mac was last there: its `lastSeenAt`, else when it said it was going (an asleep
+        /// Mac still listed online carries no `lastSeenAt`).
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     public struct Prefs: Codable, Hashable, Sendable {
@@ -88,10 +121,16 @@ public struct LiveAPI: Sendable {
         public var push: Bool?
         /// A Mac's machine id (added 2026-10-21); nil for phones and older hosts.
         public var machineId: String?
+        /// Why a Mac is offline, as it said (``Mac/offlineReason``); nil for phones.
+        public var offlineReason: String?
+        /// When the Mac said it (ISO 8601).
+        public var offlineAt: String?
 
         public init(deviceId: String, kind: String, name: String, teamId: String, createdAt: String? = nil, lastSeenAt: String? = nil, online: Bool? = nil, push: Bool? = nil,
-                    machineId: String? = nil) {
+                    machineId: String? = nil, offlineReason: String? = nil, offlineAt: String? = nil) {
             self.machineId = machineId
+            self.offlineReason = offlineReason
+            self.offlineAt = offlineAt
             self.deviceId = deviceId
             self.kind = kind
             self.name = name
@@ -104,6 +143,12 @@ public struct LiveAPI: Sendable {
 
         public var lastSeenDate: Date? { lastSeenAt.flatMap(LiveAPI.parseDate) }
         public var createdDate: Date? { createdAt.flatMap(LiveAPI.parseDate) }
+
+        /// A Mac's presence as the phone treats it (``Mac/reading``).
+        public var reading: MacPresenceReading { MacPresenceReading(online: online ?? false, offlineReason: offlineReason) }
+
+        /// ``Mac/lastSeenOrOfflineDate``.
+        public var lastSeenOrOfflineDate: Date? { lastSeenDate ?? offlineAt.flatMap(LiveAPI.parseDate) }
     }
 
     /// `GET /v1/ice`, for diagnostics: whether a TURN relay was included.

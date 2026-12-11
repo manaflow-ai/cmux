@@ -15,7 +15,9 @@ import UIKit
 /// Launch with `-cmux-mobile-browser-placement public|html|signin|localhost|loopback|private|blank|macfile|unreadable`
 /// and the setting as `-cmuxMobile.settings.browserOpenDefault automatic|phone|stream`. The tabs
 /// screen reads Settings › Horizontal tabs and `shell.toolbarPlacement` as a workspace does, so a
-/// page shows the same bottom row (`BrowserBottomRow`) it shows in the app.
+/// page shows the same bottom row (`BrowserBottomRow`) it shows in the app. `nav-white|nav-dark|nav-black`
+/// (`BrowserNavDimUITests`) put the row's ‹ › over a page with history: `-cmux-mobile-browser-nav-steps N`
+/// pages followed after the first, then `-cmux-mobile-browser-nav-back K` steps back.
 @MainActor
 public struct BrowserPlacementDemoRoot: View {
     public static var isRequested: Bool {
@@ -57,7 +59,9 @@ public struct BrowserPlacementDemoRoot: View {
             .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
             .preferredColorScheme(colorScheme)
-            .overlay(alignment: .top) { caption }
+            // A `nav-*` frame is the row over the page alone.
+            .overlay(alignment: .top) { if !fixture.kind.hasPrefix("nav-") { caption } }
+            .task { await fixture.walkHistory() }
             // Again once a page went back to the mirror: the Mac's page shows behind the stream.
             .task(id: fixture.isOnPhone) {
                 // At once, then again while the stream page comes (or is made again) after the
@@ -133,6 +137,12 @@ private final class BrowserPlacementDemoFixture {
         // `-cmux-mobile-gallery-appearance light|dark` picks the scheme.
         "localhost-down": "http://127.0.0.1:8791/",
         "localhost-restored": "http://127.0.0.1:8791/",
+        // The bottom row's ‹ › over a page on the phone (BrowserNavDimUITests): a white page, rustdoc's
+        // dark theme (#353535, Aziz's doc.rust-lang.org tab) and a black one; `walkHistory()` gives
+        // them history, so ‹ › show none, back, both or forward.
+        "nav-white": navAddress("nav-white", page: 1),
+        "nav-dark": navAddress("nav-dark", page: 1),
+        "nav-black": navAddress("nav-black", page: 1),
     ]
 
     /// The Mac a `localhost-*` page belongs to: named as Aziz's (a long name the page's copy carries).
@@ -153,10 +163,7 @@ private final class BrowserPlacementDemoFixture {
         // (the base drew the kit's Thumb Dock for them over the address).
         let transport = BrowserEventsDemoTransport(scene: kind == "loopback" ? "loopback" : "empty")
         directory.opener = { transport }
-        let suite = "browser-placement-demo"
-        let defaults = UserDefaults(suiteName: suite)!
-        defaults.removePersistentDomain(forName: suite)
-        let native = NativeBrowserTabs(defaults: defaults)
+        let native = NativeBrowserTabs.unsaved()
         native.preference = { preference }
         native.seedWindow = .zero
         // Linked: a page Automatic put on the phone that can't load there shows the Mac's page.
@@ -178,7 +185,7 @@ private final class BrowserPlacementDemoFixture {
             }
             native.macForwardsLocalhost = { _ in true }
         }
-        let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: serverDown ? "Heavy" : url?.lastPathComponent ?? "New Tab", url: url)
+        let tab = WorkspaceTab(id: "placement-tab", kind: .browser, title: serverDown ? "Heavy" : kind.hasPrefix("nav-") ? "Page 1" : url?.lastPathComponent ?? "New Tab", url: url)
         let workspace = Workspace(id: "placement-workspace", macID: "demo", title: serverDown ? "Heavy" : "Agent report",
                                   directory: "/Users/aziz/artifacts", tabs: [tab], lastActivityAt: Date())
         let teams = serverDown
@@ -279,6 +286,74 @@ private final class BrowserPlacementDemoFixture {
     private func pages(in view: UIView) -> [UIView] {
         if String(describing: type(of: view)) == "StreamView" || view.accessibilityIdentifier == "browser.page" { return [view] }
         return view.subviews.flatMap { pages(in: $0) }
+    }
+
+    /// A `nav-*` page: one color whatever the scheme (it runs under the bottom row). Each page is its
+    /// own `data:` address: WebKit keeps no history entry for a `pushState` in an `about:blank`
+    /// document (a Mac file's page), so ‹ › never lit there.
+    nonisolated static func navAddress(_ kind: String, page: Int) -> String {
+        let colors: (page: String, ink: String)
+        switch kind {
+        case "nav-white": colors = ("#ffffff", "#111111")
+        // rustdoc's dark theme, the doc.rust-lang.org page Aziz saw the faint ‹ › over.
+        case "nav-dark": colors = ("#353535", "#dddddd")
+        default: colors = ("#000000", "#eeeeee")
+        }
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>Page \(page)</title>
+        <style>
+        html,body{margin:0;background:\(colors.page);color:\(colors.ink)}
+        body{font-family:-apple-system,system-ui,sans-serif;padding:150px 20px 0;min-height:200vh}
+        h1{font-size:26px;margin:0 0 8px} p{opacity:.7;margin:0}
+        </style></head><body>
+        <h1>Page \(page)</h1><p>The row's ‹ › go back and forward through this tab's pages.</p>
+        </body></html>
+        """
+        return "data:text/html;base64," + Data(html.utf8).base64EncodedString()
+    }
+
+    /// `nav-*`: follows `-cmux-mobile-browser-nav-steps` pages after the first, then goes
+    /// `-cmux-mobile-browser-nav-back` steps back, as a person's taps would.
+    func walkHistory() async {
+        guard kind.hasPrefix("nav-") else { return }
+        let arguments = ProcessInfo.processInfo.arguments
+        func count(_ flag: String) -> Int {
+            arguments.firstIndex(of: flag).flatMap { i in arguments.indices.contains(i + 1) ? Int(arguments[i + 1]) : nil } ?? 0
+        }
+        let steps = max(0, count("-cmux-mobile-browser-nav-steps")), back = min(max(0, count("-cmux-mobile-browser-nav-back")), steps)
+        guard steps > 0, let model = await pageModel() else { return }
+        await settle(model)
+        for page in 2...(steps + 1) {
+            guard let url = URL(string: Self.navAddress(kind, page: page)) else { return }
+            model.load(url)
+            await settle(model)
+        }
+        for _ in 0..<back {
+            model.goBack()
+            await settle(model)
+        }
+    }
+
+    private func pageModel() async -> BrowserTabModel? {
+        for _ in 0..<150 {
+            if let model = native.model(tab: "placement-tab", macID: "demo") { return model }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return nil }
+        }
+        return nil
+    }
+
+    /// Waits for the load to start and finish (at most 15 s), then a beat for the page to paint.
+    private func settle(_ model: BrowserTabModel) async {
+        do {
+            try await Task.sleep(for: .milliseconds(400))
+            var waited = 0
+            while model.isLoading, waited < 150 {
+                try await Task.sleep(for: .milliseconds(100))
+                waited += 1
+            }
+            try await Task.sleep(for: .milliseconds(400))
+        } catch {}
     }
 
     static let reportHTML = """

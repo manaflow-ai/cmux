@@ -31,6 +31,12 @@
 //! processes of the shells it would park (cmux-next never scans every
 //! process, plans/cmux-next/pty-holder.md).
 //!
+//! The first pass that finds fewer than [`PTY_RESERVE`] free warns once (an internal
+//! diagnostic and the daemon log, [`pty_warning`]), before any launch is refused. A shell the
+//! daemon adopted from the holder after an update or restart keeps its prompt (the holder's
+//! prologue carries it, `ShellActivitySnapshot::osc`), so it parks like any other: before that,
+//! no adopted shell had a prompt and none could park (2026-12-06, 434 shells held the 511).
+//!
 //! The pass runs on the terminal reaper thread, which wakes on terminal
 //! lifecycle events (a launch, a failed launch, an exit), at most once per
 //! [`RECLAIM_CHECK_EVERY`] unless the last launch failed for lack of PTYs.
@@ -53,6 +59,47 @@ pub(crate) const PTY_FLOOR: usize = 16;
 pub(crate) const RECLAIM_MIN_IDLE_AT_LIMIT: Duration = Duration::from_secs(60);
 /// The most often the headroom is read when nothing failed.
 pub(crate) const RECLAIM_CHECK_EVERY: Duration = Duration::from_secs(2);
+
+/// Said with every "PTYs low" diagnostic. On 2026-12-06 an agent read the holder's PTYs as a leak
+/// (a `cmux-holder` with parent 1, up for 44 hours, whose `--owner` names a daemon pid long gone,
+/// holding 434 PTYs) and killed it and its shells: 408 terminals ended. The holder is the
+/// session's PTY owner across daemon restarts and updates; every PTY it holds is a running shell
+/// that a tab shows, and the daemon that runs now holds a copy of each. A leak is a PTY the daemon
+/// holds and the holder does not.
+pub(crate) const LIVE_SHELLS_NOTE: &str = "The shells on the terminal holder are live sessions, \
+     not a leak: ending cmux-holder or its shells ends them. Free PTYs by closing tabs or \
+     workspaces, or with park-tabs.";
+
+/// Why no candidate could be parked, by reason, most common first (`attached 120, no_prompt 80`).
+pub(crate) fn unparked_reasons(
+    candidates: &[ReclaimCandidate],
+    now_ms: u64,
+    at_limit: bool,
+) -> String {
+    let floor = if at_limit { RECLAIM_MIN_IDLE_AT_LIMIT } else { RECLAIM_MIN_IDLE };
+    let floor_ms = floor.as_millis() as u64;
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    for candidate in candidates {
+        let reason = if candidate.surfaces.is_empty() {
+            "no_tab"
+        } else if let Some(refusal) = park_refusal(&candidate.facts, ParkRules::PRESSURE) {
+            refusal.as_str()
+        } else if let Some(since) = candidate.facts.prompt_since_ms {
+            // As `pick_reclaim` measures it: since the prompt or the last output, the later.
+            let quiet = now_ms.saturating_sub(since.max(candidate.last_output_ms.unwrap_or(0)));
+            if quiet < floor_ms { "idle_too_short" } else { "parkable" }
+        } else {
+            "no_prompt"
+        };
+        *counts.entry(reason).or_insert(0) += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    if counts.is_empty() {
+        return "no running shell has a tab".into();
+    }
+    counts.iter().map(|(reason, n)| format!("{reason} {n}")).collect::<Vec<_>>().join(", ")
+}
 
 /// One terminal as a reclaim pass, `park-tabs` and the freeing timer see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +282,31 @@ pub(crate) fn is_pty_exhaustion(error: &anyhow::Error) -> bool {
 #[derive(Debug, Default)]
 pub(crate) struct ReclaimClock {
     last_check: Option<Instant>,
+    /// The early warning was given for this time PTYs ran low ([`pty_warning`]).
+    warned: bool,
+}
+
+/// The machine's PTY limit, as its operator finds it.
+#[cfg(target_os = "macos")]
+const PTY_LIMIT_NAME: &str = "kern.tty.ptmx_max";
+#[cfg(not(target_os = "macos"))]
+const PTY_LIMIT_NAME: &str = "/proc/sys/kernel/pty/max";
+
+/// The early warning, once each time free PTYs fall under [`PTY_RESERVE`] (before any is
+/// refused); `warned` re-arms once [`PTY_REFILL`] are free again. Costs nothing past the
+/// headroom the pass already reads.
+pub(crate) fn pty_warning(warned: &mut bool, used: usize, max: usize) -> Option<String> {
+    let free = max.saturating_sub(used);
+    if free >= PTY_REFILL.min(max) {
+        *warned = false;
+    }
+    if free >= PTY_RESERVE || std::mem::replace(warned, true) {
+        return None;
+    }
+    Some(format!(
+        "PTYs running low: {used} of {max} in use on this machine ({free} free; {PTY_LIMIT_NAME}). \
+         Ending closed tabs' terminals and parking idle shells. {LIVE_SHELLS_NOTE}"
+    ))
 }
 
 impl ReclaimClock {
@@ -276,7 +348,24 @@ impl Mux {
             return Vec::new();
         }
         let Some((used, max)) = current_pty_usage() else { return Vec::new() };
+        if let Some(warning) = pty_warning(&mut clock.warned, used, max) {
+            eprintln!("cmux-tui: {warning}");
+            self.report_internal_diagnostic(warning);
+        }
         let want = reclaim_need(used, max);
+        if want == 0 {
+            return Vec::new();
+        }
+        // Ended terminals give back a PTY they still hold first: none should hold one (an end
+        // releases it), so any found is a leak, reported (the 2026-12-04 PTY LEAK held 165).
+        let released = self.release_ended_terminal_ptys();
+        if released > 0 {
+            self.report_internal_diagnostic(format!(
+                "PTYs low ({used} of {max} in use): {released} ended terminals still held a PTY in \
+                 the daemon (released now)"
+            ));
+        }
+        let want = want.saturating_sub(released);
         if want == 0 {
             return Vec::new();
         }
@@ -300,8 +389,10 @@ impl Mux {
         let at_limit = forced || max.saturating_sub(used) < PTY_FLOOR;
         let surfaces = pick_reclaim(&candidates, now_ms, want, at_limit);
         if surfaces.is_empty() {
+            let why = unparked_reasons(&candidates, now_ms, at_limit);
             self.report_internal_diagnostic(format!(
-                "PTYs low ({used} of {max} in use) and no idle shell can be parked"
+                "PTYs low ({used} of {max} in use) and no idle shell can be parked ({why}). \
+                 {LIVE_SHELLS_NOTE}"
             ));
             return Vec::new();
         }
@@ -318,6 +409,16 @@ impl Mux {
                 Vec::new()
             }
         }
+    }
+
+    /// Releases the PTY of each ended terminal that still holds one; returns how many did.
+    fn release_ended_terminal_ptys(&self) -> usize {
+        let ended: Vec<Arc<Surface>> = {
+            let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.terminal_catalog.values().filter(|surface| surface.is_dead()).cloned().collect()
+        };
+        // Outside the state lock: each release takes its terminal's runtime lock.
+        ended.iter().filter(|surface| surface.release_ended_pty()).count()
     }
 
     /// Ends up to `want` terminals that no tab shows and that wait out the reap grace, longest
@@ -390,13 +491,14 @@ impl Mux {
             .kept_terminals()
             .unwrap_or_default();
         // An agent idle or done with a harness session id: a respawn resumes it
-        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it.
-        let resumable: HashSet<TerminalPublicId> = self
+        // (`terminal_respawn/prefill.rs`), as the app's freeing tier judges it. The value: when
+        // the roster stamped its newest report ([`park_eligibility::command_is_agent`]).
+        let resumable: HashMap<TerminalPublicId, u64> = self
             .list_agents(None, None)
             .into_iter()
             .filter(|agent| matches!(agent.state, AgentState::Idle | AgentState::Done))
             .filter(|agent| agent.agent_session_id.is_some())
-            .map(|agent| agent.terminal_id)
+            .map(|agent| (agent.terminal_id, agent.updated_at_ms))
             .collect();
         // Pinned and kept-awake workspaces keep their shells, as the app's planner keeps them.
         let presentation = self.presentation_snapshot();
@@ -404,6 +506,8 @@ impl Mux {
         let rows: Vec<(TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut by_terminal: HashMap<TerminalPublicId, Vec<SurfaceId>> = HashMap::new();
+            #[cfg(test)]
+            crate::walk_counters::park_scan_visited(state.resource_indexes.content_ids.len());
             for (surface, content) in &state.resource_indexes.content_ids {
                 if let ContentPublicId::Terminal(id) = content {
                     by_terminal.entry(id.clone()).or_default().push(*surface);
@@ -437,7 +541,8 @@ impl Mux {
                 let mut all_views = views.to_vec();
                 all_views.extend(surfaces.iter().copied());
                 let (attached, attach_epoch) = self.clients.attach_observation(&all_views);
-                let command_running = runtime.terminal_command_activity().is_some();
+                let activity = runtime.terminal_command_activity();
+                let command_running = activity.is_some();
                 let pid = runtime.process_id();
                 let shell = match runtime.spawn_argv().and_then(|argv| argv.into_iter().next()) {
                     Some(program) => park_eligibility::is_shell_program(&program),
@@ -457,13 +562,23 @@ impl Mux {
                         saved_state_ready: park_eligibility::saved_state_ready(&runtime),
                         program_reported: runtime.shown_program_status().is_some(),
                         command_running,
+                        interactive_command: matches!(
+                            activity,
+                            Some((crate::terminal_activity::CommandActivity::InUse, _))
+                        ),
                         prompt_since_ms: runtime.terminal_prompt_since(),
                         children: None,
                         used: command_running
                             || runtime.terminal_last_input().is_some()
                             || runtime.terminal_last_command().is_some(),
                         shell,
-                        resumable_agent: resumable.contains(&id),
+                        resumable_agent: resumable.contains_key(&id),
+                        command_is_agent: match (activity, resumable.get(&id)) {
+                            (Some((_, since)), Some(reported)) => {
+                                park_eligibility::command_is_agent(since, *reported)
+                            }
+                            _ => false,
+                        },
                     },
                     surfaces,
                 }

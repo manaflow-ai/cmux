@@ -71,6 +71,29 @@ pub(crate) fn ended_turn(info: &Value, prompt: &str) -> Option<(String, String)>
     Some((turn, stop))
 }
 
+/// Why the far turn that ran `prompt` failed, once its `lastTurn` says it ended `failed`: a turn
+/// refused before its agent started (`fail_unstarted_turn`: a -32000 start refusal, a sandbox
+/// that refused the folder) or one that failed while it ran. Before this, `acpmux send --wait
+/// HOST/NAME` read that end as a reply, printed nothing and exited 0; now the wait ends with the
+/// error and a non-zero exit, as a failed turn here does.
+pub(crate) fn far_turn_failure(info: &Value, prompt: &str) -> Option<String> {
+    let last = info.get("lastTurn")?;
+    if last.get("promptId").and_then(Value::as_str) != Some(prompt)
+        || last.get("status").and_then(Value::as_str) != Some("failed")
+    {
+        return None;
+    }
+    let why = ["errorText", "error"]
+        .iter()
+        .find_map(|key| last.get(key).and_then(Value::as_str).map(str::trim))
+        .filter(|why| !why.is_empty())
+        .unwrap_or("no reason was recorded");
+    Some(match last.get("code").and_then(Value::as_i64) {
+        Some(code) => format!("{why} (code {code})"),
+        None => why.to_owned(),
+    })
+}
+
 /// The local outbox's failure of the delivery, if it failed for good (`send --status`).
 pub(crate) fn delivery_failed(status: &Value) -> Option<String> {
     let failed = matches!(
@@ -152,8 +175,8 @@ pub(crate) async fn wait(
                 client.request(method::MUX_SEND_STATUS, json!({"deliveryId": delivery})).await
             && let Some(why) = delivery_failed(&status)
         {
-            return Err(crate::cli::errors::AppError::new(
-                crate::cli::errors::Code::Runtime,
+            return Err(crate::errors::AppError::new(
+                crate::errors::Code::Runtime,
                 "delivery_failed",
                 format!("the prompt to {id} went through the mesh hub and failed: {why}"),
             )
@@ -168,12 +191,21 @@ pub(crate) async fn wait(
             Ok(info) => {
                 not_found = 0;
                 seq = info.get("stateSeq").and_then(Value::as_u64);
+                if let Some(why) = far_turn_failure(&info, prompt) {
+                    return Err(crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
+                        "turn_failed",
+                        format!("the turn on {id} failed: {why}"),
+                    )
+                    .with_session(id)
+                    .into());
+                }
                 if let Some(ended) = ended_turn(&info, prompt) {
                     break ended;
                 }
             }
             Err(e) => {
-                let passes = crate::cli::errors::classify(&e).retryable
+                let passes = crate::errors::classify(&e).retryable
                     || (not_found_error(&e) && {
                         not_found += 1;
                         not_found <= NOT_FOUND_PASSES
@@ -189,7 +221,7 @@ pub(crate) async fn wait(
         loop {
             match turn_reply(client, id, &turn).await {
                 Ok(reply) => return Ok(reply.unwrap_or_default()),
-                Err(e) if tries < 3 && crate::cli::errors::classify(&e).retryable => {
+                Err(e) if tries < 3 && crate::errors::classify(&e).retryable => {
                     tries += 1;
                     tokio::time::sleep(step(tries)).await;
                 }

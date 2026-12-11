@@ -14,6 +14,7 @@ import { SessionInfoPanel } from "../session-info/SessionInfo";
 import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
 import type { MachinePlaceLook } from "./machinePlace";
+import type { MachineChooserLook } from "../machine/MachineChip";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
 import { MOVES } from "../place/fixtures";
 
@@ -34,6 +35,10 @@ type Props =
       move?: keyof typeof MOVES;
       /// A Cloud chat whose machine's name is a raw id: the row shows "Cloud", the id only in the tooltip.
       cloudRaw?: boolean;
+      /// The machine row menu's chooser look.
+      chooser?: MachineChooserLook;
+      /// The shipped row: no move offered (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+      fixed?: boolean;
     }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
 
@@ -53,18 +58,23 @@ function Info({
   blocked,
   move,
   cloudRaw,
+  fixed,
+  chooser,
 }: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
   // The app's chat state carries the move (`pane.tabState`'s `place`): the machine row's end word and menu read it.
   useLayoutEffect(() => {
     setHeaderState({
       place: move ? { mode: "local", at: "local", move: { ...MOVES[move], session: "hybrid-gallery" } } : undefined,
+      // The move the app offers this chat now (`pane.tabState`'s `moves`), as it does in the app.
+      moves: [cloudRaw ? "cloudBringBack" : "cloudMove"],
     });
-  }, [move]);
+  }, [move, cloudRaw]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
         <EnvironmentSection
+          machineMoves={!fixed}
           summary={{
             sessionId: "hybrid-gallery",
             ...(cloudRaw
@@ -86,6 +96,7 @@ function Info({
           }}
           remoteControl={{ on: false, set: () => undefined }}
           machinePlaceLook={machinePlace}
+          {...(chooser ? { machineChooserLook: chooser } : {})}
           cloudLook={look}
           cloudToggleLook={toggleLook}
         />
@@ -148,6 +159,24 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
   load: async () => Stage,
   variants: {
+    // https://github.com/manaflow-ai/cmux/issues/76198: moving a chat between this Mac and Cloud is off for now.
+    "machine-fixed-local": {
+      note: "Shipped: the row names this Mac and says This Mac at its end. No dropdown, no Runs On; Remote Control keeps its row.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local", noKeep: true, fixed: true },
+    },
+    "machine-fixed-cloud": {
+      note: "Shipped on a Cloud chat: the machine's name, Cloud at the row's end, its card (size, state) under it. No dropdown.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        cloudRaw: true,
+        fixed: true,
+      },
+    },
     // Leo, 2026-12-01: "cuz this area could also have the move to cloud/local we just have to make sure we have the state".
     "machine-moving": {
       note: "A move to Cloud under way: the row's end word says it (the chip's state), Cancel is in the row's menu, and no step line or card is drawn.",
@@ -204,6 +233,57 @@ export default componentEntry<Props>({
         pin: "cloud",
         noKeep: true,
         cloudRaw: true,
+      },
+    },
+    // Leo, 2026-12-04: "just get rid of the pickers in the composer and put the good refined one in session info".
+    // One choice list: picking Cloud is the move, no separate Move to Cloud, no name head repeating the row.
+    "machine-chooser-list": {
+      note: "Chosen: the row names the machine and where the chat runs; its menu is one list, Local and Cloud with a one-line hint each and a check on the current one. Picking Cloud is the move.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        chooser: "list",
+      },
+    },
+    "machine-chooser-this-mac": {
+      note: "Alternative: the same list, Local named This Mac. Reads as a place, but the row already names this Mac.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        chooser: "thisMac",
+      },
+    },
+    "machine-chooser-compact": {
+      note: "Alternative: names only, no hints. Tightest, but loses what Cloud buys (keeps running when this Mac sleeps).",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        chooser: "compact",
+      },
+    },
+    "machine-chooser-on-cloud": {
+      note: "The chosen list on a Cloud chat: the machine card (size, Awake) heads it, Cloud is checked, Local brings it back.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        cloudRaw: true,
+        chooser: "list",
       },
     },
     "machine-menu-auto": {
