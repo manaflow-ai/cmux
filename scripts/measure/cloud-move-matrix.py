@@ -32,8 +32,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
@@ -66,8 +69,12 @@ def persons_app(app: Path, info: dict) -> str:
         return f"its bundle id {info.get('CFBundleIdentifier')} is the shipped app's, not a side copy's"
     return ""
 PROMPT = "Reply with exactly: ok"
+PAUSED_REPLY = "paused-chat-resumed"
+PAUSED_PROMPT = f"Reply with exactly: {PAUSED_REPLY}"
 LONG_PROMPT = ("Run `sleep 45` in the shell, then reply with exactly: slept. Do nothing else.")
 SEND_S = 300
+IDLE_PAUSE_S = 360
+IDLE_READ_S = 10
 # A lap's reply here: the stub answers in under a second, so a turn past this is stuck, not slow (run 48251194150).
 LAP_SEND_S = int(os.environ.get("CMM_LAP_SEND_S", "90"))
 MOVE_S = 1500
@@ -91,7 +98,13 @@ class Cli:
         env = {k: v for k, v in os.environ.items() if not foreign(k)}
         lsenv = {k: str(v) for k, v in (self.info.get("LSEnvironment") or {}).items()}
         env.update({k: v for k, v in lsenv.items() if not foreign(k)})
-        env["CMUX_BUNDLE_ID"] = self.info["CFBundleIdentifier"]
+        bundle_id = self.info["CFBundleIdentifier"]
+        env["CMUX_BUNDLE_ID"] = bundle_id
+        # side-instance.sh cli-env pairs the copy's acpmux home with its bundle ID.
+        # Restore that home only for the selected copy so replies reach its daemon.
+        copy_home = os.environ.get("ACPMUX_HOME")
+        if copy_home and os.environ.get("CMUX_BUNDLE_ID") == bundle_id:
+            env["ACPMUX_HOME"] = copy_home
         self.socket = control_socket or lsenv.get("CMUX_NEXT_SOCKET_PATH", "")
         if self.socket:
             env["CMUX_SOCKET_PATH"] = self.socket
@@ -132,6 +145,63 @@ class Cli:
             (self.log_dir / f"{self.n:02d}-{tag}.txt").write_text(
                 f"$ cmux-cloud-v2-bridge {' '.join(words[:6])} ...\nexit {code}\n{so[-4000:]}\n--- stderr\n{se[-4000:]}\n")
         return code, body_of(parsed(so)), (so + "\n" + se).strip()
+
+    def wait_for_idle_pause(self, machine: str) -> tuple[dict, str]:
+        """Read the moved chat's machine without waking it or changing its policy."""
+        # Cloud places a chat's machine in its creator's personal team, even when the chat uses another team.
+        # Keep the side copy's credential out of command arguments and artifacts.
+        code, auth, _ = self(["--json", "auth", "token", "--machine-routes"], 35)
+        origin = auth.get("api_origin")
+        token = auth.get("access_token")
+        team = auth.get("team")
+        cloud_url = self.env.get("CMUX_CLOUD_V2_URL", self.cloud_url)
+        if (code != 0 or not isinstance(token, str) or not token or not isinstance(origin, str)
+                or not isinstance(team, str) or not team
+                or f"{origin.rstrip('/')}/v1/cloud/v2" != cloud_url.rstrip("/")):
+            return {}, "the side copy could not mint a machine-routes token for the move's Cloud backend"
+
+        request = Request(f"{origin.rstrip('/')}/v1/read",
+                          json.dumps({"op": "cloud.machine.get", "params": {"machine": machine}}).encode(),
+                          headers={"Content-Type": "application/json"})
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        request.add_unredirected_header("X-Cmux-Team", team)
+
+        deadline = time.monotonic() + IDLE_PAUSE_S
+        observed: dict = {}
+        read_error = ""
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                with urlopen(request, timeout=min(remaining, 15)) as response:
+                    value = parsed(response.read().decode()).get("value")
+            except HTTPError as error:
+                read_error = f"cloud.machine.get answered HTTP {error.code}"
+                # Record only known codes, since the server's message can contain request data.
+                try:
+                    payload = json.loads(error.read(4096))
+                    error_code = payload.get("code") if isinstance(payload, dict) else None
+                    if error_code in ("cloud.machine.not_found", "validation.invalid", "auth.forbidden"):
+                        read_error += f" ({error_code})"
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    error.close()
+                if error.code not in (408, 429) and error.code < 500:
+                    return observed, read_error
+            except (OSError, ValueError):
+                read_error = "cloud.machine.get did not return a readable response"
+            else:
+                if not isinstance(value, dict) or value.get("id") != machine:
+                    return observed, "cloud.machine.get returned no row for the moved chat's machine"
+                observed = {key: value.get(key) for key in ("id", "status", "pause_reason", "pause_policy")}
+                read_error = ""
+                if observed["status"] == "paused":
+                    if observed["pause_reason"] == "idle":
+                        return observed, ""
+                    return observed, f"machine paused for {observed['pause_reason'] or 'no recorded reason'}"
+                if observed["status"] in ("failed", "deleted"):
+                    return observed, f"machine reached {observed['status']} before it paused for inactivity"
+            time.sleep(max(0, min(IDLE_READ_S, deadline - time.monotonic())))
+        return observed, f"no inactivity pause within {IDLE_PAUSE_S}s" + (f" ({read_error})" if read_error else "")
 
     def place(self, session: str) -> dict | None:
         got = socket_call(self.socket, "cloud.place.get", {"session": session}) if self.socket else None
@@ -186,6 +256,45 @@ def parsed(text: str) -> dict:
         err = error_of(text)
         value = {"error": err} if err else {}
     return value if isinstance(value, dict) else {}
+
+
+def cloud_sign_in(cli: Cli, out: Path, backend: str | None) -> dict:
+    """Read the side copy's auth state and exercise the same token mint as a Cloud move."""
+    deadline = time.monotonic() + 30
+    while True:
+        status = socket_call(cli.socket, "auth.status", {}, timeout=3) if cli.socket else None
+        if not cli.socket or (status and status.get("signed_in")) or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+
+    # No tag here: the CLI answer contains a credential. Only the result below goes into the receipt.
+    code, answer, text = cli(["--json", "auth", "token"], 35)
+    minted = code == 0 and bool(answer.get("access_token"))
+    # JSON errors go to stderr, which Cli includes only in the combined text.
+    refusal = error_of(text).get("code") if code else None
+    if refusal not in ("not_signed_in", "no_team", "method_not_found", "app.transport",
+                       "app.unreachable", "app.not_found", "app.invalid_response", "socket.unreachable",
+                       "socket.wrong_kind", "socket.no_app", "credential.mint_failed"):
+        refusal = None
+    origin = answer.get("api_origin")
+    evidence = {
+        "auth_status_answered": status is not None,
+        "signed_in": (status or {}).get("signed_in") is True,
+        "restoring": (status or {}).get("restoring") is True,
+        "minted": minted,
+        "mint_exit": code,
+        "refusal": refusal,
+        "mint_matches_backend": origin.rstrip("/") == backend.rstrip("/")
+        if minted and isinstance(origin, str) and isinstance(backend, str) else None,
+    }
+    path_file = out / "token-store-path"
+    if path_file.is_file():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+        from cmux_next_pair_e2e import mac_session_refreshed
+
+        # A keychain-backed session can sign in without writing an access token into this file.
+        evidence["file_session_refreshed"] = mac_session_refreshed(path_file.read_text().strip())
+    return evidence
 
 
 def why(answer: dict, text: str) -> str:
@@ -334,7 +443,45 @@ class Scenario:
             self.stub_claude_on_cloud(thread)
         if not ok and UNAVAILABLE in text:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
-        return {"ok": ok, "machine": first.get("machine_id"), "ms": ms, "text": text}
+        return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text}
+
+    def wait_for_cloud_thread_idle_pause(self, thread: str | None) -> str | None:
+        t0 = time.monotonic()
+        if not thread:
+            self.step("find the moved chat's machine", False, why="the move returned no Cloud thread id")
+            return None
+        code, ans, text = self.cli.bridge(["cloud", "status", thread, "--json"], 60, "cloud-status")
+        machine = ans.get("machine_id")
+        found = code == 0 and ans.get("thread_id") == thread and isinstance(machine, str) and bool(machine)
+        self.step("find the moved chat's machine", found, round((time.monotonic() - t0) * 1000),
+                  thread=thread, machine=machine, why="" if found else why(ans, text))
+        if not found:
+            return None
+
+        t0 = time.monotonic()
+        observed, failure = self.cli.wait_for_idle_pause(machine)
+        self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
+                  machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
+                  pause_policy=observed.get("pause_policy"), why=failure)
+        return machine if not failure else None
+
+    def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
+                             expect_reply: str = "ok", machine: str | None = None,
+                             label: str = "first reply on cloud", tag: str = "cloud-send") -> bool:
+        if not thread:
+            return self.step(label, False, why="the move returned no Cloud thread id")
+        t0 = time.monotonic()
+        code, ans, text = self.cli.bridge(["cloud", "send", thread, prompt, "--wait", "--timeout",
+                                          str(SEND_S), "--json"], SEND_S + 60, tag)
+        actual_machine = ans.get("machine_id")
+        reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
+        ok = (code == 0 and ans.get("thread_id") == thread and isinstance(actual_machine, str)
+              and bool(actual_machine) and (machine is None or actual_machine == machine)
+              and ans.get("sent") is True and ans.get("state") == "ended" and ans.get("timed_out") is False
+              and reply.strip() == expect_reply)
+        return self.step(label, ok, round((time.monotonic() - t0) * 1000),
+                         thread=thread, machine=actual_machine, state=ans.get("state"),
+                         reply=reply[:160], why="" if ok else why(ans, text))
 
     def probe_acpmux(self, machine: str) -> None:
         """After `agent_transfer.unavailable` (run 47726671988: every codex move refused in 1-1.5 s, no side named),
@@ -347,12 +494,13 @@ class Scenario:
             probe["vm"] = {"machine": machine, "exit": code, "out": text[-3000:]}
         self.row.setdefault("acpmux_probe", []).append(probe)
 
-    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S) -> dict:
+    def send(self, on: str, prompt: str = PROMPT, label: str = "", wait_s: int = SEND_S,
+             expect_reply: str | None = None) -> dict:
         t0 = time.monotonic()
         code, ans, text = self.cli(["chat", "send", self.session, "--on", on, "--wait", "--timeout", f"{wait_s}s",
                                     "--json", prompt], wait_s + 60, f"send-{'cloud' if on != 'here' else 'here'}")
         ms = round((time.monotonic() - t0) * 1000)
-        if code != 0:
+        if code != 0 and expect_reply is None:
             err = ans.get("error") if isinstance(ans.get("error"), dict) else error_of(text)
             if (err or {}).get("code") == "chat.turn_failed" and isinstance(err.get("details"), dict):
                 ans = err["details"]  # the turn ran and failed: its words are the reply (a refused login, a limit)
@@ -360,14 +508,68 @@ class Scenario:
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
-        ok = code == 0 and isinstance(first, int)
+        ok = code == 0 and isinstance(first, int) and (expect_reply is None or reply.strip() == expect_reply)
+        problem = "no turn_ms.first_output" if not isinstance(first, int) else "unexpected reply"
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
-                  reply=reply[:160], **({} if ok else {"why": why(ans, text) or "no turn_ms.first_output"}))
+                  reply=reply[:160], **({} if ok else {"why": (why(ans, text) if code != 0 else "") or problem}))
         if not ok:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
             self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
+            # Where the sent message waits (runs 48298783972, 48315826475: receipt sent:true, no session/prompt in
+            # the acpmux log, the chat log without it): the daemon's delivery state for this chat, and how acpmux
+            # answers for the session (the pump hands a message over only to a session `_acpmux/info` names).
+            self.cli(["agent", "inbox", f"acp:{self.session}", "--limit", "5", "--json"], 60, "inbox-after-failed-send")
+            self.cli(["acp", "--json", "session", "info", self.session], 60, "acp-info-after-failed-send")
+            if on == "here":
+                self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
+
+    def hang_evidence(self, label: str) -> None:
+        """A reply here that never came after a Bring Back (runs 48251194150, 48298783972: 10 of 10 Claude laps, no
+        request at the stub and no user item in the chat log). What the run kept said nothing about the harness, so
+        keep it: the agent processes on this Mac with their working folder, the Claude project folders and Codex
+        sessions that hold this chat's files under both homes (the step's and the account's), and the daemon's status."""
+        lines: list[str] = []
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+            lines.append("## agent processes (program name only: an argument may carry a secret)")
+            for ln in ps.splitlines():
+                cols = ln.split(None, 4)
+                if len(cols) < 5:
+                    continue
+                prog = os.path.basename(cols[4].split()[0])
+                if re.search(r"claude|codex|acpmux", prog):
+                    resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
+                    lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if self.session in cols[4] else ''}")
+        except (OSError, subprocess.SubprocessError) as e:
+            lines.append(f"ps: {e}")
+        homes = {os.path.expanduser("~")}
+        try:
+            import pwd
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        for home in sorted(homes):
+            projects = Path(home) / ".claude" / "projects"
+            lines.append(f"## {projects}")
+            if projects.is_dir():
+                for d in sorted(projects.iterdir()):
+                    for f in sorted(d.glob(f"{self.session}*")):
+                        st = f.stat()
+                        lines.append(f"{d.name}/{f.name} {st.st_size} B mtime {int(st.st_mtime)}")
+                    if d.name.endswith(self.folder.name):
+                        lines.append(f"{d.name}/ ({len(list(d.glob('*.jsonl')))} transcripts)")
+            sessions = Path(home) / ".codex" / "sessions"
+            if sessions.is_dir():
+                hits = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime)[-5:]
+                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {f.stat().st_size} B" for f in hits]
+        try:
+            lines.append(f"## realpath of the folder: {os.path.realpath(self.folder)}")
+        except OSError:
+            pass
+        (self.out / f"hang-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')}.txt").write_text("\n".join(lines) + "\n")
+        self.cli(["acp", "--json", "daemon", "status"], 30, "daemon-after-failed-send")
 
     def send_nowait(self, prompt: str) -> None:
         self.cli(["chat", "send", self.session, "--json", prompt], 120, "send-nowait")
@@ -399,8 +601,7 @@ def round_trip(s: Scenario, *flags: str) -> bool:
     went = s.move(s.machine, *flags)
     if not went["ok"]:
         return False
-    on = f"vm:{went['machine'] or s.machine}"
-    s.send(on)
+    s.send_on_cloud_thread(went["thread"])
     back = s.move("here")
     if back["ok"]:
         s.send("here")
@@ -439,7 +640,9 @@ def laps(s, n: int) -> None:
     move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
     A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
     here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
-    stuck = False
+    # One reply before any move: tells a send that never works on this rig from one a Bring Back breaks (runs
+    # 48298783972, 48315826475: every reply after a Bring Back hung 90 s). Not a lap row: the tables count moves.
+    stuck = not s.send("here", label="first reply here before any move", wait_s=LAP_SEND_S)["ok"]
     for k in range(1, n + 1):
         went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:
@@ -518,7 +721,7 @@ def sc_mid_turn_interrupt(s):
     time.sleep(8)
     went = s.move(s.machine, "--interrupt", label="move --interrupt during a turn")
     if went["ok"]:
-        s.send(f"vm:{went['machine'] or s.machine}")
+        s.send_on_cloud_thread(went["thread"])
         s.move("here")
 
 
@@ -526,23 +729,20 @@ def sc_paused_vm(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    t0 = time.monotonic()
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, round((time.monotonic() - t0) * 1000), why="" if code == 0 else text[-300:])
-    s.send(f"vm:{m}", label="first reply on a paused machine (it should resume)")
-    s.move("here", label="bring back from a resumed machine")
+    thread = went["thread"]
+    machine = s.wait_for_cloud_thread_idle_pause(thread)
+    if machine:
+        s.send_on_cloud_thread(thread, PAUSED_PROMPT, expect_reply=PAUSED_REPLY, machine=machine,
+                               label="first reply on cloud after pause", tag="cloud-send-after-pause")
+        s.move("here", label="bring back after sending on a paused machine")
 
 
 def sc_paused_then_back(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    code, text = s.vm(m, "pause", "--json", tag="vm-pause")
-    s.step("pause the machine", code == 0, why="" if code == 0 else text[-300:])
-    if s.move("here", label="bring back from a paused machine")["ok"]:
-        s.send("here")
+    if s.wait_for_cloud_thread_idle_pause(went["thread"]) and s.move("here", label="bring back from a paused machine")["ok"]:
+        s.send("here", PAUSED_PROMPT, expect_reply=PAUSED_REPLY)
 
 
 def sc_net_drop(s):
@@ -552,7 +752,8 @@ def sc_net_drop(s):
     if not went["ok"]:
         return
     m = went["machine"] or s.machine
-    s.send(f"vm:{m}")
+    thread = went["thread"]
+    s.send_on_cloud_thread(thread)
     bin_, env = str(s.cli.bin), s.cli.env
     proc = subprocess.Popen([bin_, "--json", "move", s.session, "--to", "here", "--timings"], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, stdin=subprocess.DEVNULL)
@@ -569,16 +770,19 @@ def sc_net_drop(s):
     where = s.where()
     s.step("bring back across a dropped link ends in one place", True, result=f"exit {proc.returncode}",
            now_on=where or "here", why=why(parsed(text), text) if proc.returncode else "")
-    s.send(f"vm:{where}" if where else "here", label="first reply after the drop")
+    if where:
+        s.send_on_cloud_thread(thread, label="first reply after the drop")
+    else:
+        s.send("here", label="first reply after the drop")
 
 
 def sc_both_edit(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    m = went["machine"] or s.machine
-    s.send(f"vm:{m}", "Append the line `cloud side` to README.md, then reply with exactly: ok",
-           label="the Cloud agent edits README.md")
+    if not s.send_on_cloud_thread(went["thread"], "Append the line `cloud side` to README.md, then reply with exactly: ok",
+                                  label="the Cloud agent edits README.md"):
+        return
     with open(s.folder / "README.md", "a") as fh:
         fh.write("mac side\n")
     back = s.move("here", label="bring back with edits on both sides")
@@ -677,17 +881,17 @@ def kill_machine(cli: Cli, made: str) -> bool:
 
 def table(rows: list, receipt: dict) -> str:
     lines = [f"# Cloud move matrix: app {receipt['build']} ({receipt['commit']}), {receipt.get('backend')}", "",
-             "| harness | scenario | result | failed at | move L->C | first reply Cloud | move C->L | error |",
+             "| harness | scenario | result | failed at | move L->C | Cloud send and reply | move C->L | error |",
              "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        def ms_of(prefix, key="ms"):
+        def ms_of(prefix):
             for st in r["steps"]:
-                if st["step"].startswith(prefix) and isinstance(st.get(key), int):
-                    return f"{st[key] / 1000:.1f} s"
+                if st["step"].startswith(prefix) and isinstance(st.get("ms"), int):
+                    return f"{st['ms'] / 1000:.1f} s"
             return "-"
         err = (r.get("why") or "").replace("|", "/").replace("\n", " ")[:160]
         lines.append(f"| {r['harness']} | {r['scenario']} | {r['result']} | {r.get('fail_step') or '-'} | "
-                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud', 'first_output_ms')} | "
+                     f"{ms_of('move to cloud')} | {ms_of('first reply on cloud')} | "
                      f"{ms_of('bring back')} | {err or '-'} |")
     return "\n".join(lines) + "\n" + timings(rows)
 
@@ -778,7 +982,7 @@ def main() -> int:
     if unknown:
         print(f"unknown scenario {unknown}; --list names them", file=sys.stderr)
         return 3
-    work = Path(args.work or f"/tmp/cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}")
+    work = Path(args.work or tempfile.mkdtemp(prefix=f"cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}-"))
     out = Path(args.out) if args.out else work / "out"
     out.mkdir(parents=True, exist_ok=True)
     if not args.app:
@@ -801,6 +1005,13 @@ def main() -> int:
     if isinstance(receipt["backend"], str) and receipt["backend"]:
         cli.cloud_url = receipt["backend"].rstrip("/") + "/v1/cloud/v2"
     print(f"CMM app {receipt['build']} {receipt['commit']} backend {receipt['backend']} work {work}", flush=True)
+    receipt["sign_in"] = cloud_sign_in(cli, out, receipt["backend"])
+    print(f"CMM sign-in: {json.dumps(receipt['sign_in'])}", flush=True)
+    if not receipt["sign_in"]["minted"]:
+        receipt["rig"] = "the side copy could not mint a Cloud token"
+        (out / "matrix.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        print(f"CMM FAIL rig: {receipt['rig']}", flush=True)
+        return 3
     made = ""
     tui = str(cli.bin.parent / "cmux-tui")
     if args.projection != "as-is":

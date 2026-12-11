@@ -25,18 +25,34 @@ fi
 # 47119512554 of a036303e9 (2026-12-03) was refused on its signer after 3600 s, the tick found every newer commit
 # unpromotable (app FFI pin lag, unpublished cmux-tui trees), and no nightly-next build started for over 2 h.
 read -r -a backoff < <(printf '%s\n' "${RETRY_BACKOFF_SECONDS:-30 60 120 240}")
+# Bounded against a spent API hour (run 48514857455, 2026-12-10: this step sat 44 min while gh_budget_wait.sh waited
+# for the installation's reset, and NIGHTLY had no publisher meanwhile). Branch heads are read with git ls-remote,
+# which costs no API quota; the API read is only the fallback. Each remaining gh call (the tick ask, the dispatch)
+# waits at most RETRY_GH_WAIT_SECONDS in all for a reset, not gh_budget_wait.sh's hour.
+export GH_BUDGET_WAIT_MAX_SECONDS="${RETRY_GH_WAIT_SECONDS:-300}"
+# The sha of refs/heads/$1: git ls-remote first (anonymous, no API quota, no job header), then the API without waiting.
+ref_sha() {
+  local sha
+  sha=$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
+    git -c http.extraheader= ls-remote "${GITHUB_SERVER_URL:-https://github.com}/$GITHUB_REPOSITORY.git" "refs/heads/$1" \
+    2>/dev/null | awk 'NR == 1 {print $1}') || sha=
+  if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+    sha=$(GH_BUDGET_WAIT_MAX_SECONDS=0 bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
+      gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$1" --jq .object.sha 2>/dev/null) || sha=
+  fi
+  [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && echo "$sha"
+}
 attempt=0
 asked_tick=
 while :; do
-  if head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/nightly-next" --jq .object.sha) && [ -n "$head" ]; then
+  if head=$(ref_sha nightly-next) && [ -n "$head" ]; then
     if [ "$head" != "$SHA" ]; then
       echo "nightly-next moved to $head: its push run takes the group's pending place, so no retry"
       exit 0
     fi
     if [ -z "$asked_tick" ]; then
       asked_tick=1
-      tip=$(bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
-        gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/feat-cmux-next" --jq .object.sha 2>/dev/null || true)
+      tip=$(ref_sha feat-cmux-next || true)
       if [[ "$tip" =~ ^[0-9a-f]{40}$ && "$tip" != "$SHA" ]]; then
         if bash "$(dirname "${BASH_SOURCE[0]}")/../timeout.sh" "${GH_CALL_SECONDS:-30}" \
             gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main; then
@@ -45,6 +61,11 @@ while :; do
           echo "::warning::could not ask main's nightly-next tick; retrying $SHA as before"
         fi
       fi
+    fi
+    # A retry of a commit another run already published (or is building) builds it twice on the signer.
+    if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha_run.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID" --building 2>/dev/null)"; then
+      echo "run ${same##* } (${same% *}) already has this commit: no retry"
+      exit 0
     fi
     if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$GITHUB_REPOSITORY" "$SHA" "$RUN_ID"; then
       exit 0
