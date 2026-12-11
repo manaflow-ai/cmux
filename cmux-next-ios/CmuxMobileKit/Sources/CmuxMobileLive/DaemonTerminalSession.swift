@@ -1403,8 +1403,11 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
         let release = lastRelease
         Task { [weak self] in
             await release?.value
+            // The page or connection may have changed while the release was in flight.
+            guard let self, self.client === client, self.attached, self.replacing == nil,
+                  self.claimsSize, self.claimGeneration == generation else { return }
             guard let reply = try? await client.request("resize-surface", params: ["surface": surface, "cols": size.columns, "rows": size.rows]) else { return }
-            self?.claimAnswered(reply, generation: generation, client: client)
+            self.claimAnswered(reply, generation: generation, client: client)
         }
     }
 
