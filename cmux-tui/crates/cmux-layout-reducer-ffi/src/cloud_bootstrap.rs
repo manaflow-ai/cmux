@@ -4,8 +4,8 @@
 //! writes and execs a plan lists, sends each exec's answer back and acts on what comes back.
 
 use cmux_cloud_start_core::{
-    machine_bootstrap as bootstrap, machine_config as config, machine_create as create,
-    machine_repo as repo,
+    create_start as start, machine_bootstrap as bootstrap, machine_config as config,
+    machine_create as create, machine_repo as repo,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -118,6 +118,15 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_create_team" => {
             let request: create::TeamRequest = read(request)?;
             json!({ "team": create::create_team(&request) })
+        }
+        // One create for every entry point: whether it goes as the person, and its key's route.
+        b"cloud_create_as_person" => {
+            let request: start::Starter = read(request)?;
+            json!({ "asPerson": start::goes_as_person(&request), "asksFirst": start::asks_first(&request) })
+        }
+        b"cloud_create_route" => {
+            let request: start::Send = read(request)?;
+            json!({ "route": start::route(&request) })
         }
         b"cloud_create_spare_note" => {
             #[derive(Deserialize)]
