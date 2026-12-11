@@ -39,6 +39,14 @@ public struct PaletteUiScene {
             // frame opened above has committed. Let that frame and its model update land before
             // replacing the scroll host for an offscreen bitmap capture.
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+            var settled = false
+            Task { @MainActor in
+                await palette.model.settle()
+                settled = true
+            }
+            while !settled {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            }
             content.prepareForOffscreenCapture()
         }
         return [registry, palette, scope]
