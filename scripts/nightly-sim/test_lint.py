@@ -86,6 +86,39 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "scripts/ci/package-test-lane.sh",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_prefetch_widens_a_sparse_checkout_for_later_scripts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "/scripts/ci/prefetch-sparse-checkout.sh\n",
+                "sparse-checkout-cone-mode": False,
+            }},
+           {"name": "Widen", "run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+           {"name": "Later", "run": "bash scripts/ci/reset-stale-submodules.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_working_directory_resolves_scripts_and_artifact_checkouts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+           {"name": "Build", "working-directory": "cmux-next-ios/rust", "run": "./scripts/build-linux-ffi.sh"})
+    assert "script-missing" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"path": ".ui-shells-scenes"}},
+           {"name": "Check", "working-directory": ".ui-shells-scenes",
+            "run": "python3 scripts/cmux-next/check-ui-shell-scenes.py"})
+    assert "script-missing" not in rules(w)
+
+
 def test_nightly_workflows_have_every_started_script_checked_out():
     import yaml
     bad = []
@@ -214,6 +247,21 @@ def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
     assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
 
 
+def test_lay_step_after_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284: a sparse checkout followed by "Lay ci-stable scripts/ci" (download-artifact into scripts/ci)
+    # has scripts/ci at run time; nightly-sim flagged 27 of these in cmux-next.yml (cmux#80527).
+    co = {"uses": "actions/checkout@v6", "with": {"sparse-checkout": "/scripts/ci/one.sh\n", "sparse-checkout-cone-mode": "false"}}
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    run = {"run": "bash scripts/ci/other.sh"}
+    job = {"steps": [co, lay, run]}
+    assert not list(lint.not_checked_out(job)), "the lay step lays scripts/ci"
+    job = {"steps": [co, run]}
+    assert list(lint.not_checked_out(job)), "without the lay step scripts/ci/other.sh is missing"
+    job = {"steps": [co, {**lay, "with": {**lay["with"], "path": "elsewhere"}}, run]}
+    assert list(lint.not_checked_out(job)), "a lay elsewhere does not cover scripts/ci"
+
+
 def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
     import expr
     import yaml
@@ -246,6 +294,36 @@ def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
         else:
             assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
 
+
+def test_publish_nightly_variant_parallel_download_has_rc_budget():
+    """publish-nightly downloads 3 variants (~2.8 GB) on rc; 10m times out mid-download (run 48783133945 attempt 4)."""
+    import expr
+    import yaml
+
+    wf_data = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    job = wf_data["jobs"]["publish-nightly"]
+    steps = job["steps"]
+    ranged_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts (parallel)"),
+        None,
+    )
+    fallback_idx = next(
+        (i for i, s in enumerate(steps) if isinstance(s, dict) and s.get("name") == "Download nightly variant artifacts"),
+        None,
+    )
+    assert ranged_idx is not None and fallback_idx is not None and ranged_idx < fallback_idx, (ranged_idx, fallback_idx)
+    ranged, fallback = steps[ranged_idx], steps[fallback_idx]
+    assert ranged.get("continue-on-error") is True, ranged
+    assert "steps.variants-parallel.outcome != 'success'" in str(fallback.get("if") or ""), fallback
+    for track in ("rc", "nightly-next", "classic"):
+        ev = expr.Evaluator({"needs": {"decide": {"outputs": {"track": track}}}}, {})
+        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+        step_minutes = int(expr.render(ranged["timeout-minutes"], ev))
+        if track == "rc":
+            assert step_minutes >= 35, (track, step_minutes)
+            assert job_minutes - step_minutes >= 120, (track, job_minutes, step_minutes)
+        else:
+            assert step_minutes == 10, (track, step_minutes)
 
 if __name__ == "__main__":
     import time
