@@ -373,12 +373,12 @@ impl Windows {
             }
         }
         acc.rtt.extend_from_slice(&reading.wire.rtt_samples);
-        let sent = reading.pings_sent.saturating_sub(last.pings_sent);
-        let answered = reading.pings_answered.saturating_sub(last.pings_answered);
-        acc.pings += sent;
-        // Sent, not answered, and no longer waiting: the waiting ones may still be answered.
-        let waiting_more = reading.pings_waiting.saturating_sub(last.pings_waiting);
-        acc.lost += sent.saturating_sub(answered).saturating_sub(waiting_more);
+        acc.pings += reading.pings_sent.saturating_sub(last.pings_sent);
+        // Sent, not answered and no longer waiting: a ping still waiting may yet be answered.
+        let given_up = |reading: &Reading| {
+            reading.pings_sent.saturating_sub(reading.pings_answered).saturating_sub(reading.pings_waiting)
+        };
+        acc.lost += given_up(&reading).saturating_sub(given_up(&last));
         if reading.echo_samples > last.echo_samples {
             acc.echo_ms = reading.echo_ms;
         }
@@ -643,9 +643,11 @@ mod tests {
     async fn lost_pings_are_the_ones_no_longer_waiting_and_a_late_tick_gives_no_rate() {
         let windows = run(10, |second, reading| {
             reading.frame_bytes_out = second * 10_000;
+            // Every ping answered until the ninth; the ninth and tenth never are, and by the
+            // tenth second neither is waiting any more.
             reading.pings_sent = second;
-            reading.pings_answered = second.saturating_sub(3);
-            reading.pings_waiting = u64::from(second >= 9);
+            reading.pings_answered = second.min(8);
+            reading.pings_waiting = u64::from(second == 9);
         });
         assert_eq!((windows[0].pings, windows[0].lost), (10, 2));
         // The process slept 40 s between two ticks: the bytes count, the rate of that stretch does not.
