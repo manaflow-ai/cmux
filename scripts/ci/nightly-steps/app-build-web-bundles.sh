@@ -13,7 +13,15 @@ trap 'scripts/ci/store-signing-key.sh stop' EXIT
 if [ -s "$RUNNER_TEMP/cmux-store-signing-key/key.pem" ]; then
   export CMUX_STORE_SIGNING_KEY_FILE="$RUNNER_TEMP/cmux-store-signing-key/key.pem"
 fi
+ensure_cloud_v2_bridge() {
+  # nightly_inputs.py install-web only carries the web bundles, not cloud-ts/out/cmux-cloud-v2-bridge.
+  # Build the bridge here where Bun is on PATH and NIGHTLY_COMPILE_ARCHS selects universal on RC.
+  if [ -x scripts/cmux-next/build-cloud-v2-bridge.sh ] && [ -f cloud-ts/apps/cmux-bridge/src/main.ts ]; then
+    scripts/cmux-next/build-cloud-v2-bridge.sh
+  fi
+}
 if python3 scripts/ci/nightly_inputs.py install-web "$RUNNER_TEMP/nightly-inputs/web"; then
+  ensure_cloud_v2_bridge
   exit 0
 else
   status=$?
@@ -21,6 +29,8 @@ fi
 [ "$status" = 3 ] || echo "::warning title=Web bundles hand-off::installing the handed-off web bundles failed (status $status); building them here"
 if [ "${RESTORED:-}" = true ] && scripts/cmux-next/build-web-bundles.sh --from web-bundles-out; then
   echo "installed the web bundles R2 holds for this source key"
+  ensure_cloud_v2_bridge
   exit 0
 fi
 scripts/cmux-next/build-web-bundles.sh --force
+ensure_cloud_v2_bridge

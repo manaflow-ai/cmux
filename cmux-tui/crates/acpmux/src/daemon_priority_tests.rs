@@ -65,7 +65,7 @@ fn a_daemon_in_a_unit_without_weights_asks_for_them_once() {
         raised_knob(Some("100\n"), Some("1000\n")),
         Knob::Took("1000 (raised from 100 at runtime)".into())
     );
-    let unit_text = crate::cli::hosts::SYSTEMD_UNIT;
+    let unit_text = crate::hosts::SYSTEMD_UNIT;
     assert!(unit_text.contains(&format!("CPUWeight={UNIT_WEIGHT}\n")), "same as acpmux's unit");
     assert!(unit_text.contains(&format!("IOWeight={UNIT_WEIGHT}\n")));
     assert_eq!(

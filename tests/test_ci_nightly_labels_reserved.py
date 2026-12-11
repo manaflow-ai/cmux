@@ -40,7 +40,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+from fork_runner_routing import parse_expression  # noqa: E402
 from test_ci_tui_routes_avoid_nightly_label import LIVE_VARS, _value, route  # noqa: E402
 import workflow_jobs  # noqa: E402
 
