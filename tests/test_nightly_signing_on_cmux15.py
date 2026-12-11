@@ -219,7 +219,8 @@ class SigningOnCmux15Test(unittest.TestCase):
     def test_promote_keeps_its_earlier_route(self) -> None:
         # #75070 folded the one-mini arm (vars.CI_NIGHTLY_MINI, set nowhere) out; the rest is the earlier route.
         # #80049 added the leading rc-dry arm: an rc-dry/** run signs and publishes nothing, so it takes the general
-        # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). The signer
+        # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). #80173: an
+        # rc_dry=intel dispatch is the same dry run on any branch, so the arm reads that input too. The signer
         # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
                          "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "

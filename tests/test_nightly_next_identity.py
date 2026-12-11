@@ -184,10 +184,19 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # nightly-next and main NIGHTLY build arm64 only (appcast-arm64.xml);
-    # RC builds universal + arm64 + x86_64 and publishes all three feeds.
-    assert "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" in WORKFLOW
-    assert "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" in WORKFLOW
+    # #79982: nightly-next ships thin arm64 and x86_64 (appcast-arm64.xml, appcast-x86_64.xml); main NIGHTLY and a
+    # fast build stay arm64 only; RC builds universal + arm64 + x86_64 and publishes all three feeds.
+    flat = " ".join(WORKFLOW.split())
+    assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+            ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in flat
+    assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+            ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
+            ": ['appcast-arm64.xml'];") in flat
+    # Every variant a track builds bakes a feed that track publishes (universal reads appcast.xml).
+    for variants, feeds in ((['arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml']),
+                            (['universal', 'arm64', 'x86_64'], ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']),
+                            (['arm64'], ['appcast-arm64.xml'])):
+        assert sorted('appcast.xml' if v == 'universal' else f'appcast-{v}.xml' for v in variants) == sorted(feeds)
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -201,7 +210,9 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     publisher = job_containing("- name: Upload nightly-next appcasts to R2")
     assert job_env(publisher, "NIGHTLY_FEEDS") == "${{ needs.decide.outputs.feeds }}"
     assert "\n      feeds: ${{ steps.decide.outputs.feeds }}\n" in job_block("decide")
-    assert "core.setOutput('feeds', feeds.join(' '));" in WORKFLOW
+    # #79982: the arm64-only one job publishes the arm64 feed alone, as it builds the arm64 variant alone.
+    assert "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));" in WORKFLOW
+    assert "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));" in WORKFLOW
     assert next_base + "/" == host + env_value("NIGHTLY_NEXT_R2_PREFIX")
     # files-next.cmux.com serves this bucket; both uploaders write to it.
     assert env_value("NIGHTLY_NEXT_R2_BUCKET") == "cmux-nightly-next"
