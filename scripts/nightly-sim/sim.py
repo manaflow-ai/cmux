@@ -657,6 +657,9 @@ class Sim:
                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(self.root),
                    "GITHUB_SHA": run.spec["sha"], "RUNNER_OS": runner.get("os", "Linux"),
                    "PUBLISH_TOOLING": str(self.root / "scripts"), "NIGHTLY_NEXT_REMOTE": str(work / "no-remote"),
+                   # The world is one snapshot per step: no minute passes inside it, so a step's own wait for another
+                   # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
+                   "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
                    # No network: anything not stubbed fails fast, as an unreachable service does.
                    "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
                    "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
