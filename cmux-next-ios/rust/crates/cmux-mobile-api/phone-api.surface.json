@@ -14709,6 +14709,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -15100,6 +15103,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -15423,6 +15429,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -15741,6 +15750,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -16181,6 +16193,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -16499,6 +16514,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -16828,6 +16846,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -17162,6 +17183,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -17486,6 +17510,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -17931,6 +17958,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -18266,6 +18296,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -18597,6 +18630,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -18977,6 +19013,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -19126,6 +19165,10 @@
       },
       "/model": {
         "ty": "string",
+        "nullable": true
+      },
+      "/replaces": {
+        "ty": "boolean",
         "nullable": true
       },
       "/requestId": {
@@ -19363,6 +19406,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -19691,6 +19737,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -20015,6 +20064,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -20343,6 +20395,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -20667,6 +20722,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
@@ -20995,6 +21053,9 @@
       "/_meta/acpmux/provenance": {
         "ty": "json"
       },
+      "/_meta/acpmux/replaces": {
+        "ty": "json"
+      },
       "/_meta/acpmux/reportTo": {
         "ty": "json"
       },
@@ -21316,6 +21377,9 @@
         "ty": "json"
       },
       "/_meta/acpmux/provenance": {
+        "ty": "json"
+      },
+      "/_meta/acpmux/replaces": {
         "ty": "json"
       },
       "/_meta/acpmux/reportTo": {
