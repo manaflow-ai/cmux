@@ -75,6 +75,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -834,11 +835,13 @@ def build_env(p, state) -> dict:
     if state.get("daemons") == "local":
         env["CMUX_NEXT_TUI_BIN"] = str(cargo_out(p) / "cmux-tui")
         env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
+        if state.get("_cargo_job"):
+            env["CMUX_NEXT_TUI_BIN_READY"] = str(state["_cargo_job"].ready)
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
     # (machine_build_slots), a slot build counted machine_build_slots' 2 of that same pool: two fleet-worker
-    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on aws-m4pro-8
+    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on a warm Mac
     # (2026-12-10, "==> queued: this machine runs 2 tagged build(s) at once"). Past CI's slots, one per warm slot.
     env.setdefault("CMUX_XCODEBUILD_LOCK_CONCURRENCY", str(RELOAD_CI_LOCK_SLOTS + slot_count()))
     return env
@@ -1064,7 +1067,7 @@ def classify(rows: list[tuple[str, str]]) -> str:
     return "rebuild"
 
 
-def resolve_daemons(p, state) -> str:
+def resolve_daemons(p, state, overlap: bool = False) -> str:
     """cmux-tui and acpmux for the checked-out tree: the cmux-tui artifacts workflow's published build when
     the tree has one (the audit, hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: 56 of 100 Debug
     compiles rebuilt acpmux from source, 12 min a job), else this slot's own incremental cargo build: a lane's
@@ -1088,8 +1091,64 @@ def resolve_daemons(p, state) -> str:
         state["daemons"] = "artifact"
     else:
         state["daemons"] = "local"
-        cargo_build(p, state)
+        if overlap and overlap_supported(p):
+            state["_cargo_job"] = CargoJob(p, state)
+        else:
+            cargo_build(p, state)
     return state["daemons"]
+
+
+class CargoJob:
+    """The daemons' cargo build running beside the app's xcodebuild instead of before it. A slot that tracks the
+    tip has no published cmux-tui for a fresh tip (the artifacts run lags it by 20 or more commits), so every tip move
+    with Rust in it built cmux-tui and acpmux here first, and only then the app: the daemons phase was 537-632 s ahead
+    of a 488-554 s build on a warm Mac (2026-12-10, 6 keep-warm refreshes), the biggest cost of a clean refresh.
+    The app build needs only the finished binary, in its Bundle cmux-tui phase near the end, and
+    bundle-cmux-tui.sh waits for CMUX_NEXT_TUI_BIN_READY (this job's marker: "ok" or the error) before it copies
+    CMUX_NEXT_TUI_BIN. LOOP_CARGO_OVERLAP=0 builds the daemons first, as before."""
+
+    def __init__(self, p, state):
+        self.ready = p["cache"] / "cargo-ready"
+        self.ready.unlink(missing_ok=True)
+        self.error: str | None = None
+        self.seconds: float | None = None
+        self.t = time.monotonic()
+        self.thread = threading.Thread(target=self._run, args=(p, state), daemon=True)
+        self.thread.start()
+
+    def _run(self, p, state) -> None:
+        try:
+            cargo_build(p, state)
+        except Exception as e:  # noqa: BLE001 - the app build's bundle phase and join() report it
+            self.error = str(e)[-2000:] or type(e).__name__
+        self.seconds = round(time.monotonic() - self.t, 2)
+        self.ready.write_text("ok\n" if self.error is None else f"error: {self.error}\n")
+
+    def join(self, timeout: float = 3700) -> float:
+        self.thread.join(timeout)
+        if self.thread.is_alive():
+            raise RuntimeError(f"cargo build of the daemons still running after {timeout:g} s")
+        if self.error:
+            raise RuntimeError(self.error)
+        return self.seconds or 0.0
+
+
+CARGO_OVERLAP = os.environ.get("LOOP_CARGO_OVERLAP", "1") != "0"
+
+
+def overlap_supported(p) -> bool:
+    """Whether the checked-out tree's Bundle cmux-tui phase waits for CMUX_NEXT_TUI_BIN_READY: an older tree's would
+    copy the previous binary while cargo still builds, so it gets the daemons-first order."""
+    try:
+        return "CMUX_NEXT_TUI_BIN_READY" in (p["checkout"] / "scripts/cmux-next/bundle-cmux-tui.sh").read_text()
+    except OSError:
+        return False
+
+
+def join_cargo(state, phases) -> None:
+    """Wait for an overlapped daemons build (see CargoJob) and record its own seconds as phases["cargo"]."""
+    if job := state.pop("_cargo_job", None):
+        phases["cargo"] = job.join()
 
 
 RUST_INPUT = ("cmux-tui/",)
@@ -1143,15 +1202,21 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
-# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+# touch_live_units' times, one line per marked build, newest last: budget_profile never drops an entry written at or
+# after the oldest kept line, so the units of the last LIVE_BUILDS cargo builds survive, not only the last one's. A
+# slot alternates trees (keep-warm's tip, then a pushed PR on an older base, then the tip again): with one mark, the
+# push's build left the tip's units unmarked and the next build's budget dropped them (a warm Mac 2026-12-10:
+# 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
+# bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
     """Mark every unit the last cargo build used as just written, fresh ones included, so budget_profile's
     least-recently-written order drops stale units (an old PR's crates), never the dependency crates every build
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
-    entry and went first, and the next build recompiled the whole dependency tree (aws-m4pro-8 2026-12-10:
+    entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
     239-1085 s a push). Returns the entries touched."""
     hashes: set[str] = set()
@@ -1181,7 +1246,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                 except OSError:
                     pass
     try:
-        (prof / LIVE_STAMP).write_text(f"{now}\n")
+        marks = [*live_marks(prof), now][-LIVE_BUILDS:]
+        (prof / LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
     except OSError:
         pass
     return touched
@@ -1233,12 +1299,26 @@ def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[
     return res, marks
 
 
-def live_since(prof: Path) -> float | None:
-    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+def live_marks(prof: Path) -> list[float]:
+    """touch_live_units' kept marks, oldest first (a one-line stamp from before LIVE_BUILDS reads as one mark)."""
     try:
-        return float((prof / LIVE_STAMP).read_text().strip())
-    except (OSError, ValueError):
-        return None
+        text = (prof / LIVE_STAMP).read_text()
+    except OSError:
+        return []
+    marks = []
+    for line in text.split():
+        try:
+            marks.append(float(line))
+        except ValueError:
+            continue
+    return sorted(marks)[-LIVE_BUILDS:]
+
+
+def live_since(prof: Path) -> float | None:
+    """The oldest kept mark of the last LIVE_BUILDS marked builds: every unit one of them used was written at or
+    after it. None before the first marked build."""
+    marks = live_marks(prof)
+    return marks[0] if marks else None
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
@@ -1699,16 +1779,19 @@ def remote_setup(args) -> int:
         state["sha"] = git(p, "rev-parse", "HEAD")
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        resolve_daemons(p, state)
+        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
-            phases["restore_base"] = restore_base(p, state)
-        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
-        if need_build:
-            state["app"] = app_build(p, state)
-            state["built_sha"] = state["sha"]
-            state["patched"] = []
+        try:
+            if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
+                phases["restore_base"] = restore_base(p, state)
+            if need_build:
+                state["app"] = app_build(p, state)
+                state["built_sha"] = state["sha"]
+                state["patched"] = []
+        finally:
+            join_cargo(state, phases)
         phases["build"] = round(time.monotonic() - t, 2)
         snapshot_base(p, state)
         t = time.monotonic()
@@ -1919,10 +2002,13 @@ def remote_apply(args) -> int:
                     state["web_sha"] = sha
             if rung == "rebuild":
                 t = time.monotonic()
-                resolve_daemons(p, state)
+                resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
                 t = time.monotonic()
-                app = app_build(p, state)
+                try:
+                    app = app_build(p, state)
+                finally:
+                    join_cargo(state, phases)
                 phases["build"] = round(time.monotonic() - t, 2)
                 out["cas"] = state.get("cas")
                 t = time.monotonic()
@@ -2156,7 +2242,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    app execs) are never touched, nor any unit the last LIVE_BUILDS builds used (touch_live_units' LIVE_STAMP): one build's live
     set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
     units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
@@ -2213,7 +2299,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
@@ -2602,7 +2688,7 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     """A PR head merged onto the slot's built feat-cmux-next commit, as a commit object (git merge-tree, no
     checkout), when it merges cleanly: the slot then compiles the PR's own files. Built at the bare head, a PR whose
     base is hours behind the slot's tip recompiled every Swift module and Rust crate those hours touched, and
-    keep-warm compiled them all again to go back (aws-m4pro-8 2026-12-10: PR 79237, 1319 s of build, 679 s of
+    keep-warm compiled them all again to go back (a warm Mac, 2026-12-10: PR 79237, 1319 s of build, 679 s of
     cargo). The head itself when the slot is not on feat-cmux-next, the PR already contains its base, the merge
     conflicts, or LOOP_PR_ONTO_BASE=0."""
     base = str(state.get("built_sha") or "")
@@ -2650,20 +2736,37 @@ def fetch_target(p, args) -> tuple[str, str]:
 def remote_lease(args) -> int:
     """A lease that dies after it was written gives the slot back: the capture gate's FileNotFoundError left the
     lease file behind, so the slot read leased to a holder that had nothing for up to its TTL (2026-12-09)."""
+    claimed: dict = {}
     try:
-        return _remote_lease(args)
-    except Exception as e:  # noqa: BLE001 - any crash after the lease was written must not keep the slot
+        return _remote_lease(args, claimed)
+    except Exception as e:  # noqa: BLE001 - failed setup must not strand its own claim
         p = slot_paths(args.slot)
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                write_lease(p, None)
+        drop_initial_lease(p, claimed)
         print(json.dumps({"ok": False, "slot": args.slot,
-                          "error": f"lease {args.id} failed and was given back: {type(e).__name__}: {e}"[-800:]}))
+                          "error": f"lease {args.id} failed; its claim was given back if still owned: "
+                                   f"{type(e).__name__}: {e}"[-800:]}))
         return 1
 
 
-def _remote_lease(args) -> int:
+def same_initial_lease(held: dict | None, claimed: dict) -> bool:
+    return bool(held and claimed and all(held.get(k) == claimed.get(k) for k in ("id", "taken_at", "holder")))
+
+
+def drop_initial_lease(p, claimed: dict) -> None:
+    with LeaseLock(p):
+        if same_initial_lease(read_lease(p), claimed):
+            write_lease(p, None)
+
+
+def require_initial_lease(p, claimed: dict) -> dict:
+    """Caller holds LeaseLock. Never resurrect an expired claim or overwrite its successor."""
+    held = live_lease(p)
+    if not same_initial_lease(held, claimed):
+        raise RuntimeError("initial lease lost or expired; lease again")
+    return held
+
+
+def _remote_lease(args, claimed: dict) -> int:
     T = time.monotonic()
     p = slot_paths(args.slot)
     state = load_state(p)
@@ -2691,18 +2794,19 @@ def _remote_lease(args) -> int:
             print(json.dumps(out))
             return EXIT_NONE_FREE
         write_lease(p, lease)
+        claimed.update(lease)
     out["lease"] = lease
     out["preempted"] = preempt_keep_warm(p)
     try:
         sha, label = fetch_target(p, args)
     except (RuntimeError, subprocess.TimeoutExpired) as e:
-        with LeaseLock(p):
-            write_lease(p, None)
+        drop_initial_lease(p, claimed)
         out["error"] = f"fetch: {e}"[-800:]
         print(json.dumps(out))
         return 1
-    lease["sha"] = sha
     with LeaseLock(p):
+        lease = require_initial_lease(p, claimed)
+        lease["sha"] = sha
         write_lease(p, lease)
     out["fetch_s"] = round(time.monotonic() - T, 2)
     buf = __import__("io").StringIO()
@@ -2712,15 +2816,16 @@ def _remote_lease(args) -> int:
         code = remote_apply(argparse.Namespace(slot=args.slot, sha=sha, fetch=None, want_sha=None, branch=label,
                                                rebuild=False, background=False, json=True, allow_clean=True,
                                                owner=f"lease {args.holder}", lease=args.id, holder=args.holder))
-    except SystemExit as e:  # Busy: a push (not keep-warm) holds the slot; the caller tries the next one
+    except SlotBusy as e:  # Cancellation is not busy: propagate it and let the claim expire normally.
         sys.stdout = real
-        with LeaseLock(p):
-            write_lease(p, None)
-        out["error"] = (e.text if isinstance(e, SlotBusy) else str(e.code))[-400:]
+        drop_initial_lease(p, claimed)
+        out["error"] = e.text[-400:]
         print(json.dumps(out))
         return EXIT_NONE_FREE
     finally:
         sys.stdout = real
+    with LeaseLock(p):
+        require_initial_lease(p, claimed)
     try:
         applied = json.loads(buf.getvalue().strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -2768,17 +2873,18 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
-    if not out["ok"]:
+    with LeaseLock(p):
+        held = require_initial_lease(p, claimed)
         # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
         # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
         # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
-        with LeaseLock(p):
-            held = read_lease(p)
-            if held and held.get("id") == args.id:
-                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
-                write_lease(p, held)
-                out["expires_at"] = held["expires_at"]
-    print(json.dumps(out))
+        if not out["ok"]:
+            held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+            write_lease(p, held)
+            out["expires_at"] = held["expires_at"]
+        # A renewal during the build may have changed expiry. Report the current claim while locked.
+        out["lease"] = held
+        print(json.dumps(out))
     return 0 if out["ok"] else 1
 
 
