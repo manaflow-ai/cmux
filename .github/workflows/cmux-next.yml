@@ -1666,7 +1666,7 @@ jobs:
           !inputs.tip_daemon_suite && !inputs.base_tier && !inputs.no_reuse &&
           (inputs.same_tree_origin == 'pull_request' && inputs.same_tree_sha != '' && inputs.same_tree_state == 'ready' && inputs.same_tree_status_sha == github.sha ||
           inputs.same_tree_origin == '' && inputs.same_tree_sha == '') &&
-          vars.RUNNER_POOLS && contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS).macos_26)
+          vars.RUNNER_POOLS && startsWith(fromJSON(vars.RUNNER_POOLS).macos_26, 'blacksmith-') && endsWith(fromJSON(vars.RUNNER_POOLS).macos_26, 'vcpu-macos-26')
         timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
