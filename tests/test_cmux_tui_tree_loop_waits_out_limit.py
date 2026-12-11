@@ -50,8 +50,11 @@ class TreeLoopWaitsOutTheLimit(unittest.TestCase):
 
     def test_a_refused_dispatch_moves_to_a_pool_token(self) -> None:
         build = next(s for s in self.steps if "gh workflow run" in str(s.get("run", "")))
-        spares = str((build.get("env") or {}).get("GH_TOKEN_SPARES", ""))
-        self.assertIn("secrets.CI_POOL_TOKEN_1", spares)
+        env = build.get("env") or {}
+        self.assertNotIn("github.token", str(env.get("GH_TOKEN", "")) + str(env.get("GH_TOKEN_SPARES", "")))
+        self.assertIn("CI_POOL_GH_TOKEN", str(env.get("GH_TOKEN", "")))
+        self.assertIn('GH_TOKEN="$DISPATCH_TOKEN"', str(build["run"]))
+        self.assertTrue(any("ci_pool_tokens.py" in str(s.get("run", "")) for s in self.steps))
         self.assertNotIn('"github-actions[bot]"', str(build["run"]))
 
 
