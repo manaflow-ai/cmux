@@ -66,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from urllib.parse import unquote
@@ -321,10 +322,11 @@ def pin_artifacts(location: str, revision: str, store: Path, swift: str = "swift
 
 def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
                     jobs: int = 8, visited: list[Path] | None = None,
-                    problems: list[str] | None = None) -> list[tuple[str, str]]:
+                    problems: list[str] | None = None, identity: str | None = None) -> list[tuple[str, str]]:
     """Every remote zip binary target of root's package graph: its local packages and its pins. Pins are
     evaluated without `env`: a dependency's manifest at a fixed revision does not read cmux's variables.
-    `visited` gets every local package evaluated, `problems` every package or pin skipped."""
+    `visited` gets every local package evaluated, `problems` every package or pin skipped. With the toolchain's
+    `identity`, each local package's dump is kept in the store by its own inputs (memo_dump_package)."""
     found: dict[str, str] = {}
     seen: set[Path] = set()
     problems = problems if problems is not None else []
@@ -341,7 +343,8 @@ def graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dict[str
             batch = [path for path in dict.fromkeys(frontier) if path not in seen]
             seen.update(batch)
             frontier = []
-            for path, future in [(path, pool.submit(dump_package, path, swift, env)) for path in batch]:
+            for path, future in [(path, pool.submit(memo_dump_package, path, store, swift, env, identity))
+                                 for path in batch]:
                 try:
                     dump = future.result()
                 except Exception as error:  # noqa: BLE001 - reported, and SwiftPM fetches what is missed
@@ -395,6 +398,41 @@ def graph_digest(packages: list[Path], env: dict[str, str]) -> str | None:
     return digest.hexdigest()
 
 
+# A miss of the whole-graph memo re-ran `swift package dump-package` on every local package, 43 s on the NIGHTLY
+# publisher (run 48701561068) when one pin file of one package changed. Each package's dump is kept too, keyed by
+# what that dump reads (graph_digest of the one package), so a miss re-evaluates only the packages that changed.
+DUMP_CACHE_VERSION = "1"
+
+
+def memo_dump_package(path: Path, store: Path, swift: str = "swift", env: dict[str, str] | None = None,
+                      identity: str | None = None) -> dict:
+    """dump_package, answered from the store when none of the package's top-level files, the variables its
+    manifests read, or the toolchain changed since a dump of it."""
+    if identity is None:
+        return dump_package(path, swift, env)
+    try:
+        digest = graph_digest([path], {**os.environ, **(env or {})})
+    except OSError:
+        digest = None
+    if digest is None:
+        return dump_package(path, swift, env)
+    key = hashlib.sha256(f"{DUMP_CACHE_VERSION}\0{identity}\0{digest}".encode()).hexdigest()
+    record = store / "dumps" / f"{key}.json"
+    try:
+        return json.loads(record.read_text())
+    except (OSError, ValueError):
+        pass
+    dump = dump_package(path, swift, env)
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        tmp = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp.write_text(json.dumps(dump))
+        tmp.replace(record)
+    except OSError as error:
+        warn(f"could not keep the dump of {path}: {error}")
+    return dump
+
+
 def toolchain_identity(swift: str) -> str:
     found = shutil.which(swift)
     version = subprocess.run([swift, "--version"], capture_output=True, text=True, timeout=120).stdout
@@ -421,7 +459,10 @@ def memo_graph_artifacts(root: Path, store: Path, swift: str = "swift", env: dic
         pass
     visited: list[Path] = []
     problems: list[str] = []
-    found = collect(root, store, swift, env, visited=visited, problems=problems)
+    if collect is graph_artifacts:
+        found = collect(root, store, swift, env, visited=visited, problems=problems, identity=identity)
+    else:
+        found = collect(root, store, swift, env, visited=visited, problems=problems)
     try:
         digest = graph_digest(visited, merged) if visited and not problems else None
         if digest:

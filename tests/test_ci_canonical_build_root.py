@@ -373,6 +373,50 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         self.assertEqual(copied.read_text(), "keep")
         self.assertEqual(copied.stat().st_mtime, 1_600_000_000)
 
+    def test_a_root_on_another_volume_is_synced_in_place_exactly(self):
+        # The NIGHTLY publisher's workspace sits on its own volume: no clone there, and copying the whole tree each
+        # run took 110 s. CMUX_CI_CANONICAL_SYNC=1 takes the cross-volume path on one volume.
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_KEEP": ".spm-cache build-universal"}
+        os.utime(self.workspace / "sub" / "keep.txt", ns=(1_600_000_000_123_456_789, 1_600_000_000_123_456_789))
+        (self.workspace / "gone.txt").write_text("gone")
+        (self.workspace / "link").symlink_to("sub/keep.txt")
+        (self.workspace / "build-universal").mkdir()
+        (self.workspace / "build-universal" / "big").write_text("slot products")
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("sync_tree:", first.stderr)
+        src = self.root / "src"
+        kept = src / "sub" / "keep.txt"
+        self.assertEqual(kept.stat().st_mtime_ns, 1_600_000_000_123_456_789)
+        self.assertFalse((src / "build-universal").exists())
+        # The caller's own entries survive; an unchanged file is not rewritten; a deleted one goes; a changed one
+        # and a retargeted link follow the workspace.
+        (src / ".spm-cache").symlink_to(self.base)
+        inode = kept.stat().st_ino
+        (self.workspace / "gone.txt").unlink()
+        (self.workspace / "link").unlink()
+        (self.workspace / "link").symlink_to("elsewhere")
+        (self.workspace / ".git" / "HEAD").write_text("ref: refs/heads/next\n")
+        second = self.run_script(extra_env=env)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(kept.stat().st_ino, inode)
+        self.assertFalse((src / "gone.txt").exists())
+        self.assertEqual(os.readlink(src / "link"), "elsewhere")
+        self.assertEqual((src / ".git" / "HEAD").read_text(), "ref: refs/heads/next\n")
+        self.assertTrue((src / ".spm-cache").is_symlink())
+        # Without a keep list the tree is exact: the stray entry goes.
+        third = self.run_script(extra_env={"CMUX_CI_CANONICAL_SYNC": "1"})
+        self.assertEqual(third.returncode, 0, third.stderr)
+        self.assertFalse((src / ".spm-cache").exists() or (src / ".spm-cache").is_symlink())
+
+    def test_a_same_size_edit_with_a_new_time_is_copied(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1"}
+        self.assertEqual(self.run_script(extra_env=env).returncode, 0)
+        (self.workspace / "sub" / "keep.txt").write_text("KEEP")
+        result = self.run_script(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "src" / "sub" / "keep.txt").read_text(), "KEEP")
+
     def test_it_refuses_inputs_that_would_produce_a_wrong_build(self):
         cases = {
             "root inside the workspace": {"root": self.workspace / "inner"},

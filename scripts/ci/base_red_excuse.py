@@ -5652,6 +5652,14 @@ def fast_gates_said(log: str | None) -> str:
                " (those gates passed: they compare with the base themselves)." if based else ""))
 
 
+# cmux#79592 at 5d6f10dd (2026-12-10): the `fast gates` job (run 48645617930) died of "OSError: [Errno 28] No space left
+# on device" inside the crash ratchet, a runner's disk and nothing the change did, and the refusal said "the pull
+# request's own" (own_red). A log that shows the runner failing is no verdict on the change: unknown, run them again.
+FAST_GATES_RUNNER_TROUBLE = re.compile(
+    r"No space left on device|\[Errno 28\]|\bENOSPC\b|The runner has received a shutdown signal|"
+    r"lost communication with the server|The hosted runner encountered an error", re.I)
+
+
 def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | None:
     """The refusal for a failed cmux-next-fast-gates.yml `fast gates` or `post` job (FAST_GATES_JOBS), named bare or
     as a called workflow's `caller / job`; None for any other job. LOG, the job's log when read, names the failed
@@ -5662,6 +5670,9 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
     if name.rsplit(" / ", 1)[-1] != "fast gates":
         return (f"'{name}'{where} failed, so '{FAST_GATES_STATUS}' may be missing or stale on this head: re-run the "
                 "failed job to post it; the fast gates' verdict is never a base red")
+    if log and (trouble := FAST_GATES_RUNNER_TROUBLE.search(log)) is not None:
+        return (f"'{name}'{where} failed on its runner ({trouble[0]!r} in its log), not on the change: its verdict is "
+                "unknown, never the change's; run the fast gates again on the tip (re-run the failed job)")
     return (f"'{name}'{where} is the pull request's own: the fast gates ran on it merged with the base and already "
             "passed every red the base has too, never a base red; fix what its log says this change adds, or "
             "dispatch them again on the tip if that base is stale." + fast_gates_said(log))
@@ -5857,6 +5868,11 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         description = status.get("description") or ""
         tested = re.search(r"\bbase ([0-9a-f]{40})\b", description)
         run = re.search(r"/actions/runs/(\d+)", status.get("target_url") or "")
+        if tested is None:
+            # cmux#79592: a status naming no base (blank, short or malformed) says nothing of what the gates merged
+            # the head with, so it is no verdict on the change: unknown, run them again, never own_red.
+            raise Refused(f"'{name}': {state} with no base named in its status ({description[:80]!r}); the merge it "
+                          "judged is unknown, so this is no verdict on the change: dispatch the fast gates again on the tip")
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")

@@ -346,10 +346,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("recover-nightly-next-notarization", job["needs"])
         # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
         # the helper (after the publication tooling checkout) both pass.
-        gate = step(job, "Hold the whole Mac before any credential")
+        # The gate and the helper were "Hold the whole Mac ..." / "Claim the whole Mac for signing" until cmux#79086.
+        gate = next(s for s in job["steps"] if s.get("name") in ("Hold the signing slot before any credential",
+                                                                "Hold the whole Mac before any credential"))
         gate_index = job["steps"].index(gate)
         self.assertEqual(gate_index, 0)
-        helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
+        helper_index = next(i for i, s in enumerate(job["steps"])
+                            if s.get("name") in ("Claim the signing slot", "Claim the whole Mac for signing"))
         self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]

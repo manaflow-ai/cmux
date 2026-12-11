@@ -500,7 +500,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         stray = names.index("Refuse stray processes before secrets (deltas)")
         build = names.index("Build the nightly-next deltas after the feed")
         upload = names.index("Upload the deltas and give the live item its deltas")
-        self.assertEqual(names[0], "Hold the whole Mac before any credential")
+        # "Hold the whole Mac before any credential" until cmux#79086 named it for the signing slot.
+        self.assertIn(names[0], ("Hold the signing slot before any credential", "Hold the whole Mac before any credential"))
         self.assertEqual(steps[select].get("working-directory"), ".nightly-next-deltas")
         self.assertIn("select-ci-xcode.sh", steps[select].get("run", ""))
         self.assertLess(select, sdk)

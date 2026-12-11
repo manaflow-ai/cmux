@@ -661,6 +661,7 @@ tests/test_stale_agent_prs.py
 tests/test_style_guards_level.py
 tests/test_submodule_forward_only.py
 tests/test_swift_static_suites.py
+tests/test_swiftpm_dump_memo.py
 tests/test_swiftpm_pin_checkouts.py
 tests/test_testbox_cleanup_receipt_ref.sh
 tests/test_triage_radar.py
