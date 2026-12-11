@@ -17,6 +17,11 @@ on:
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
+      - "tests/test_nightly_sim_scenarios.py"
+      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
+      - ".github/workflows/ci-infra-overlay.yml"
+      # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
+      - "!scripts/nightly-sim/**/*.md"
       - "scripts/cmux-next/lib/origin-net.sh"
   workflow_dispatch:
 
@@ -58,6 +63,9 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_expr.py
 
+      - name: Lint rules (script-before-checkout)
+        run: python3 scripts/nightly-sim/test_lint.py
+
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
@@ -65,6 +73,12 @@ jobs:
       - name: Simulate every scenario
         timeout-minutes: 5
         run: python3 scripts/nightly-sim/sim.py -v
+
+      # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
+      # (one-job.sh `paths` reads decide's variants) keep every scenario.
+      - name: Driven step scripts keep every scenario
+        timeout-minutes: 5
+        run: python3 tests/test_nightly_sim_scenarios.py
 
       # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
       # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.

@@ -844,6 +844,22 @@ def load_check(out: Path) -> tuple[list[str], list[str]]:
     return failures, unverified
 
 
+def chief_only(receipt: dict) -> str | None:
+    """Why the look's shots are the Chief intro screen and not the change's (scripts/ci/ui_shot_check.py), or None.
+    Only a look that knew the `cmux ui goto` routes (its receipt has `route`) is held to it: an older hot-verify never
+    tried to open the screen. Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+    """
+    if not isinstance(receipt, dict) or "route" not in receipt:
+        return None
+    # Imported here: the gate, status and sweep jobs check out only this file and its helpers (pr-router.yml's
+    # sparse lists); `record` (hot-verify's publish job) has ui_shot_check, ui_routes and the routes table too.
+    import ui_shot_check  # noqa: PLC0415
+    try:
+        return ui_shot_check.problem(list((receipt.get("plan") or {}).get("changed") or []), receipt)
+    except ui_shot_check.ui_routes.RouteError:
+        return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -888,6 +904,9 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    stuck = chief_only(receipt)
+    if stuck:
+        broken.append(stuck)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
     runs = [{"name": "look", "result": "pass" if looked else "fail", "mode": ",".join(plan.get("layers") or []),
@@ -1092,7 +1111,10 @@ def look_reason(env) -> str:
     if env.get("NO_RECEIPT") == "true":
         return "the look's pictures came without a receipt"
     if env.get("STAGE_OUTCOME") == "failure":
-        return "the look's pictures were not unpacked"
+        # Why the stage stopped, when it said (`hot-verify-ci.py`'s worker_stop: e.g. the fleet refused to build a
+        # head that does not compile, #78469 2026-12-09); the pictures were never made, so "not unpacked" misled.
+        stop = " ".join(env.get("STOP", "").split()).removeprefix("hot-verify-ci: ")
+        return stop[:400] if stop else "the look's pictures were not unpacked"
     return reason or "the look made no record"
 
 
