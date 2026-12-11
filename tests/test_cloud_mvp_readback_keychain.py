@@ -101,6 +101,7 @@ class ReadbackKeychainTest(unittest.TestCase):
         (Path(self.tmp.name) / "out").mkdir()
         self.assertEqual(self.prepare(self.step_home), 0)
         self.assertEqual(calls, [str(app_home)])
+        # The launched side copy and staging step must share the app's HOME.
         self.assertEqual(json.loads((app_home / "credentials.json").read_text()), {"refreshToken": "refresh"})
         self.assertEqual((Path(self.tmp.name) / "out" / "token-store-path").read_text().strip(),
                          str(app_home / "credentials.json"))
