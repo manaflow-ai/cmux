@@ -115,8 +115,10 @@ def registration_blocks(text):
         if line.lstrip().startswith("#") or not re.search(r"\bmktemp\s+-d\b", line):
             continue
         last = max((i for i in range(index + 1, min(index + 16, len(lines))) if TRAP_LINE.match(lines[i])), default=None)
-        block = "\n".join(lines[index:last + 1]) if last is not None else ""
-        if "TERM" in block and "INT" in block:
+        # A kill-trap block by its trap lines alone: a TERM or INT elsewhere in it (a timeout helper's perl signal
+        # list, persona-walk.sh's to()) traps nothing.
+        traps = "\n".join(l for l in lines[index:last + 1] if TRAP_LINE.match(l)) if last is not None else ""
+        if "TERM" in traps and "INT" in traps:
             yield index + 1, "\n".join(lines[index:last + 1])
 
 
