@@ -52,7 +52,8 @@ extension WorkspacesList {
         let gate: QuietStatusGate
 
         var body: some View {
-            Color.clear.onChange(of: host.startingWait?.mac.id, initial: true) { _, id in
+            // Covered and waiting (`devswitch.workspaces.coveredPause`): nothing is read, no Mac is waited on.
+            Color.clear.onChange(of: host.waitsCovered ? nil : host.startingWait?.mac.id, initial: true) { _, id in
                 gate.update(down: id != nil)
             }
         }

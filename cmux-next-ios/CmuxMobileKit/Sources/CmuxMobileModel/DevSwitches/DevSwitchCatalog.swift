@@ -62,5 +62,9 @@ extension DevSwitches {
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
+        .workspacesScopeRead,
+        .workspacesCoveredPause,
+        .clockTick,
+        .chiefTapbackRender,
     ]
 }
