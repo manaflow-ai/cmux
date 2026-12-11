@@ -32,8 +32,9 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         XCTAssertTrue(probe.waitForExistence(timeout: 5), "the app's keyboard pin probe (-cmux-mobile-kbd-pin-trace)")
         attach(app, "rest")
 
-        // The demo's toggles take about 25 s; read the probe only between them.
-        let deadline = Date().addingTimeInterval(90)
+        // The demo's toggles take about 40 s (a slow simulator host stalled one past 90 s); read
+        // the probe only between them.
+        let deadline = Date().addingTimeInterval(240)
         var line = probe.value as? String ?? ""
         while Date() < deadline, !line.contains("demo=done") {
             RunLoop.current.run(until: Date().addingTimeInterval(1))
