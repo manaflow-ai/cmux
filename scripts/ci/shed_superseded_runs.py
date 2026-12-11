@@ -70,7 +70,7 @@ MAX_DEPTH = 16
 
 PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
-    r"nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
+    r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
 # need an extra fix forward on 5%, that's ok"). At 11:52Z on 2026-11-20, 2,921 queued Linux jobs sat on
 # feat-cmux-next push runs a newer push had replaced. Only push runs: a base issue_comment, workflow_run, schedule
