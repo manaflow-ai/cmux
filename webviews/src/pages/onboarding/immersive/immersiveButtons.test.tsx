@@ -246,7 +246,11 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
         tourInteractiveComplete: true,
       }),
     );
-    await expectSends(beat4Ready.sent, button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Continue↵"), "advance");
+    await expectSends(
+      beat4Ready.sent,
+      button(beat4Ready.root, "imm-primary-pill imm-tour-next", "Continue↵"),
+      "advance",
+    );
     await beat4Ready.done();
   });
 

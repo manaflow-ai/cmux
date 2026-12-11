@@ -71,7 +71,9 @@ async function mount(payload: ImmersivePayload) {
   document.body.append(el);
   const reactRoot = createRoot(el);
   mounted.push({ root: reactRoot, el });
-  await act(async () => reactRoot.render(<ImmersiveOnboardingRoot client={client} strings={STRINGS} initial={payload} />));
+  await act(async () =>
+    reactRoot.render(<ImmersiveOnboardingRoot client={client} strings={STRINGS} initial={payload} />),
+  );
   const actions = () => calls.map((c) => c.params.action);
   return { root: el, calls, actions };
 }

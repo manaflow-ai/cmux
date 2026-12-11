@@ -76,8 +76,7 @@ function payload(props: ImmersiveGalleryProps): ImmersivePayload {
         "Get notified when an agent finishes.",
       ][beat - 1] ?? "",
     // The base build's payload still carries the Tour subtitle; a fixture made for both builds sends it.
-    ...({
-    } as object),
+    ...({} as object),
     tourInteractiveComplete: true,
     tourAutoAdvance: false,
     isCurrentBeatGated: false,
