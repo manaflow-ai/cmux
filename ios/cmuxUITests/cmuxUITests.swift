@@ -12785,8 +12785,14 @@ extension cmuxUITests {
             .matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
             .firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        // The sidebar's Workspaces/Feed/Cloud picker exists only in the
+        // regular-width phone split, independent of the toggle under test.
+        try XCTSkipUnless(
+            app.buttons["MobileSplitSidebarDestinationPicker"].firstMatch.waitForExistence(timeout: 4),
+            "Needs the regular-width phone split layout."
+        )
         let toggle = app.buttons["MobileSplitSidebarToggle"].firstMatch
-        try XCTSkipUnless(toggle.waitForExistence(timeout: 4), "Needs the regular-width phone split layout.")
+        XCTAssertTrue(waitForHittable(toggle, timeout: 8), "The sidebar offers its toggle")
         XCTAssertFalse(workspaceTitleElement(in: app).exists, "No workspace may be open yet")
 
         toggle.tap()
