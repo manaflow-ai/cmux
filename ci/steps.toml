@@ -3999,6 +3999,41 @@ python3 -I tests/test_ci_daemon_pr_member_steps.py
 scripts/ci/cmux-next-member-tests.sh crates/cmux-tui-core
 '''
 
+
+# The extracted leaf crates contain ordinary unit tests (not cmux_next_ tests).
+# Keep the core's wire regression route above and run these smaller suites independently.
+[step.cmux-next-extracted-leaf-tests]
+job = "linux"
+tier = "push"
+timeout = 360
+title = "Unit tests for the extracted filesystem and Git seed crates"
+about = "both leaf crates run their own Rust unit tests, without building cmux-tui-core"
+needs = ["rust"]
+inputs = [
+  "cmux-tui/Cargo.toml",
+  "cmux-tui/Cargo.lock",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/crates/cmux-tui-fs-ops/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/fs_ops/*",
+  "cmux-tui/crates/cmux-tui-git-seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/tests/*",
+]
+run = '''
+set -eo pipefail
+cd cmux-tui
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+for package in cmux-tui-fs-ops cmux-tui-git-seed; do
+  cargo test --locked -p "$package" --lib 2>&1 | tee "$log"
+  grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log" || {
+    echo "::error::$package ran no tests"; exit 1;
+  }
+done
+'''
+
 [step.cmux-next-tui]
 job = "linux"
 tier = "push"
