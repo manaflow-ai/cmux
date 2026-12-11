@@ -81,7 +81,7 @@ where
     if dev_orphan_exit::is_dev_build(
         std::env::current_exe().ok().and_then(|exe| dev_orphan_exit::bundle_id_of(&exe)).as_deref(),
     ) {
-        cmux_tui_core::server::dev_faults::allow();
+        cmux_tui_core::dev_faults_gate::allow();
     }
     // Other sessions' terminal hosts that no live daemon owns end after a
     // grace, off the restore (cmux-tui-core mux/unowned_hosts.rs).

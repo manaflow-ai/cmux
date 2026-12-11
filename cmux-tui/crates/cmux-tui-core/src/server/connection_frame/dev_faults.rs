@@ -28,7 +28,7 @@
 //! subscriber to reload), so `log` is this layer's own: `info` writes a line when the faults
 //! change, `debug` also one per injected fault, `trace` also one per line passed through.
 //!
-//! Only a DEV build's daemon, or a debug build, takes `set` ([`allow`], called at the owner's start
+//! Only a DEV build's daemon, or a debug build, takes `set` ([`crate::dev_faults_gate::allow`], called at the owner's start
 //! for a `com.cmuxterm.app.debug[.<tag>]` bundle); any other answers `dev_faults.not_dev_build`.
 //! With no fault set, the cost on each line is one atomic load.
 
@@ -38,8 +38,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::line_value::LineValue;
-use super::{MessageWriter, ResourceError, Response, send_resource_response, send_response};
+use super::super::line_value::LineValue;
+use super::super::{MessageWriter, ResourceError, Response, send_resource_response, send_response};
 
 /// The error code of an injected failure.
 pub const INJECTED_CODE: &str = "dev_fault_injected";
@@ -202,17 +202,7 @@ fn with_shared<R>(f: impl FnOnce(&Shared) -> R) -> R {
     }
 }
 
-static ALLOWED: AtomicBool = AtomicBool::new(false);
-
-/// Lets `dev.faults.set` take effect: the owner calls it at start in a DEV build.
-pub fn allow() {
-    ALLOWED.store(true, Ordering::Relaxed);
-}
-
-/// Whether `dev.faults.set` takes effect here: a DEV build's daemon, or any debug build.
-pub fn allowed() -> bool {
-    cfg!(debug_assertions) || ALLOWED.load(Ordering::Relaxed)
-}
+use crate::dev_faults_gate::allowed;
 
 /// The next roll, `0..100`, from SplitMix64's step on `state`.
 fn roll(state: &AtomicU64) -> u64 {

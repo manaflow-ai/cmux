@@ -7,6 +7,8 @@ mod command_names;
 #[cfg(test)]
 mod command_stats_tests;
 mod creation_refusals;
+// A DEV build's injected faults (`dev.faults`); `crate::dev_faults_gate` turns them on.
+mod dev_faults;
 #[cfg(unix)]
 mod machine_catalog;
 

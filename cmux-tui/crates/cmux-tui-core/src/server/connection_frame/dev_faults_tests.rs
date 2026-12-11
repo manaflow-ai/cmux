@@ -1,7 +1,7 @@
 //! `dev.faults`: the set and get verbs, which lines are touched, and each fault on the connection's
 //! own frame path. The faults are this test thread's own (dev_faults.rs `SHARED`).
 
-use super::super::*;
+use super::super::super::*;
 use super::{Faults, INJECTED_CODE, Log, Outcome, is_exempt, roll};
 use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};

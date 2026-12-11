@@ -22,7 +22,7 @@ fn switch() -> Option<String> {
     let path = PATH
         .get_or_init(|| {
             let path = std::env::var_os(ENV).filter(|path| !path.is_empty())?;
-            (cfg!(debug_assertions) || crate::daemon::runs_from_dev_app())
+            (cfg!(debug_assertions) || crate::daemon::app_orphan::runs_from_dev_app())
                 .then(|| PathBuf::from(path))
         })
         .as_ref()?;

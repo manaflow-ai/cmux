@@ -30,10 +30,9 @@ pub use running::connect_running;
 mod snapshot_clear;
 pub(crate) mod start_exe;
 pub(crate) use snapshot_clear::clear_peer_snapshots;
-mod app_orphan;
+pub(crate) mod app_orphan;
 #[cfg(unix)]
 pub(crate) use app_orphan::is_app_acpmux;
-pub(crate) use app_orphan::runs_from_dev_app;
 // Decided on every platform so its tests run everywhere; used on macOS only.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) mod login_placement;
