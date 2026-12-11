@@ -158,19 +158,8 @@ def copy_step_inputs(root: Path) -> tuple[str, ...]:
 # merge tree's base is --base (copy_base), so the merge's red names the pull request's files, which the base's output
 # does not (added_findings).
 COPY_BASE_ENV = "CMUX_CI_COPY_BASE=HEAD^1"
-# The test is cmux's and is being deleted there (RFD 0284 step 3, its replacement is tests/test_ci_scripts_from_overlay.py):
-# a tree without it passes with a note, so the guard works before and after the deletion lands.
-COPY_TEST = "tests/test_scripts_ci_moved_to_cmux_infra.py"
-RUN_IF_PRESENT = (
-    "import os, sys\n"
-    "t = sys.argv[1]\n"
-    "if not os.path.isfile(t):\n"
-    "    print(t + ' is absent in this tree: copy guard skipped (replaced by the overlay guard)')\n"
-    "    sys.exit(0)\n"
-    "os.execv(sys.executable, [sys.executable, '-I', t])\n"
-)
 GUARDS.append((COPY_GUARD,
-               ["env", COPY_BASE_ENV, "python3", "-I", "-c", RUN_IF_PRESENT, COPY_TEST],
+               ["env", COPY_BASE_ENV, "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
                copy_step_inputs(Path(__file__).resolve().parents[2])))
 
 
