@@ -9,6 +9,7 @@ import CmuxMobileFeed
 import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileTransport
+import CmuxTelemetryUplink
 import Foundation
 import Observation
 import OSLog
@@ -1837,6 +1838,7 @@ extension LiveCoordinator {
         bannerTask?.cancel()
         bannerTask = nil
         let name = session.link.target?.name ?? "Mac"
+        if SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", LinkBannerTimeline.cause(phase, macID: session.macID)) }
         let next: ConnectionBannerState?
         switch phase {
         case .idle:
