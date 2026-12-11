@@ -16,6 +16,7 @@ import type { HarnessesRun } from "../ops";
 import {
   ACCOUNT_ACTIONS,
   type AccountFamily,
+  type SignInFamily,
   type AccountRunParams,
   type SignInFlow,
 } from "../../shared/signIn/accountSignIn";
@@ -30,7 +31,7 @@ export type SettingsSignIn = AccountSignInController & {
   inPlace: boolean;
   /** Starts the card's sign-in; `fallback` is this gesture's terminal sign-in for an older daemon;
    * `flow: "browser"` is Sign in with ChatGPT in the browser (Codex). */
-  begin(family: AccountFamily, account: string | null, fallback: () => void, name?: string, flow?: SignInFlow): void;
+  begin(family: SignInFamily, account: string | null, fallback: () => void, name?: string, flow?: SignInFlow): void;
 };
 
 /** `onSignedIn`: after a sign-in finished (a harness row reads its health again). */
