@@ -36,7 +36,7 @@ fake.main()
 /// A hub whose harness `harness` runs the wrapped stand-in. Named `claude`, the catalog's
 /// Claude Code entry is its; any other name has none (a harness the catalog does not know).
 fn hub(harness: &str, name: &str) -> (Arc<Hub>, std::path::PathBuf) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let dir =
         std::env::temp_dir().join(format!("acpmux-model-reroute-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
