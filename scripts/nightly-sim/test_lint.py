@@ -86,6 +86,39 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "scripts/ci/package-test-lane.sh",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "${{ env.VIA_STEP == '1' && 'scripts/ci' || '' }}",
+            }}, {"name": "R", "run": "bash scripts/ci/package-test-lane.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_prefetch_widens_a_sparse_checkout_for_later_scripts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
+                "sparse-checkout": "/scripts/ci/prefetch-sparse-checkout.sh\n",
+                "sparse-checkout-cone-mode": False,
+            }},
+           {"name": "Widen", "run": "bash scripts/ci/prefetch-sparse-checkout.sh < scripts/ci/path-route-sparse-checkout.txt"},
+           {"name": "Later", "run": "bash scripts/ci/reset-stale-submodules.sh"})
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_working_directory_resolves_scripts_and_artifact_checkouts():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+           {"name": "Build", "working-directory": "cmux-next-ios/rust", "run": "./scripts/build-linux-ffi.sh"})
+    assert "script-missing" not in rules(w)
+
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"path": ".ui-shells-scenes"}},
+           {"name": "Check", "working-directory": ".ui-shells-scenes",
+            "run": "python3 scripts/cmux-next/check-ui-shell-scenes.py"})
+    assert "script-missing" not in rules(w)
+
+
 def test_nightly_workflows_have_every_started_script_checked_out():
     import yaml
     bad = []
