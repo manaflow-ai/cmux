@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 import * as ts from "typescript";
 import { fillKind, glassContextRules, targetsRequiredGlass, type Block } from "./check-glass-never-opaque";
 import { isIconSelector } from "./check-icon-scale";
+import { shrinkVerdict, splitShrink } from "./ratchet-shrink.mjs";
 import { designTokens, normalizePxMs, propertyFamily, tokenFor, type TokenFamily } from "./design-token-values";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -1022,7 +1023,12 @@ export function ratchetErrors(
 function report(current: Map<string, number>, baseline: Map<string, number>, findings: Finding[]): number {
   const errors = ratchetErrors(current, baseline, findings);
   for (const error of errors) console.error(error);
-  return errors.filter((error) => !error.startsWith("  ")).length;
+  const { shrink, other } = splitShrink(errors);
+  // A shrink fails a PR, and only warns on a base run (ratchet-shrink.mjs).
+  return (
+    other.filter((error) => !error.startsWith("  ")).length +
+    (shrinkVerdict("check-design-tokens", shrink) ? shrink.length : 0)
+  );
 }
 
 /*
