@@ -173,8 +173,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(self.job.get("concurrency"), {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
-            "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
+            "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
+                     "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
                      "format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
@@ -403,6 +403,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         one_steps = jobs["nightly-next-one"].get("steps") or []
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
+        self.assertEqual(
+            hand.get("run"),
+            "bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh",
+        )
+        hand_script = (ROOT / "scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh").read_text(
+            encoding="utf-8"
+        )
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
             self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
@@ -640,14 +647,17 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
-            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
-            "!env.LEFT_SLOT",
+            "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && "
+            "needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT",
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
+        zig_install_script = (ROOT / "scripts/ci/nightly-steps/inline-03-install-zig.sh").read_text(encoding="utf-8")
+        cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
+        self.assertLess(zig_install_script.index(cache), zig_install_script.index("./scripts/install-zig-ci.sh"))
         for install_steps in (steps, split):
             install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'

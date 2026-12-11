@@ -16,6 +16,11 @@ on:
       - ".github/workflows/nightly-sim.yml"
       # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
       - ".github/workflows/cmux-tui-artifacts.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/cmux-next.yml"
+      - ".github/workflows/private-names.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/pr-router.yml"
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
@@ -75,6 +80,12 @@ jobs:
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
+
+      # This gate reuses the simulator for the expensive workflow graphs. Scope it to changed named workflows so
+      # an old finding in an untouched graph cannot hide a new regression in the pull request's graph.
+      - name: Gate changed expensive workflow graphs
+        timeout-minutes: 5
+        run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
 
       - name: Simulate every scenario
         timeout-minutes: 8
