@@ -1030,12 +1030,20 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         picturesDown = down
         picturesRows = (layout.items.count, layout.items.first?.id, layout.items.last?.id)
         lookup.setPictureTraits(collectionView.traitCollection)
-        // Behind the reader a screen and a half stays too: those rows were drawn on the way, and a reader who
-        // turns, or starts from rest the other way, is shown them before a new picture could land.
+        // The screen, then what is ahead of the reader, then a screen and a half behind (those rows were drawn on
+        // the way, and a reader who turns, or starts from rest the other way, is shown them before a new picture
+        // could land), each nearest the reader first: a budget too small for all of it keeps them in that order.
         let behind = screen * 1.5
-        var ids = layout.ids(from: offset - (down ? behind : ahead), to: offset + screen + (down ? ahead : behind))
-        // Nearest the reader first.
-        if !down { ids.reverse() }
+        var ids: [String] = []
+        var listed = Set<String>()
+        func list(_ more: [String]) {
+            for id in more where listed.insert(id).inserted { ids.append(id) }
+        }
+        let onScreen = layout.ids(from: offset, to: offset + screen)
+        list(down ? onScreen : onScreen.reversed())
+        list(down ? layout.ids(from: offset + screen, to: offset + screen + ahead) : layout.ids(from: offset - ahead, to: offset).reversed())
+        let aheadCount = ids.count
+        list(down ? layout.ids(from: offset - behind, to: offset).reversed() : layout.ids(from: offset + screen, to: offset + screen + behind))
         var pinned = false
         if let target = picturesTarget {
             if now > target.until || abs(target.offset - offset) < screen / 2 {
@@ -1048,7 +1056,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 pinned = true
             }
         }
-        let nearCount = ids.count
         // Where Jump to bottom and Jump to top land, after the rows around the reader: their cut shows a screen
         // at the list's end in one frame, with no time to draw it. Not an end whose turns are on disk or on the
         // Mac: the jump then shows another page's rows.
@@ -1067,8 +1074,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if store.isRunning, let last = shownIDs.last { ids.removeAll { $0 == last } }
         let asked = lookup.pictureWindow(ids)
         picturesReach = ahead
-        if !pinned, asked.covered < min(nearCount, ids.count), let top = layout.top(of: ids[asked.covered]) {
-            picturesReach = max(0, down ? top - (offset + screen) : offset - top)
+        if !pinned, asked.covered < min(aheadCount, ids.count), let top = layout.top(of: ids[asked.covered]) {
+            picturesReach = max(0, down ? top - (offset + screen) : offset - top - (layout.height(of: ids[asked.covered]) ?? 0))
         }
         picturesMissing = asked.missing
         pictures.want(asked.jobs, window: asked.window)
@@ -1510,6 +1517,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // the new environment changes (native to SwiftUI and back), which `reload` reloads.
         let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
         lookup.layouts.environment = environment
+        // Another width, text size or wrap setting: no picture kept is of a row as it now stands. They go now,
+        // and the rows around the reader are asked for again when this change's reload ends.
+        lookup.pictures?.reset()
+        picturesRows = (0, nil, nil)
         steady?.reset()
         shownTurns = [:]
         forced.formUnion(wereNative)
