@@ -325,10 +325,11 @@ final class LineTransport: Sendable {
     func expire(id: UInt64, after timeout: Duration) {
         let expired: (String, ReplySlot)? = state.withLock { state in state.expireReply(id) }
         guard let (cmd, slot) = expired else { return }
-        // One line per timed-out request (rare): the command, how many others still wait, and how long the connection
+        // One line per timed-out request (rare): the command, the requests still pending (this one and replies not read), and how long the connection
         // moved no byte. A remote machine's connection has no slow request log, so this line is its record.
-        let silent = progress.lastAt.duration(to: .now), waiting = pendingWaiterCount
-        Self.logger.notice("request timed out cmd=\(cmd, privacy: .public) id=\(id) quiet=\(String(describing: timeout), privacy: .public) waiting=\(waiting) silent=\(String(describing: silent), privacy: .public)")
+        let silent = progress.lastAt.duration(to: .now), pending = pendingWaiterCount
+        let quiet = String(describing: timeout), idle = String(describing: silent)
+        Self.logger.notice("request timed out cmd=\(cmd, privacy: .public) id=\(id) quiet=\(quiet, privacy: .public) pending=\(pending) silent=\(idle, privacy: .public)")
         slot.resolve(.failure(DaemonError.timedOut("\(cmd) (no progress for \(timeout))")))
     }
 

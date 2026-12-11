@@ -679,7 +679,7 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
         let model = (acpmux?["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // One line when a start begins and one when it ends, with its time: a chat that stays in "starting" shows
         // whether its page sent the start and whether the other machine answered it. No folder, prompt or model.
-        Self.logger.notice("remote chat start began harness=\(harness ?? "default", privacy: .public)")
+        Self.logger.notice("remote chat start began harness=\(harness ?? "default", privacy: .private(mask: .hash))")
         let began = ContinuousClock.now
         // task-owner: the one start of this wire's chat; its reply ends it
         Task { [weak self] in

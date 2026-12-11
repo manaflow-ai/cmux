@@ -232,8 +232,8 @@ enum DebugAgentPane {
         let panes: [String]
     }
 
-    /// The agent page shown in `pane` (its key or topology id), or in the pane of any window that shows `tab` (with two
-    /// windows an untargeted read takes the first window's focused pane: maybe another window's chat). Untargeted: the
+    /// The agent page shown in `pane` (its key or topology id), or `tab`'s page in the pane of any window that shows it now
+    /// (`tab` wins; with two windows an untargeted read takes the first window's focused pane: maybe another window's chat). Untargeted: the
     /// agent tab in a window's focused pane, else the only pane that shows one (an untargeted `palette.newAgentChat` in a
     /// window that is not key). With several such panes and none focused it fails and names them.
     static func agentPane(_ params: [String: JSONValue], services: AppServices) -> Result<(String, AgentPaneView), TargetFailure> {
@@ -246,8 +246,7 @@ enum DebugAgentPane {
         for controller in services.windows.controllers {
             guard let content = controller.content else { continue }
             if let requestedTab {
-                let panes = content.panes.values.filter { $0.currentTabKey == requestedTab || $0.selectedTab?.id == requestedTab }
-                if let target = panes.lazy.compactMap { shown($0) }.first { return .success(target) } else { continue }
+                if let target = shown(content.panes.values.first(where: { $0.currentTabKey == requestedTab })) { return .success(target) } else { continue }
             }
             if let requested {
                 if let target = shown(content.paneController(key: requested) ?? content.panes.values.first(where: { $0.pane.resourceID?.rawValue == requested })) {
