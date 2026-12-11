@@ -767,19 +767,26 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
         if let pinned = sendTarget {
             // A message just sent: the transcript is already where the message rests. Its row comes
-            // a moment later (the store's change is a main-actor turn away); until then the content
-            // is shorter than that offset needs, and the offset holds.
-            if list.sentRowID != nil {
+            // a moment later (the store's change is a main-actor turn away), and the content's
+            // height a layout pass after the row: until the content reaches that offset, the
+            // offset holds. Leaving it for where the shorter content ends drew the transcript
+            // jumping back and rising a second time.
+            let age = CACurrentMediaTime() - sendTargetAt
+            if list.sentRowID != nil, target >= pinned - 0.5 || age > 1 {
                 sendTarget = nil
                 stopChase()
                 #if DEBUG
                 noteMotion("sendscroll", detail: String(format: "row predicted=%.2f rests=%.2f", pinned, target))
                 #endif
-                return target
+                // The content is as tall as predicted: nothing moves. Taller or shorter (a
+                // message whose row measured otherwise): the follow below goes there.
+                if abs(target - pinned) <= 0.5 { return target }
+            } else if age < 2 {
+                return pinned
+            } else {
+                sendTarget = nil
+                endSendScroll()
             }
-            if CACurrentMediaTime() - sendTargetAt < 2 { return pinned }
-            sendTarget = nil
-            endSendScroll()
         }
         let landsAtOnce = reducesMotion() || view.window == nil || CACurrentMediaTime() < landsAtOnceUntil
         if landsAtOnce, chase?.mode != .jump {
