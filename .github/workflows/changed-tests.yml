@@ -165,6 +165,14 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # A changed copied test runs at the same ci-infra/stable commit as the scripts it tests, never cmux's older
+      # copy (tests/test_ci_changed_tests_lay_copied_tests.py; cmux#79738).
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |

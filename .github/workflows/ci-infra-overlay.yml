@@ -55,7 +55,7 @@ jobs:
           if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
-          git sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+          git sparse-checkout set --no-cone /scripts/ci/ /tests/ /.cmux-infra-sha
           for try in 1 2 3; do
             if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
               echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
@@ -76,6 +76,21 @@ jobs:
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
+      # The copied tests ride the same commit as the scripts (RFD 0284 Pass B step 1): a pull request that edits a
+      # test of an overlaid script runs ci-infra/stable's test against ci-infra/stable's script, never cmux's older
+      # copy of the test against the newer script (cmux#79738 hit it in tests/test_base_red_excuse.py).
+      # Handbook: cmuxterm-hq docs/handbook/overlaid-script-test-version-skew.md.
+      - name: Upload its copied tests for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-tests-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/tests
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: warn
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
