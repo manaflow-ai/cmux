@@ -109,7 +109,7 @@ if [[ $ax == 1 ]]; then
   "$drv" "$bid" type "Screen Sharing" >>"$log" 2>&1; sleep 1; "$drv" "$bid" key return >>"$log" 2>&1
 else
   # macOS has no timeout(1): perl's alarm bounds the CLI. A tab that did not open measures an idle app, so stop.
-  CMUX_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_PATH="$sock" perl -e 'alarm shift; exec @ARGV' 30 \
+  CMUX_SOCKET_PATH="$sock" CMUX_NEXT_SOCKET_PATH="$sock" perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 \
     "$cli" --app-socket "$sock" tab new-mac-screen >>"$log" 2>&1
   rc=$?; echo "SSOOM cli new-mac-screen exit=$rc"
   [[ $rc == 0 ]] || { echo "SSOOM setup failed (Screen Sharing tab did not open)"; tail -5 "$log"; exit 3; }
