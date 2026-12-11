@@ -87,5 +87,46 @@ class RcDmgDownloadBudget(unittest.TestCase):
                         self.assertEqual((job_minutes, step_minutes), (30, 5))
 
 
+class RcInputsLocalSource(unittest.TestCase):
+    def test_exact_local_rc_input_source_avoids_pack_transfer(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
+        by_id = {s["id"]: s for s in steps if "id" in s}
+        names = [s.get("name") for s in steps]
+        self.assertLess(names.index("Check out RC inputs from the host's git mirror"),
+                        names.index("Confirm the exact RC input source"))
+        self.assertLess(names.index("Confirm the exact RC input source"),
+                        names.index("Download the build source"))
+        self.assertIn("Drop the mirror-borrowing git store", names)
+        self.assertEqual(by_id["inputs-source-mirror"]["with"]["ref"],
+                         "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact RC input source")
+        self.assertIn("rev-parse --verify HEAD", verify["run"])
+        self.assertIn('[ "$actual" = "$EXPECTED_SHA" ]', verify["run"])
+        sha = "a" * 40
+        for job, local_sha, pack, unpacked, expected_download, expected_checkout in (
+            ("build-nightly-inputs", sha, "source-a", "", False, False),
+            ("build-nightly-inputs", "", "source-a", "", True, True),
+            ("build-nightly-inputs", "b" * 40, "source-a", "", True, True),
+            ("build-nightly-inputs", "", "source-a", "true", True, False),
+            ("build-nightly-inputs", "", "", "", False, True),
+            ("verify-signed-nightly", sha, "source-a", "", True, True),
+        ):
+            with self.subTest(job=job, local_sha=local_sha, pack=pack, unpacked=unpacked):
+                ctx = {
+                    "github": {"job": job},
+                    "env": {"CMUX_RC_INPUTS_LOCAL_SHA": local_sha},
+                    "needs": {"resolve-nightly-cmux-tui-client": {"outputs": {
+                        "build_sha": sha, "source_artifact": pack,
+                    }}},
+                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}}},
+                }
+                ev = expr.Evaluator(ctx, {})
+                self.assertEqual(expr.check_condition(by_id["nightly-source-get-first"]["if"], ev),
+                                 expected_download)
+                self.assertEqual(expr.check_condition(by_id["checkout-build-ref"]["if"], ev),
+                                 expected_checkout)
+
+
 if __name__ == "__main__":
     unittest.main()
