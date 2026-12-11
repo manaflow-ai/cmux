@@ -63,6 +63,7 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
                 "github.ref": "refs/heads/nightly-next",
                 "github.event_name": "workflow_dispatch",
                 "inputs.nightly_next_loop_retry": attempt,
+                "needs.decide.outputs.push_like": "true",
                 "needs.decide.outputs.track": "nightly-next",
                 "needs.decide.outputs.should_build": "true",
                 "needs.decide.outputs.should_publish": "true",
@@ -74,6 +75,10 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
             for failed_job in (split_publish, one_job):
                 with self.subTest(attempt=attempt, failed_job=failed_job):
                     self.assertTrue(evaluate(condition, {**context, failed_job: "failure"}))
+                    self.assertFalse(evaluate(condition, {**context, failed_job: "failure",
+                                                          "needs.decide.outputs.push_like": "false"}))
+                    self.assertFalse(evaluate(condition, {**context, failed_job: "failure",
+                                                          published: "true"}))
 
     def test_active_same_source_push_covers_retry(self):
         with patch.object(guard, "api", side_effect=[
