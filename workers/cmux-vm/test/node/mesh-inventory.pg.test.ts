@@ -1,5 +1,6 @@
 import deviceIntents from "../../migrations/0018_cmux_vm_mesh_device_intents.sql?raw";
 import deviceIntentsIndex from "../../migrations/0019_cmux_vm_mesh_device_intents_index.sql?raw";
+import networkHeld from "../../migrations/0020_cmux_vm_mesh_member_network_held.sql?raw";
 import clientSessionIndex from "../../migrations/0017_cmux_vm_client_session_index.sql?raw";
 import agentKeys from "../../migrations/0016_cmux_vm_agent_keys.sql?raw";
 import overlayServerCodes from "../../migrations/0015_cmux_vm_overlay_server_codes.sql?raw";
@@ -31,7 +32,7 @@ import { SqlClient, StoreError } from "../../src/db/sql.ts";
 import { ApiKeyStore, AuditStore, OwnershipStore, sqlStoresLayer } from "../../src/db/stores.ts";
 import { newDeviceId, newMeshId, newTunnelId, newVmId, TenantId, UpstreamId } from "../../src/lib/ids.ts";
 
-const ALL = [ownership, s2, snapshots, mesh, meshM2, meshM3, meshM4, meshM4Retries, deviceAddress, creationReceipts, creationReceiptIndex, uncommittedCreations, overlayPolicy, overlayServers, overlayServerCodes, agentKeys, clientSessionIndex, deviceIntents, deviceIntentsIndex];
+const ALL = [ownership, s2, snapshots, mesh, meshM2, meshM3, meshM4, meshM4Retries, deviceAddress, creationReceipts, creationReceiptIndex, uncommittedCreations, overlayPolicy, overlayServers, overlayServerCodes, agentKeys, clientSessionIndex, deviceIntents, deviceIntentsIndex, networkHeld];
 
 const T = TenantId.make("team_alpha");
 const OTHER = TenantId.make("team_bravo");
