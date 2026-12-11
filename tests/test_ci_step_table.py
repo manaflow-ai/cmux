@@ -915,7 +915,7 @@ PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
-    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || inputs.only != '' ||", 1)
 # CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios, mac) the same one-shot rule.
 # Unset, it reads as PIPELINE_LAND_TIER.
 PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
