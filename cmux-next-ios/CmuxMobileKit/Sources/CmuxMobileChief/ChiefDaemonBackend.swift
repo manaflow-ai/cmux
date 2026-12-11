@@ -75,6 +75,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient
 
+    /// A bytes channel on `link`'s bulk stream.
+    public static func bytesChannel(on link: any MacLink) -> BytesChannel {
+        { client(on: try await link.openChannel(service: service, args: channelArgs)) }
+    }
+
     /// The client of a channel opened with ``channelArgs``.
     public static func client(on channel: any LinkChannel) -> DaemonClient {
         DaemonClient(channel: channel, compressed: true)

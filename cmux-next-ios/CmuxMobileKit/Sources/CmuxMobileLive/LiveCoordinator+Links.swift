@@ -1481,10 +1481,7 @@ extension LiveCoordinator {
                 ? try await link.openInputChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
                 : try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
             let client = ChiefDaemonBackend.client(on: channel)
-            let bytesChannel: ChiefDaemonBackend.BytesChannel? = !ownLane ? nil : { [link] in
-                ChiefDaemonBackend.client(on: try await link.openChannel(service: ChiefDaemonBackend.service,
-                                                                           args: ChiefDaemonBackend.channelArgs))
-            }
+            let bytesChannel = ownLane ? ChiefDaemonBackend.bytesChannel(on: link) : nil
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
