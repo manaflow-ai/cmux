@@ -112,16 +112,16 @@ private final class WindowChromePlaygroundView: NSView {
 
 @MainActor
 private final class SidebarChromePreviewView: NSView {
-    private let hidden: Bool
+    private let isCollapsed: Bool
     private var labels: [ThemedLabel] = []
 
     init(hidden: Bool) {
-        self.hidden = hidden
+        self.isCollapsed = hidden
         super.init(frame: .zero)
         isFlipped = true
         wantsLayer = true
         setAccessibilityIdentifier("cmux.windowChrome.sidebar")
-        if !hidden {
+        if !isCollapsed {
             let names = [
                 "Home",
                 "Pinned workspace",
@@ -154,7 +154,7 @@ private final class SidebarChromePreviewView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         Palette.sidebarBackground.setFill()
         dirtyRect.fill()
-        guard !hidden else {
+        guard !isCollapsed else {
             Palette.textTertiary.withAlphaComponent(0.2).setFill()
             NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
             return
