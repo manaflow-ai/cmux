@@ -57,5 +57,6 @@ Transport on that phone: usbmuxd did not list the foldable (CoreDevice reaches i
 every number above went over the CoreDevice tunnel's TCP address, wired. The usbmuxd path is covered by the Mac
 tests against a fake usbmuxd and is the first one the driver tries.
 
-Not verified on a phone yet: the runner build with the plain-key change (`key` delete/return as typed text). The
-measured build typed `\b` as text, which deleted the selection, the same path the change uses.
+Plain keys, verified on the foldable (2026-12-10) with the rebuilt runner in a Notes draft: typing "abc def",
+then `key delete` with repeat 2, left "abc d"; `key return` and "Y" gave "abc d\nY"; command-A and `key delete`
+emptied the draft.
