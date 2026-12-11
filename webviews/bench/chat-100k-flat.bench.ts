@@ -471,6 +471,10 @@ try {
         "--js-flags=--expose-gc",
         // AX_OFF=1: Chromium's renderer accessibility forced off, to tell its object cache (Window#DocumentCachedAccessibleObjects) from the page's own memory.
         ...(process.env.AX_OFF === "1" ? ["--disable-renderer-accessibility"] : []),
+        // NATIVE_PROFILE=1: Chromium samples native (malloc) allocations with stacks; the memory-infra dump below prints the top stacks.
+        ...(process.env.NATIVE_PROFILE === "1"
+          ? ["--enable-heap-profiling=native", "--sampling-heap-profiler-sampling-rate=65536"]
+          : []),
       ],
     });
     const root = server.process().pid!;
@@ -1516,14 +1520,17 @@ try {
         // (heapRetainers.ts).
         try {
           const browserCdp = await browser.newBrowserCDPSession();
-          const events: { ph?: string; pid?: number; args?: { dumps?: { allocators?: Record<string, unknown> } } }[] =
-            [];
+          const events: {
+            ph?: string;
+            pid?: number;
+            args?: { dumps?: { allocators?: Record<string, unknown>; heaps_v2?: any } };
+          }[] = [];
           browserCdp.on("Tracing.dataCollected", (event: { value: typeof events }) => events.push(...event.value));
           const complete = new Promise((resolve) => browserCdp.once("Tracing.tracingComplete", resolve));
           await browserCdp.send("Tracing.start", {
             traceConfig: {
               includedCategories: ["disabled-by-default-memory-infra"],
-              memoryDumpConfig: { triggers: [] },
+              memoryDumpConfig: { triggers: [], heapProfiler: { breakdownThresholdBytes: 4096 } },
             },
             transferMode: "ReportEvents",
           } as never);
@@ -1546,6 +1553,31 @@ try {
               })
               .filter(([key, size]) => key.split("/").length <= 3 && size >= 0.5 && !key.includes("0x"))
               .sort((a, b) => a[0].localeCompare(b[0]));
+            const hv = event.args?.dumps?.heaps_v2;
+            if (hv?.allocators?.malloc) {
+              const { nodes, strings } = hv.maps;
+              const strOf = new Map<number, string>(
+                strings.map((x: { id: number; string: string }) => [x.id, x.string]),
+              );
+              const byId = new Map<number, { name: number; parent?: number }>();
+              for (const n of nodes) byId.set(n.id, { name: n.name_sid, parent: n.parent });
+              const frame = (id: number) => {
+                const out: string[] = [];
+                for (let cur: number | undefined = id, i = 0; cur !== undefined && i < 8; i++) {
+                  const n = byId.get(cur);
+                  if (!n) break;
+                  out.push(strOf.get(n.name) ?? String(n.name));
+                  cur = n.parent;
+                }
+                return out.join(" < ");
+              };
+              const { nodes: ids, sizes: szs } = hv.allocators.malloc;
+              const total = new Map<number, number>();
+              ids.forEach((id: number, i: number) => total.set(id, (total.get(id) ?? 0) + szs[i]));
+              console.log(`native-stacks ${name}: renderer ${event.pid} (top 25 malloc stacks, MB):`);
+              for (const [id, size] of [...total].sort((a, b) => b[1] - a[1]).slice(0, 25))
+                console.log(`  ${(size / 1048576).toFixed(2).padStart(7)}  ${frame(id)}`);
+            }
             console.log(`heap-retainers ${name}: renderer ${event.pid} allocators (MB):`);
             for (const [key, size] of sizes) console.log(`  ${size.toFixed(1).padStart(8)}  ${key}`);
           }
