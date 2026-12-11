@@ -1,4 +1,4 @@
-#if DEBUG
+#if os(iOS) && DEBUG
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import CmuxMobileModel
@@ -64,6 +64,21 @@ enum ChatHostedCensus {
         ChatPerfSignal.count("chat.hostedCellMs." + kind, cpuMs)
     }
 
+    /// `row`'s height came from its text (`ChatHostedHeights`): no view was built to measure it.
+    static func fromText(_ row: ChatRow) {
+        ChatPerfSignal.count("chat.hostedFromText." + row.censusKind)
+    }
+
+    /// `CMUX_MOBILE_CHAT_HEIGHT_CHECK=1`: the height from the row's text against the off-screen measure's.
+    static func checked(_ row: ChatRow, fromText: CGFloat, measured: CGFloat) {
+        let kind = row.censusKind
+        ChatPerfSignal.count("chat.hostedTextCheck." + kind)
+        guard abs(fromText - measured) > 0.5 else { return }
+        ChatPerfSignal.count("chat.hostedTextMiss." + kind)
+        ChatPerfSignal.count("chat.hostedTextMissPt." + kind, Double(abs(fromText - measured)))
+        ChatPerfSignal.event("chat.hostedTextMiss", "\(kind) text \(Int(fromText)) measured \(Int(measured))")
+    }
+
     /// A hosted cell of `kind` laid its row out or sized it.
     static func cellWork(_ kind: String, cpuMs: Double) {
         ChatPerfSignal.count("chat.hostedCellMs." + kind, cpuMs)
@@ -88,6 +103,10 @@ enum ChatHostedCensus {
         case images
         /// A diff with Wrap Code on.
         case wrap
+        /// A call still running (a tool row, a group with one, an edit), or a thought still being written.
+        case running
+        /// A finished edit whose diff is still being worked out.
+        case diffWait
         /// Eligible, and the native layout still gave none.
         case noLayout
     }
@@ -95,7 +114,7 @@ enum ChatHostedCensus {
     /// The first reason `row` is not native, in `ChatNativeEligibility.drawsNatively`'s order.
     static func why(_ row: ChatRow, accessibilitySize: Bool, disclosures: ChatDisclosures) -> Why {
         if case .block(_, let block) = row.kind, case .math = block.kind { return .math }
-        guard ChatNativeEligibility.isCandidate(row.kind) else { return .notCandidate }
+        guard ChatNativeEligibility.isCandidate(row.kind, more: ChatListEngine.moreNativeKinds) else { return .notCandidate }
         if accessibilitySize { return .access }
         switch row.kind {
         case .tool(let call):
@@ -103,16 +122,21 @@ enum ChatHostedCensus {
             if disclosures.isSettling(key) { return .settling }
             if disclosures.isOpen(key) == true { return .open }
             if call.hasImages { return .images }
+            if call.isRunning { return .running }
         case .toolGroup(let calls, _):
             let key = "group-\(calls.first?.id ?? "")"
             if disclosures.isSettling(key) { return .settling }
             if disclosures.isOpen(key) == true { return .open }
-        case .thought:
+            if calls.contains(where: \.isRunning) { return .running }
+        case .thought(_, let isLive):
             let key = "thought-\(row.id)"
             if disclosures.isSettling(key) { return .settling }
             if let chosen = disclosures.isOpen(key) { return chosen ? .open : .touched }
-        case .edit:
+            if isLive { return .running }
+        case .edit(let call, let files):
             if CmuxMobilePreferences.wrapCode() { return .wrap }
+            if call.isRunning { return .running }
+            if files == nil { return .diffWait }
         case .block(_, let block):
             switch block.kind {
             case .paragraph(let text): if ChatInlineText.needsWeb(text) { return .inlineMath }

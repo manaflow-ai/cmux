@@ -538,8 +538,11 @@ final class ChatTranscriptBuilder {
 /// Which transcript rows UIKit draws (`ChatNativeLayout`); the rest stay SwiftUI.
 enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
-    static func isCandidate(_ kind: ChatRow.Kind) -> Bool {
+    static func isCandidate(_ kind: ChatRow.Kind, more: Bool = false) -> Bool {
         switch kind {
+        // `devswitch.chat.nativeKinds` at `more`: the person's own steered message, as their prompt
+        // (another agent's is a card).
+        case .steer(let message): more && message.incoming == nil
         case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions, .worked: true
         case .block(_, let block): if case .math = block.kind { false } else { true }
         default: false
@@ -551,9 +554,9 @@ enum ChatNativeEligibility {
     /// row, group or thought shows its SwiftUI view. `isOpen` reads a disclosure by key.
     /// `isSettling`: a disclosure the person just tapped, opening or closing (`ChatDisclosures.settle`):
     /// its row is SwiftUI until the animation completes.
-    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, isOpen: (String) -> Bool?,
+    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, more: Bool = false, isOpen: (String) -> Bool?,
                               isSettling: (String) -> Bool = { _ in false }) -> Bool {
-        guard !accessibilitySize, isCandidate(row.kind) else { return false }
+        guard !accessibilitySize, isCandidate(row.kind, more: more) else { return false }
         switch row.kind {
         case .tool(let call) where isSettling("tool-\(call.id)"): return false
         case .toolGroup(let calls, _) where isSettling("group-\(calls.first?.id ?? "")"): return false

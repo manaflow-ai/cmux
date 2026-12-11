@@ -40,6 +40,19 @@ enum ChatListEngine {
         #endif
     }()
 
+    /// `chat.nativeKinds` at `more`: the person's steered message draws natively, and the running
+    /// turn's rows whose height their words decide take it from a text measure
+    /// (`ChatHostedHeights`). Developer builds only, read once a launch;
+    /// `CMUX_MOBILE_CHAT_NATIVE_KINDS` says it for one launch.
+    static let moreNativeKinds: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_NATIVE_KINDS"] { return asked == "more" }
+        return DevSwitch.chatNativeKinds.current() == "more"
+        #else
+        return false
+        #endif
+    }()
+
     /// `chat.openLand` at `together`: the rows a chat opens on are first drawn in the frame the
     /// composer takes its place (`ChatTranscriptController.holdOpeningRows`). Developer builds
     /// only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it for one launch.
@@ -166,7 +179,19 @@ final class ChatSteadyHeights {
 
     /// The height `row` draws at in a cell `width` wide: the same content, margins and fitting
     /// call as the cell on screen (`ChatRowLookup.configure`, `ChatRowCell`).
-    func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat) -> CGFloat {
+    func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat, fromText: Bool = true) -> CGFloat {
+        // `devswitch.chat.nativeKinds` at `more`: a row whose height its words decide builds no view here.
+        if fromText, ChatListEngine.moreNativeKinds,
+           let height = ChatHostedHeights.height(row, width: width - 40, category: host.traitCollection.preferredContentSizeCategory,
+                                                 disclosures: context.surface.disclosures) {
+            #if DEBUG
+            if ChatHostedCensus.isOn { ChatHostedCensus.fromText(row) }
+            if ChatHostedHeights.checks {
+                ChatHostedCensus.checked(row, fromText: height, measured: measure(row, context: context, width: width, fromText: false))
+            }
+            #endif
+            return height
+        }
         let start = CACurrentMediaTime()
         let openMark = ChatOpenTrace.mark()
         defer { ChatOpenTrace.end("row.measure", openMark) }

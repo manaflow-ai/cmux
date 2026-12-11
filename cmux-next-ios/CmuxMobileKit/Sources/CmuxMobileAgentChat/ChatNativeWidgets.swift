@@ -27,6 +27,11 @@ struct ChatNativeWidgets {
         case .prompt(let text, let attachments, _, _):
             // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
+        case .steer(let message):
+            // The person's own steered message draws as their prompt does (`UserBubble`, the same
+            // call in `ChatRowView`); another agent's is a card (`devswitch.chat.nativeKinds`).
+            return message.incoming == nil && message.attachments.isEmpty && NextStepAsk.replyQuote(message.text) == nil
+                ? prompt(message.text, id: id, expanded: expanded) : nil
         case .thought(_, let isLive):
             guard !isLive, case .thought(let words, _) = kind else { return nil }
             return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
