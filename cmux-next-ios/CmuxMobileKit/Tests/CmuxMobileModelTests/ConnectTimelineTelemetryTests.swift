@@ -17,14 +17,14 @@ import Testing
         var launches: [TelemetryRecord] { held.withLock { $0 }.filter { $0.kind == .launch } }
         var windows: [TelemetryRecord] { held.withLock { $0 }.filter { $0.kind == .latencyWindow } }
 
-        init() {
+        init(team: Bool = false) {
             let seconds = seconds
             let held = held
             let clock = ForegroundClock(now: { seconds.withLock { $0 } })
             self.clock = clock
             let submit: @Sendable (TelemetryRecord) -> Void = { record in held.withLock { $0.append(record) } }
             recorder = LatencyRecorder(clock: clock, submit: submit, observesClock: false)
-            timeline = ConnectTimeline(processStart: Date(), clock: clock, recorder: recorder, submit: submit)
+            timeline = ConnectTimeline(processStart: Date(), clock: clock, recorder: recorder, submit: submit, team: { team })
         }
 
         func advance(_ by: TimeInterval) { seconds.withLock { $0 += by } }
@@ -68,6 +68,21 @@ import Testing
         // The warm and foreground histograms are not touched by a cold launch.
         #expect(script.ttu("usable", "warm") == nil)
         #expect(script.ttu("usable", "foreground") == nil)
+    }
+
+    @Test func theDaemonStepsGoOnlyInsideTheTeamGate() {
+        for team in [false, true] {
+            let script = Script(team: team)
+            script.advance(1.2)
+            script.timeline.mark("link_connected")
+            script.advance(0.1)
+            script.timeline.mark("daemon_channel_open")
+            script.advance(0.1)
+            script.timeline.mark("first_daemon_response")
+            #expect(script.ttu("link_connected", "cold") != nil)
+            #expect((script.ttu("daemon_channel_open", "cold") != nil) == team)
+            #expect((script.ttu("first_daemon_response", "cold") != nil) == team)
+        }
     }
 
     @Test func aLaunchWithTheSavedListIsWarmAndKeepsItsCachedRowsStep() throws {

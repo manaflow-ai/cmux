@@ -37,7 +37,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next') }}"
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-supersede
