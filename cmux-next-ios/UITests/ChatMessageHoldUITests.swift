@@ -36,8 +36,7 @@ final class ChatMessageHoldUITests: XCTestCase {
             answer.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.3)).press(forDuration: 1.0)
             let selection = app.textViews["chat.inPlaceSelection"]
             XCTAssertTrue(selection.waitForExistence(timeout: 5), "\(mode): a hold on the answer selects in place\n\(app.debugDescription)")
-            let copy = editMenuItem(app, "Copy")
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "\(mode): the edit menu offers Copy\n\(app.debugDescription)")
+            guard let copy = waitForEditMenuItem(app, "Copy") else { return XCTFail("\(mode): the edit menu offers Copy\n\(app.debugDescription)") }
             assertNoMessageMenu(app, mode)
             let word = selection.label
             XCTAssertFalse(word.isEmpty, "\(mode): a word is selected, as a range")
@@ -94,8 +93,7 @@ final class ChatMessageHoldUITests: XCTestCase {
             select.tap()
             XCTAssertTrue(selection.waitForExistence(timeout: 5), "\(mode): Select Text selects in place\n\(app.debugDescription)")
             XCTAssertTrue(waitFor { selection.label == Self.prompt }, "\(mode): all of the message is selected: '\(selection.label)'")
-            let menuCopy = editMenuItem(app, "Copy")
-            XCTAssertTrue(menuCopy.waitForExistence(timeout: 5), "\(mode): the selection's edit menu offers Copy\n\(app.debugDescription)")
+            guard let menuCopy = waitForEditMenuItem(app, "Copy") else { return XCTFail("\(mode): the selection's edit menu offers Copy\n\(app.debugDescription)") }
             XCTAssertFalse(app.buttons["Select Text"].exists, "\(mode): the message's menu is gone")
             attach(app, "user-\(mode)-2-select-text")
             UIPasteboard.general.string = Self.marker
@@ -147,8 +145,7 @@ final class ChatMessageHoldUITests: XCTestCase {
             UIPasteboard.general.string = Self.marker
             let count = UIPasteboard.general.changeCount
             math.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.0)
-            let copy = editMenuItem(app, "Copy")
-            XCTAssertTrue(copy.waitForExistence(timeout: 5), "\(mode): a hold on math offers Copy\n\(app.debugDescription)")
+            guard let copy = waitForEditMenuItem(app, "Copy") else { return XCTFail("\(mode): a hold on math offers Copy\n\(app.debugDescription)") }
             XCTAssertTrue(editMenuItem(app, "Share").exists, "\(mode): and Share\n\(app.debugDescription)")
             assertNoMessageMenu(app, mode)
             attach(app, "math-\(mode)-1-selected")
@@ -268,13 +265,28 @@ final class ChatMessageHoldUITests: XCTestCase {
         return element
     }
 
-    /// An edit menu row (a menu item, or a button on runtimes that draw the menu's rows as buttons).
+    /// An edit menu row: a menu item, or on runtimes that draw the menu's rows as buttons, a button
+    /// wider than the 44 pt icon buttons of an answer's action row (whose Copy and Share have the
+    /// same labels: a base run matched the row's Copy and passed with no menu shown).
     @MainActor
     private func editMenuItem(_ app: XCUIApplication, _ title: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(NSPredicate(
-            format: "label == %@ AND (elementType == %d OR elementType == %d)", title,
-            XCUIElement.ElementType.menuItem.rawValue, XCUIElement.ElementType.button.rawValue
-        )).firstMatch
+        let item = app.menuItems.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        if item.exists { return item }
+        let wide = app.buttons.matching(NSPredicate(format: "label == %@", title)).allElementsBoundByIndex
+            .first { $0.frame.width > 50 && $0.frame.height < 60 }
+        return wide ?? item
+    }
+
+    /// Waits for an edit menu row.
+    @MainActor
+    private func waitForEditMenuItem(_ app: XCUIApplication, _ title: String, timeout: TimeInterval = 5) -> XCUIElement? {
+        var found: XCUIElement?
+        _ = waitFor(timeout: timeout) {
+            let element = editMenuItem(app, title)
+            if element.exists { found = element }
+            return found != nil
+        }
+        return found
     }
 
     /// No message menu lifted: none of its rows shows.
@@ -297,6 +309,7 @@ final class ChatMessageHoldUITests: XCTestCase {
         _ = waitFor(timeout: 3) { !app.textViews["chat.inPlaceSelection"].exists }
     }
 
+    @MainActor
     private func waitFor(timeout: TimeInterval = 5, _ check: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
