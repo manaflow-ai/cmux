@@ -123,6 +123,7 @@ extension MainPaneLayout {
                 created?(result.key)
                 outbound?.made(result.surface)
                 reveal(controller, tab)
+                outbound?.finish(moved: false)
                 then?(false)
                 return nil
             }
