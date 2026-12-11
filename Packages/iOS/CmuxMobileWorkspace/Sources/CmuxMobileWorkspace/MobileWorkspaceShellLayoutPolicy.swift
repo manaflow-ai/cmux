@@ -138,6 +138,11 @@ public struct MobileWorkspaceShellLayoutPolicy {
     /// The column visibility the split keeps while the shell shows the
     /// compact stack (a folded iPhone Duo).
     ///
+    /// A phone split that reappears with its sidebar already shown can lay
+    /// the sidebar over the detail: UIKit does so after an iPhone Duo unfolds
+    /// upright, hiding the detail's title and controls. Reopening from
+    /// `.automatic` takes the launch path, which restores the remembered
+    /// sidebar state with both columns side by side. iPad keeps its state.
     /// - Parameters:
     ///   - visibility: The split's current column visibility.
     ///   - isPhoneIdiom: Whether the device is a phone.
@@ -146,7 +151,7 @@ public struct MobileWorkspaceShellLayoutPolicy {
         _ visibility: NavigationSplitViewVisibility,
         isPhoneIdiom: Bool
     ) -> NavigationSplitViewVisibility {
-        visibility
+        isPhoneIdiom ? .automatic : visibility
     }
 
     /// Whether a column visibility hides the phone split sidebar.
