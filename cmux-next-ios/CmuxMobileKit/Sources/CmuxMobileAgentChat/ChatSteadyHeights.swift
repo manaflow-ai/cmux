@@ -275,6 +275,10 @@ final class ChatSteadyHeights {
         measures += 1
         ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
         #if DEBUG
+        // The scroll bench names the rows that cost a frame's worth to measure.
+        if CACurrentMediaTime() - start > 0.008 {
+            ChatPerfSignal.event("chat.slowMeasure", "\(key) \(Int((CACurrentMediaTime() - start) * 1000))ms \(row.id.prefix(22))")
+        }
         if census {
             ChatHostedCensus.measured(row, cpuMs: ChatHostedCensus.cpuMs() - censusCpu,
                                       accessibilitySize: cell.traitCollection.preferredContentSizeCategory.isAccessibilityCategory,

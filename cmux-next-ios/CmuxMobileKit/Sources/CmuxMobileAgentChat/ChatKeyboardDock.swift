@@ -225,6 +225,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// `chat.openArrival` `rise`: a turn began under rows already drawn while the chat lands at once
     /// (`landsAtOnceUntil`): the chat rises to it, until that rise ends.
     private var risesInOpen = false
+    /// `chat.relayoutLand` `atOnce`: every row is being laid out again under a reader who follows.
+    /// The follow lands at once until the list says each row has its height (`relayoutEnded`): by
+    /// what the list still owes, not by a time, so a busy main thread does not end it early.
+    private var relayoutLands = false
+    /// `chat.followSteps` at `frame` or `even`: the most of the way to the newest row the follow's
+    /// spring is shown, points (220: it moves 47 pt a 60 Hz frame at most), and the share of the way
+    /// it is shown instead when that is more (past 1,760 pt, two screens).
+    static let followSeenMost: CGFloat = 220
+    static let followSeenShare: CGFloat = 1.0 / 8
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -280,6 +289,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             self.positionedInitially = false
         }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
+        // `devswitch.chat.relayoutLand` at `atOnce`: every row is about to be laid out again (another
+        // text size, width or wrap setting) under a reader who follows the newest row. The rows on
+        // screen take their new heights in that reload and the passes that land the rest, and the
+        // follow took the growth for rows that came in under the stack: it rose to it on its chase,
+        // the newest row under the composer by up to 101 pt for 21 frames (the scroll bench's
+        // `textsize` pass). Until every row has its height again (the list's `relayoutEnded`, and the
+        // open's half second at least) the follow lands at once instead, as it does while a chat's
+        // rows are measured into place as it opens.
+        list.relayoutBegan = { [weak self] in
+            guard let self, ChatTranscriptList.landsRelayout, self.positionedInitially, self.surface.following else { return }
+            self.stopChase()
+            self.relayoutLands = true
+            self.landAtOnceForAWhile()
+        }
+        list.relayoutEnded = { [weak self] in self?.relayoutLands = false }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -859,7 +883,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let target = bottomOffset.y
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
-        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen)
+        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen) || relayoutLands
             // Mounted beside the tab on screen, or just back from there with two seconds of the
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
@@ -986,13 +1010,37 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             stopChase()
             return
         }
-        let dt = chaseTime.map { link.targetTimestamp - $0 } ?? (link.targetTimestamp - link.timestamp)
+        var dt = chaseTime.map { link.targetTimestamp - $0 } ?? (link.targetTimestamp - link.timestamp)
+        // `devswitch.chat.followSteps` at `frame` or `even`: a tick that comes a frame late draws one
+        // display frame's step, not the time since the last tick (up to `ChatFollowChase.maxFrameSeconds`,
+        // two 60 Hz frames). The frame in which rows arrive is the long one (their reload), so the tick
+        // after the chase's first drew two frames of the spring at its fastest: a third of the arrival's
+        // height in one frame (53 of 159 pt when an answer's first block came in, in every bench run).
+        let sinceLastTick = dt
+        if ChatTranscriptList.followsByFrame { dt = min(dt, max(link.targetTimestamp - link.timestamp, 1.0 / 120)) }
         chaseTime = link.targetTimestamp
         let target = bottomOffset.y
-        let maxLag = chase.mode == .jump ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
+        // `devswitch.chat.followSteps` at `frame` or `even`: no part of the way is moved at once, and a
+        // frame's step is bounded. Rows more than `ChatFollowChase.maxLagShare` of the screen under the
+        // stack (a 2,000-character delta, a block of rows in one reload) had the excess cut in their
+        // frame: 230 pt, 1,294 pt in the scroll bench's burst pass. The spring is shown `followSeenMost`
+        // points of the way at most instead (it settles at 47 pt a 60 Hz frame and lands as it always
+        // does), or `followSeenShare` of the way when that is more, so a follow screens behind still
+        // catches up, on a curve.
+        let bounded = ChatTranscriptList.followsByFrame && chase.mode != .jump
+        let maxLag = chase.mode == .jump || bounded ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
         let from = scrollView.contentOffset.y
-        let y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
+        var toward = target
+        if bounded {
+            let way = target - from
+            let seen = max(Self.followSeenMost, abs(way) * Self.followSeenShare)
+            if abs(way) > seen { toward = from + (way > 0 ? seen : -seen) }
+        }
+        let y = chase.step(from: from, toward: toward, dt: dt, maxLag: maxLag)
         chaseStepped?(min(max(dt, 0), ChatFollowChase.maxFrameSeconds), y - from)
+        #if DEBUG
+        ChatScrollBench.noteChaseStep(y - from, seconds: sinceLastTick)
+        #endif
         self.chase = chase
         chaseDrawnAt = CACurrentMediaTime()
         lastChaseMotion = chase.mode == .jump ? .jump : .follow
