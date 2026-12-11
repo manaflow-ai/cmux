@@ -334,7 +334,7 @@ def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]
     if kind_of(path) == "sh":
         return ["bash", rel], cwd
     src = (root / path).read_text(errors="replace")
-    if "__main__" in src or not defines_tests(src):
+    if "__main__" in src:
         return [sys.executable, rel], cwd
     d = os.path.dirname(rel) or "."
     return [sys.executable, "-m", "unittest", "discover", "-s", d, "-t", d, "-p", os.path.basename(rel), "-v"], cwd
