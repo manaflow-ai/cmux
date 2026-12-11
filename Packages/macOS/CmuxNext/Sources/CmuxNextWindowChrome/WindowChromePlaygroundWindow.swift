@@ -42,10 +42,11 @@ private final class WindowChromePlaygroundView: NSView {
     private let sidebarWidth: CGFloat = 248
     private let titlebarHeight: CGFloat = 68
 
+    override var isFlipped: Bool { true }
+
     init(collapsed: Bool) {
         self.collapsed = collapsed
         super.init(frame: .zero)
-        isFlipped = true
         wantsLayer = true
         setAccessibilityIdentifier("cmux.windowChromePlayground.\(collapsed ? "collapsed" : "expanded")")
         build()
@@ -115,10 +116,11 @@ private final class SidebarChromePreviewView: NSView {
     private let isCollapsed: Bool
     private var labels: [ThemedLabel] = []
 
+    override var isFlipped: Bool { true }
+
     init(hidden: Bool) {
         self.isCollapsed = hidden
         super.init(frame: .zero)
-        isFlipped = true
         wantsLayer = true
         setAccessibilityIdentifier("cmux.windowChrome.sidebar")
         if !isCollapsed {
@@ -169,11 +171,12 @@ private final class ChromeContentPreviewView: NSView {
     private let heading: ThemedLabel
     private let detail: ThemedLabel
 
+    override var isFlipped: Bool { true }
+
     init() {
         heading = ThemedLabel(labelWithString: "Window chrome")
         detail = ThemedLabel(labelWithString: "Titlebar, traffic-light reserve, toolbar band, and pane surface")
         super.init(frame: .zero)
-        isFlipped = true
         heading.font = Typography.title
         heading.themeColor = { Palette.textPrimary }
         detail.font = Typography.body
