@@ -1087,6 +1087,10 @@ def second_window_judge():
                     decoy_window=decoy_window, setup_window=c8.get("placed"), decoy_tab=decoy_tab, decoy_resolver=decoy_row,
                     decoy_daemon_local=where.get("daemon_local"), decoy_page_origin=page_origin, decoy_page_local=inputs.get("local"),
                     decoy_page_connection=(decoy_state or {}).get("connection"), windows=c8.get("windows"), focus=rpc("debug.focus").get("windows"))
+    if prompts or decoy_tab.get("agent_session") or page_origin == "remote":
+        # The chat of this Mac got the run's prompt, a session, or a page of the host: wrong, whatever else is known.
+        check("chat", "C8", False, why="the second window's chat of this Mac took the run's work or the host", **evidence)
+        return
     if (decoy_window or {}).get("window") != c8["second"] or decoy.get("error") or "connection" not in (decoy_state or {}) or not where:
         # Not this check's question: the second window does not show the decoy's workspace, no page answered for it,
         # or the app's resolver does not know its pane.
