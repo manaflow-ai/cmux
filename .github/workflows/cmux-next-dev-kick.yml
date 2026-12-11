@@ -47,11 +47,45 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
 
+      # The CI pool's tokens, minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS,
+      # secrets.CMUX_CI_POOL_KEYS): its reads no longer lean on the key home's hourly CI_POOL_TOKEN_N refresh
+      # alone (2026-12-11 01:37Z-03:50Z it failed and RC cmux-tui run 48672197751 fell back to a spent
+      # github.token). The helpers are the base's copy, never a pull request head's; a fork's head mints nothing.
+      - name: Check out the CI pool mint
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+            /scripts/ci/gh_budget_wait.sh
+          sparse-checkout-cone-mode: false
+      - name: Mint the CI pool's tokens
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 "$GITHUB_WORKSPACE/.ci-pool-mint/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/.ci-pool-mint/scripts/ci/gh_budget_wait.sh" --install --job-minutes 3; rc=$?; rm -rf "$GITHUB_WORKSPACE/.ci-pool-mint"; exit $rc
       - name: Dispatch cmux-next-dev-daily-dispatch.yml on main
         env: &kick-env
           BOT_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
           # The quota-goblin CI pool's tokens (leo-workspace gh-app-roles push.actions_secrets), each its own hour.
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           KICK: |
