@@ -189,18 +189,19 @@ fn a_reference_fork_packs_like_the_legacy_parsed_reader() {
 
     let fork_meta = fork_meta("fork", "source", 2);
     hub.store.save(&fork_meta).unwrap();
-    hub.store.append(
-        "fork",
-        &crate::store::EventRecord {
-            seq: 3,
-            at: 3,
-            dir: "in".into(),
-            kind: "user_message".into(),
-            msg: json!({"text": "own"}),
-            host_seq: None,
-        },
-    )
-    .unwrap();
+    hub.store
+        .append(
+            "fork",
+            &crate::store::EventRecord {
+                seq: 3,
+                at: 3,
+                dir: "in".into(),
+                kind: "user_message".into(),
+                msg: json!({"text": "own"}),
+                host_seq: None,
+            },
+        )
+        .unwrap();
     append_raw(
         tmp.path(),
         "fork",

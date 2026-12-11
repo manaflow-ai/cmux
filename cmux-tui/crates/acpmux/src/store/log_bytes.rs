@@ -445,9 +445,10 @@ impl LocalStore {
         // Listed again at most once a read, at the end of a full last segment.
         let mut relisted = false;
         let mut last: Option<u64> = None;
-        // The cursor advances over every readable line, including lines the filter drops. A
-        // filtered chunk can otherwise return its input `from` and make a caller stop while the
-        // mark has already moved past skipped payloads.
+        // The read mark advances over every readable line, including lines the filter drops. A
+        // filtered chunk can otherwise return its input `from` and make a scanner stop while the
+        // mark has already moved past skipped payloads. `LogChunk::next` remains the place after
+        // the last emitted line for consumers that use it as an output receipt.
         let mut read_last: Option<u64> = None;
         // The first kept line: its segment, offset and segment file.
         let mut first: Option<(u32, u64, u64)> = None;
@@ -572,9 +573,10 @@ impl LocalStore {
             out.shrink_to(kept);
         }
         chunk.read += segment.read;
-        if let Some(last) = read_last.or(last) {
+        if let Some(last) = last.as_ref() {
             chunk.next = last.saturating_add(1);
         }
+        let scan_next = read_last.or(last).unwrap_or(from).max(from);
         let mark = |seq: u64, index: u32, offset: u64, file: u64| LogMark {
             log: id.to_owned(),
             seq,
@@ -583,7 +585,7 @@ impl LocalStore {
             file,
             stamp,
         };
-        marks.end = Some(mark(chunk.next, segment.index, offset, segment.id));
+        marks.end = Some(mark(scan_next, segment.index, offset, segment.id));
         if let (Some((index, offset, file)), Some(seq)) = (first, record_seq(out)) {
             marks.found = Some(mark(seq, index, offset, file));
         }
