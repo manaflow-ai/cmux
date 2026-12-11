@@ -18,6 +18,10 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      enabled:
+        description: Allow either fetch job to take a runner for this event.
+        type: boolean
+        default: true
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
@@ -34,7 +38,7 @@ jobs:
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ inputs.enabled && github.event_name == 'pull_request' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
@@ -84,7 +88,7 @@ jobs:
     # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
     # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
     # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
-    if: ${{ github.event_name != 'pull_request' }}
+    if: ${{ inputs.enabled && github.event_name != 'pull_request' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra deploy key
     timeout-minutes: 5
     permissions: {}
