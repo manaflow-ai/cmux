@@ -349,8 +349,25 @@ jobs:
             if [[ "$nightly" =~ ^[0-9a-f]{40}$ ]] && { git cat-file -e "$nightly^{commit}" 2>/dev/null \
                 || timeout 120 git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$nightly" 2>/dev/null; } \
                 && git cat-file -e "$nightly^{commit}" 2>/dev/null; then
-              base=(--base "$nightly")
-              echo "hot verify plan: against the NEXT nightly's commit ${nightly:0:12}" >> "$GITHUB_STEP_SUMMARY"
+              # Fetching a raw commit can leave it as a shallow root. Connect that commit to the PR head before
+              # passing it to the engine; otherwise git merge-base reports no history even when the nightly is an
+              # ancestor in the full repository (cmux#80531, 2026-12-11). If the connection cannot be fetched,
+              # leave --base unset so the engine plans against the head's merge base instead of failing with no look.
+              nightly_connected=false
+              for depth in 200 400 800 1600 3200 6400 12800 25600; do
+                if git merge-base "$nightly" "$HEAD_SHA" > /dev/null 2>&1; then
+                  nightly_connected=true
+                  break
+                fi
+                fetch_retry 120 -q --no-tags --filter=blob:none --deepen="$depth" origin \
+                  "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF" "+$pr_src:refs/remotes/pr/head" || break
+              done
+              if [[ "$nightly_connected" == true ]]; then
+                base=(--base "$nightly")
+                echo "hot verify plan: against the NEXT nightly's commit ${nightly:0:12}" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "hot verify plan: the NEXT nightly's commit ${nightly:0:12} is not connected to this head; against the merge base" >> "$GITHUB_STEP_SUMMARY"
+              fi
             else
               echo "hot verify plan: the NEXT nightly's commit is not readable here; against the merge base" >> "$GITHUB_STEP_SUMMARY"
             fi
