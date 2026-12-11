@@ -1697,7 +1697,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-
+        # Inline, not a scripts/ci file: it runs before any checkout of this job fills the workspace.
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE"
