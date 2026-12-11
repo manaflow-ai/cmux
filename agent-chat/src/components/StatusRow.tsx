@@ -286,20 +286,24 @@ function fuzzyScore(name: string, query: string): number {
 export function ModelPickerFamily({ provider, searching }: { provider?: Provider; searching: boolean }) {
   return (
     <div className="model-picker-family" aria-live="polite">
-      {provider ? <ProviderIcon provider={provider} /> : null}
-      <span>{provider?.label ?? "Models"}</span>
+      {!searching && provider ? <ProviderIcon provider={provider} /> : null}
+      <span>{searching ? "Models" : provider?.label ?? "Models"}</span>
     </div>
   );
 }
 
 export function ModelPickerRowIdentity({ item, searching }: { item: PickerModelItem; searching: boolean }) {
+  const detail = item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label;
   return (
-    <span className="model-row-main">
-      <span className="model-row-name">{item.label}</span>
-      <span className="model-row-subtitle">
-        {item.disabled ? item.disabledReason ?? "Unavailable" : item.description ?? item.provider.label}
+    <>
+      {searching ? <ProviderIcon provider={item.provider} /> : null}
+      <span className="model-row-main">
+        <span className="model-row-name">{item.label}</span>
+        <span className="model-row-subtitle">
+          {searching && detail !== item.provider.label ? `${item.provider.label} · ${detail}` : detail}
+        </span>
       </span>
-    </span>
+    </>
   );
 }
 
