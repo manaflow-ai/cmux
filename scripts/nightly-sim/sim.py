@@ -1047,7 +1047,7 @@ def render_text(result: dict, verbose: bool = False) -> str:
         lines.append(f"run {r['id']} {r['event']} {r['sha']} -> {r['conclusion']}, "
                      f"{'PUBLISHED' if r['published'] else 'no publish'}  [group {r['group']}]")
         ran = [n for n, j in r["jobs"].items() if j["state"] not in ("skipped",)]
-        lines.append(f"  ran/other: {', '.join(f'{n}={r['jobs'][n]['state']}' for n in ran)}")
+        lines.append("  ran/other: " + ", ".join(f"{n}={r['jobs'][n]['state']}" for n in ran))
         if verbose:
             for n, j in r["jobs"].items():
                 if j["state"] == "skipped":
