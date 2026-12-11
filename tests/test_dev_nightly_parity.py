@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# guard-inputs: tests/dev_nightly_parity_allowlist.json tests/allowlist_json.py cmux.next-dev.entitlements cmux.nightly.entitlements cmux.rc.entitlements cmux.release.entitlements cmux.xcodeproj/ scripts/ci/ scripts/cmux-next/ Packages/macOS/ Packages/Shared/ cmux-tui/
 """DEV vs NIGHTLY parity: every divergence between the channels is recorded with its reason.
 
 Leo: "speaking of dev builds and stuff, i want to make sure it's at near enough full parity with the existing
@@ -28,6 +29,7 @@ _spec.loader.exec_module(_allowlist_json)
 ALLOWLIST_PATH = ROOT / "tests" / "dev_nightly_parity_allowlist.json"
 ALLOWLIST = _allowlist_json.load(ALLOWLIST_PATH)
 HINT = f"record it with its reason in {ALLOWLIST_PATH.relative_to(ROOT)} (intended) or fix the divergence"
+SOURCE_SUFFIX = {"swift": ".swift", "rust": ".rs"}
 SKIP_DIRS = {".build", "target", "node_modules", ".git", "DerivedData", "build"}
 
 
@@ -120,7 +122,7 @@ class Parity(unittest.TestCase):
         self.assert_recorded(f"{cfg['dir']} scripts that branch on CONFIGURATION", found, cfg["scripts"])
 
     def test_debug_only_code_sites(self) -> None:
-        for lang, suffix in (("swift", ".swift"), ("rust", ".rs")):
+        for lang, suffix in SOURCE_SUFFIX.items():
             cfg = ALLOWLIST["debug_sites"][lang]
             count = count_sites(cfg["roots"], cfg["pattern"], suffix)
             with self.subTest(lang=lang):

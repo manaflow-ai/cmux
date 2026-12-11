@@ -114,6 +114,7 @@ python3 tests/test_rebuild_mirror.py
 python3 tests/test_dev_release_product_key.py
 # Why: 2026-11-24-checks-13.md
 python3 tests/test_dev_release_product_reuse.py
+python3 tests/test_dev_nightly_parity.py
 # Why: 2026-11-24-checks-14.md
 python3 tests/test_nightly_release_product_key.py
 # Why: 2026-11-24-checks-15.md

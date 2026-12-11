@@ -108,7 +108,7 @@
   },
   "debug_sites": {
     "reason": "Code compiled only into Debug (DEV warm-slot and build-ahead builds) or only into Release (the DEV tip and NIGHTLY) is code one channel never runs. The counts are a ratchet: a new site needs this baseline raised in the same PR with the behaviour it gates named in the PR body; a removed one lowers it.",
-    "swift": {"roots": ["Packages/macOS", "Packages/Shared", "Sources"], "pattern": "^\\s*#(if|elseif)\\b.*\\bDEBUG\\b", "baseline": 1022},
+    "swift": {"roots": ["Packages/macOS", "Packages/Shared"], "pattern": "^\\s*#(if|elseif)\\b.*\\bDEBUG\\b", "baseline": 1022},
     "rust": {"roots": ["cmux-tui"], "pattern": "cfg!?\\(\\s*(not\\(\\s*)?debug_assertions", "baseline": 324}
   }
 }

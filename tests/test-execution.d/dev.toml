@@ -31,5 +31,4 @@ lane = "macos-cli-no-socket"
 
 [[test]]
 path = "tests/test_dev_nightly_parity.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dev_nightly_parity.py"
+lane = "linux-guard"
