@@ -141,7 +141,7 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
                     r"(inputs\.rc_dry == 'intel' && format\('rc-dry-\{0\}', github\.run_id\) \|\| )?"
                     r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
+                    r"inputs\.nightly_next_loop_retry != ''\) && \(\(vars\.NIGHTLY_NEXT_ONE_JOB \|\| 'on'\) != 'on' [^)]*\) && 'push' \|\| "
                     r"format\('run-\{0\}', github\.run_id\)\) \|\|",
                     _rest), top
     assert "nightly_next_post_publish" not in top, top
