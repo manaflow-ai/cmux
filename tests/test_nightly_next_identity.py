@@ -184,10 +184,10 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # All nightly.yml tracks (nightly-next, main NIGHTLY, and RC) build arm64 only,
-    # so each bakes and publishes only appcast-arm64.xml.
-    assert "const variants = ['arm64'];" in WORKFLOW
-    assert "const feeds = ['appcast-arm64.xml'];" in WORKFLOW
+    # nightly-next and main NIGHTLY build arm64 only (appcast-arm64.xml);
+    # RC builds universal + arm64 + x86_64 and publishes all three feeds.
+    assert "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" in WORKFLOW
+    assert "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" in WORKFLOW
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -255,6 +255,16 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
 
 
+def test_first_intel_rc_app_build_targets_the_xl_builder():
+    route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
+    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && 'glaeda-nightly-only-xl-builder'"
+    assert rc in route
+    assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
+    assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+    for name in ("build-sign-notarize-nightly", "publish-nightly"):
+        assert "glaeda-nightly-only-xl-builder" not in job_block(name)
+
+
 def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # cmux NEXT 2.0 release candidate reuses classic's side-by-side RC identity (com.cmuxterm.app.rc,
     # https://files.cmux.com/rc, environment: release) without touching classic's stable feed.
@@ -284,6 +294,15 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
     # Publish metadata on rc uses the workflow-capable release-tag-token so feat-cmux-next workflow diffs never 403.
     publish = job_block("publish-nightly")
     assert "(needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token" in publish
+    # Select the build to publish runs .publish-tooling/...; the tooling is checked out before it, held outside the
+    # workspace while actions/checkout (which empties a workspace with no .git) checks out the publish ref, then restored.
+    tooling = publish.index("name: Checkout publication tooling at the workflow commit")
+    select_build = publish.index("name: Select the build to publish")
+    hold = publish.index("name: Hold .publish-tooling outside the workspace")
+    checkout_ref = publish.index("name: Checkout publish ref")
+    restore = publish.index("name: Put .publish-tooling back")
+    assert tooling < select_build < hold < checkout_ref < restore
+    assert publish.count("name: Checkout publication tooling at the workflow commit") == 1
     # Non-signing rc/* jobs route to CI_NIGHTLY_ONLY_RUNNER (glaeda-nightly-only-admit accepts rc/*) rather than
     # CI_NIGHTLY_NEXT_BUILD_RUNNER (glaeda-nightly-std-* nightly slots refuse rc/* pushes).
     for job_name in (

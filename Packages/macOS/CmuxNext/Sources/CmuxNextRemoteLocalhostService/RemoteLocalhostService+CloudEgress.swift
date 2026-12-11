@@ -12,12 +12,18 @@ public import Foundation
 /// is kept across relaunches. A change replaces the listener's route and ends its open connections, so no
 /// keep-alive or tunnel Chromium opened before keeps the old way; the App reloads the machine's tabs.
 extension RemoteLocalhostService {
-    /// UserDefaults key of the choices that are not ``CloudBrowserEgress/automatic``: machine id to raw value.
+    /// UserDefaults key of the choices that are not the machine's ``defaultEgress(machine:)``: machine id to raw value.
     public static let cloudEgressDefaultsKey = "cmux.next.browser.cloudEgress"
 
-    /// The egress choice of Cloud browser machine `id`: ``CloudBrowserEgress/automatic`` unless switched.
+    /// The egress choice of Cloud or SSH browser machine `id`: its ``defaultEgress(machine:)`` unless switched.
     public func cloudBrowserEgress(machine id: String) -> CloudBrowserEgress {
-        loadedCloudEgress()[id] ?? .automatic
+        loadedCloudEgress()[id] ?? defaultEgress(machine: id)
+    }
+
+    /// A Cloud browser starts ``CloudBrowserEgress/automatic`` (localhost from the machine); an SSH host's workspace
+    /// browses every site through the host, as cmux Classic's `cmux ssh` did, until the switch says otherwise (cmux#76980).
+    public func defaultEgress(machine id: String) -> CloudBrowserEgress {
+        proxyMachines[id] == nil && machines.isSSHMachine(id) ? .cloud : .automatic
     }
 
     /// The Cloud or SSH browser machine of browser tab `key` and its egress choice; nil for any other tab (a tab
@@ -66,39 +72,63 @@ extension RemoteLocalhostService {
         Self.machineKey(registryID: egress.localhostIsThisMac ? id + "#this-mac" : id)
     }
 
+    /// The derived Chromium store and proxy listener key of Cloud machine `id`, used strictly for pages egressing
+    /// from the Cloud machine (`.automatic` loopback and `.cloud` all hosts). Local-egress pages (`.automatic`
+    /// non-loopback and `.local`) run in the user's local browser profile store (`machineStore == nil`) so local
+    /// cookies apply directly from this Mac without ever being copied or exposed to the Cloud VM.
+    func cloudStoreKey(machine id: String) -> String {
+        Self.machineKey(registryID: id)
+    }
+
+    /// Configures a Cloud browser tab at `url` for machine `id` under its current egress choice:
+    /// local-egress URLs use the user's local browser profile store with a navigation guard; Cloud-egress
+    /// URLs stay isolated in the machine's derived store behind `RemoteLocalhostProxy`.
+    func cloudBrowserConfiguration(_ base: BrowserTabConfiguration, machine id: String, url: URL?) async -> BrowserTabConfiguration? {
+        var configuration = base
+        switch RemoteLocalhostStorePlan.plan(cloudEgress: cloudBrowserEgress(machine: id), url: url) {
+        case .profile(let guardMode):
+            configuration.machineStore = nil
+            configuration.navigationGuard = guardMode
+            return configuration
+        case .derived:
+            return await proxiedConfiguration(configuration, machine: id, url: url)
+        case .blank:
+            return nil
+        }
+    }
+
     /// What a change of a machine's egress asks of its open tabs.
     public enum EgressChange: Sendable, Equatable {
         /// Nothing changed (not a Cloud browser's machine, or the same choice).
         case none
         /// Same store, new route: reload the tabs.
         case reload
-        /// Another store (localhost changed sides): re-create the tabs' pages in it.
+        /// Another store or navigation guard: re-create the tabs' pages cleanly.
         case recreate
     }
 
-    /// Sets Cloud or SSH browser machine `id`'s egress. A listener of the store it uses takes the new route at
-    /// once, and the connections opened on the old route end.
+    /// Sets Cloud browser machine `id`'s egress. Switching to `.local` closes the Cloud derived listener
+    /// completely; switching between `.automatic` and `.cloud` updates the derived listener's route and drops
+    /// open connections. Returns `.recreate` so every open tab moves into its new store and navigation guard.
     @discardableResult
     public func setCloudBrowserEgress(_ egress: CloudBrowserEgress, machine id: String) async -> EgressChange {
         if let proxied = proxyMachines[id], proxied.everyHost {
             let old = cloudBrowserEgress(machine: id)
             guard old != egress else { return .none }
             var choices = loadedCloudEgress()
-            choices[id] = egress == .automatic ? nil : egress
+            choices[id] = egress == defaultEgress(machine: id) ? nil : egress
             cloudEgress = choices
             saveCloudEgress(choices)
-            let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
-            if proxy.machinePorts[newKey] != nil {
-                // A failed listen leaves the next page of the machine to bind it again with the new route.
-                _ = try? await proxy.listen(for: newKey, route: proxyRoute(proxied, machine: id))
+            let key = cloudStoreKey(machine: id)
+            if egress == .local {
+                // Every site now runs in the user's local browser profile store: close the Cloud derived
+                // listener completely so lingering Service Workers or unrecreated tabs cannot reuse it.
+                proxy.closeListener(for: key)
+            } else if proxy.machinePorts[key] != nil {
+                // A failed listen leaves the next Cloud-egress page to bind it again with the new route.
+                _ = try? await proxy.listen(for: key, route: proxyRoute(proxied, machine: id))
+                proxy.dropConnections(for: key)
             }
-            if oldKey == newKey {
-                proxy.dropConnections(for: oldKey)
-                return .reload
-            }
-            // Store key changed (to or from `.local`): close the old store's listener completely so
-            // lingering Service Workers or unrecreated tabs cannot keep using the old route.
-            proxy.closeListener(for: oldKey)
             return .recreate
         }
         guard let daemon = machines.daemon(machine: id), !daemon.isLocal,
@@ -107,7 +137,7 @@ extension RemoteLocalhostService {
         let old = cloudBrowserEgress(machine: id)
         guard old != egress else { return .none }
         var choices = loadedCloudEgress()
-        choices[id] = egress == .automatic ? nil : egress
+        choices[id] = egress == defaultEgress(machine: id) ? nil : egress
         cloudEgress = choices
         saveCloudEgress(choices)
         let registryID = daemon.store.registryID ?? id
@@ -142,7 +172,8 @@ extension RemoteLocalhostService {
     public func egressSwitch(ofTab key: String, url: URL?) -> BrowserEgressSwitch? {
         guard let cloud = cloudBrowser(ofTab: key) else { return nil }
         let choice = BrowserEgressSwitch.Choice(rawValue: cloud.egress.rawValue) ?? .automatic
-        return BrowserEgressSwitch(choice: choice, leavesFromCloud: cloud.egress.leavesFromCloud(url: url), machineName: cloud.name)
+        return BrowserEgressSwitch(choice: choice, leavesFromCloud: cloud.egress.leavesFromCloud(url: url), machineName: cloud.name,
+                                   machineIsCloud: proxyMachines[cloud.machine] != nil || !machines.isSSHMachine(cloud.machine))
     }
 
     /// Sets the egress of tab `key`'s Cloud machine, then reloads every tab of that machine on its new route (their
@@ -228,7 +259,7 @@ extension RemoteLocalhostService {
         if let cloudEgress { return cloudEgress }
         var choices: [String: CloudBrowserEgress] = [:]
         for (machine, raw) in defaults.dictionary(forKey: Self.cloudEgressDefaultsKey) ?? [:] {
-            if let raw = raw as? String, let egress = CloudBrowserEgress(rawValue: raw), egress != .automatic { choices[machine] = egress }
+            if let raw = raw as? String, let egress = CloudBrowserEgress(rawValue: raw) { choices[machine] = egress } // an SSH host's Automatic too
         }
         cloudEgress = choices
         return choices

@@ -183,6 +183,43 @@ struct RecordChiefVoiceNoteIntent: AppIntent {
 
 # copy_sources -> the TemporaryDirectory holding its base fixture (PrePushGateTests.setUp).
 _BASE_FIXTURES = {}
+_refresh_checks_spec = importlib.util.spec_from_file_location("refresh_checks_for_gate_tests",
+                                                              SOURCE / "scripts/git-hooks/refresh_checks.py")
+refresh_checks = importlib.util.module_from_spec(_refresh_checks_spec)
+_refresh_checks_spec.loader.exec_module(refresh_checks)
+
+
+def clone_copy(source, destination):
+    """shutil.copytree's copy_function: each fixture shares its files' blocks with the base (an APFS clone or a
+    reflink) instead of writing them again; every test copied the repository, its origin and the checks (2026-12-11)."""
+    refresh_checks.clone_file(Path(source), Path(destination))
+    return destination
+
+
+class CheckoutCopyClonesTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "APFS clones: the CI Macs' file system")
+    def test_the_installed_checks_share_the_checkouts_blocks(self):
+        # 2026-12-11: every install wrote the checks (1,274 files, 23 MB) again, and the gate tests install one per
+        # test, so a run filled a Mac's disk. The install clones each file; a plain copy is the fallback only.
+        with tempfile.TemporaryDirectory(prefix="cmux-clone-copy-") as root:
+            source, destination = Path(root) / "source.py", Path(root) / "copy.py"
+            source.write_text("VALUE = 1\n")
+            os.chmod(source, 0o755)
+            with unittest.mock.patch.object(refresh_checks.shutil, "copy2", side_effect=AssertionError("copied")):
+                refresh_checks.clone_file(source, destination)
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
+            self.assertEqual(destination.stat().st_mode & 0o777, 0o755)
+            source.write_text("VALUE = 2\n")  # copy-on-write: the trusted copy never follows the checkout
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
+
+    def test_a_file_system_without_clones_still_gets_a_copy(self):
+        with tempfile.TemporaryDirectory(prefix="cmux-clone-copy-") as root:
+            source, destination = Path(root) / "source.py", Path(root) / "copy.py"
+            source.write_text("VALUE = 1\n")
+            with unittest.mock.patch.object(refresh_checks, "_CLONEFILE", False), \
+                    unittest.mock.patch.object(refresh_checks.fcntl, "ioctl", side_effect=OSError("no reflinks")):
+                refresh_checks.clone_file(source, destination)
+            self.assertEqual(destination.read_text(), "VALUE = 1\n")
 
 
 class PrePushGateTests(unittest.TestCase):
@@ -221,11 +258,11 @@ class PrePushGateTests(unittest.TestCase):
             self.git("fetch", "--quiet", "origin")
             base = tempfile.TemporaryDirectory(prefix="cmux-prepush-gate-base-")
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True)
+                shutil.copytree(self.root / name, Path(base.name) / name, symlinks=True, copy_function=clone_copy)
             _BASE_FIXTURES[type(self).copy_sources] = base
         else:
             for name in (self.repo.name, self.origin.name):
-                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True)
+                shutil.copytree(Path(base.name) / name, self.root / name, symlinks=True, copy_function=clone_copy)
             self.git("remote", "set-url", "origin", str(self.origin))
             self.git("fetch", "--quiet", "origin")
         installed = subprocess.run(["bash", INSTALLER], cwd=self.repo, env=self.env, text=True, capture_output=True)
@@ -280,10 +317,9 @@ class PrePushGateTests(unittest.TestCase):
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
             if source.is_dir():
-                shutil.copytree(source, target)
+                shutil.copytree(source, target, copy_function=clone_copy)
             else:
-                shutil.copyfile(source, target)
-                shutil.copymode(source, target)
+                clone_copy(source, target)
 
     def git(self, *args, check=True):
         return subprocess.run(["git", "-C", str(self.repo), *args], env=self.env,
@@ -2800,7 +2836,28 @@ pub fn reset(snapshot: &Snapshot) {
             "process-scan-baseline.tsv", "state-roots-baseline.tsv", "raw-spawn-baseline.tsv",
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
-            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "display-writes-baseline.tsv"})
+            "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv", "display-writes-baseline.tsv",
+            "native-scroll-edges-baseline.tsv"})
+
+    def test_a_native_scroll_edges_row_the_push_lowers_is_taken(self):
+        # check-native-scroll-edges.py's baseline (path, rule, hits, why): a push that removes a listed hand-drawn
+        # edge and lowers or deletes its row must read its own lower row, not the installed one ("lower the row").
+        spec = importlib.util.spec_from_file_location("prepush_gate_native_scroll_edges", SOURCE / GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        name = "native-scroll-edges-baseline.tsv"
+        self.write(f"scripts/cmux-next/{name}", "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.commit("pushed: A.swift's row lowered, B.swift's deleted")
+        installed = self.root / "installed"
+        installed.mkdir()
+        (installed / name).write_text("# path\trule\thits\twhy\nA.swift\tfade-type\t2\ttab strip\n"
+                                      "B.swift\tscroll-gradient\t1\tkey row\n")
+
+        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
+
+        self.assertEqual((installed / name).read_text(), "# path\trule\thits\twhy\nA.swift\tfade-type\t1\ttab strip\n")
+        self.assertEqual(sorted(taken), [f"{name}: A.swift fade-type 2 -> 1",
+                                         f"{name}: B.swift scroll-gradient 1 -> 0 (row deleted)"])
 
     def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
         # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
@@ -3156,7 +3213,7 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertIn("What's New highlights", output)
         self.assertIn(f"{self.HIGHLIGHTS}/continue-retry.md: entries[0] (continue-retry): "
                       "needs a tryIt action/deeplink or a docs link", output)
-        self.assertIn("add docs: https://cmux.com/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
+        self.assertIn("add docs: https://cmux.com/next/docs/<page> or a tryIt; at most 2 sentences, 240 characters", output)
         # The rule stays out of CI and the merge-time gates (the 2026-10-23 no-new-CI rule, since lifted): they run --base/--head
         # (pull requests, fast gates, car guards) or --commits (pushes).
         for args in (["--base", "HEAD~1", "--head", "HEAD"], ["--commits", "HEAD~1..HEAD"]):

@@ -89,6 +89,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+import pr_head_ref  # noqa: E402  (every PR head fetch: a missing refs/pull/N/head falls back to the head commit)
 
 BRANCH = "feat-cmux-next"
 PR_NUMBER = re.compile(r"^[0-9]{1,7}$")
@@ -400,15 +401,22 @@ def deepen(repo: Path, remote: str, wants: list[str], head: str, base: str) -> N
         log(f"fast-gates: unshallowed in {time.monotonic() - started:.1f}s")
 
 
-def fetch_for_merge(repo: Path, remote: str, pr: str, base: str) -> None:
+def fetch_for_merge(repo: Path, remote: str, pr: str, base: str, head: str = "") -> None:
     """Fetch the PR head and the branch tip shallowly, then deepen until BASE is here and meets the head at its
-    true merge base."""
-    refspecs = [f"+refs/pull/{pr}/head:{HEAD_REF}", f"+refs/heads/{BRANCH}:{BASE_REF}"]
-    if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
-        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", remote, *refspecs)
-        return
-    git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", f"--depth={FETCH_DEPTH}", remote, *refspecs)
-    deepen(repo, remote, refspecs, HEAD_REF, base)
+    true merge base. GitHub can leave an open PR with no refs/pull/N/head (cmux run 48388177307 failed it twice);
+    pr_head_ref then fetches HEAD, the resolved head commit, by its id."""
+    shallow = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    depth = [f"--depth={FETCH_DEPTH}"] if shallow else []
+    used: list[str] = []
+
+    def fetch(specs: list[str]) -> None:
+        used[:] = specs
+        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", *depth, remote, *specs)
+
+    pr_head_ref.fetch_pull_heads(fetch, [pr_head_ref.spec(pr, HEAD_REF), f"+refs/heads/{BRANCH}:{BASE_REF}"],
+                                 {int(pr): head})
+    if shallow:
+        deepen(repo, remote, used, HEAD_REF, base)
 
 
 def prepare(args: argparse.Namespace) -> int:
@@ -422,7 +430,7 @@ def prepare(args: argparse.Namespace) -> int:
         if not PR_NUMBER.match(args.pr or ""):
             log(f"fast-gates: --pr must be a pull request number (digits only), not {args.pr!r}")
             return 2
-        fetch_for_merge(repo, args.remote, args.pr, base)
+        fetch_for_merge(repo, args.remote, args.pr, base, head)
         fetched = rev(repo, HEAD_REF)
         if fetched != head:
             log(f"fast-gates: pull request #{args.pr} is at {fetched}, not the resolved head {head}; "
@@ -998,7 +1006,10 @@ def run(args: argparse.Namespace) -> int:
 # you would've seen block scompiles and thereforeshouldnt merge".
 # The app build compiles the packages' ObjC/C/C++ targets too (CEFShim's .mm): cmux#68565 fixed forward a
 # shim_history_actor.mm break that no compile gate saw, since this matched only .swift.
-SWIFT_COMPILE_PATHS = r"^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
+# CmuxNext links local packages from both Packages/macOS and Packages/Shared. A
+# change in either package tree can change the app compile, even when the changed
+# file is outside the app package itself (the target graph's package closure).
+SWIFT_COMPILE_PATHS = r"^Packages/(macOS|Shared)/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$"
 RUST_COMPILE_PATHS = (r"^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$"
                       r"|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$")
 # Any Cargo manifest, lock, toolchain pin or cargo config in any tracked workspace: what cargo-locks.py check reads.

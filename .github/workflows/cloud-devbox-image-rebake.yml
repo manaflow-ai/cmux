@@ -98,7 +98,7 @@ jobs:
     with:
       name: cloud-devbox-image-rebake
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   rebake:
     # One canonical branch: the Freestyle account and the devbox-rebake/* PRs
@@ -154,8 +154,35 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 360
 
       # Read-only, for the open-PR lookup; the job's own token stays contents: read.
+      - name: Take a CI pool token over the routing App (lookup-token)
+        id: lookup-token-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the lookup token
-        id: lookup-token
+        if: steps.lookup-token-pool.outputs.token == ''
+        id: lookup-token-mint
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
@@ -163,6 +190,12 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: read
+      - name: App token (lookup-token)
+        id: lookup-token
+        env:
+          POOL: ${{ steps.lookup-token-pool.outputs.token }}
+          MINT: ${{ steps.lookup-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Plan
         id: plan

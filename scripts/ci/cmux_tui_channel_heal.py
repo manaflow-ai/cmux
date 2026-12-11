@@ -51,7 +51,7 @@ two hours behind a branch landing several commits a minute, while a merged compo
 tick acts on the larger of the two lags, so a Mac live file stuck behind a moving acpmux channel (its job failed or
 timed out) dispatches too, and past MAC_LIVE_ALARM_MIN (default 180) it prints its own ::error and the run goes red.
 
-Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine]
+Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine | --lag-alarm]
 Env: GH_TOKEN (actions: write), GITHUB_REPOSITORY, CHANNEL_URL, BRANCH (default feat-cmux-next),
      HEAL_LAG_MIN (default 45), HEAL_RERUN_MAX_AGE_H (default 6), HEAL_MAX_ATTEMPT (default 3),
      HEAL_STARVE_MIN (default 120: past it only an in-flight dispatch holds a tick),
@@ -341,6 +341,17 @@ def cloud_main(dry: bool) -> int:
     return 0
 
 
+# What holds each channel, named in its alarm. 2026-12-08 11:34Z to 2026-12-10: feat-cmux-next.json sat on 50f274197
+# for 46 h while 208 commits landed and trees kept publishing: the point job moves only to a daemon-tested tree, no
+# tree passed the daemon tests (on 12-10 every run's failed to compile loopback_forward_tests.rs), and the heal ticks
+# held on the GITHUB_TOKEN floor and stayed green.
+LAG_ALARM_HINTS = {
+    "acpmux": ("; the point job moves only to a published, daemon-tested tree: read the newest run's cmux_next_ daemon "
+               "tests and build legs (a red there on every run is a base red to fix, not a rerun)"),
+    "Cloud machine": "; newer builds exist: read the point job of the newest cmux-machine-channel run, rerun it or dispatch",
+}
+
+
 def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> list[str]:
     """The ::error lines for channels whose oldest missing change is older than their bound, and a ::warning for a
     channel whose lag could not be read. lags and bounds are keyed by channel name."""
@@ -353,8 +364,7 @@ def lag_alarm_lines(lags: dict[str, float | None], bounds: dict[str, float]) -> 
             out.append(f"::warning title={name} channel lag unknown::the channel's commit is not in the fetched history")
         elif lag >= bound:
             out.append(f"::error title={name} channel behind::the {name} channel lacks a change {lag / 60:.1f} h old "
-                       f"(alarm at {bound / 60:.1f} h); newer builds exist. The heal tick may have held on the GITHUB_TOKEN floor: "
-                       f"read the point job of the newest run, rerun it or dispatch")
+                       f"(alarm at {bound / 60:.1f} h){LAG_ALARM_HINTS.get(name, '')}")
     return out
 
 

@@ -133,3 +133,28 @@ fn a_continuation_its_model_answers_is_no_wait() {
     // Until it answers, the continuation may be cut the same way: still the wait.
     assert!(of(Some(&failed(POOL)), None, true, None, false).is_some());
 }
+
+#[test]
+fn the_harness_own_api_error_is_no_answer() {
+    // Review of #78847: a continuation cut again by capacity gets Claude Code's synthetic
+    // "API Error: 529" line and the chunk it becomes. Counted as the model's answer, the wait
+    // went off at every retry and came back with the failure.
+    use crate::hub::tap::harness_error;
+    use crate::rpc::Message;
+    let synthetic = json!({"type": "assistant", "is_api_error_message": true, "message": {"model": "<synthetic>",
+        "content": [{"type": "text", "text": "API Error: 529 Overloaded"}]}});
+    assert!(harness_error(&Message::notification("claude.assistant", synthetic)));
+    let chunk = |text: &str| {
+        Message::notification(
+            crate::rpc::method::SESSION_UPDATE,
+            json!({"sessionId": "s",
+        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}),
+        )
+    };
+    assert!(harness_error(&chunk("API Error: 503 no non-exhausted claude accounts available")));
+    // The model's own words are an answer.
+    assert!(!harness_error(&chunk("Back on it: the README headings next.")));
+    let said = json!({"type": "assistant", "message": {"model": "claude-opus-5-5",
+        "content": [{"type": "text", "text": "Done."}]}});
+    assert!(!harness_error(&Message::notification("claude.assistant", said)));
+}

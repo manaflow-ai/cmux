@@ -22,6 +22,14 @@ shift
 # to 6 UI text budget reds at the parent of each of five PRs that each added one more (c7374503966e, 2ec030cb2a94,
 # a20c15dcae36, 9c65bc3ae7fe, 458bd5974a65); the whole-check exit read "red on the base too" and passed all five.
 #
+# The base re-run is bounded by the step's own time: ci_steps.py exports CI_STEP_DEADLINE (the epoch second the
+# step is stopped at), and the base re-run gets what is left of it less NEW_RED_ONLY_MARGIN_S (default 30). A base
+# re-run that cannot finish in that time ends "base unknown": the step exits NO_VERDICT_EXIT (75) with a
+# `ci-step: no verdict:` line, which ci_steps.py reads as no verdict (a skipped step: not red, not stored, the
+# post-merge batch judges the merged tip), instead of the step running past its timeout and going red with no
+# answer. Why: cmux#78558's python-tests-reading-changes (run 48386417719, 2026-12-09) had ~40 test files red on
+# head and base alike; their base re-run ran past the step's 900 s, and a red the base shared blocked the pull
+# request. A file the head fails and the partial base run already passed is still the change's red.
 # NEW_RED_ONLY_EXIT_ONLY="reason" (optional, the reason is required): compare the exit status only, the old
 # behaviour, for a check whose output cannot be compared. tests/test_new_red_only.py lists each such step from
 # ci/steps.toml and fails when one has no reason, so none is opted out unseen.
@@ -96,8 +104,35 @@ echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:
 # of passing tests twice inside one step timeout.
 head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
 base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
-( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" "$@" ) 2>&1 | tee "$base_out"
+NO_VERDICT_EXIT=75
+# base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
+# base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
+base_unknown() {
+  local own
+  own="$(comm -12 <(sed -n -E 's/^==> ([^ ]+) FAILED .*/\1/p' "$out" | sort -u) \
+                  <(sed -n -E 's/^==> ([^ ]+) ok in .*/\1/p' "${base_out:-/dev/null}" | sort -u))"
+  if [[ -n "$own" ]]; then
+    echo "::error title=$name::this change turns these red: the base ${base:0:12} passed them before its re-run was cut ($1):"
+    printf '  %s\n' $own
+    exit "$rc"
+  fi
+  echo "::warning title=$name: base unknown (not blocking)::red here (exit $rc), and the base ${base:0:12} re-run $1, so whether the base shares the red is unknown. Not blocking: the post-merge batch judges the merged tip."
+  echo "ci-step: no verdict: $name: base unknown ($1)"
+  exit "$NO_VERDICT_EXIT"
+}
+bound=()
+if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+  # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
+fi
+( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
+if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
+  base_unknown "ran past the ${left} s the step had left"
+fi
 if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
   echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
 elif (( base_rc != 0 )); then

@@ -41,7 +41,13 @@ pr_router.json lists each routed workflow ("callee") with what used to start it:
              itself skips it unless $CI_MC_HANDOFF_LABEL_SKIP is 0 (handoff_label_skip). Any other head,
              full tier or not, skips it;
   land_affected
-             true to consider the callee's paths on the affected landing tier as well as the full tier;
+             true to consider the callee's paths on the affected landing tier as well as the full tier; or a list
+             of globs: on the affected landing tier the callee starts only when a changed file matches one of them
+             (land_affected_hit), its own paths still deciding every other tier;
+  gate_producer
+             true for the callee that posts a check land-judge requires for a path only the nightly compiles
+             (scripts/ci/nightly_only_compile_paths.py): it also starts on a ready-to-land head held at the land-ask
+             cheap tier when a changed file is in `affects` (gate_producer_held), not only at the land pulse;
   land_ask_only
              with land_affected: on the affected landing tier it starts only on the land handoff (the `labeled`
              event adding ready-to-land or full-ci, which land-judge pulses at the head it lands) and the merge
@@ -172,8 +178,9 @@ ENTRY = ROOT / ".github" / "workflows" / "pr-router.yml"
 FULL_CI = "full-ci"
 # Workflows pr-router.yml calls that are not routed callees: no `start` gate, each called by a job of its own after
 # another job's result. head-fail-fast.yml: pipeline-fail-fast cancels the head's other heavy runs once pr pipeline
-# fails (scripts/ci/head_fail_fast.py). `check` named it "calls it but pr_router.json does not route it" on every run.
-NOT_ROUTED = frozenset({"head-fail-fast.yml"})
+# fails (scripts/ci/head_fail_fast.py). ci-infra-overlay.yml is shared plumbing that only stages scripts/ci for the
+# router; neither has a route start gate, so `check` must not require either in the callee manifest.
+NOT_ROUTED = frozenset({"head-fail-fast.yml", "ci-infra-overlay.yml"})
 
 
 def load_manifest(path: Path = MANIFEST) -> dict:
@@ -203,6 +210,25 @@ def matches_filter(config: dict, files: list[str]) -> bool:
     if "paths-ignore" in config:
         return any(filters.admits("paths-ignore", config["paths-ignore"], f) for f in files)
     return True
+
+
+def land_affected_hit(config: dict, files: list[str] | None) -> bool:
+    """Whether the callee runs on the affected landing tier for FILES: `land_affected` true, or a list of globs one
+    changed file matches (unknown files: it starts). cmux-next-ui-shells.yml's paths are every CmuxNext source, a
+    20 min fleet build; only the UI hosts' own files (cmux-ui-gallery among them) have no other compile before merge."""
+    value = config.get("land_affected")
+    if isinstance(value, list):
+        return files is None or any(filters.admits("paths", value, f) for f in files)
+    return bool(value)
+
+
+def gate_producer_held(config: dict, decided: tuple[str, str], files: list[str] | None) -> bool:
+    """Whether a `gate_producer` callee starts on a ready-to-land head held at the land-ask cheap tier: its changed
+    files are known and reach the callee's affects. cmux#72697 (CEFShim/src/shim_page_scheme.mm, 2026-12-10): the
+    router skipped the shim compile at every push while land-judge waited on compile_missing for the check only it
+    posts."""
+    return bool(config.get("gate_producer") and files and head_tier.land_ask_held(decided)
+                and affects(config, files))
 
 
 def affects(config: dict, files: list[str]) -> bool:
@@ -421,7 +447,14 @@ def route_candidates(event: dict, callees: dict, files: list[str] | None,
         if cheap and fast and not config.get("draft"):
             why[name] = "fast-track: runs after the merge (post-merge batch and push runs)"
             continue
-        if cheap and not config.get("draft") and not (landing_affected and config.get("land_affected")):
+        # A gate producer (pr_router.json `gate_producer`) posts the only check land-judge accepts for a path only the
+        # nightly compiles. A ready-to-land head's cheap tier waits for a land pulse, and land-judge refuses
+        # compile_missing before it sends one, so such a head runs the producer when its changed files reach it.
+        if gate_producer_held(config, (tier, tier_reason), files):
+            start.append(name)
+            why[name] = f"gate producer: land-judge refuses compile_missing until it passes ({tier_reason})"
+            continue
+        if cheap and not config.get("draft") and not (landing_affected and land_affected_hit(config, files)):
             why[name] = ("draft: starts when marked ready for review (or with full-ci)" if pr.get("draft") is not False
                          else tier_reason)
             continue

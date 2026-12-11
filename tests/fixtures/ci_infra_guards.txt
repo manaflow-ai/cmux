@@ -66,8 +66,10 @@ tests/test_ci_base_linux_failed_twice.py
 tests/test_ci_base_red_skip.py
 tests/test_ci_blacksmith_linux_failover.py
 tests/test_ci_blacksmith_linux_sizes.py
+tests/test_ci_build_result_pack_args.py
 tests/test_ci_branch_history_fetch.py
 tests/test_ci_browser_data_import_guard.sh
+tests/test_ci_build_result_reuse_by_tree.py
 tests/test_ci_bun_cache_warm.py
 tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
@@ -232,6 +234,7 @@ tests/test_ci_pr_swift_test_compile.py
 tests/test_ci_private_names_local.py
 tests/test_ci_product_publication.py
 tests/test_ci_prune_pr_media.py
+tests/test_ci_push_runs_coalesce.py
 tests/test_ci_push_trigger_branches.py
 tests/test_ci_quota_hold_gate.py
 tests/test_ci_r2_artifact.py
@@ -318,6 +321,7 @@ tests/test_ci_universal_release_settings.sh
 tests/test_ci_upload_artifact_retention.py
 tests/test_ci_visual_baseline.py
 tests/test_ci_vm_image_qcow2.py
+tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py
 tests/test_ci_why.py
@@ -412,6 +416,7 @@ tests/test_download_run_artifact_retries.py
 tests/test_edge_feed.py
 tests/test_ensure_setup_node.py
 tests/test_fast_checks_concurrency.py
+tests/test_fast_gate_webviews_temp_keys.py
 tests/test_fast_tier_cargo_key.py
 tests/test_fetch_ghostty_zig_packages.sh
 tests/test_fetch_previous_nightly_dmgs.sh

@@ -136,7 +136,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)",
+      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {

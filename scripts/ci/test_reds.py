@@ -86,6 +86,7 @@ FAILED = (
     # the base already fails is a new failing item, never "the same red" (hq excuse-key-drops-identity, 2026-11-22).
     re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$"),
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
+    re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
     # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
@@ -194,7 +195,7 @@ ECHO_VALUE = re.compile(r"^  \S")
 GROUP_EDGE = re.compile(r"^##\[(?:group|endgroup)\]")
 # A line that says the job ran tests at all.
 RAN = re.compile(r"[◇✔✘] (?:Test|Suite) |Test Case '-\[|Test Suite '|^test \S+ \.\.\. |^running \d+ tests?$|"
-                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?")
+                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?|^not ok \d+ - ")
 
 SIGNAL = re.compile(r"(?i:exited with unexpected signal code (\d+)|died on signal (\d+)|exited with signal (?:code )?(\d+)|"
                     r"\(signal: (\d+)|terminated by signal (\d+)|signal (\d+) \(SIG[A-Z]+\))")
@@ -307,6 +308,14 @@ BUN_FILE = re.compile(r"^(?:##\[group\]|::group::)?(\S+\.(?:test|spec)\.[cm]?[jt
 BUN_PACKAGE = re.compile(r"^(?:\./)*(?:\S*?/)?(?:webviews|web)/|^(?:\./)+")
 BUN_ABSOLUTE = re.compile(r"(?<![\w.])/[^\s'\"()]*?/(?:webviews|web)/")
 BUN_RUN = re.compile(r"^bun test v\d")
+# run-step-table.sh's note on a step it stops once a blocking step failed: a bun run in that step was cut short by
+# the table, not by the tests (pr pipeline / linux of manaflow-ai/cmux#76036, run 48442231927: overflow-memory-floor
+# failed and web-tests-affected's bun run was stopped mid-file; the judge read "printed no summary" as its own red).
+STEP_STOPPED = re.compile(r"^##\[notice\]step (\S+) stopped: blocking step (\S+) failed \(fail-fast\)")
+STEP_GROUP = re.compile(r"^##\[group\]([\w.-]+)$")  # a step table step's group; a bun file's group has a path
+# What killed a run that printed no summary, when its step said: a signal, the OOM killer, a shell's 128+N exit.
+RUN_KILLED = re.compile(r"\b(?:Killed|Segmentation fault|Bus error|Aborted|[Oo]ut of memory|oom[- ]kill\w*|"
+                        r"SIG(?:KILL|TERM|SEGV|ABRT|BUS|INT)|signal \d+|(?:exited|exit code|exit status) 1(?:3[4-9]|4[0-3]))\b")
 BUN_TEST = re.compile(r"^\((pass|fail)\) (.+?)(?: \[[0-9.]+m?s\])?$")
 # A stack frame of the failure: `at <anonymous> (/abs/webviews/test/x.test.ts:12:5)`.
 BUN_AT = re.compile(r"^\s*at .*?\(?(\S+\.[cm]?[jt]sx?):(\d+):\d+\)?$")
@@ -375,6 +384,9 @@ class Result:
         # A display-named failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
         # whose name already says its suite (`a()`, `Suite.test()`), and for a log that prints no issue line.
         self.sites: dict = {}
+        # A unittest failure's offender units (offender_units): {"test_x (m.C.test_x)": {"tests/a.py"}}, the files and
+        # lint ids its message lists; an empty set for a failure whose message names none.
+        self.units: dict = {}
         self.crashes: list = []
         self.truncated: list = []
         # The runner lines that report more failures than its parsers name (unnamed_failures): with any, no failure of
@@ -393,8 +405,35 @@ class Verdict:
     """own: the head's own red. reasons: why (first the crashes, then truncation, then the new failures).
     shared: failing tests the base fails too."""
 
-    def __init__(self, own: bool, reasons: list, shared: list = ()):
+    def __init__(self, own: bool, reasons: list, shared: list = (), units_new: dict | None = None):
         self.own, self.reasons, self.shared = own, reasons, list(shared)
+        # A failing test the base fails too, here with offender units the base's message does not list: {name: units}.
+        self.units_new = dict(units_new or {})
+
+
+# A step table line that ends the step being read: the next step's group or stop note, or the runner's verdict lines.
+STEP_TABLE_EDGE = re.compile(r"^##\[group\][\w.-]+$|^##\[notice\]step \S+ |^##\[error\]step \S+ |^##\[error\]Process completed")
+
+
+def fail_fast_stopped(lines: list[str]) -> set[int]:
+    """Indices of LINES inside a step table step that fail-fast stopped (STEP_STOPPED, then that step's group, up to
+    the next step's group or the runner's verdict lines). A run cut off there was stopped because another, blocking
+    step failed: that step is the job's red, judged by itself, so the cut-off run is no truncation of its own.
+    cmux#79578 at cd02ac5d (job 149534467850, 2026-12-10): ci-group-guards failed, fail-fast stopped
+    shell-guards-reading-changes inside tests/test_ci_r2_upload_python.sh's unittest run, and the job was refused as
+    "a unittest run printed no `Ran N tests` line" though every failure it named was a base red."""
+    inside, note, stopped = set(), None, False
+    for index, text in enumerate(lines):
+        if match := STEP_STOPPED.match(text):
+            note, stopped = match.group(1), False
+            continue
+        if match := STEP_GROUP.match(text):
+            stopped, note = match.group(1) == note, None
+        elif STEP_TABLE_EDGE.match(text):
+            stopped = False
+        if stopped:
+            inside.add(index)
+    return inside
 
 
 def echoed(lines: list[str]) -> set[int]:
@@ -912,6 +951,75 @@ def failed_in(log: str, unnamed: list | None = None) -> Counter:
     return failed_tests([text for section in steps for text in section], unnamed, steps)
 
 
+# Offender units: a lint test that fails once for every offender it finds (hq's "Skill policy tests": tests no workflow
+# runs, tailscale callers, hold_fences writers) is one unittest name on the head and on a red base, so comparing names
+# excused every new offender while the base was red (2026-12-09). Its message lists the offenders as paths, path:line
+# or path:rule; each one is a unit, and a head unit the base does not list is the head's own red. Line numbers are
+# masked (the same offender moved), and a line unittest elided (`[161 chars]`, `Diff is N characters long`) names
+# none. A failure whose message names no path on either side has no units: it compares by name as before.
+UNITTEST_FAILED = re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$")
+UNIT_RULE = re.compile(r"^(?:={20,}|-{20,})\s*$")
+UNIT_RAN = re.compile(r"^Ran \d+ tests? in ")
+UNIT_PATH = re.compile(r"(?<![\w/.-])[\w.-]*(?:/[\w.-]+)*\.(?:py|sh|bash|zsh|ya?ml|json|toml|ts|tsx|js|mjs|swift|rs|go|"
+                       r"md|plist|txt|cfg|ini|service|timer|nix|rb|c|h|m|mm|cpp|hpp|kt|java)(?![\w/])")
+UNIT_ELIDED = re.compile(r"\[\d+ chars\]|^Diff is \d+ characters long")
+UNIT_QUOTED = re.compile(r"'([^'\n]+)'|\"([^\"\n]+)\"")
+_UNITS_UNAVAILABLE: set = set()
+
+
+def _unit(text: str) -> str:
+    """TEXT as one offender unit: run-to-run tokens, line numbers, counts and runs of spaces masked."""
+    text = volatile(text.strip().strip("[](),;"))
+    text = re.sub(r"(?<=:)\d+(?=\b)", "N", text)
+    text = re.sub(r"\bline \d+", "line N", text)
+    # A count or a size outside a path is no offender (cmux#78767: nightly.yml at 480,169 bytes on the head and 480,086
+    # on the base is one red); digits inside a path (test_v2.py) or a rule id (E501) stay.
+    text = re.sub(r"(?<![\w/.-])\d[\d,._]*(?![\w/])", "N", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def line_units(text: str) -> set:
+    """The offender units one message line of a failing unittest lists (offender_units)."""
+    if UNIT_ELIDED.search(text):
+        return set()
+    text = re.sub(r"^[-+?] ", "", text)
+    quoted = [one or two for one, two in UNIT_QUOTED.findall(text)]
+    if found := {_unit(part) for part in quoted if UNIT_PATH.search(part)}:
+        return found
+    if not UNIT_PATH.search(text):
+        return set()
+    parts = re.split(r"[,;]\s+", text) if len(UNIT_PATH.findall(text)) > 1 else [text]
+    return {_unit(part) for part in parts if UNIT_PATH.search(part)} - {""}
+
+
+def offender_units(lines: list[str]) -> dict:
+    """Each unittest failure's offender units in LINES (the message after its traceback): {name: set}."""
+    found: dict = {}
+    at = 0
+    while at < len(lines):
+        match = UNITTEST_FAILED.match(lines[at])
+        at += 1
+        if not match:
+            continue
+        units = found.setdefault(match.group(1), set())
+        while at < len(lines) and not UNIT_RULE.match(lines[at]) and not UNITTEST_FAILED.match(lines[at]):
+            at += 1
+        at += 1
+        frames = False
+        while at < len(lines) and not (UNIT_RULE.match(lines[at]) or UNIT_RAN.match(lines[at])
+                                       or UNITTEST_FAILED.match(lines[at])):
+            text = lines[at]
+            at += 1
+            if text.startswith("Traceback (most recent call last)"):
+                frames = True
+                continue
+            if frames and text[:1].isspace():
+                continue
+            frames = False
+            units |= line_units(text)
+    return found
+
+
 def issue_sites(lines: list[str]) -> dict:
     """The files each display-named failure in LINES recorded an issue in (ISSUE_SITE)."""
     found: dict = {}
@@ -1118,6 +1226,10 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
     run_file = ""  # the file of the run that just ended, for run-webviews-tests.sh's retry
     added = None  # the diagnostic the last result line added, which its timeout note replaces
     pending = False  # an unhandled error whose block is being read: recorded when it ends
+    stop_note = None  # (step, blocker) of the newest fail-fast stop note, until its step's group opens
+    step_stop = None  # (step, blocker) when the step table step being read was stopped by fail-fast
+    run_stop = None  # step_stop when the open bun run started
+    killed = ""  # the newest line naming a signal, OOM or 128+N exit since the open run started
     mine: list[BunAttempt] = []
 
     def begin() -> BunAttempt:
@@ -1158,14 +1270,24 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         recapped.clear()
 
     def end_run(why: str) -> None:
-        nonlocal open_run
-        if open_run:
-            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}")
-        open_run = False
+        nonlocal open_run, killed
+        if open_run and run_stop is None:
+            cause = f" ({killed[:160]})" if killed else ""
+            result.truncated.append(f"a bun test run printed no ` N pass` / ` N fail` summary before {why}{cause}")
+        # A run the step table stopped once a blocking step failed is not cut short by its tests: that blocking step
+        # is the job's red and is judged by itself, so the run adds no truncated reason (STEP_STOPPED).
+        open_run, killed = False, ""
 
     for text in lines:
         if SWIFT_TEST_SUMMARY_FIXTURE.search(text):
             continue
+        if match := STEP_STOPPED.match(text):
+            stop_note = (match.group(1), match.group(2))
+        elif match := STEP_GROUP.match(text):
+            step_stop = stop_note if stop_note and stop_note[0] == match.group(1) else None
+            stop_note = None
+        elif open_run and RUN_KILLED.search(text):
+            killed = text.strip()
         if BUN_RUN.match(text) or text == WEB_RETRY:
             recap_failures()
         if BUN_RUN.match(text) or BUN_FILE.match(text) or text == WEB_RETRY or BUN_TEST.match(text) or \
@@ -1174,6 +1296,7 @@ def _read_bun_step(lines: list[str], step: int, attempts: list, result: Result) 
         if BUN_RUN.match(text):
             end_run("the next bun test run started")
             begin()
+            run_stop = step_stop
             open_run = result.ran = True  # a started run is tests, whatever the job is named
             kept = 0
         elif BUN_RECAP.match(text):
@@ -1362,6 +1485,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
         result.failed |= names
         result.ran = True
     result.sites = issue_sites(real)
+    result.units = offender_units(real)
     unfinished = started - {m.group(1) for text in lines for m in [FINISHED.search(text)] if m}
     # Each cut-into pass closes one start, the longest name it fits (fooBar(), not foo() too); a run's own
     # summary ("✔ Test run with 1 test ...") is never one, so it does not close a test named run().
@@ -1395,8 +1519,10 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
     if any(re.match(r"^=+ test session starts =+$", text) for text in lines[last_end + 1:]):
         result.truncated.append("a pytest session printed no closing summary")
     # Per invocation: unittest activity after the last `Ran N tests` line is a run that never ended.
+    # A run inside a step fail-fast stopped is the blocking step's red, not a cut-short run (fail_fast_stopped).
     last_ran = max((n for n, text in enumerate(lines) if re.match(r"^Ran \d+ tests? in ", text)), default=-1)
-    if any(UNITTEST_LINE.match(text) for text in lines[last_ran + 1:]):
+    stopped = fail_fast_stopped(lines)
+    if any(UNITTEST_LINE.match(text) for n, text in enumerate(lines[last_ran + 1:], last_ran + 1) if n not in stopped):
         result.truncated.append("a unittest run printed no `Ran N tests` line")
     running = sum(1 for text in lines if CARGO_RUNNING.match(text))
     if running > sum(1 for text in lines if text.startswith("test result: ")):
@@ -1422,6 +1548,13 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
 # re-run (ci-failure-attribution.yml re-runs it once; cmuxterm-hq's next-autoland rerun_infra once a head).
 LOST_RUNNER = re.compile(r"lost communication with the server|The runner has received a shutdown signal|"
                          r"The hosted runner encountered an error")
+# The owned runner hook's own refusals while a job starts (hq#53221 at 8c147aef, 2026-12-10: seven non-required checks
+# red on `Initialize containers`: "the controller refused the job's lease: controller answered 503 ... try again", and
+# "no machine took the job within N s"). No step of the PR's ran: infra, a re-run, never its red.
+RUNNER_HOOK_START = re.compile(
+    r"cmux runner-hook: the controller refused the job's lease: controller answered 50[0-4]\b|"
+    r"cmux runner-hook: no machine took the job within \d+ s")
+RUNNER_HOOK_STEPS = re.compile(r"^(?:set up job|initialize containers)$", re.I)
 BLOB_NOT_FOUND = re.compile(r"\bBlobNotFound\b|The specified blob does not exist")
 
 # The same shutdown, seen from the log instead of an annotation. GitHub sends the job's process group SIGTERM and
@@ -1436,6 +1569,28 @@ RUNNER_SHUTDOWN = re.compile(r"The runner has received a shutdown signal")
 # (the runner shutting down, a cancel, a preemption, the kernel's OOM killer); a fault raises SIGSEGV, SIGABRT,
 # SIGBUS, SIGILL, SIGFPE or SIGTRAP instead, and those keep their verdict wherever they appear.
 SENT_SIGNAL_EXITS = {129: 1, 130: 2, 131: 3, 137: 9, 143: 15}
+
+
+# The container hook that runs a job's steps on a leased machine also fails the job itself when it loses the machine
+# after the job started: the runner sent no session state, the worker went silent mid-step, the step channel could not
+# be opened or was lost, or the lease-holding step ended. Each is printed as the hook's own `##[error]` line, never a
+# test's, and the step it cut short has no verdict, so the red is the infrastructure's and the job gets a re-run, even
+# when that step reads as failed. A refused lease or no machine in time is RUNNER_HOOK_START's (only on the hook's own
+# start steps). 2026-12-10: pull requests were stopped as their own red on such lines because their logs did not map
+# onto steps (cmux#78970).
+RUNNER_HOOK_INFRA = re.compile(
+    r"^##\[error\]cmux runner-hook: (?:the runner sent no session state|worker lost: |"
+    r"cannot open a step channel on the controller|the step channel was lost while waiting for a machine|"
+    r"the lease-holding step \S+ ended)")
+
+
+def runner_hook_infra(log: str) -> str | None:
+    """Why LOG says the runner hook lost the job's machine mid-job (RUNNER_HOOK_INFRA), or None. Only the hook's own
+    `##[error]` line counts, anchored at the line's start (log_lines), so a test quoting the words cannot match."""
+    for text in log_lines(log):
+        if RUNNER_HOOK_INFRA.match(text):
+            return "its runner hook lost the machine for it: " + text[len("##[error]"):][:200]
+    return None
 
 
 def runner_shut_down(log: str) -> str | None:
@@ -1602,6 +1757,13 @@ def lost_runner(job, annotations=(), log=None):
     if isinstance(log, str) and (why := runner_shut_down(log)):
         return why
     if why := checkout_infra(job, log):
+        return why
+    if isinstance(log, str) and (hit := RUNNER_HOOK_START.search(log)):
+        failed = [str(step.get("name") or "") for step in (job or {}).get("steps") or []  # step-name: classify
+                  if isinstance(step, dict) and step.get("conclusion") == "failure"]
+        if failed and all(RUNNER_HOOK_STEPS.match(name.strip()) for name in failed):
+            return f"the runner hook could not start it: {hit.group(0)[:200]!r}"
+    if isinstance(log, str) and (why := runner_hook_infra(log)):
         return why
     steps = [step for step in (job or {}).get("steps") or [] if isinstance(step, dict)]
     if any(step.get("conclusion") == "failure" for step in steps):
@@ -1914,9 +2076,24 @@ def classify(head_log: str | None, base_log: str | None, job: str = "", base: st
                 f"on {base} in {', '.join(sorted(base_result.sites[name]))})" for name in elsewhere]
         reasons.append(f"{len(elsewhere)} display-named test(s) fail in different files on {base}, so the name is "
                        f"two tests, not one red: {'; '.join(said)[:600]}")
-    shared = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    # A test failing on both sides fails as the base's only when the offenders its message lists are among the base's
+    # (offender_units). With no offender read on a side, the name decides as before, and stderr says so.
+    alike = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    grown = {name: sorted(head.units[name] - base_result.units[name]) for name in alike
+             if head.units.get(name) and base_result.units.get(name) and head.units[name] - base_result.units[name]}
+    if grown:
+        said = [f"{name}: {', '.join(units)}" for name, units in grown.items()]
+        reasons.append(f"{len(grown)} test(s) fail here with offender(s) {base} does not list: {'; '.join(said)[:600]}")
+    blind = [name for name in alike if (name in head.units or name in base_result.units)
+             and not (head.units.get(name) and base_result.units.get(name))]
+    if blind and (key := (job, tuple(blind))) not in _UNITS_UNAVAILABLE:
+        _UNITS_UNAVAILABLE.add(key)
+        print(f"unit-level compare unavailable for {job or 'the job'}: {len(blind)} test(s) name no offender on "
+              f"{'both sides' if not any(head.units.get(n) or base_result.units.get(n) for n in blind) else 'one side'}"
+              f", compared by name: {', '.join(blind)[:300]}", file=sys.stderr)
+    shared = [name for name in alike if name not in grown]
     shared += [f"{name} ({why})" for name, why in sorted(flaky.items())]
-    return Verdict(bool(reasons), reasons, shared)
+    return Verdict(bool(reasons), reasons, shared, grown)
 
 
 def tap_flaky_names(log_dir: Path, state: dict, *, workflow: str, job: str) -> list[str]:
@@ -1958,9 +2135,13 @@ def classify_any(head_log: str | None, bases: list, job: str = "", *, flake_stat
         on.setdefault(name, why)
     new = sorted(head.failed - on.keys())
     labels = ", ".join(label for label, _ in verdicts)
+    grown = first.units_new
+    named = [f"{name} (offender(s) none of them lists: {', '.join(grown[name])})" if name in grown else name
+             for name in new]
     reasons = [f"{len(new)} failing test(s) pass, do not run or fail differently on each of {labels}: "
-               f"{'; '.join(new)[:600]}"] if new else []
-    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)])
+               f"{'; '.join(named)[:600]}"] if new else []
+    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)],
+                   {name: grown[name] for name in new if name in grown})
 
 # The webview tests (scripts/ci/run-webviews-tests.sh, bun), judged per test across jobs. One test file runs in
 # a head shard (`react-apps-check (N)`) and, when red, is replayed on the merge parent by `react-apps-base-check (N)`,

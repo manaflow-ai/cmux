@@ -58,7 +58,7 @@ jobs:
     with:
       name: first-run-decisions-check
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   app-fleet:
@@ -90,6 +90,7 @@ jobs:
             .gitmodules
             scripts/ci/fleet_client_fetch.py
             .github/actions/fleet-client
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -147,7 +148,7 @@ jobs:
     needs: app-fleet
     if: ${{ needs.app-fleet.outputs.job != '' }}
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cmux-next-pair-e2e-vm.yml: a fresh Mac each run.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 15
     outputs:
       count: ${{ steps.walk.outputs.count }}
@@ -228,7 +229,7 @@ jobs:
     name: first run decisions post
     needs: [app-fleet, walk]
     if: ${{ !cancelled() && needs.app-fleet.outputs.pr != '' && needs.walk.result == 'success' && needs.walk.outputs.count != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted pull-request-write token
     timeout-minutes: 10
     permissions:
       contents: read

@@ -47,7 +47,7 @@ jobs:
     with:
       name: vm-image-rootfs-export
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   export:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'

@@ -34,6 +34,9 @@ public protocol PaneContentChrome: AnyObject {
     /// shows a zoom or an unzoom, when it placed the panes, so the view's own zoom marks (an Exit Zoom control)
     /// change with the frame that shows the zoom or the unzoom, not with the key before it.
     func setPaneShownZoomed(_ zoomed: Bool)
+    /// Whether the pane touches its screen's trailing edge, from the split tree (`ScreenLayout.trailingEdgePanes`): only
+    /// that pane's top-row tab strip keeps the window a drag room past + (#73016). Told in every layout update.
+    func setPaneTouchesWindowTrailingEdge(_ touches: Bool)
 }
 
 extension PaneContentChrome {
@@ -42,4 +45,5 @@ extension PaneContentChrome {
     public func paneFrameInWindowDidChange() {}
     public func setChromeEmphasis(_ emphasis: ChromeEmphasis, animated: Bool) {}
     public func setPaneShownZoomed(_ zoomed: Bool) {}
+    public func setPaneTouchesWindowTrailingEdge(_ touches: Bool) {}
 }

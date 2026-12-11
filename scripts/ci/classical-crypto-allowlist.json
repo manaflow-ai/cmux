@@ -906,6 +906,11 @@
    "deadline": "2027-12-31",
    "reason": "benchmark harness ssh-keygen Ed25519 key; move to PQ SSH key when OpenSSH supports ML-DSA"
   },
+  "scripts/measure/mac-move-matrix.sh": {
+   "count": 2,
+   "deadline": "2027-12-31",
+   "reason": "measurement rig ssh-keygen Ed25519 host and driver keys for a throwaway sshd; move to PQ SSH key when OpenSSH supports ML-DSA"
+  },
   "scripts/measure/machines-lifecycle-walk.sh": {
    "count": 2,
    "deadline": "2027-12-31",

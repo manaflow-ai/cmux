@@ -65,6 +65,8 @@ GATEWAY_MAC = frozenset({
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
+    # #77487: shoots the UI gallery on a display Mac, one fleet step and a wait, the same shape as build-fleet.
+    "cmux-next-ui-shells.yml#gallery-shots-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
     "cmux-tui-artifacts.yml#compile-check-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
@@ -93,6 +95,7 @@ MOVED = {
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -251,10 +254,17 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_fleet_client_job_names_only_the_pool(self) -> None:
         bare = []
         for key, job in jobs():
-            uses = [str(s.get("uses", "")) for s in job.get("steps") or [] if isinstance(s, dict)]
-            if any(u.endswith("/.github/actions/fleet-client") for u in uses) and not on_gateway(job) \
-                    and "vars.CI_EVAL_STEP_GATEWAY" not in yaml.safe_dump(job.get("runs-on", "")) \
-                    and "cmux-linux" in yaml.safe_dump(job.get("runs-on", "")):
+            steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+            uses = [str(s.get("uses", "")) for s in steps]
+            # The action, or the fetch it wraps run inline: on CI_OVERFLOW_LINUX (Blacksmith, off the tailnet) an inline
+            # fetch had no route to the controller (run 48288380665). The owned cmux-linux slots reach it and send a
+            # tag:macbuilder-alone refusal again with the run's OIDC token (cmux#78949, cmuxterm-hq#53200).
+            fetches = any(u.endswith("/.github/actions/fleet-client") for u in uses) \
+                or any("fleet_client_fetch.py fetch" in str(s.get("run", "")) for s in steps)
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            if fetches and not on_gateway(job) and "vars.CI_EVAL_STEP_GATEWAY" not in runs_on \
+                    and ("vars.CI_OVERFLOW_LINUX" in runs_on
+                         or "cmux-linux" in runs_on and any(u.endswith("/.github/actions/fleet-client") for u in uses)):
                 bare.append(key)
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
@@ -277,7 +287,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
-        report["steps"] = [s for s in report["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])

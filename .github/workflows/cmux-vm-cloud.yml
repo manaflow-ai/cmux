@@ -27,7 +27,7 @@ jobs:
     with:
       name: cmux-vm-cloud
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   check:
     # A feat-cmux-next pull request runs this job's commands as the ci/steps.toml step `cmux-vm-cloud`
