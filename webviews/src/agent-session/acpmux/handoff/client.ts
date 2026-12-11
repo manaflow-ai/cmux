@@ -14,6 +14,8 @@ function shownError(error: unknown, fallback: StringKey): string {
 }
 
 type Request = (method: string, params: Record<string, unknown>) => Promise<any>;
+/// At most three rereads of a chat selected again during its read.
+const MAX_REREADS = 3;
 export type HandoffClientState = {
   ready?: boolean;
   record?: Handoff;
@@ -54,13 +56,20 @@ export class HandoffClient {
       this.state.record = record;
   }
   async refresh(): Promise<void> {
-    const sessionId = this.sessionId;
-    const selection = this.selection;
-    if (!sessionId) return;
-    const result = await this.request(HANDOFF_OPS.get, { sessionId });
-    if (selection !== this.selection) return;
-    this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
-    this.changed();
+    // An attach can select the same chat while a send waits for the handoff read.
+    // ends: at most three rereads, and each pass awaits a request.
+    for (let pass = 0; pass <= MAX_REREADS; pass += 1) {
+      const sessionId = this.sessionId;
+      const selection = this.selection;
+      if (!sessionId) return;
+      const result = await this.request(HANDOFF_OPS.get, { sessionId });
+      if (selection === this.selection) {
+        this.state = { ready: true, record: result === null ? undefined : handoffRecord(result) };
+        this.changed();
+        return;
+      }
+      if (this.sessionId !== sessionId || this.state.ready) return;
+    }
   }
   prepare(harness: string): Promise<Handoff | undefined> {
     if (this.preparing && this.preparing.sessionId === this.sessionId && this.preparing.harness === harness)
