@@ -13660,7 +13660,7 @@
       "type": "object"
     },
     "acpmux.QueueOrigin": {
-      "description": "Who put a queued prompt in the queue ([`of`]).",
+      "description": "Who put a queued prompt in the queue (`hub/queue_origin.rs` `of`).",
       "oneOf": [
         {
           "const": "person",
