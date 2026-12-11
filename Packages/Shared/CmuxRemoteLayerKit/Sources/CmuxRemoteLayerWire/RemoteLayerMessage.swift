@@ -31,6 +31,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case context(Context)
     case ack(Ack)
     case resized(Resized)
+    case fenceReleased(FenceReleased)
     case cursor(Cursor)
     case textState(TextState)
     case dragReply(DragReply)
@@ -66,6 +67,7 @@ extension RemoteLayerMessage {
         case .context: "context"
         case .ack: "ack"
         case .resized: "resized"
+        case .fenceReleased: "fenceReleased"
         case .cursor: "cursor"
         case .textState: "textState"
         case .dragReply: "dragReply"
@@ -427,18 +429,35 @@ extension RemoteLayerMessage {
         }
     }
 
-    /// The helper drew `geometry`: its view is `width` x `height` points in a commit already sent, with `fence` when the
-    /// geometry had one. cmux places a picture it has not got yet from these (top left stays put) and stops waiting
-    /// for a helper that answers fences late.
+    /// The helper drew `geometry`: its view is `width` x `height` points in a commit already sent at `committed`
+    /// (`DispatchTime` uptime nanoseconds), carrying `fence` when it had one in time. The view's top-left corner is at the
+    /// top left of the helper's canvas, `canvasWidth` x `canvasHeight` points (its window, the root layer cmux shows),
+    /// which stays the same size while the pane resizes: cmux pins the canvas's top left to the pane's, so a picture
+    /// that has not caught up with the pane's size never moves, and the rest of the pane shows the canvas's background.
+    /// Without a canvas, cmux places the picture from `width` and `height` (top left stays put).
     public struct Resized: Codable, Equatable, Sendable {
         public var width: Double
         public var height: Double
         public var fence: UInt64?
-        public init(width: Double, height: Double, fence: UInt64? = nil) {
+        public var canvasWidth: Double?
+        public var canvasHeight: Double?
+        public var committed: UInt64?
+        public init(width: Double, height: Double, fence: UInt64? = nil, canvasWidth: Double? = nil, canvasHeight: Double? = nil,
+                    committed: UInt64? = nil) {
             self.width = width
             self.height = height
             self.fence = fence
+            self.canvasWidth = canvasWidth
+            self.canvasHeight = canvasHeight
+            self.committed = committed
         }
+    }
+
+    /// The helper let fences through `fence` go without drawing them (it could not in time): cmux's frames held on them
+    /// show without the helper's. cmux stops counting them as unanswered.
+    public struct FenceReleased: Codable, Equatable, Sendable {
+        public var fence: UInt64
+        public init(fence: UInt64) { self.fence = fence }
     }
 
     /// The Core Animation context whose root layer cmux shows (`CAContext.contextId`); 0 shows nothing.

@@ -1,4 +1,6 @@
 import Darwin
+import Dispatch
+import os
 import Testing
 @testable import CmuxRemoteLayerWire
 
@@ -27,7 +29,7 @@ struct RemoteLayerFenceTests {
         let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
         let ports = (0..<3).map { _ in Self.fencePort() }
         for (index, port) in ports.enumerated() {
-            #expect(outbox.send(port, number: UInt64(index + 1)))
+            #expect(outbox.send(port, number: UInt64(index + 1), deadline: 0))
         }
         // The helper draws size 2 without drawing 1: it carries 2, and releases 1 with that commit.
         // (A send right that comes back to this task keeps its name here.)
@@ -49,7 +51,7 @@ struct RemoteLayerFenceTests {
         let inbox = try #require(RemoteLayerFenceInbox(sender: getppid()))
         let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
         let port = Self.fencePort()
-        #expect(outbox.send(port, number: 1))
+        #expect(outbox.send(port, number: 1, deadline: 0))
         #expect(inbox.take(through: 1).isEmpty)
         #expect(Self.sendRights(port) == 0)  // dropped and released, never held
     }
@@ -76,33 +78,119 @@ struct RemoteLayerFenceTests {
                          mach_port_name_t(MACH_PORT_NULL)) == MACH_MSG_SUCCESS)
         mach_port_deallocate(mach_task_self_, right)
         let port = Self.fencePort()
-        #expect(outbox.send(port, number: 1))
+        #expect(outbox.send(port, number: 1, deadline: 0))
         let taken = inbox.take(through: 1)
         #expect(taken.map(\.number) == [1])
         taken.forEach { RemoteLayerFenceInbox.release($0.port) }
         #expect(Self.sendRights(port) == 0)
     }
 
-    @Test("a full inbox refuses at once, and the refused fence is released, not leaked")
-    func fullInbox() throws {
-        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
-        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
-        var sent: [mach_port_t] = []
-        var refused: mach_port_t?
-        for number in 1...4_096 {
-            let port = Self.fencePort()
-            guard outbox.send(port, number: UInt64(number)) else {
-                refused = port
-                break
-            }
-            sent.append(port)
+    /// Fences the inbox let go on its own thread, with when (uptime nanoseconds).
+    final class Releases: Sendable {
+        let seen = OSAllocatedUnfairLock(initialState: [(fence: UInt64, at: UInt64)]())
+        var fences: [UInt64] { seen.withLock { $0.map(\.fence) } }
+
+        func record(_ fence: UInt64) {
+            seen.withLock { $0.append((fence, DispatchTime.now().uptimeNanoseconds)) }
         }
-        let port = try #require(refused)
+
+        /// The first release of `fence` or newer, waiting up to two seconds.
+        func wait(for fence: UInt64) async throws -> UInt64? {
+            for _ in 0..<200 {
+                if let at = seen.withLock({ $0.first { $0.fence >= fence }?.at }) { return at }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return nil
+        }
+    }
+
+    static func deadline(in milliseconds: UInt64) -> UInt64 {
+        DispatchTime.now().uptimeNanoseconds + milliseconds * 1_000_000
+    }
+
+    @Test("a fence the main thread does not take by its deadline is let go on the inbox's own thread")
+    func deadlinePasses() async throws {
+        let releases = Releases()
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let port = Self.fencePort()
+        let deadline = Self.deadline(in: 30)
+        #expect(outbox.send(port, number: 1, deadline: deadline))
+        // Nothing on this thread takes it: the main thread is hung, say.
+        let at = try #require(try await releases.wait(for: 1))
+        #expect(at >= deadline)
         #expect(Self.sendRights(port) == 0)
-        let taken = inbox.take(through: UInt64(sent.count))
-        #expect(taken.count == sent.count)
+        #expect(inbox.released == 1)
+        #expect(inbox.take(through: 1).isEmpty)
+    }
+
+    @Test("a fence the main thread cannot draw by its deadline is let go at once, without holding cmux")
+    func outOfReach() async throws {
+        let releases = Releases()
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        // A draw takes 200 ms, and another one just started.
+        inbox.drawStarted()
+        try await Task.sleep(for: .milliseconds(200))
+        inbox.drawEnded()
+        inbox.drawStarted()
+        // The size this fence names can be drawn only after the draw under way: 400 ms from now, past its deadline.
+        let port = Self.fencePort()
+        let sent = DispatchTime.now().uptimeNanoseconds
+        let deadline = Self.deadline(in: 300)
+        #expect(outbox.send(port, number: 1, deadline: deadline))
+        let at = try #require(try await releases.wait(for: 1))
+        #expect(at - sent < 200_000_000)  // at once, well before the deadline
+        #expect(Self.sendRights(port) == 0)
+        inbox.drawEnded()
+    }
+
+    @Test("after a fence lapses, new ones go at once until the main thread takes again")
+    func behind() async throws {
+        let releases = Releases()
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        #expect(outbox.send(Self.fencePort(), number: 1, deadline: Self.deadline(in: 20)))
+        #expect(try await releases.wait(for: 1) != nil)
+        // The main thread is still behind: fence 2 does not wait for it.
+        let second = Self.fencePort()
+        let sent = DispatchTime.now().uptimeNanoseconds
+        #expect(outbox.send(second, number: 2, deadline: Self.deadline(in: 1_000)))
+        let at = try #require(try await releases.wait(for: 2))
+        #expect(at - sent < 500_000_000)
+        #expect(Self.sendRights(second) == 0)
+        // It caught up (took, even nothing): fences wait for it again.
+        #expect(inbox.take(through: 2).isEmpty)
+        let third = Self.fencePort()
+        #expect(outbox.send(third, number: 3, deadline: Self.deadline(in: 1_000)))
+        let taken = inbox.take(through: 3)
+        #expect(taken.map(\.number) == [3])
         taken.forEach { RemoteLayerFenceInbox.release($0.port) }
-        for fence in sent + [port] { mach_port_mod_refs(mach_task_self_, fence, MACH_PORT_RIGHT_RECEIVE, -1) }
+        #expect(releases.fences == [1, 2])
+    }
+
+    @Test("a full queue refuses at once, and the refused fence is released, not leaked")
+    func fullQueue() throws {
+        // A receive port nobody reads, with room for one message, under a fence service name.
+        let checkIn = try #require(RemoteLayerBootstrap.checkIn)
+        let name = "com.cmuxterm.remote-layer.fence.\(getpid()).full.\(UInt64.random(in: 1...UInt64.max))"
+        var receive: mach_port_t = 0
+        let result = RemoteLayerBootstrap.withPort { bootstrap in name.withCString { checkIn(bootstrap, $0, &receive) } }
+        #expect(result == KERN_SUCCESS)
+        defer { mach_port_mod_refs(mach_task_self_, receive, MACH_PORT_RIGHT_RECEIVE, -1) }
+        var limits = mach_port_limits_t(mpl_qlimit: 1)
+        _ = withUnsafeMutablePointer(to: &limits) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: 1) {
+                mach_port_set_attributes(mach_task_self_, receive, MACH_PORT_LIMITS_INFO, $0, 1)
+            }
+        }
+        let outbox = try #require(RemoteLayerFenceOutbox(service: name))
+        let first = Self.fencePort()
+        #expect(outbox.send(first, number: 1, deadline: 0))
+        let refused = Self.fencePort()
+        #expect(outbox.send(refused, number: 2, deadline: 0) == false)
+        #expect(Self.sendRights(refused) == 0)
+        for fence in [first, refused] { mach_port_mod_refs(mach_task_self_, fence, MACH_PORT_RIGHT_RECEIVE, -1) }
     }
 
     @Test("an outbox is only for a fence service name, and a gone inbox refuses at once and releases the fence")
@@ -114,7 +202,7 @@ struct RemoteLayerFenceTests {
         let outbox = try #require(RemoteLayerFenceOutbox(service: name))
         inbox = nil
         let port = Self.fencePort()
-        #expect(outbox.send(port, number: 1) == false)
+        #expect(outbox.send(port, number: 1, deadline: 0) == false)
         #expect(Self.sendRights(port) == 0)
     }
 }

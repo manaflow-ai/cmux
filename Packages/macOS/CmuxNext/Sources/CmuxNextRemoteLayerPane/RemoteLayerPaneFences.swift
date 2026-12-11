@@ -1,19 +1,42 @@
 import CmuxNextWakeups
 import CmuxRemoteLayerWire
 import Darwin
+import Dispatch
 import os
 
-/// The fences a helper has answered (`resized` with a fence), as the pane's channel reads them, off the main thread: a
-/// deadline that runs while the channel's message for an answer still waits for the main thread sees the answer.
+/// The fences a helper has answered, as the pane's channel reads them, off the main thread: a deadline that runs while
+/// the channel's message for an answer still waits for the main thread sees the answer. A fence is answered by the
+/// commit that carried it (`resized`) or by the helper letting it go (`fenceReleased`: it could not draw it in time).
 nonisolated final class RemoteLayerFenceAnswers: Sendable {
-    private let newest = OSAllocatedUnfairLock(initialState: UInt64(0))
+    private struct Answers {
+        var newest: UInt64 = 0
+        var released = 0
+    }
+
+    private let answers = OSAllocatedUnfairLock(initialState: Answers())
 
     /// The newest fence answered.
-    var latest: UInt64 { newest.withLock { $0 } }
+    var latest: UInt64 { answers.withLock { $0.newest } }
+    /// How many answers were the helper letting fences go.
+    var released: Int { answers.withLock { $0.released } }
 
     /// The channel read an answer to fence `number`.
-    func answered(_ number: UInt64) {
-        newest.withLock { $0 = max($0, number) }
+    func answered(_ number: UInt64, released: Bool = false) {
+        answers.withLock {
+            $0.newest = max($0.newest, number)
+            if released { $0.released += 1 }
+        }
+    }
+
+    /// What the channel calls with each message, off the main thread.
+    var peek: @Sendable (RemoteLayerMessage) -> Void {
+        { [self] message in
+            switch message {
+            case .resized(let resized): if let fence = resized.fence { answered(fence) }
+            case .fenceReleased(let released): answered(released.fence, released: true)
+            default: break
+            }
+        }
     }
 }
 
@@ -33,7 +56,8 @@ extension RemoteLayerCoreAnimationContext: RemoteLayerFenceSource {}
 /// Where fences go: the helper's fence inbox (``RemoteLayerFenceOutbox``).
 @MainActor
 protocol RemoteLayerFenceSink: AnyObject {
-    func send(_ fence: mach_port_t, number: UInt64) -> Bool
+    /// Moves `fence` to the helper, to be committed or let go by `deadline` (`DispatchTime` uptime nanoseconds).
+    func send(_ fence: mach_port_t, number: UInt64, deadline: UInt64) -> Bool
 }
 
 extension RemoteLayerFenceOutbox: RemoteLayerFenceSink {}
@@ -43,10 +67,16 @@ extension RemoteLayerFenceOutbox: RemoteLayerFenceSink {}
 /// commit only together with the helper's commit that carries the fence, so the pane's frame and the helper's picture
 /// change size in the same frame on screen, never one before the other.
 ///
-/// cmux never waits for the helper. A helper slower than cmux's frames gets several fences before it draws again; it
-/// draws only the newest size and releases the older fences after that commit, so the window server shows cmux's frames
-/// held on them together with it: the helper paces what reaches the screen, and nothing on screen goes out of step.
-/// A helper that answers late must not hold cmux's window (a fence holds the whole window, not only the pane), so:
+/// cmux never waits for the helper, and a fence never makes cmux's frame miss its vsync: each fence goes with a
+/// deadline, the screen's next vsync less the window server's time to composite (``vsyncDeadline(now:last:period:)``),
+/// sent mid-frame, before cmux's commit. The helper's fence thread lets a fence go at its deadline when the helper has
+/// not drawn it, and at once when it cannot draw it in time (it is still drawing an older size, or fell behind), without
+/// waiting for the helper's main thread. A helper that draws in time shows each size in the same frame as cmux; one that
+/// cannot shows its picture a frame or more after the pane's size, at the pane's top left with the canvas's background
+/// beyond it, and holds nothing.
+///
+/// A helper that keeps a fence anyway (a stopped process, a helper without the SDK's fence thread) must not hold cmux's
+/// window (a fence holds the whole window, not only the pane), so cmux has its own backstop:
 /// - Each fence is answered within ``limit`` of the deadline that covers it (the oldest unanswered fence's, then, once
 ///   that one is answered, the newest's), at most twice ``limit`` after it was sent.
 /// - A fence still unanswered then is invalidated, which shows every frame cmux holds, and no fence is sent until the
@@ -55,8 +85,10 @@ extension RemoteLayerFenceOutbox: RemoteLayerFenceSink {}
 ///   waiting, as without fences.
 @MainActor
 final class RemoteLayerPaneFences {
-    /// How long the helper has to answer the fence a deadline covers.
-    static let limit: Duration = .milliseconds(100)
+    /// How long the helper has to answer the fence cmux's backstop covers (the helper's own deadline is a frame).
+    static let limit: Duration = .milliseconds(50)
+    /// How many timings ``helperLag`` keeps.
+    static let timings = 240
     /// After a miss, how long the pane's size holds still before fences resume.
     static let settle: Duration = .milliseconds(300)
 
@@ -76,6 +108,12 @@ final class RemoteLayerPaneFences {
     private var timed: UInt64?
     /// The context the fences were made from, to release them when the helper misses one.
     private var source: (any RemoteLayerFenceSource)?
+    /// When each fence still unanswered was sent (uptime nanoseconds).
+    private var sentAt: [UInt64: UInt64] = [:]
+    /// For the newest fences the helper's commits carried: how long after cmux sent each one the helper's commit went
+    /// out (nanoseconds). cmux's own commit follows its send by the rest of its frame, so this bounds the hold.
+    private(set) var helperLag: [UInt64] = []
+    private(set) var carried = 0
 
     init(sink: any RemoteLayerFenceSink, answers: RemoteLayerFenceAnswers, limit: Duration = RemoteLayerPaneFences.limit,
          clock: any Clock<Duration> = ContinuousClock()) {
@@ -88,7 +126,7 @@ final class RemoteLayerPaneFences {
 
     /// A fence for the commit about to show a new pane size, sent to the helper; its number goes in the `geometry`.
     /// Nil when this size goes without one (the helper missed one, or the window has no context).
-    func fence(from source: any RemoteLayerFenceSource) -> UInt64? {
+    func fence(from source: any RemoteLayerFenceSource, deadline: UInt64) -> UInt64? {
         if let missed {
             guard settled, answers.latest >= missed else {
                 waitForQuiet()
@@ -101,9 +139,11 @@ final class RemoteLayerPaneFences {
         let port = source.createFencePort()
         guard port != 0 else { return nil }
         let number = sent + 1
+        let now = DispatchTime.now().uptimeNanoseconds
         // The sink releases the port when it cannot send it, so the window's commit is not held for nothing.
-        guard sink.send(port, number: number) else { return nil }
+        guard sink.send(port, number: number, deadline: deadline) else { return nil }
         sent = number
+        sentAt[number] = now
         self.source = source
         if timed == nil { time(number) }
         return number
@@ -146,6 +186,33 @@ final class RemoteLayerPaneFences {
         }
     }
 
+    /// The deadline for a fence sent at `now` (uptime nanoseconds): the first vsync of the pane's screen that cmux's
+    /// frame can still make, less an eighth of a frame (at least 2 ms) for the window server to composite it (measured at
+    /// 60 Hz: 1 ms made cmux miss 5 to 12 vsyncs in 350 frames, 2 ms 1 or 2, a fifth of a frame 0 or 1 but let go of
+    /// more fences of a helper 4 ms slower: 280 against 140 of 350). The vsyncs
+    /// are `period` seconds apart from `last` (`NSScreen.lastDisplayUpdateTimestamp`, host time, the clock `now` is
+    /// on); cmux's frame needs at least 1 ms to commit after sending. A helper that commits by then shows in the same
+    /// frame as cmux; holding cmux's frame any later would make it miss that vsync.
+    nonisolated static func vsyncDeadline(now: UInt64, last: Double, period: Double) -> UInt64 {
+        let period = period > 0.002 ? period : 1.0 / 60
+        let margin = max(period / 8, 0.002)
+        let seconds = Double(now) / 1e9
+        var vsync = last + period * max(0, ((seconds - last) / period).rounded(.up))
+        while vsync - margin < seconds + 0.001 { vsync += period }
+        return UInt64((vsync - margin) * 1e9)
+    }
+
+    /// The helper drew a size: with the fence it carried, how long after cmux sent that fence its commit went out.
+    func resized(_ resized: RemoteLayerMessage.Resized) {
+        guard let fence = resized.fence else { return }
+        carried += 1
+        if let sentAt = sentAt[fence], let committed = resized.committed, committed >= sentAt {
+            helperLag.append(committed - sentAt)
+            if helperLag.count > Self.timings { helperLag.removeFirst(helperLag.count - Self.timings) }
+        }
+        sentAt = sentAt.filter { $0.key > fence }
+    }
+
     /// The helper is gone: nothing may stay held for it.
     func end() {
         deadline.cancel()
@@ -174,11 +241,8 @@ final class RemoteLayerPaneResizing {
     /// answer the main thread has not handled yet.
     func started() -> @Sendable (RemoteLayerMessage) -> Void {
         end()
-        let answers = RemoteLayerFenceAnswers()
-        self.answers = answers
-        return { message in
-            if case .resized(let resized) = message, let fence = resized.fence { answers.answered(fence) }
-        }
+        answers = RemoteLayerFenceAnswers()
+        return answers.peek
     }
 
     /// The helper is up and named its fence service, or none.
@@ -189,10 +253,24 @@ final class RemoteLayerPaneResizing {
         }
     }
 
-    /// The fence for a new pane size, made from `source` (the pane's window context); nil when it goes without one.
-    func fence(from source: @autoclosure () -> (any RemoteLayerFenceSource)?) -> UInt64? {
+    /// Instead of the screen's next vsync, a fixed time from sending for the helper to draw each size in step
+    /// (`debug.remote_layer {op: "resize", budget_ms}` in DEV builds, to compare).
+    var budget: Duration?
+
+    /// The fence for a new pane size, made from `source` (the pane's window context), for the helper to draw by
+    /// `deadline` (``RemoteLayerPaneFences/vsyncDeadline(now:last:period:)``); nil when it goes without one.
+    func fence(from source: @autoclosure () -> (any RemoteLayerFenceSource)?, deadline: UInt64) -> UInt64? {
         guard inStep, let fences, let source = source() else { return nil }
-        return fences.fence(from: source)
+        var deadline = deadline
+        if let budget {
+            let (seconds, attoseconds) = budget.components
+            deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(seconds, 0)) * 1_000_000_000 + UInt64(max(attoseconds, 0) / 1_000_000_000)
+        }
+        return fences.fence(from: source, deadline: deadline)
+    }
+
+    func resized(_ resized: RemoteLayerMessage.Resized) {
+        fences?.resized(resized)
     }
 
     /// The helper is gone, or its connection: nothing stays held for it.
@@ -202,8 +280,15 @@ final class RemoteLayerPaneResizing {
     }
 
     var report: [String: Any] {
-        ["fences": fences != nil, "fences_sent": Int(truncatingIfNeeded: fences?.sent ?? 0),
-         "fences_answered": Int(truncatingIfNeeded: answers.latest), "fence_missed": fences?.missed != nil,
-         "resizes_in_step": inStep]
+        let lag = (fences?.helperLag ?? []).sorted()
+        func percentile(_ p: Double) -> Double {
+            lag.isEmpty ? 0 : Double(lag[min(lag.count - 1, Int(Double(lag.count) * p))]) / 1_000_000
+        }
+        return ["fences": fences != nil, "fences_sent": Int(truncatingIfNeeded: fences?.sent ?? 0),
+                "fences_answered": Int(truncatingIfNeeded: answers.latest), "fences_carried": fences?.carried ?? 0,
+                "fences_released": answers.released, "fence_missed": fences?.missed != nil, "resizes_in_step": inStep,
+                // 0: the screen's next vsync.
+                "fence_budget_ms": budget.map { Double($0.components.seconds) * 1000 + Double($0.components.attoseconds) / 1e15 } ?? 0,
+                "helper_lag_ms": ["p50": percentile(0.5), "p95": percentile(0.95), "max": percentile(1), "count": lag.count]]
     }
 }

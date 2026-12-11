@@ -81,7 +81,7 @@ public final class RemoteLayerPanes {
 
     #if DEBUG
     /// `debug.remote_layer {tab?, op}`: `kill`, `stop`, `cont`, `start`, `ax`, `press {id}`, `input {event, ...}`,
-    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, pin_top}`.
+    /// `ring {on}`, `sweep {seconds, period}`, `resize {fences, pin_top, budget_ms}`.
     public func debug(_ params: [String: Any]) -> [String: Any] {
         guard let session = (params["tab"] as? String).flatMap({ sessions[$0] }) ?? (sessions.count == 1 ? sessions.first?.value : nil) else {
             return ["error": "pass tab (one of \(sessions.keys.sorted()))"]
@@ -103,6 +103,8 @@ public final class RemoteLayerPanes {
             // Each part of resizing in step on or off, to compare them on screen.
             if let fences = params["fences"] as? Bool { session.resizing.inStep = fences }
             if let top = params["pin_top"] as? Bool { session.view.pinsPictureTop = top }
+            // The helper's time to draw each size in step; 0: a frame of the pane's screen.
+            if let budget = (params["budget_ms"] as? NSNumber)?.doubleValue { session.resizing.budget = budget > 0 ? .milliseconds(budget) : nil }
         case "sweep":
             let seconds = (params["seconds"] as? NSNumber)?.doubleValue ?? 6, period = (params["period"] as? NSNumber)?.doubleValue ?? 2
             if let error = session.view.debugSweep(seconds: seconds, period: period) { return ["error": error] }

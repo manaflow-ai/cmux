@@ -5,7 +5,8 @@ import Dispatch
 /// callback this adapter runs is on the main thread.
 @MainActor
 public final class RemoteLayerMainChannel {
-    private let channel: RemoteLayerChannel
+    /// The channel itself, for a sender off the main thread (its `send` takes a lock).
+    public nonisolated let channel: RemoteLayerChannel
 
     /// Takes ownership of `fd` and starts reading; `onMessage` and `onClose` (once) run on the main actor. `peek`
     /// sees each message first, off the main thread (``RemoteLayerChannel``).

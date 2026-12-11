@@ -230,13 +230,13 @@ public final class RemoteLayerPaneSession {
     }
 
     /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
-    /// `source` (the pane's window context): the window's frame with that size then shows together with the helper's
-    /// picture of it (``RemoteLayerPaneFences``).
-    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
+    /// `source` (the pane's window context), to draw by `deadline`: the window's frame with that size then shows
+    /// together with the helper's picture of it (``RemoteLayerPaneFences``).
+    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, deadline: UInt64? = nil, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
         pictures.forget()
         guard helloSent, let channel else { return sendHelloIfReady() }
         var geometry = geometry
-        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource()) {
+        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000) {
             geometry.fence = fence
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
         }
@@ -284,7 +284,8 @@ public final class RemoteLayerPaneSession {
             if ackedSeq >= sentSeq { cancelHangCheck() }
             if phase == .notResponding { set(contextID == 0 ? .starting : .running) }
         case .resized(let resized):
-            view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence)
+            resizing.resized(resized)
+            view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence, canvasHeight: resized.canvasHeight)
         case .cursor(let cursor):
             view.applyCursor(cursor)
         case .textState(let state):

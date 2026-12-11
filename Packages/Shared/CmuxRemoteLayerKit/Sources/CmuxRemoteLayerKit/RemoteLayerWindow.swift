@@ -9,9 +9,11 @@ public final class RemoteLayerApplication: NSApplication {
     public override var isActive: Bool { windows.contains { ($0 as? RemoteLayerWindow)?.hostActive == true } }
 }
 
-/// The window a helper's view lives in. It is never seen: its alpha is 0 and it takes no clicks, and it sits over the
-/// pane on cmux's screen only so it draws at that screen's scale. cmux shows its Core Animation context instead.
-/// It reports itself key while the pane has cmux's keyboard, so focus rings and carets draw.
+/// The window a helper's view lives in. It is never seen: its alpha is 0 and it takes no clicks. cmux shows its Core
+/// Animation context instead. Its top left sits at the pane's on screen, so menus and the input method's candidates
+/// open where the person sees the view, and the window draws at that screen's scale. It is the helper's canvas: larger
+/// than the pane and the same size while the pane resizes (``RemoteLayerHelper``). It reports itself key while the
+/// pane has cmux's keyboard, so focus rings and carets draw.
 final class RemoteLayerWindow: NSWindow {
     /// cmux's window holding the pane is key in the active cmux (``RemoteLayerApplication/isActive`` reads it).
     var hostActive = false
@@ -46,7 +48,23 @@ final class RemoteLayerWindow: NSWindow {
         return RemoteLayerCoreAnimationContext(layer: layer)?.id ?? 0
     }
 
-    /// A window point from a pane point (points from the pane's top left).
+    /// cmux is resizing the pane (``setLiveResize(_:)``).
+    private(set) var liveResizing = false
+
+    /// AppKit's own live resize for the window's views, as when a person drags a window's edge: every view gets
+    /// `viewWillStartLiveResize`, reads `inLiveResize` true until `viewDidEndLiveResize`, and may draw cheaply in
+    /// between (a table defers its columns, a view preserving its content redraws only what a resize uncovers). The
+    /// window's size never changes in it; only the pane's view does. AppKit's private methods for it are asked for
+    /// first; without them only ``RemoteLayerHelper/onLiveResize`` tells the view.
+    func setLiveResize(_ on: Bool) {
+        guard on != liveResizing else { return }
+        liveResizing = on
+        let selector = Selector((on ? "_startLiveResize" : "_endLiveResize"))
+        // crash-allow: an AppKit method asked for with responds(to:) first; a missing one means no live resize, not a crash
+        if responds(to: selector) { perform(selector) }
+    }
+
+    /// A window point from a pane point (points from the pane's top left, which is the window's).
     func windowPoint(x: Double, y: Double) -> NSPoint {
         NSPoint(x: x, y: (contentView?.bounds.height ?? frame.height) - y)
     }

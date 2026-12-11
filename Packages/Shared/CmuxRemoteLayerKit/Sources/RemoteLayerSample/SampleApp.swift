@@ -32,6 +32,10 @@ enum SampleMain {
             view.resized(to: size)
             if drawDelay > 0 { Thread.sleep(forTimeInterval: drawDelay / 1000) }
         }
+        // The view is in AppKit's live resize while cmux resizes the pane (inLiveResize reads true).
+        helper.onLiveResize = { started in
+            if started { view.log("live resize: started (inLiveResize \(view.inLiveResize))") }
+        }
         helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
         view.onTitle = { helper.setTitle($0) }
         view.onContent = { helper.contentDidChange() }

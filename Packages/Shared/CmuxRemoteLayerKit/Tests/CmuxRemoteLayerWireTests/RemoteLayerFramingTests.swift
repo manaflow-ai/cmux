@@ -46,7 +46,8 @@ let everyCase: [RemoteLayerMessage] = {
         .error(M.ErrorReport(message: "something broke", fatal: true)),
         .snapshot(M.SnapshotRequest(id: 7)),
         .picture(M.Picture(id: 7, png: "iVBORw0KGgo=", scale: 2)),
-        .resized(M.Resized(width: 640.5, height: 480.25, fence: 9)),
+        .resized(M.Resized(width: 640.5, height: 480.25, fence: 9, canvasWidth: 2560, canvasHeight: 1440, committed: 123_456_789)),
+        .fenceReleased(M.FenceReleased(fence: 12)),
     ]
 }()
 
@@ -73,7 +74,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 27)
+        #expect(types.count == 28)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -100,7 +101,7 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized", "fenceReleased"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)

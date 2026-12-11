@@ -36,6 +36,10 @@ public final class RemoteLayerPaneView: NSView {
     private var pictureSize: CGSize?
     /// The fenced resize whose picture ``pictureSize`` already expects: older pictures the helper reports are not placed.
     private var awaitedFence: UInt64?
+    /// The height of the helper's canvas (its window, the root layer shown), which keeps its size while the pane
+    /// resizes, with the view's top left at its top left (``RemoteLayerMessage/Resized``): placed by it, the picture's
+    /// top left is the pane's in every frame, whatever size the helper last drew. Nil: a helper without one.
+    private var canvasHeight: Double?
     /// Off only for a comparison (`debug.remote_layer {op: "resize"}` in DEV builds): the picture's bottom at the pane's
     /// bottom, as before, so a picture of the old size moves the view's content up or down while the helper catches up.
     var pinsPictureTop = true {
@@ -99,6 +103,7 @@ public final class RemoteLayerPaneView: NSView {
             accessibility.update([], in: self)
             pictureSize = nil
             awaitedFence = nil
+            canvasHeight = nil
         }
     }
 
@@ -106,14 +111,26 @@ public final class RemoteLayerPaneView: NSView {
     private func placePicture() {
         guard let remote else { return }
         let height = pictureSize?.height ?? bounds.height
-        remote.position = CGPoint(x: 0, y: pinsPictureTop ? bounds.height - height : 0)
+        guard let canvasHeight else {
+            remote.position = CGPoint(x: 0, y: pinsPictureTop ? bounds.height - height : 0)
+            return
+        }
+        // Unpinned (a comparison): the drawn view's bottom at the pane's bottom, as without a canvas.
+        remote.position = CGPoint(x: 0, y: pinsPictureTop ? bounds.height - canvasHeight : height - canvasHeight)
     }
 
     /// Where the hosted picture's bottom-left corner sits in the pane (nil: no picture).
     var picturePosition: CGPoint? { remote?.position }
 
-    /// The helper drew a picture of this size (for fenced resize `fence`, if any).
-    func pictureResized(width: Double, height: Double, fence: UInt64?) {
+    /// The helper drew a picture of this size (for fenced resize `fence`, if any), on a canvas of this height, if any.
+    func pictureResized(width: Double, height: Double, fence: UInt64?, canvasHeight: Double?) {
+        if canvasHeight != self.canvasHeight {
+            self.canvasHeight = canvasHeight
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            placePicture()
+            CATransaction.commit()
+        }
         if let awaitedFence {
             // A picture from before the fenced resize this pane already placed for: it is not the one on screen next.
             guard let fence, fence >= awaitedFence else { return }
@@ -188,7 +205,11 @@ public final class RemoteLayerPaneView: NSView {
         let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
         let root = root
-        session?.sendGeometry(geometry, sizeChanged: sizeChanged, fenceSource: RemoteLayerCoreAnimationContext(layer: root))
+        // The helper draws a new size in step by the vsync this frame of cmux's makes.
+        let screen = window?.screen
+        let deadline = RemoteLayerPaneFences.vsyncDeadline(now: DispatchTime.now().uptimeNanoseconds, last: screen?.lastDisplayUpdateTimestamp ?? 0,
+                                                           period: screen?.displayUpdateGranularity ?? 0)
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, deadline: deadline, fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 
     func reportActivation() {
@@ -326,61 +347,4 @@ extension RemoteLayerPaneView: PanePointerFollowing {
     public func panePointerEntered(with event: NSEvent) { pointerEntered(event) }
     public func panePointerMoved(with event: NSEvent) { mouseMoved(with: event) }
     public func panePointerExited(with event: NSEvent) { mouseExited(with: event) }
-}
-
-extension RemoteLayerPaneView {
-    /// The any-content panes shown in `window` as layers of a screenshot of the window: the window server's image of
-    /// the window leaves hosted contexts out, so each running helper's own picture is painted over its pane, under the
-    /// window's in-window overlays (a dialog's card) and inside the part of the pane that shows. A helper that gives no
-    /// picture, or does not respond, gets the not-captured stripes. Panes without a helper are the window's own drawing.
-    /// - Returns: The layers, how many panes they stand for, and how many gave no picture.
-    package static func pictureLayers(in window: NSWindow) async -> (layers: [WindowImageLayer], pages: Int, failed: Int) {
-        var panes: [RemoteLayerPaneView] = []
-        func collect(_ view: NSView) {
-            if let pane = view as? RemoteLayerPaneView {
-                let phase = pane.session?.phase
-                if !pane.isHiddenOrHasHiddenAncestor, phase == .running || phase == .notResponding { panes.append(pane) }
-                return
-            }
-            view.subviews.forEach(collect)
-        }
-        if let content = window.contentView { collect(content) }
-        let shown = panes.map { (rect: $0.convert($0.bounds, to: nil), shown: $0.convert($0.visibleRect, to: nil)) }
-        // Every pane at once, so helpers that do not answer cost one timeout, not one each. A hung helper cannot draw a
-        // picture; the screen shows its last frame, dimmed.
-        let sessions = panes.map { $0.session?.phase == .running ? $0.session : nil }
-        let asks = sessions.enumerated().map { index, session in
-            // task-owner: awaited just below, in pane order; inherits this main-actor method's isolation
-            Task { shown[index].shown.isEmpty ? nil : await session?.picture() }
-        }
-        var images: [CGImage?] = []
-        for ask in asks { images.append(await ask.value) }
-        let holes = WindowOverlayHost.inWindowOverlayRects(of: window)
-        var result: (layers: [WindowImageLayer], pages: Int, failed: Int) = ([], 0, 0)
-        for (index, frame) in shown.enumerated() where !frame.shown.isEmpty {
-            result.pages += 1
-            guard let image = images[index] else {
-                result.failed += 1
-                result.layers += Self.rects(frame.shown, minus: holes).map { .notCaptured($0) }  // a dialog's card stays
-                continue
-            }
-            result.layers.append(.page(image, frame.rect, holes: holes, clip: WindowImageClip(CGPath(rect: frame.shown, transform: nil))))
-        }
-        return result
-    }
-    /// `rect` without `holes`, as rects that do not overlap.
-    static func rects(_ rect: NSRect, minus holes: [NSRect]) -> [NSRect] {
-        holes.reduce([rect]) { pieces, hole in
-            pieces.flatMap { piece -> [NSRect] in
-                let cut = piece.intersection(hole)
-                guard !cut.isEmpty else { return [piece] }
-                return [
-                    NSRect(x: piece.minX, y: piece.minY, width: piece.width, height: cut.minY - piece.minY),
-                    NSRect(x: piece.minX, y: cut.maxY, width: piece.width, height: piece.maxY - cut.maxY),
-                    NSRect(x: piece.minX, y: cut.minY, width: cut.minX - piece.minX, height: cut.height),
-                    NSRect(x: cut.maxX, y: cut.minY, width: piece.maxX - cut.maxX, height: cut.height),
-                ].filter { $0.width > 0 && $0.height > 0 }
-            }
-        }
-    }
 }
