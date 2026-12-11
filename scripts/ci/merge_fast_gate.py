@@ -52,6 +52,7 @@ from typing import Callable
 ROUTING = "cmux-next path routing"
 FAST_TIER = "cmux-next fast tier"
 FAST_TIER_CARGO = "cmux-next fast tier (cargo)"
+PREFLIGHT = "cmux-next push head preflight"
 DEBUG_COMPILE = "cmux app scheme compile (Debug)"
 REACT = "react-apps-check"
 # cmux-next.yml jobs the gate waits for by name.
@@ -99,7 +100,8 @@ class ReadFailed(Refused):
 # gh's stderr for a GitHub 5xx or a dropped connection: the next read can succeed.
 TRANSIENT = re.compile(r"HTTP 5\d\d|bad gateway|service unavailable|gateway time-?out|timed? ?out|"
                        r"connection (reset|refused|closed)|error connecting|unexpected EOF|TLS handshake|"
-                       r"temporary failure|something went wrong", re.I)
+                       r"temporary failure|something went wrong|"
+                       r"login request slots.*stayed busy", re.I)
 MIN_BACKOFF, MAX_BACKOFF = 1, 300
 
 
@@ -206,16 +208,21 @@ def cmux_next_cancelled(rollup: list[dict]) -> bool:
 # The `name:` of .github/workflows/cmux-next.yml: the rollup's workflowName of its check runs.
 NEXT_WORKFLOW_NAME = "cmux-next"
 # A change to these files changes the route itself, so its own route cannot excuse a skip.
-ROUTE_FILES = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/cmux-next/fast-tier.json")
+# fast_tier_cargo_route.py (and tooling_only.py, which it imports) decides fast_tier_cargo, so a change to it
+# could skip its own cargo half (cmux#79775 review).
+ROUTE_FILES = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py", "scripts/cmux-next/fast-tier.json",
+               "scripts/ci/fast_tier_cargo_route.py", "scripts/ci/tooling_only.py")
 
 
 def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cancelled: bool | None = None) -> bool:
-    """Whether a skipped Mac fast tier was path routing's choice: path routing passed, its cargo half
-    ran (any state but skipped or cancelled), which needs push-head-preflight current, the only other
-    reason the Mac tier skips, and no check of the cmux-next run was cancelled (a cancelled run skips
-    the Mac tier too; next_cancelled, from the rollup's workflow names, else any cancelled check on the
-    head counts). #39706 (2026-11-09): a cancelled "publish to R2" of cmux-tui artifacts refused a routed
-    skip. Never for a change to the route itself: the PR's own route would excuse its own skip."""
+    """Whether a skipped Mac fast tier was path routing's choice. Path routing passed, no check of the
+    cmux-next run was cancelled (a cancelled run skips the Mac tier too; next_cancelled, from the rollup's
+    workflow names, else any cancelled check on the head counts), and either
+    - its cargo half ran (any state but skipped or cancelled), which needs push-head-preflight current, the
+      only other reason the Mac tier skips; or
+    - a pull request's run skipped the preflight and both halves (below).
+    #39706 (2026-11-09): a cancelled "publish to R2" of cmux-tui artifacts refused a routed skip. Never for a
+    change to the route itself: the PR's own route would excuse its own skip."""
     if any(path in ROUTE_FILES for path in files):
         return False
     if checks.get(ROUTING, ("", ""))[1] != "SUCCESS":
@@ -225,7 +232,17 @@ def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cance
     if next_cancelled:
         return False
     cargo = checks.get(FAST_TIER_CARGO)
-    return cargo is not None and cargo[1] != "SKIPPED"
+    if cargo is not None and cargo[1] != "SKIPPED":
+        return True
+    # Both halves skipped. cmux-next.yml runs the Mac tier only on feat-cmux-next pushes and gates neither half on
+    # push-head-preflight for a pull request (`github.event_name == 'pull_request' || ...current == 'true'`), so the
+    # PR's run skips the preflight job, and path routing's fast_tier_cargo=false (fast_tier_cargo_route.py) skips
+    # the cargo half: the route's choice. The cargo half's other pull request skips are choices too: the base-red
+    # list, the pure-checks coalesce, at_land and label-only events; a failed need does not skip it (its `if:`
+    # starts with !cancelled()), and a failed route refuses above. A preflight that ran (any other conclusion) or no preflight check at all
+    # keeps the rule above. cmux#79536 (2026-12-10): a tests-only change was refused with no lane left to rerun.
+    preflight = checks.get(PREFLIGHT)
+    return preflight is not None and preflight[1] == "SKIPPED"
 
 
 def evaluate(checks: dict[str, tuple[str, str]], files: list[str], touches_next: bool,

@@ -4,7 +4,10 @@ import { preferredLocaleFromAcceptLanguage } from "./i18n/accept-language";
 import { routing } from "./i18n/routing";
 import { isAgentPageVariantPath } from "./app/lib/agent-page-paths";
 import { isDocsPathname, isDocsZoneDeployment } from "./app/lib/docs-channel";
-import { docsLinkFallback } from "./app/lib/docs-link-fallbacks";
+import { docsLinkFallback, fixedDocsLinkFallbackPaths } from "./app/lib/docs-link-fallbacks";
+import { classicDocSlugs } from "./app/[locale]/components/docs-nav-items";
+import { nextDocSections } from "./data/next-docs/sections";
+import { nextEditionRoute, nextEditionLaunched } from "./app/lib/next-edition";
 import {
   fallbackContentRequestForPathname,
   featureWorkflowContentLocales,
@@ -30,7 +33,17 @@ import {
 const localeSet = new Set<string>(routing.locales);
 
 export default function middleware(incomingRequest: NextRequest) {
-  return responseWithInternalRewrite(routeRequest(incomingRequest), incomingRequest);
+  const response = responseWithInternalRewrite(routeRequest(incomingRequest), incomingRequest);
+  // The cmux NEXT copy of the site stays out of search results until it ships.
+  const edition = nextEditionRoute(
+    incomingRequest.nextUrl.pathname,
+    routing.locales,
+    routing.defaultLocale,
+  );
+  if (edition.kind !== "redirect" && edition.noindex) {
+    response.headers.set("X-Robots-Tag", "noindex");
+  }
+  return response;
 }
 
 function routeRequest(incomingRequest: NextRequest) {
@@ -57,6 +70,9 @@ function routeRequest(incomingRequest: NextRequest) {
   }
 
   let response = handleHostAndMachineRoutes(request, host, pathname);
+  if (response) return response;
+
+  response = handleNextEditionRoutes(request, pathname);
   if (response) return response;
 
   response = handlePageRoutes(request, pathname);
@@ -116,6 +132,77 @@ function routeRequest(incomingRequest: NextRequest) {
     : response;
 }
 
+/**
+ * The cmux NEXT copy of the site (app/lib/next-edition.ts): /next/<path> serves
+ * the shared page at <path> until launch. After launch / serves cmux NEXT's home,
+ * /classic serves classic cmux's, cmux NEXT's docs and pricing stay under /next,
+ * and every other URL is unchanged.
+ */
+/**
+ * Docs slugs only cmux NEXT has a page for: classic docs (and the fallbacks for links shipped
+ * classic builds carry) keep every slug they serve today.
+ */
+const nextOnlyDocSlugs: ReadonlySet<string> = (() => {
+  const classic = classicDocSlugs();
+  return new Set(
+    nextDocSections
+      .flatMap((section) => section.slugs)
+      .filter((slug) => !classic.has(slug) && !fixedDocsLinkFallbackPaths.includes(`/docs/${slug}`)),
+  );
+})();
+
+function handleNextEditionRoutes(
+  request: NextRequest,
+  pathname: string,
+): NextResponse | undefined {
+  // A docs zone deployment serves the classic docs at its own /docs paths: it never takes the
+  // main site's cmux NEXT routes.
+  if (isDocsZoneDeployment()) return undefined;
+  const edition = nextEditionRoute(
+    pathname,
+    routing.locales,
+    routing.defaultLocale,
+    nextEditionLaunched,
+    nextOnlyDocSlugs,
+  );
+  if (edition.kind === "redirect") {
+    // A plain URL: NextURL would put back the request's trailing slash.
+    const url = new URL(request.url);
+    url.pathname = edition.pathname;
+    return NextResponse.redirect(url, edition.status ?? 308);
+  }
+  if (edition.kind === "rewrite") {
+    // Let next-intl strip the default locale prefix and handle the locale cookie
+    // before applying the edition rewrite on the canonical request.
+    if (nextEditionLaunched && edition.locale === routing.defaultLocale) return undefined;
+    const url = request.nextUrl.clone();
+    url.pathname = edition.pathname;
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-next-intl-locale", edition.pathname.split("/")[1]);
+    return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+  }
+  return undefined;
+}
+
+/**
+ * Whether the public site hands this docs path to the release/nightly docs
+ * origin. After cmux NEXT launches, a docs page only cmux NEXT has goes to
+ * /next/docs (handleNextEditionRoutes) instead.
+ */
+function servesFromReleaseDocsZone(pathname: string): boolean {
+  return (
+    !isDocsZoneDeployment() &&
+    isDocsPathname(pathname) &&
+    nextEditionRoute(
+      pathname,
+      routing.locales,
+      routing.defaultLocale,
+      nextEditionLaunched,
+      nextOnlyDocSlugs,
+    ).kind === "pass"
+  );
+}
+
 function handleHostAndMachineRoutes(
   request: NextRequest,
   host: string,
@@ -172,7 +259,7 @@ function handleHostAndMachineRoutes(
   // The public site only routes docs traffic to the release/nightly origins.
   // Locale handling belongs to those origins; rewriting it here first causes
   // the origin to normalize the path back through the router in a loop.
-  if (!isDocsZoneDeployment() && isDocsPathname(pathname)) {
+  if (servesFromReleaseDocsZone(pathname)) {
     // A docs link that shipped in What's New but has no page goes to the
     // nearest live page (docs-link-fallbacks.ts says why it never shadows one).
     const fallback = docsLinkFallback(pathname);
@@ -489,6 +576,30 @@ function handleLegalAndDocsRoutes(
     const url = request.nextUrl.clone();
     url.pathname = "/en/docs/cloud-security";
     return NextResponse.rewrite(url);
+  }
+  return handleEnglishOnlyDocsRoute(request, pathname, "/docs/main-thread");
+}
+
+/**
+ * An English-only docs page: keep its canonical URL unprefixed and bypass
+ * locale detection, so a browser language preference cannot select a 404.
+ */
+function handleEnglishOnlyDocsRoute(
+  request: NextRequest,
+  pathname: string,
+  docsPath: string,
+): NextResponse | undefined {
+  const bare = pathname.replace(/\/$/, "");
+  if (bare === docsPath) {
+    const url = request.nextUrl.clone();
+    url.pathname = `/en${docsPath}`;
+    return NextResponse.rewrite(url);
+  }
+  const prefixed = bare.match(/^\/([a-z]{2}(?:-[A-Z]{2})?)(\/docs\/.+)$/);
+  if (prefixed && prefixed[2] === docsPath && prefixed[1] !== "en") {
+    const url = request.nextUrl.clone();
+    url.pathname = docsPath;
+    return NextResponse.redirect(url, 301);
   }
   return undefined;
 }

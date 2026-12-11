@@ -28,7 +28,9 @@ class CanaryRunsTheInstalledApp(unittest.TestCase):
     def test_the_app_output_is_a_copy_on_local_disk_not_the_mount(self) -> None:
         outputs = re.findall(r'echo "app=([^"]*)" >> "\$GITHUB_OUTPUT"', self.check)
         self.assertEqual(outputs, ["$installed"])
-        self.assertRegex(self.check, r'installed="\$RUNNER_TEMP/canary-app/')
+        self.assertIn('mktemp -d "$RUNNER_TEMP/canary-app.XXXXXX"', self.check)
+        self.assertIn('installed="$install_root/$(basename "$app")"', self.check)
+        self.assertIn('echo "install_root=$install_root" >> "$GITHUB_OUTPUT"', self.check)
         self.assertNotIn("canary-mount", self.check.split('installed="', 1)[1].split("\n", 1)[0])
 
     def test_the_copy_is_made_with_ditto_and_passes_gatekeeper_itself(self) -> None:
@@ -36,6 +38,17 @@ class CanaryRunsTheInstalledApp(unittest.TestCase):
         self.assertLess(self.check.index('spctl -a -vv --type execute "$app"'), copy)
         self.assertGreater(self.check.index('spctl -a -vv --type execute "$installed"'), copy)
         self.assertGreater(self.check.index('codesign --verify --deep --strict "$installed"'), copy)
+
+    def test_copy_failure_does_not_issue_a_broken_dmg_verdict(self) -> None:
+        # Runs 48781698838 and 48784556838: Gatekeeper accepted the app;
+        # ditto then hit EPERM copying web resources, yet the DMG was called bad.
+        copy = self.check.split('if ! ditto "$app" "$installed"; then', 1)[1].split("\n          fi", 1)[0]
+        self.assertIn('echo "copy_failed=true" >> "$GITHUB_OUTPUT"', copy)
+        self.assertIn("exit 1", copy)
+        broken = step(self.text, "Record a broken DMG")
+        self.assertIn("steps.app.outputs.copy_failed != 'true'", broken)
+        self.assertIn('echo "verdict=fail"', broken)
+        self.assertIn("needs.canary.outputs.verdict == 'fail'", self.text)
 
     def test_the_canary_launches_the_app_output_and_never_the_mount(self) -> None:
         run = step(self.text, "Run the canary")

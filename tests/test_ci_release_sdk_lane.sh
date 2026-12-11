@@ -65,11 +65,39 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
     exit 1
   fi
 
-  if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must verify the app binary was built with a macOS 26 SDK" >&2
+done
+
+# release.yml's build-sign-notarize checks the app against the SDK of the Xcode its
+# "Select Xcode" step chose (scripts/ci/xcode-pins.txt: Xcode 27.2 on macOS 26
+# runners since 2026-11-29), never below SDK 26. A literal 26 fails every release
+# built with that pin, as it failed CI's release-build (#79526).
+sign_section="$(job_section "$RELEASE_FILE" "build-sign-notarize")"
+if [[ "$sign_section" == *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
+  echo "FAIL: release.yml must verify the SDK major of the Xcode it selected, not a literal 26" >&2
+  exit 1
+fi
+for needle in \
+  'SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"' \
+  'SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"' \
+  '(( SELECTED_SDK_MAJOR >= 26 ))' \
+  '[[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]'; do
+  if [[ "$sign_section" != *"$needle"* ]]; then
+    echo "FAIL: release.yml must verify the app SDK is the selected Xcode's SDK major, at least 26 (missing: $needle)" >&2
     exit 1
   fi
 done
+
+# CI's release-build checks the SDK of the Xcode it selected (#61194): 26 unless an
+# owned lane picked an Xcode 27. A literal 26 there reddened main's dispatched full
+# suite at 77b7bad6bb (Xcode_27.2, SDK 27.2, job 149067819613).
+if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
+  echo "FAIL: CI release-build must verify the SDK major it selected (CMUX_CI_REQUIRED_MACOS_SDK_MAJOR), not a literal" >&2
+  exit 1
+fi
+if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
+  echo "FAIL: CI release-build must require the macOS 26 SDK unless it selected an Xcode 27" >&2
+  exit 1
+fi
 
 if ! grep -Fq "actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0" "$RELEASE_FILE"; then
   echo "FAIL: release.yml must download the macOS 15-built helper artifact" >&2

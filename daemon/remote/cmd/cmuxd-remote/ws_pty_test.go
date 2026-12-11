@@ -1057,7 +1057,9 @@ func TestWebSocketRPCStalledPTYAttachDoesNotBlockHealthyAttach(t *testing.T) {
 	rpcLeasePath := filepath.Join(t.TempDir(), "rpc-lease.json")
 	const authToken = "ws-rpc-token"
 	const authSessionID = "ws-rpc-client"
-	writeTestLease(t, rpcLeasePath, authToken, authSessionID, true, time.Now().Add(time.Minute))
+	// This transport-concurrency test needs daemon-wide PTY access. A lease
+	// with no session_id is intentionally unbound and keeps that behavior.
+	writeTestLease(t, rpcLeasePath, authToken, "", true, time.Now().Add(time.Minute))
 	server := httptest.NewServer(newWebSocketPTYHandler(wsPTYServerConfig{
 		PTYAuthLeaseFile: filepath.Join(t.TempDir(), "unused-pty-lease.json"),
 		RPCAuthLeaseFile: rpcLeasePath,
@@ -2328,7 +2330,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	if err := b.Write(ctx, websocket.MessageText, invalidResizePayload); err != nil {
 		t.Fatalf("write invalid resize: %v", err)
 	}
-	if err := b.Write(ctx, websocket.MessageBinary, []byte("printf 'BADSIZE:'; stty size\r")); err != nil {
+	if err := b.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'BADSIZE:%s\\n' \"$s\"\r")); err != nil {
 		t.Fatalf("write bad resize stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "BADSIZE:30 90", 5*time.Second)
@@ -2349,7 +2351,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	}
 	waitForHubSessionSize(t, hub, "sess-resize", 2, 100, 35, 5*time.Second)
 	waitForHubPTYSize(t, hub, "sess-resize", 100, 35, 5*time.Second)
-	if err := a.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE2:'; stty size\r")); err != nil {
+	if err := a.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE2:%s\\n' \"$s\"\r")); err != nil {
 		t.Fatalf("write second stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "SIZE2:35 100", 5*time.Second)
@@ -2357,7 +2359,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	_ = b.Close(websocket.StatusNormalClosure, "detach b")
 	waitForHubSessionSize(t, hub, "sess-resize", 1, 120, 40, 5*time.Second)
 	waitForHubPTYSize(t, hub, "sess-resize", 120, 40, 5*time.Second)
-	if err := a.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE3:'; stty size\r")); err != nil {
+	if err := a.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE3:%s\\n' \"$s\"\r")); err != nil {
 		t.Fatalf("write third stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "SIZE3:40 120", 5*time.Second)

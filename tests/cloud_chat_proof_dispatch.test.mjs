@@ -2,14 +2,30 @@
 // Runs the script step of .github/workflows/cloud-chat-proof-nightly-dispatch.yml against an
 // in-memory GitHub and a fake clock: a proof slower than the old 160 min wait, and one transient
 // API error, must not file a red issue.
-import { test, beforeEach, afterEach } from 'node:test';
+import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, mkdirSync, symlinkSync, rmSync, mkdtempSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowText = readFileSync(join(root, '.github/workflows/cloud-chat-proof-nightly-dispatch.yml'), 'utf8');
+const workflowWorkspace = mkdtempSync(join(tmpdir(), 'cloud-chat-proof-workspace-'));
+for (const agent of ['claude', 'codex']) {
+  const checkout = join(workflowWorkspace, `.cloud-chat-proof-dispatch-${agent}`);
+  mkdirSync(checkout, { recursive: true });
+  symlinkSync(join(root, 'scripts'), join(checkout, 'scripts'), 'dir');
+}
+after(() => rmSync(workflowWorkspace, { recursive: true, force: true }));
+
+test('the matrix isolates both checkouts and always has a GitHub token fallback', () => {
+  assert.match(workflowText, /path: \.gh-budget-tooling-\$\{\{ matrix\.agent \}\}/);
+  assert.match(workflowText, /path: \.cloud-chat-proof-dispatch-\$\{\{ matrix\.agent \}\}/);
+  assert.match(workflowText, /run: bash \.gh-budget-tooling-\$\{\{ matrix\.agent \}\}\/scripts\/ci\/gh_budget_wait\.sh --install/);
+  assert.match(workflowText, /FALLBACK_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(workflowText, /import\(`\$\{process\.env\.GITHUB_WORKSPACE\}\/\.cloud-chat-proof-dispatch-\$\{process\.env\.AGENT\}\/scripts\/ci\/cloud_chat_proof_dispatch\.mjs`\)/);
+});
 
 // The `script: |` block of the workflow's one github-script step.
 function workflowScript() {
@@ -100,7 +116,7 @@ function fakeGitHub({ minutes = 30, conclusion = 'success', openIssue = null, fa
 async function runStep(github, agent = 'claude') {
   const core = { notices: [], failed: null, info() {}, notice(m) { this.notices.push(m); }, setFailed(m) { this.failed = m; } };
   const context = { repo: { owner: 'o', repo: 'r' }, runId: 42 };
-  const env = { ...process.env, AGENT: agent, GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKSPACE: root };
+  const env = { ...process.env, AGENT: agent, GITHUB_RUN_ATTEMPT: '1', GITHUB_WORKSPACE: workflowWorkspace };
   const fakeProcess = { ...process, env };
   await new AsyncFunction('github', 'context', 'core', 'process', workflowScript())(github, context, core, fakeProcess);
   return core;
@@ -165,4 +181,35 @@ test('the job timeout outlasts finding the run, the whole wait and the report', 
   // A find, the wait and the report, each allowed one full retry sequence.
   assert.ok(timeout >= findMinutes + proof.WAIT_MINUTES + 3 * retryMinutes,
     `timeout-minutes ${timeout} < ${findMinutes} + ${proof.WAIT_MINUTES} + 3 x ${retryMinutes}`);
+});
+
+test('the budget wrapper lets the rotating fallback see a rate-limited primary write', () => {
+  assert.match(workflowScript(), /GH_BUDGET_WAIT_ATTEMPTS: '1'/);
+  assert.match(workflowScript(), /budget\.install\(\{ github: fallback, core \}\)/);
+});
+
+test('an expired cmux-bot token mid-wait moves to github.token and the verdict still lands', async () => {
+  const proof = await import('../scripts/ci/cloud_chat_proof_dispatch.mjs');
+  const primary = fakeGitHub({ faults: { get: [httpError(401, 'Bad credentials')] } });
+  // github.token sees the same repository; only the issue it files is told apart.
+  const fallbackCreated = [];
+  const fallback = { github: { rest: { ...primary.github.rest, issues: { ...primary.github.rest.issues, async create(a) { fallbackCreated.push(a); return { data: { number: 98 } }; } } } } };
+  const result = await proof.prove({ github: primary.github, fallback: fallback.github, owner: 'o', repo: 'r', agent: 'claude', requestId: 'x' });
+  assert.equal(result.error, undefined);
+  // The report reuses the rotated client, so it never touches the expired token again.
+  await proof.report({ owner: 'o', repo: 'r', agent: 'claude', green: false, verdict: 'failure', where: 'w', api: result.api });
+  assert.equal(primary.calls.created.length, 0);
+  assert.equal(fallbackCreated.length, 1);
+});
+
+test('a rate-limited cmux-bot token moves to github.token; a 404 does not', async () => {
+  const proof = await import('../scripts/ci/cloud_chat_proof_dispatch.mjs');
+  const used = [];
+  const api = proof.rotating('primary', 'fallback');
+  let first = true;
+  const out = await api(async (c) => { used.push(c); if (first) { first = false; throw httpError(403, 'API rate limit exceeded for installation'); } return c; });
+  assert.equal(out, 'fallback');
+  const plain = proof.rotating('primary', 'fallback');
+  await assert.rejects(plain(async () => { throw httpError(404, 'Not Found'); }), /Not Found/);
+  assert.deepEqual(used, ['primary', 'fallback']);
 });

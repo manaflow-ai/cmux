@@ -148,6 +148,53 @@ class WindowTests(unittest.TestCase):
         self.assertIsNone(watch.oldest_waiting_push(PagedGitHub([x], published=x), x["head_sha"], NOW - dt.timedelta(hours=5)))
 
 
+class PublishedSourceTests(unittest.TestCase):
+    @staticmethod
+    def feed(*items):
+        return ('<rss xmlns:s="http://www.andymatuschak.org/xml-namespaces/sparkle" '
+                'xmlns:c="https://cmux.com/xml-namespaces/cmux"><channel>'
+                + ''.join(items) + '</channel></rss>')
+
+    @staticmethod
+    def item(build, sha):
+        return (f'<item><enclosure s:version="{build}"/>'
+                + (f'<c:sourceCommit>{sha}</c:sourceCommit>' if sha is not None else '')
+                + '</item>')
+
+    def test_current_feed_wins_over_stale_github_release_marker(self):
+        gh = unittest.mock.Mock()
+        gh.call.return_value = {"body": "<!-- cmux-published-sha: " + "a" * 40 + " -->"}
+        with unittest.mock.patch.object(watch, "fetch_feed", return_value=self.feed(
+                self.item(100, "a" * 40), self.item(101, "b" * 40))) as fetch:
+            self.assertEqual(watch.published_commit(gh), "b" * 40)
+        fetch.assert_called_once_with(watch.BARE_FEED_URL)
+        gh.call.assert_not_called()
+
+    def test_highest_numeric_version_wins_independently_of_item_order(self):
+        feed = self.feed(self.item(101, "b" * 40), self.item(99, "a" * 40))
+        self.assertEqual(watch.feed_source_commit(feed), "b" * 40)
+        self.assertEqual(watch.feed_source_commit(self.feed(
+            '<item><s:version>102</s:version><c:sourceCommit>' + 'C' * 40
+            + '</c:sourceCommit></item>')), "c" * 40)
+
+    def test_unknown_highest_source_does_not_reuse_older_item(self):
+        for latest in (self.item(102, None), self.item(102, "invalid"),
+                       self.item(102, "b" * 40) + self.item(102, "c" * 40)):
+            with self.subTest(latest=latest):
+                self.assertEqual(watch.feed_source_commit(self.feed(
+                    self.item(101, "a" * 40), latest)), "")
+
+    def test_invalid_xml_and_transport_fall_back_to_release_marker(self):
+        for feed in ("<rss>", self.feed(self.item(102, None)), TimeoutError("cdn")):
+            with self.subTest(feed=feed):
+                gh = unittest.mock.Mock()
+                gh.call.return_value = {"body": "<!-- cmux-published-sha: " + "a" * 40 + " -->"}
+                kwargs = {"side_effect": feed} if isinstance(feed, Exception) else {"return_value": feed}
+                with unittest.mock.patch.object(watch, "fetch_feed", **kwargs):
+                    self.assertEqual(watch.published_commit(gh), "a" * 40)
+                gh.call.assert_called_once_with("GET", "/releases/tags/nightly-next")
+
+
 class MainTests(unittest.TestCase):
     def test_github_api_failures_return_distinct_unavailable_status(self):
         for error in (urllib.error.HTTPError("u", 403, "Forbidden", {}, None),
@@ -295,6 +342,9 @@ class QueuedGateTests(unittest.TestCase):
     def test_watches_the_promotion_gate_and_the_publish_gate(self):
         self.assertIn(("cmux-tui-artifacts.yml", "feat-cmux-next"), watch.GATE_RUNS)
         self.assertIn(("nightly.yml", "nightly-next"), watch.GATE_RUNS)
+        # 2026-12-08: the golden verdict and the tick queued on starved labels and nothing paged.
+        self.assertIn(("nightly-golden-compile.yml", "feat-cmux-next"), watch.GATE_RUNS)
+        self.assertIn(("nightly-next-tick.yml", "main"), watch.GATE_RUNS)
 
     def test_a_stale_feed_names_the_queued_gate_in_the_alarm(self):
         stage = watch.Stage(True, 1.0, NOW - dt.timedelta(hours=1), "Nothing was promoted.")
@@ -829,6 +879,23 @@ class UnstartedRunTests(unittest.TestCase):
         jobs = [live_job("publish_done"), live_job("queued_deltas")]
         self.assertFalse(watch.run_is_building(live_run(), jobs, NOW))
 
+    def test_the_finish_tail_never_blocks_the_next_installable_build(self):
+        finish = self.live(
+            run_minutes_ago=1,
+            status="in_progress",
+            event="workflow_dispatch",
+            display_title="Finish a published nightly-next build (release, deltas, notes, PR comments)",
+        )
+        advisory = live_job("mac_build_done", name="publish-release-notes", status="in_progress",
+                            conclusion=None, completed_at=None)
+        self.assertFalse(watch.run_is_building(finish, [advisory], NOW))
+        gh, answer = self.guard([finish], [advisory])
+        self.assertEqual(answer, f"dispatched nightly-next-tick.yml for {self.TIP}")
+        self.assertEqual(len(gh.dispatched), 1)
+
+        push = dict(finish, event="push")
+        self.assertTrue(watch.run_is_building(push, [advisory], NOW))
+
     def test_a_tip_older_than_twenty_minutes_is_built_however_fresh_the_feed(self):
         """A feed published a minute ago may carry a commit from long before the tip."""
         gh = self.Gh(self, [], [])
@@ -874,7 +941,7 @@ class UnstartedRunTests(unittest.TestCase):
         running = [live_job("mac_build_done", status="in_progress", conclusion=None, completed_at=None)]
         main_runs = [dict(self.live(run_minutes_ago=5, status="in_progress"), head_branch="main", head_sha="e" * 40,
                           event=event, display_title=title)
-                     for event, title in (("schedule", "Nightly macOS build · 47 8 * * *"),
+                     for event, title in (("schedule", "Nightly macOS build · 2,17,32,47 * * * *"),
                                           ("workflow_dispatch", "Promote nightly-next to " + "e" * 40),
                                           ("workflow_dispatch", "Resume nightly-next run 1 attempt 1"))]
         gh = self.Flows(self, {("nightly.yml", "main"): main_runs,
@@ -1022,7 +1089,8 @@ class SupportedFeedRecoveryTests(unittest.TestCase):
                 self.assertEqual(dispatch.call_args.kwargs["branch"], "feat-cmux-next")
                 self.assertEqual(dispatch.call_args.kwargs["workflow"], "nightly-next-tick.yml")
                 self.assertEqual(dispatch.call_args.kwargs["feed_unknown"], unreadable)
-                self.assertEqual(fetches.call_args_list, [unittest.mock.call(watch.FEED_URL),
+                self.assertEqual(fetches.call_args_list, [unittest.mock.call(watch.BARE_FEED_URL),
+                                                         unittest.mock.call(watch.FEED_URL),
                                                          unittest.mock.call(watch.LEGACY_FEED_URL)])
                 legacy.assert_called_once_with(unittest.mock.ANY, 123)
 

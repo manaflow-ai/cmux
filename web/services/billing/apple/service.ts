@@ -11,9 +11,10 @@ import type {
 } from "@apple/app-store-server-library";
 
 import { captureServerEvent, type ServerEventInput } from "../../analytics/serverEvents";
+import { guardApplePurchaseAfterResponse } from "../doubleBilling";
 import { appleBillingPeriodForProduct, isSignedAppleEnvironment } from "./config";
 import { applyEntitlements, captureEntitlementGranted, errorText, tokenOwner } from "./effects";
-import { activeAppleEntitlementForUser, type AppleEntitlementRow } from "./entitlement";
+import { activeAppleEntitlementForUser, type AppleEntitlementRow, type ApplePlanFamily } from "./entitlement";
 import {
   isProductionLocked,
   productionAccessOf,
@@ -57,7 +58,14 @@ export type AppleIapDependencies = {
    * The user's granting Apple subscription after a write, used to report
    * `subscription_entitlement_granted`. Without it no grant event is sent.
    */
-  readonly activeEntitlement?: (userId: string) => Promise<AppleEntitlementRow | null>;
+  /** The user's granting subscription of one plan family (classic when omitted). */
+  readonly activeEntitlement?: (userId: string, family?: ApplePlanFamily) => Promise<AppleEntitlementRow | null>;
+  /**
+   * Double billing guard (services/billing/doubleBilling.ts): expires the
+   * owner's open personal Stripe Checkout sessions and records an incident
+   * if they already pay Stripe. Never throws; omitted, nothing runs.
+   */
+  readonly guardDoubleBilling?: (userId: string) => Promise<void>;
   readonly now: () => Date;
   /** Configuration source; defaults to `process.env`. */
   readonly env?: Record<string, string | undefined>;
@@ -95,7 +103,8 @@ export function defaultAppleIapDependencies(): AppleIapDependencies {
       await applyPersonalPlanEntitlement(userId);
     },
     captureEvent: (input) => captureServerEvent(input),
-    activeEntitlement: (userId) => activeAppleEntitlementForUser(userId),
+    activeEntitlement: (userId, family) => activeAppleEntitlementForUser(userId, { family }),
+    guardDoubleBilling: (userId) => guardApplePurchaseAfterResponse(userId),
     now: () => new Date(),
   };
   return defaultDependencies;

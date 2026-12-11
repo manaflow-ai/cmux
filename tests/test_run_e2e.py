@@ -28,8 +28,20 @@ LARGE = "blacksmith-12vcpu-macos-26"
 
 
 OLD = "blacksmith-6vcpu-macos-15"
-MINI = "glaeda-std-xcode-26.6"
-GUI_MINI = "glaeda-gui-std-xcode-26.6"
+# The owned Mac choice test-e2e.yml offers and its Xcode, read from the workflow (one source of truth): fixtures that
+# spelled glaeda-std-xcode-26.6 went stale when the owned Macs moved to Xcode 27.2 (cmux main 9a19fc6, 2026-12-07).
+def _workflow_runner_choices():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/test-e2e.yml").read_text())
+    return workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
+
+
+MINI = next((label for label in _workflow_runner_choices() if label.startswith("glaeda-std-xcode-")), None)
+if MINI is None:
+    raise RuntimeError("test-e2e.yml offers no glaeda-std-xcode-* runner choice; these tests read the owned Mac from it")
+XCODE = MINI.removeprefix("glaeda-std-xcode-")
+XCODE_APP = f"/Applications/Xcode_{XCODE}.app"
+GUI_MINI = f"glaeda-gui-std-xcode-{XCODE}"
+ROOT_MINI = f"glaeda-root-std-xcode-{XCODE}"
 
 
 def e2e_run(runner, run_id, *, status="in_progress"):
@@ -261,7 +273,7 @@ class FocusedLauncherTests(unittest.TestCase):
              "head_repository": {"full_name": "manaflow-ai/cmux"},
              "referenced_workflows": [{"ref": "refs/pull/7/merge", "sha": MERGE}]}
     PRODUCTS = [{"id": 7, "name": "app-host-products-v1-k-1", "expired": False}]
-    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": ["glaeda-root-std-xcode-26.6"]}]
+    ADMISSION_26 = [{"name": "macos / macOS compile admission", "labels": [ROOT_MINI]}]
 
     def ci_env(self, run=None, *, artifacts=PRODUCTS, jobs=ADMISSION_26, status="completed"):
         return {
@@ -468,32 +480,34 @@ class FocusedLauncherTests(unittest.TestCase):
         self.assertLessEqual(len(self.queue_reads()), 4)
         return self.dispatch()["runner"], result.stderr
 
-    def test_an_idle_12vcpu_pool_takes_e2e_whatever_the_commit(self):
-        # Every Blacksmith pool is sponsored, so 12vcpu comes first, as for
-        # pull requests, and the commit plays no part.
+    def test_an_idle_12vcpu_pool_never_takes_e2e_whatever_the_commit(self):
+        # 12vcpu started nothing for 50 min (run 46162674498, 2026-11-28), so
+        # it left E2E's auto pick: an idle 12vcpu pool still leaves the run on
+        # 6vcpu, and the commit plays no part.
         for ref in ("topic/fix", "main"):
             with self.subTest(ref=ref):
                 self.setUp()
-                self.assertEqual(self.routed(queue(), "--ref", ref)[0], LARGE)
+                self.assertEqual(self.routed(queue(), "--ref", ref)[0], SMALL)
 
     def test_e2e_follows_the_pull_request_headroom_rule(self):
+        # 6vcpu is E2E's only Blacksmith pool: 12vcpu's headroom or queue never moves the run.
         cases = [
-            (queue(large_running=4), LARGE),               # a machine free on 12vcpu (5)
-            (queue(large_running=5), SMALL),               # 12vcpu is full: roll over
+            (queue(large_running=4), SMALL),               # a machine free on 12vcpu (5)
+            (queue(large_running=5), SMALL),               # 12vcpu is full
             (queue(large=1, large_running=0), SMALL),      # a queued job fills that label
-            (queue(large=5, small=4, large_running=5), SMALL),  # both labels are full; 6vcpu has the shorter queue
-            (queue(large=1, small=9, large_running=5), LARGE),
+            (queue(large=5, small=4, large_running=5), SMALL),  # both labels are full
+            (queue(large=1, small=9, large_running=5), SMALL),  # 12vcpu has the shorter queue
         ]
         for state, expected in cases:
             with self.subTest(pools=state["pools"]):
                 self.setUp()
                 self.assertEqual(self.routed(state)[0], expected)
 
-    def test_only_a_queued_release_or_nightly_job_holds_12vcpu_back(self):
+    def test_a_release_or_nightly_job_never_sends_e2e_to_12vcpu(self):
         self.assertEqual(self.routed(queue(large=1, large_reserved=1))[0], SMALL)
-        # A release or nightly job merely running there is not waiting on E2E.
+        # A release or nightly job merely running on 12vcpu does not open it to E2E either.
         self.setUp()
-        self.assertEqual(self.routed(queue(large_running=3))[0], LARGE)
+        self.assertEqual(self.routed(queue(large_running=3))[0], SMALL)
         # Both macOS 26 pools reserved: stay on the default rather than guess.
         self.setUp()
         runner, stderr = self.routed(queue(large=1, large_reserved=1, small=1, small_reserved=1))
@@ -506,20 +520,15 @@ class FocusedLauncherTests(unittest.TestCase):
         state = queue(large=30, small=20, old=0, old_running=0)
         self.assertEqual(self.routed(state)[0], SMALL)
 
-    def test_runs_since_the_snapshot_fill_the_12vcpu_pool_first(self):
-        # 2 running leaves 3 of 12vcpu's 5 machines free; a fourth run rolls over.
+    def test_runs_since_the_snapshot_never_open_the_12vcpu_pool(self):
+        # 2 running leaves 3 of 12vcpu's 5 machines free, yet no replay of
+        # E2E or pull request runs sends an E2E run there.
         base = dict(large_running=2)
-        self.assertEqual(self.routed(queue(**base, e2e_since=[LARGE] * 2))[0], LARGE)
-        self.setUp()
-        self.assertEqual(self.routed(queue(**base, e2e_since=[LARGE] * 3))[0], SMALL)
-        # E2E runs on another pool do not count against 12vcpu.
-        self.setUp()
-        self.assertEqual(self.routed(queue(**base, e2e_since=[SMALL] * 9))[0], LARGE)
-        # Pull request runs replay through their own rule, 12vcpu first.
-        self.setUp()
-        self.assertEqual(self.routed(queue(**base, pr_since=3))[0], SMALL)
-        self.setUp()
-        self.assertEqual(self.routed(queue(**base, pr_since=2))[0], LARGE)
+        for extra in (dict(e2e_since=[LARGE] * 2), dict(e2e_since=[LARGE] * 3),
+                      dict(e2e_since=[SMALL] * 9), dict(pr_since=3), dict(pr_since=2)):
+            with self.subTest(**extra):
+                self.setUp()
+                self.assertEqual(self.routed(queue(**base, **extra))[0], SMALL)
 
     def test_an_unreadable_or_stale_queue_keeps_e2e_on_6vcpu(self):
         result = self.launch("cmuxTests/ExampleTests", LAUNCHER_QUEUE=IDLE, LAUNCHER_QUEUE_FAIL="1")
@@ -540,8 +549,9 @@ class FocusedLauncherTests(unittest.TestCase):
         self.assertEqual(self.routed(queue(small_running=0), LAUNCHER_VARIABLES=variables(
             CI_PR_POOL_ORDER=f"{SMALL},{LARGE}"))[0], SMALL)
         self.setUp()
+        # 12vcpu first in the order and within the queue threshold still is not E2E's.
         self.assertEqual(self.routed(queue(large=4), LAUNCHER_VARIABLES=variables(
-            CI_PR_POOL_MAX_QUEUED="5"))[0], LARGE)
+            CI_PR_POOL_MAX_QUEUED="5"))[0], SMALL)
         # An order without a macOS 26 pool, or an invalid one, never reads the queue.
         for order in (OLD, "not-a-pool"):
             with self.subTest(order=order):
@@ -572,11 +582,23 @@ class FocusedLauncherTests(unittest.TestCase):
         self.assertNotIn("runner", self.dispatch())
         self.assertEqual(self.queue_reads(), [])
 
-    def test_an_unpinned_dispatch_reuses_an_in_flight_run_on_either_macos_26_pool(self):
-        # Where auto lands depends on the queue at dispatch time, so the same
-        # commit and filter may already be running on the other pool. Reusing
-        # it costs no compile and no queue read.
-        for runner in (SMALL, LARGE):
+    def test_an_unpinned_dispatch_reuses_an_in_flight_run_on_6vcpu_not_12vcpu(self):
+        # Auto lands on 6vcpu (or an owned Mac), so an in-flight 6vcpu run of
+        # the same commit and filter answers it with no compile and no queue
+        # read. A run on 12vcpu, which auto no longer picks and which started
+        # nothing for 50 min (2026-11-28), is not waited on.
+        for queue_state in (BUSY_LARGE, IDLE):
+            with self.subTest(runner=LARGE, queue=queue_state):
+                self.setUp()
+                result = self.launch(
+                    "cmuxTests/ExampleTests",
+                    LAUNCHER_PRIOR_RUNS=self._live(runner=LARGE),
+                    LAUNCHER_QUEUE=queue_state,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("reusing that run", result.stdout)
+                self.assertEqual(self.dispatch()["runner"], SMALL)
+        for runner in (SMALL,):
             for queue_state in (BUSY_LARGE, IDLE):
                 with self.subTest(runner=runner, queue=queue_state):
                     self.setUp()
@@ -591,12 +613,12 @@ class FocusedLauncherTests(unittest.TestCase):
                     self.assertFalse((self.root / "dispatch.json").exists())
                     self.assertEqual(self.queue_reads(), [])
 
-    def test_an_overlapping_run_on_the_other_macos_26_pool_is_refused(self):
+    def test_an_overlapping_run_on_12vcpu_does_not_block_an_unpinned_dispatch(self):
+        # Auto never lands on 12vcpu now, so a run there cannot collide with this one.
         live = self._live(selector="cmuxTests/ExampleTests,cmuxTests/OtherTests", runner=LARGE)
         result = self.launch("cmuxTests/ExampleTests", LAUNCHER_PRIOR_RUNS=live)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn(f"already in_progress at {HEAD} on {LARGE}", result.stderr)
-        self.assertFalse((self.root / "dispatch.json").exists(), "must not dispatch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.dispatch()["runner"], SMALL)
 
     def test_a_failure_on_the_12vcpu_pool_refuses_an_unpinned_repeat(self):
         result = self.launch(
@@ -1224,9 +1246,63 @@ class RunDiscoveryTests(unittest.TestCase):
                 normalize("cmuxTests/ModernTests/run", root)
 
     def test_runner_choices_match_the_workflow(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/test-e2e.yml").read_text())
-        choices = workflow["on" if "on" in workflow else True]["workflow_dispatch"]["inputs"]["runner"]["options"]
-        self.assertEqual(list(self.dispatch.RUNNERS), choices)
+        # RUNNERS is read from the workflow (workflow_runner_choices), so the two cannot differ; this checks the
+        # plain reader against PyYAML's reading of the same file.
+        self.assertEqual(list(self.dispatch.RUNNERS), _workflow_runner_choices())
+        self.assertIn(MINI, self.dispatch.OVERFLOW_POOLS)
+
+    def test_the_runner_reader_takes_only_the_dispatch_runner_options(self):
+        text = """on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      other:
+        type: choice
+        options:
+          - not-a-runner
+      runner:
+        # a comment
+        type: choice
+        options:
+          - auto
+          - "blacksmith-6vcpu-macos-26"  # quoted, with a comment
+          - glaeda-std-xcode-99.1
+      after:
+        default: x
+jobs:
+  runner:
+    options:
+      - never
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "w.yml"
+            path.write_text(text)
+            self.assertEqual(self.dispatch.workflow_runner_choices(path),
+                             ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
+            self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
+                             yaml.safe_load(text)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
+            # The list at the key's own indent, a trailing comment on a key, and a flow list.
+            same_indent = text.replace("        options:\n          - auto\n          - \"blacksmith",
+                                       "        options:\n        - auto\n        - \"blacksmith").replace(
+                "          - glaeda-std-xcode-99.1", "        - glaeda-std-xcode-99.1").replace(
+                "      runner:\n", "      runner:  # the pool\n")
+            for variant in (same_indent, text.replace(
+                    "        options:\n          - auto\n          - \"blacksmith-6vcpu-macos-26\"  # quoted, with a comment\n"
+                    "          - glaeda-std-xcode-99.1\n",
+                    "        options: [auto, \"blacksmith-6vcpu-macos-26\", glaeda-std-xcode-99.1]\n")):
+                with self.subTest(variant=variant[150:260]):
+                    self.assertNotEqual(variant, text)
+                    path.write_text(variant)
+                    self.assertEqual(self.dispatch.workflow_runner_choices(path),
+                                     ("auto", "blacksmith-6vcpu-macos-26", "glaeda-std-xcode-99.1"))
+                    self.assertEqual(list(self.dispatch.workflow_runner_choices(path)),
+                                     yaml.safe_load(variant)[True]["workflow_dispatch"]["inputs"]["runner"]["options"])
+            path.write_text("on:\n  workflow_dispatch:\n    inputs: {}\n")
+            with self.assertRaises(SystemExit):
+                self.dispatch.workflow_runner_choices(path)
+            with self.assertRaisesRegex(SystemExit, "cannot read"):
+                self.dispatch.workflow_runner_choices(Path(tmp) / "missing.yml")
 
     def test_waits_for_matching_dispatch_without_choosing_another_run(self):
         other = {"databaseId": 999, "displayTitle": "Other on mac @ " + HEAD + " [other]"}
@@ -1371,12 +1447,14 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         pr = self.pool.pr_runner_pool
         self.assertEqual(self.pool.settings("", ""), pr.Settings())
         self.assertEqual(pr.Settings().order[:2], (LARGE, SMALL))
-        self.assertEqual(set(self.pool.E2E_POOLS), {LARGE, SMALL})
+        # Pull request CI keeps 12vcpu; E2E takes only 6vcpu of the Blacksmith pools.
+        self.assertEqual(set(self.pool.E2E_POOLS), {SMALL})
+        self.assertIn(LARGE, self.pool.BLACKSMITH_NO_UI)
         cases = [
-            (queue(), LARGE),
-            (queue(large_running=4), LARGE),            # one of 12vcpu's 5 machines free
-            (queue(large_running=5), SMALL),            # full: roll over
-            (queue(large=4, small=9, large_running=5), LARGE),  # both full; a tie in rounds takes the earlier pool
+            (queue(), SMALL),
+            (queue(large_running=4), SMALL),            # one of 12vcpu's 5 machines free
+            (queue(large_running=5), SMALL),            # full
+            (queue(large=4, small=9, large_running=5), SMALL),  # both full; 12vcpu's queue is shorter
             (queue(large=6, small=4, large_running=5), SMALL),
             (queue(large=1, large_reserved=1), SMALL),
             (None, SMALL),                               # no snapshot
@@ -1387,7 +1465,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_it_is_the_pull_request_decision_limited_to_macos_26(self):
         # Same answer as pr_runner_pool for the same queue, except that a
-        # pull request may spill to macOS 15 and E2E may not.
+        # pull request may take 12vcpu or spill to macOS 15 and E2E may not.
         pr = self.pool.pr_runner_pool
         for state in (queue(), queue(large=3), queue(large=9, small=9, old=0, old_running=0)):
             with self.subTest(pools=state["pools"]):
@@ -1397,12 +1475,14 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
                 if theirs in self.pool.E2E_POOLS:
                     self.assertEqual(ours, theirs)
                 else:
-                    self.assertEqual(theirs, OLD)
+                    self.assertIn(theirs, (LARGE, OLD))
                     self.assertIn(ours, self.pool.E2E_POOLS)
+        self.assertEqual(pr.decide(snapshot_of(queue()), pr.Settings(), now=NOW, xcode_pins={},
+                                   auto_xcode=True).runner, LARGE)
 
     def test_settings_are_the_pull_request_variables_and_invalid_values_fail_safe(self):
         self.assertEqual(self.decide(queue(small_running=0), order=f"{SMALL},{LARGE}")[0], SMALL)
-        self.assertEqual(self.decide(queue(large=4), max_queued="5")[0], LARGE)
+        self.assertEqual(self.decide(queue(large=4), max_queued="5")[0], SMALL)
         self.assertEqual(self.decide(queue(large=1), max_queued="1")[0], SMALL)
         for order, max_queued in (("nope", ""), (f"{LARGE},{LARGE}", ""), ("", "-1"), ("", "x"), (OLD, "")):
             with self.subTest(order=order, max_queued=max_queued):
@@ -1415,7 +1495,9 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         self.assertEqual((label, calls), (SMALL, []))
         for value in ("", "1", "yes"):
             with self.subTest(value=value):
-                self.assertEqual(self.decide(queue(), overflow=value)[0], LARGE)
+                # Routing on reads the queue, yet never picks 12vcpu.
+                label, calls, _ = self.decide(queue(), overflow=value)
+                self.assertEqual((label, len(calls)), (SMALL, 1))
 
     def test_any_measurement_error_fails_safe(self):
         label, calls, client = self.decide(queue(), fail=True)
@@ -1438,12 +1520,12 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     def test_an_explicit_owned_pool_takes_its_root_runners(self):
         # glaeda gives an E2E build a canonical root: on the pool label a non-root runner took it, and two such
         # builds held both of a mini's roots while its root runner's compile admission waited (2026-09-28)
-        root = "glaeda-root-std-xcode-26.6"
+        root = ROOT_MINI
         for slots, want in (({MINI: 8, root: 4}, root), ({MINI: 8}, MINI), ({MINI: 8, root: 0}, MINI)):
             with self.subTest(slots=slots):
                 label = self.pool.resolve(MINI, "", overflow="", order="", max_queued="", measure=lambda: None,
                                           now=NOW, owned_slots=json.dumps(slots),
-                                          pr_xcode_app="/Applications/Xcode_26.6.app")
+                                          pr_xcode_app=XCODE_APP)
                 self.assertEqual(label, want)
         self.assertEqual(self.pool.resolve(root, "", overflow="", order="", max_queued="", measure=lambda: None,
                                            now=NOW, owned_slots=json.dumps({root: 4})), root)
@@ -1451,7 +1533,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     def test_the_commit_does_not_decide(self):
         for commit in self.COMMITS:
             with self.subTest(commit=commit):
-                self.assertEqual(self.decide(queue())[0], LARGE)
+                self.assertEqual(self.decide(queue())[0], SMALL)
                 self.assertEqual(self.decide(queue(large=3))[0], SMALL)
 
     def test_measurement_costs_at_most_four_api_calls(self):
@@ -1472,10 +1554,10 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         load = self.pool.measure_load(FakeActions(state), now=NOW, exclude_run_id=501)
         self.assertEqual(dict(load.e2e_since), {})
         # Replayed pull request runs are charged to the label they take;
-        # enough replays fill 12vcpu and roll over to 6vcpu.
+        # however few fill 12vcpu, E2E stays on 6vcpu.
         crowded = queue(large_running=3, pr_since=2)
         self.assertEqual(self.decide(crowded)[0], SMALL)
-        self.assertEqual(self.decide(queue(large_running=3, pr_since=1))[0], LARGE)
+        self.assertEqual(self.decide(queue(large_running=3, pr_since=1))[0], SMALL)
 
     def test_pull_request_runs_stay_on_their_lane_when_routing_is_off(self):
         pr = self.pool.pr_runner_pool
@@ -1485,7 +1567,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         for settings in ({"lane": SMALL, "overflow": "0"}, {"lane": OLD, "overflow": ""}):
             with self.subTest(settings=settings):
                 load = self.pool.PoolLoad({**snap, "settings": settings}, {}, 5)
-                self.assertEqual(self.pool.decide(load, pr.Settings(), now=NOW).runner, LARGE)
+                self.assertEqual(self.pool.decide(load, pr.Settings(), now=NOW).runner, SMALL)
 
     def test_a_malformed_snapshot_keeps_the_default_instead_of_failing(self):
         state = queue()
@@ -1524,7 +1606,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
                 mock.patch.object(self.dispatch.subprocess, "check_output",
                                   return_value=archive.getvalue()) as download:
             label = self.dispatch.routed_runner(SMALL)
-        self.assertEqual(label, LARGE)
+        self.assertEqual(label, SMALL)
         self.assertEqual(output.call_count + download.call_count, 4)
         for call in output.call_args_list + download.call_args_list:
             command = call.args if call.args and isinstance(call.args[0], str) else call.args[0]
@@ -1562,7 +1644,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
             "${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}": "",
             "${{ vars.CI_PR_POOL_OWNED }}": "1",
             "${{ vars.CI_OWNED_POOL_SLOTS }}": json.dumps({MINI: 8}),
-            "${{ vars.CMUX_CI_XCODE_APP_PR }}": "/Applications/Xcode_26.6.app",
+            "${{ vars.CMUX_CI_XCODE_APP_PR }}": XCODE_APP,
             "${{ inputs.test_filter }}": "cmuxTests/ExampleTests",
             "${{ vars.CI_E2E_OWNED_UI }}": "",
         }
@@ -1617,7 +1699,11 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         self.assertNotIn("SPLIT", yaml.safe_dump(job))
         checkout = next(step for step in job["steps"] if "actions/checkout" in step.get("uses", ""))
         paths = checkout["with"]["sparse-checkout"].split()
-        self.assertEqual(sorted(paths), ["scripts/ci/e2e_runner_pool.py", "scripts/ci/pr_runner_pool.py", "scripts/ci/simple_pool_picker.py"])
+        # The App-token step's local action is the one other path it reads (#50533).
+        # mac_grants and warm_distance: siblings the pool scripts import (scripts/ci/sparse_sibling_import_lint.py).
+        self.assertEqual(sorted(paths), [".github/actions/app-token-spread/", "scripts/ci/e2e_runner_pool.py",
+                                         "scripts/ci/mac_grants.py", "scripts/ci/pr_runner_pool.py",
+                                         "scripts/ci/simple_pool_picker.py", "scripts/ci/warm_distance.py"])
         self.assertIs(checkout["with"]["persist-credentials"], False)
         # No job gained write access for this: the rescue sweeper finds the run by its marker.
         for name, other in self.jobs.items():
@@ -1627,11 +1713,12 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_the_pool_helper_explains_the_release_priority(self):
         source = (ROOT / "scripts/ci/e2e_runner_pool.py").read_text()
-        for phrase in ("sponsored", "release or nightly job actually queued", "at most four requests",
-                       "never goes to macOS 15"):
+        for phrase in ("12vcpu left the\nauto pick", "release or nightly job queued on 6vcpu",
+                       "at most four requests", "never goes to macOS 15"):
             self.assertIn(phrase, source)
         comment = (ROOT / ".github/workflows/test-e2e.yml").read_text()
-        self.assertIn("only a queued release or nightly job holds 12vcpu", comment)
+        self.assertIn("12vcpu left E2E's auto pick", comment)
+        self.assertIn("auto never picks 12vcpu", comment)
         self.assertNotIn("reserved first for release", comment)
 
     def test_macos_jobs_run_on_the_resolved_pool(self):
@@ -1656,7 +1743,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
     # Owned Macs -----------------------------------------------------------
 
     def owned(self, *, running=0, queued=0, committed=0, age=5, owned="1", slots=None,
-              pin="/Applications/Xcode_26.6.app", requested="auto",
+              pin=XCODE_APP, requested="auto",
               test_filter="cmuxTests/ExampleTests", owned_ui=""):
         state = queue(age=age)
         state["pools"][MINI] = {"queued": queued, "running": running, "committed": committed}
@@ -1677,7 +1764,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         logs = []
         label = self.pool.resolve(
             "auto", "", overflow="", order="", max_queued="",
-            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app",
+            owned="1", owned_slots=json.dumps({MINI: 8}), pr_xcode_app=XCODE_APP,
             test_filter="cmuxTests/ExampleTests",
             measure=lambda: self.pool.measure_load(client, now=NOW, live_owned={MINI: idle},
                                                    live_online=None if online is None else {MINI: online}),
@@ -1721,22 +1808,22 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_live_owned_needs_the_token_and_owned_pools(self):
         read = self.pool.read_live_owned
-        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", "/Applications/Xcode_26.6.app"))
-        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", "/Applications/Xcode_26.6.app"))
+        self.assertIsNone(read("manaflow-ai/cmux", {}, "1", XCODE_APP))
+        self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "", XCODE_APP))
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}]},
                    {"status": "online", "busy": True, "labels": [{"name": MINI}]}]
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", return_value=runners):
-            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app")
+            idle, online = read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", XCODE_APP)
             self.assertEqual((idle[MINI], online[MINI]), (1, 2))
         with mock.patch.object(self.pool.pr_runner_pool.GitHub, "runners", side_effect=RuntimeError("403")), \
                 mock.patch("sys.stderr"):
-            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", "/Applications/Xcode_26.6.app"))
+            self.assertIsNone(read("manaflow-ai/cmux", {"ROUTE_TOKEN": "t"}, "1", XCODE_APP))
 
     def test_main_routes_by_the_online_runners_not_the_slot_variable(self):
         root = self.pool.pr_runner_pool.root_label(MINI)
         runners = [{"status": "online", "busy": False, "labels": [{"name": MINI}, {"name": root}]}]
         argv = ["--requested", MINI, "--owned", "1", "--owned-slots", '{"std": 40}',
-                "--pr-xcode-app", "/Applications/Xcode_26.6.app"]
+                "--pr-xcode-app", XCODE_APP]
         env = {"ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux"}
 
         def run(listing):
@@ -1816,7 +1903,7 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
 
     def test_the_ui_rule_holds_over_every_fallback_but_a_drained_fleet(self):
         move = dict(test_filter="cmuxUITests/A", owned="1", owned_ui="1", order="",
-                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app="/Applications/Xcode_26.6.app")
+                    owned_slots=json.dumps({MINI: 8}), pr_xcode_app=XCODE_APP)
         for label in (SMALL, LARGE):
             self.assertEqual(self.pool.ui_owned_runner(label, **move), GUI_MINI)
         root = "glaeda-root-" + MINI.removeprefix("glaeda-")
@@ -1867,14 +1954,15 @@ class WorkflowRunnerPoolTests(unittest.TestCase):
         step = next(step for step in self.jobs["filter"]["steps"] if step.get("id") == "filter")
         self.assertIn("runner", self.jobs["filter"]["needs"])
         self.assertEqual(step["env"]["RUNNER_LABEL"], "${{ needs.runner.outputs.label }}")
-        self.assertIn('glaeda-*)', step["run"])
-        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*)", 1)[1])
+        # Both spellings of an owned Mac: glaeda-<class>-xcode-<v> and glaeda's version-free mac-* labels.
+        self.assertIn('glaeda-*|mac-*)', step["run"])
+        self.assertIn('record_video_effective="false"', step["run"].split("glaeda-*|mac-*)", 1)[1])
 
     def test_the_runner_job_marks_an_owned_run_for_the_rescue(self):
         steps = {step.get("name"): step for step in self.jobs["runner"]["steps"]}
         mark = steps["Mark a run on a persistent macOS pool"]
         # Attempt 2 of a full re-run is marked too, so the rescue can follow it.
-        self.assertEqual(mark["if"], "${{ startsWith(steps.pool.outputs.label, 'glaeda-') && github.run_attempt <= 2 }}")
+        self.assertEqual(mark["if"], "${{ (startsWith(steps.pool.outputs.label, 'glaeda-') || startsWith(steps.pool.outputs.label, 'mac-')) && github.run_attempt <= 2 }}")
         # The sweeper's listing marker has one fixed name: attempt 1 only.
         self.assertEqual(steps["Upload the owned-pool watch marker"]["if"],
                          "${{ steps.marker.outputs.path != '' && github.run_attempt == 1 }}")
@@ -2064,7 +2152,7 @@ class CIProductReuseTests(unittest.TestCase):
         self.find_run.assert_not_called()
 
     def test_any_owned_class_maps_to_the_owned_choice_test_e2e_offers(self):
-        for label in ("glaeda-root-std-xcode-26.6", "glaeda-root-light-xcode-26.6", "glaeda-xl-xcode-26.6"):
+        for label in (ROOT_MINI, f"glaeda-root-light-xcode-{XCODE}", f"glaeda-xl-xcode-{XCODE}"):
             with self.subTest(label):
                 self.dispatch.rerun.gh_api.side_effect = lambda path, label=label: {
                     "jobs": [{"name": "macos / macOS compile admission", "labels": [label]}]}

@@ -26,6 +26,27 @@ PROMPT = "__CMUX_TEST_PROMPT__ "
 JOB_DONE_RE = re.compile(r"^\[[0-9]+\][^\n\r]*\bDone\b", re.MULTILINE)
 
 
+def pty_shortage_detail(exc: OSError) -> str:
+    """pty.fork() hides the real error: pty.openpty() swallows the os.openpty()
+    OSError and falls back to BSD /dev/ptyXX names, so CI only saw "out of pty
+    devices" (cmux run 48254382977). Name the errno and the kernel's PTY count."""
+    try:
+        for fd in os.openpty():
+            os.close(fd)
+        real = "os.openpty() works now"
+    except OSError as direct:
+        real = f"os.openpty(): {direct.strerror} (errno {direct.errno})"
+    counts = []
+    for name in ("nr", "max", "reserve"):
+        try:
+            counts.append(f"{name}={open(f'/proc/sys/kernel/pty/{name}').read().strip()}")
+        except OSError:
+            pass
+    where = " ".join(counts) or "no /proc/sys/kernel/pty"
+    return (f"pty.fork() failed ({exc}); {real}; kernel pty {where}. Containers share "
+            "kernel.pty.max - kernel.pty.reserve with the host")
+
+
 class InteractiveBash:
     def __init__(self, env: dict[str, str]) -> None:
         self.env = env
@@ -34,7 +55,10 @@ class InteractiveBash:
         self.output = bytearray()
 
     def __enter__(self) -> "InteractiveBash":
-        pid, fd = pty.fork()
+        try:
+            pid, fd = pty.fork()
+        except OSError as exc:
+            raise OSError(exc.errno, pty_shortage_detail(exc)) from exc
         if pid == 0:
             os.execvpe("bash", ["bash", "--noprofile", "--norc", "-i"], self.env)
         self.pid = pid
@@ -425,7 +449,9 @@ def _run_prompt_history_session(setup: list[str], steps: list[str]) -> tuple[lis
         gh_stub.chmod(0o755)
 
         state_tmp = tmp_path / "state"
-        state_tmp.mkdir()
+        # 0700 whatever the umask: the integration keeps its state only under a
+        # private directory, and a group-writable one (umask 002) is refused.
+        state_tmp.mkdir(mode=0o700)
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.bind(str(socket_path))

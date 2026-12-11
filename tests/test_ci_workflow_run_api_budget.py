@@ -43,6 +43,20 @@ HEAD = "a" * 40
 os.environ["PR_STATUS_SETTLE_SECONDS"] = "0"  # no wait before the status comment's check
 
 
+# feat-cmux-next's ci.yml skips the PR tier for pull requests into it. #51240 (2026-11-22) widened that
+# skip to stacked `feat-cmux-next-*` bases with startsWith; #65396 (2026-11-28) grouped it with stacked `lane/`
+# bases as `!(startsWith(...feat-cmux-next) || startsWith(...lane/))`. Any of these forms is the skip.
+FEAT_CMUX_NEXT_SKIPS = (
+    "github.event.pull_request.base.ref != 'feat-cmux-next'",
+    "!startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+    "!(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') ||",
+)
+
+
+def skips_feat_cmux_next_prs(condition: str) -> bool:
+    return any(skip in condition for skip in FEAT_CMUX_NEXT_SKIPS)
+
+
 class CountingGitHub:
     """classify_failures' GitHub with every read recorded."""
 
@@ -76,6 +90,10 @@ class CountingGitHub:
             return []
         if "pulls?state=" in path:
             return []
+        if "/check-runs?" in path:
+            return {"check_runs": []}
+        if "/status?" in path:
+            return {"statuses": []}
         raise AssertionError(f"unexpected read {path}")
 
     def request(self, method: str, path: str, body: object = None) -> dict:
@@ -129,7 +147,11 @@ class FailureAttributionCalls(unittest.TestCase):
         act(gh, report([], conclusion="success"))
         # The comments are read once before the write, and once after it: the status comment's
         # other lines belong to other jobs, so a write is checked (scripts/ci/pr_status.py).
-        self.assertEqual(gh.reads, ["comments 7", "pull 7", "comments 7"])
+        # Before "passes", a green run reads the head's other checks (one page of check runs and the
+        # combined status): #50275's green ci.yml stood over a red cmux-next/compile.
+        self.assertEqual(gh.reads, ["comments 7", "pull 7",
+                                    f"repos/{REPO}/commits/{HEAD}/check-runs?filter=latest&per_page=100&page=1",
+                                    f"repos/{REPO}/commits/{HEAD}/status?per_page=100", "comments 7"])
         self.assertEqual(gh.writes, [("PATCH", f"repos/{REPO}/issues/comments/99")])
 
     def test_a_green_run_with_a_comment_on_a_moved_head_marks_it_pending(self) -> None:
@@ -289,7 +311,7 @@ class FailureAttributionCalls(unittest.TestCase):
             self.skipTest("origin/feat-cmux-next is not fetched")
         jobs = yaml.safe_load(shown.stdout)["jobs"]
         static = next(name for name, job in jobs.items() if job.get("name") == cf.STATIC_CHECKS_JOB)
-        self.assertIn("github.event.pull_request.base.ref != 'feat-cmux-next'", jobs[static]["if"])
+        self.assertTrue(skips_feat_cmux_next_prs(jobs[static]["if"]), jobs[static]["if"])
         self.assertIn(f"needs.{static}.result == 'success'", jobs["macos"]["if"])
 
 
@@ -307,7 +329,7 @@ class FeatCmuxNextSkips(unittest.TestCase):
         if shown.returncode:
             self.skipTest("origin/feat-cmux-next is not fetched")
         guards = yaml.safe_load(shown.stdout)["jobs"]["fast-guards"]
-        self.assertIn("github.event.pull_request.base.ref != 'feat-cmux-next'", guards["if"])
+        self.assertTrue(skips_feat_cmux_next_prs(guards["if"]), guards["if"])
 
 
 class ReadTokenRouting(unittest.TestCase):
@@ -572,7 +594,8 @@ class HostedQueueRescueCalls(StepHarness):
 
     def test_reads_use_the_read_token_and_the_rerun_the_workflow_token(self) -> None:
         self.assertEqual(self.STEP["env"]["READ_TOKEN"],
-                         "${{ steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}")
+                         # The spread mint's token first: it is whichever App has more left.
+                         "${{ steps.glaeda-token.outputs.token || steps.cmux-bot-token.outputs.token }}")
         with tempfile.TemporaryDirectory() as tmp:
             tokens = Path(tmp) / "tokens"
             self.run_step(self.STEP["run"], {**self.ENV, "READ_TOKEN": "app", "FAKE_GH_TOKEN_LOG": str(tokens)},
@@ -687,7 +710,7 @@ FAKE_RISK_GH = textwrap.dedent("""\
         sys.exit(1)
     if sys.argv[1:3] == ["pr", "view"]:
         print(os.environ.get("CURRENT_LABELS", ""))
-    elif ("--add-label" in sys.argv and os.environ.get("MISSING_LABELS")
+    elif (sys.argv[1:4] == ["api", "-X", "POST"] and sys.argv[4].endswith("/labels") and os.environ.get("MISSING_LABELS")
           and not any(c["args"][:2] == ["label", "create"] for c in calls)):
         sys.exit(1)
     """)
@@ -732,7 +755,8 @@ class RiskTierCalls(unittest.TestCase):
         for name in ("Grade the pull request", "Set the risk label"):
             with self.subTest(step=name):
                 _, step = workflow_step("risk-tier.yml", "evidence", name)
-                self.assertEqual(step["env"]["READ_TOKEN"], "${{ steps.glaeda-token.outputs.token }}")
+                self.assertEqual(step["env"]["READ_TOKEN"],
+                                 "${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}")
                 self.assertEqual(step["env"]["GH_TOKEN"], "${{ github.token }}")
         _, mint = workflow_step("risk-tier.yml", "evidence", "Mint the glaeda-route token")
         self.assertTrue(mint["continue-on-error"])
@@ -771,13 +795,15 @@ class RiskTierCalls(unittest.TestCase):
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", CURRENT_LABELS="risk:low")
         writes = [c for c in calls if c["args"][:2] != ["pr", "view"]]
         self.assertEqual([c["token"] for c in writes], ["workflow", "workflow"])
-        self.assertIn("--remove-label", writes[0]["args"])
-        self.assertIn("--add-label", writes[1]["args"])
+        # REST, not `gh pr edit` (it reads Projects (classic) fields GitHub refuses, so every edit failed).
+        self.assertEqual(writes[0]["args"][:4], ["api", "-X", "DELETE", f"repos/{REPO}/issues/7/labels/risk:low"])
+        self.assertEqual(writes[1]["args"][:4], ["api", "-X", "POST", f"repos/{REPO}/issues/7/labels"])
+        self.assertIn("labels[]=risk:normal", writes[1]["args"])
 
     def test_a_missing_label_is_created_then_added(self) -> None:
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", MISSING_LABELS="1")
         self.assertEqual(sum(c["args"][:2] == ["label", "create"] for c in calls), 4)
-        self.assertEqual(sum("--add-label" in c["args"] for c in calls), 2)
+        self.assertEqual(sum(c["args"][:3] == ["api", "-X", "POST"] for c in calls), 2)
 
     def test_a_refused_app_read_reads_the_labels_on_the_workflow_token(self) -> None:
         calls, _ = self.run_step("Set the risk label", READ_TOKEN="app", FAIL_READ_TOKEN="app",

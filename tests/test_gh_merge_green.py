@@ -399,7 +399,7 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists(), result.stderr)
 
-    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None):
+    def run_helper(self, directory, marker, *, check_name="ci-status", check_conclusion="success", extra_checks=(), extra_args=(), event_log=None, labels=(), cmux_next_runs=(("completed", "success", 1),), changed_files=("docs/README.md",), cmux_next_workflow=None, is_cross_repository=False, pr_fields=None, base="feat-cmux-next", full=True, rollup=(), rollup_head=HEAD, excuse=None, files_rest_fails=False, rollup_base=None, base_after=None, base_workflow=None, protected_paths=PROTECTED_PATHS, rollup_files_limit=None, terminate_after=None, terminate_when_gate_waits=False, rate_limit=None, check_paths=None, fast_gates_base=None, fast_gates_after=None, tip_sha=None, compare=None, reviews=None, reviews_final=None, fast_gates_runs=None, tip_shas=None, tip_reads=None, dispatch_run_ids=True, status_reads=None, mergeable_reads=None, helper_script=None):
         """full=True keeps a feat-cmux-next merge on the full gate (--full) these
         tests were written for; full=False runs the default fast gate, whose
         `gh pr view --json statusCheckRollup` read returns rollup. excuse=(status, output)
@@ -553,13 +553,14 @@ class InstalledHelperRegression(unittest.TestCase):
                + "; exit 0; fi\n" if files_rest_fails else "") +
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'pulls/42/files'; then "
             "printf '%s\\n' " + " ".join(shlex.quote(f) for f in changed_files) + "; exit 0; fi\n"
+            "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'cmux-next.yml?ref='; then touch \"$GATE_READY\"; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/contents/'; then printf '%s\\n' 'HTTP/2.0 200'; exit 0; fi\n"
             "if [ \"$1\" = api ]; then printf '%s\\n' '[]'; exit 0; fi\n"
             "exit 2\n"
         )
         gh.chmod(0o755)
         argv = [str(helper_script or ROOT / "scripts/gh-merge-green"), "manaflow-ai/cmux#42", *extra_args, "--squash"]
-        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0"}
+        env = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"], "MERGE_MARKER": str(marker), "GATE_READY": str(Path(directory) / "gate-ready"), "EVENT_LOG": str(event_log or Path(directory) / "events"), "MERGE_ARGS_LOG": str(Path(directory) / "merge-args"), "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1", "GH_MERGE_GREEN_CHECK_PATHS_INTERVAL": "0"}
         if reviews is not None:
             env["GH_MERGE_GREEN_REVIEWS"] = reviews
         if reviews_final is not None:
@@ -569,6 +570,12 @@ class InstalledHelperRegression(unittest.TestCase):
         # A caller's timeout: SIGTERM to the whole group while the gate still waits.
         process = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                    start_new_session=True)
+        if terminate_when_gate_waits:
+            # The base's workflow read is the helper's last read before the gate starts waiting.
+            # A fixed sleep raced a loaded runner that had not got that far (2026-11-28).
+            deadline = time.monotonic() + 60
+            while not Path(env["GATE_READY"]).exists() and process.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
         time.sleep(terminate_after)
         os.killpg(process.pid, signal.SIGTERM)
         stdout, stderr = process.communicate(timeout=60)
@@ -789,7 +796,7 @@ class InstalledHelperRegression(unittest.TestCase):
             marker = Path(directory) / "merged"
             result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=queued,
                                      cmux_next_runs=[("in_progress", None, 1)], extra_args=("--wait", "600"),
-                                     terminate_after=2)
+                                     terminate_after=1, terminate_when_gate_waits=True)
             self.assertNotEqual(result.returncode, 0, result.stderr)
             self.assertFalse(marker.exists())
             summary = [line for line in result.stderr.splitlines() if line.startswith("gh-merge-green:")]
@@ -2439,6 +2446,7 @@ class MergedHeadChecksRegression(unittest.TestCase):
             "if [ \"$1 $2 $3\" = 'x vp check' ] && [ -f vite.config.ts ] && [ ! -f ../config/vite-plus/check.ts ]; then\n"
             "  echo \"[UNRESOLVED_IMPORT] Could not resolve '../config/vite-plus/check' in $PWD/vite.config.ts\"; exit 1\n"
             "fi\n"
+            "if [ \"$1\" = install ] && [ -f INSTALL_NOTE ]; then echo \"Resolved, downloaded and extracted [2] from $PWD/package.json\"; fi\n"
             "if [ \"$1 $2 $3\" = 'x vp check' ] && ls BAD*.tsx >/dev/null 2>&1; then echo 'error: Formatting issues found'; for f in BAD*.tsx; do echo \"$PWD/$f\"; done; exit 1; fi\n"
         )
         bun.chmod(0o755)
@@ -2723,6 +2731,17 @@ class MergedHeadChecksRegression(unittest.TestCase):
             self.assertTrue(marker.exists())
             self.assertIn("base", result.stderr)
 
+    def test_bun_install_output_is_not_blamed_on_the_pr_on_a_red_base(self):
+        # cmux#79487 (2026-12-10): the merged tree's output held bun install's lines as well as vp check's, the
+        # base's held only vp check's, so a "package.json" bun install printed counted as a new vp red.
+        with tempfile.TemporaryDirectory() as directory:
+            result, marker, log = self.run_merge(
+                directory, {"webviews/Good.tsx": "x\n"},
+                base_files={"webviews/BAD.tsx": "x\n", "webviews/INSTALL_NOTE": "x\n"})
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            self.assertNotIn("not on the base", result.stderr)
+
     def test_a_new_vp_check_failure_on_a_red_base_still_refuses(self):
         with tempfile.TemporaryDirectory() as directory:
             result, marker, log = self.run_merge(
@@ -3001,6 +3020,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         fork=False,
         rest_merge_error=False,
         rest_quota=False,
+        busy_once=False,
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3014,6 +3034,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     #!/bin/sh
                     set -eu
                     printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
+                    if [ "{int(busy_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.busy" ]; then
+                      : > "$GH_FAKE_LOG.busy"
+                      echo "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds" >&2
+                      exit 1
+                    fi
                     if [ "$1" = pr ] && [ "$2" = view ]; then
                       if [ "{int(metadata_quota)}" = 1 ]; then
                         echo "GraphQL: {metadata_error}" >&2
@@ -3090,6 +3115,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                 "GH_FAKE_LOG": str(log),
                 "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                 "GH_MERGE_GREEN_TEST": "1",
+                "GH_MERGE_GREEN_BUSY_PAUSE": "0",
             })
             result = subprocess.run(
                 [str(helper), "example/repo#123", *merge_args],
@@ -3108,6 +3134,17 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(any("repos/example/repo/pulls/123/merge" in call for call in calls))
         self.assertTrue(any("sha=" + HEAD in call for call in calls))
         self.assertTrue(any("merge_method=squash" in call for call in calls))
+
+    def test_a_busy_gh_quota_slot_is_waited_out_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s. That is a wait, not an
+        # unreadable pull request: cmux#79487's merge refused "not green: cannot read" on it (2026-12-10).
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              busy_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read", result.stderr)
+        self.assertTrue(calls[0].startswith("pr view"))
+        self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
+        self.assertTrue(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
@@ -3163,5 +3200,33 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertFalse(any("pulls/123" in call for call in calls if call.startswith("api ")))
 
 
+# CI fast guards runs this file as three parallel steps (ci-guards.yml): alone it is the longest
+# guard (about 100 s; 200-330 s under the job's other workers on a shared pool VM), so it set the
+# job's wall time. GH_MERGE_GREEN_SHARD names one shard; "rest" is every class the other two do
+# not name, so a new class always runs. Unset, every test runs.
+SHARDS = {"installed-helper": ("InstalledHelperRegression",), "merged-head": ("MergedHeadChecksRegression",)}
+
+
+def load_tests(loader, tests, pattern):
+    shard = os.environ.get("GH_MERGE_GREEN_SHARD", "")
+    if not shard:
+        return tests
+    named = {name for names in SHARDS.values() for name in names}
+    if shard == "rest":
+        keep = lambda name: name not in named
+    elif shard in SHARDS:
+        keep = lambda name: name in SHARDS[shard]
+    else:
+        raise SystemExit(f"GH_MERGE_GREEN_SHARD={shard!r}: expected one of {sorted(SHARDS)} or 'rest'")
+    suite = unittest.TestSuite()
+    for case in globals().values():
+        if isinstance(case, type) and issubclass(case, unittest.TestCase) and case.__module__ == __name__ and keep(case.__name__):
+            suite.addTests(loader.loadTestsFromTestCase(case))
+    return suite
+
+
 if __name__ == "__main__":
-    unittest.main()
+    sys.path.insert(0, str(ROOT / "tests"))
+    import parallel_unittest
+
+    sys.exit(parallel_unittest.main())

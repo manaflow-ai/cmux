@@ -1,28 +1,40 @@
 # iOS in-app purchases
 
-The iOS app sells cmux personal plans through StoreKit 2. RevenueCat is not used. The web server is the source of truth: it verifies every Apple transaction, records every App Store Server Notification, applies the plan entitlement, and feeds analytics.
+The iOS apps sell cmux personal plans through StoreKit 2. RevenueCat is not used. The web server is the source of truth: it verifies every Apple transaction, records every App Store Server Notification, applies the plan entitlement, and feeds analytics.
 
 ## Products
 
-Personal plans only. Team stays web-only (per-seat, invoiced to a team).
+Personal plans only. Team stays web-only (per-seat, invoiced to a team). One price book for the web and the App Store (cmuxterm-hq RFD 0037a). The cmux-next apps (`com.cmux.app`, `dev.cmux.app.internal`) sell the cmux NEXT plans; each product grants exactly its own NEXT plan:
 
-| Plan | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% |
-| --- | --- | --- | --- | --- |
-| Go | $10/mo | $14.99/mo | $10.49 | $12.74 |
-| Pro | $50/mo | $74.99/mo | $52.49 | $63.74 |
-| Max | $200/mo | $299.99/mo | $209.99 | $254.99 |
+| Plan | Plan ID | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% | Allowance |
+| --- | --- | --- | --- | --- | --- | --- |
+| Plus | `next_plus` | $20/mo | $29.99/mo | $20.99 | $25.49 | 30,000 machine-minutes, 1 Chief |
+| Pro | `next_pro` | $50/mo | $74.99/mo | $52.49 | $63.74 | 75,000 machine-minutes, 2 Chiefs |
+| Max | `next_max` | $200/mo | $299.99/mo | $209.99 | $254.99 | 300,000 machine-minutes, 5 Chiefs |
+| Team | `team` | $60/seat/mo | web only | - | - | $25 pool a seat |
+
+The classic beta (`dev.cmux.app.beta`) sells the classic plans, which grant classic entitlements:
+
+| Plan | Plan ID | Web (Stripe) | iOS (App Store, USD base) | Net at 30% | Net at 15% |
+| --- | --- | --- | --- | --- | --- |
+| Go | `go` | $15/mo | $21.99/mo | $15.39 | $18.69 |
+| Pro | `pro` | $50/mo | $74.99/mo | $52.49 | $63.74 |
+| Max | `max` | $200/mo | $299.99/mo | $209.99 | $254.99 |
 
 The iOS price is the web price divided by 0.7 (Apple's first-year commission), rounded up to the next `.99` price point with a few dollars of margin. This matches what YouTube Premium, Spotify (historically), Tinder, and Bumble do: iOS buyers pay more so net revenue per plan is never below web. After a subscriber's first year, or under the Small Business Program, Apple takes 15% and the margin grows. Other storefronts use Apple's automatic equalization from the US base price.
 
-All products are auto-renewable, monthly, in one subscription group so upgrades and downgrades are Apple-managed (Max > Pro > Go, level 1 highest). No introductory offers or free trials.
+All products are auto-renewable, in one subscription group per app so upgrades and downgrades are Apple-managed (Max > Pro > Plus, or Max > Pro > Go, level 1 highest). NEXT plans are monthly only, as on the web. No introductory offers or free trials.
 
 Product IDs are prefixed with the bundle ID, so the App Store app and each TestFlight app own their products:
 
-- `<bundleId>.go.monthly`, `<bundleId>.pro.monthly`, `<bundleId>.max.monthly`
+- cmux-next apps: `<bundleId>.next_plus.monthly`, `<bundleId>.next_pro.monthly`, `<bundleId>.next_max.monthly`. The server never maps `go` to `next_plus`.
+- Classic app: `<bundleId>.go.monthly`, `<bundleId>.pro.monthly`, `<bundleId>.max.monthly`. These IDs still map to their classic plans in every bundle, so a subscriber renewing one of the old `com.cmux.app` products keeps it; the account-token route no longer lists them to the cmux-next apps.
 - Yearly, like the web prices (Pro $480/yr, Max $1,920/yr; Go is monthly only): `<bundleId>.pro.yearly`, `<bundleId>.max.yearly`. The account-token route lists them only to an app that sends `x-cmux-billing-periods: monthly,yearly`; every product entry carries `billingPeriod` (`monthly` | `yearly`). Older apps get monthly products only. Transactions and notifications map either ID to its plan; the grant runs until `expires_at`. Until the App Store yearly prices are set, a non-USD yearly charge is estimated at the monthly list price x 9.6.
 - App Store app: bundle `com.cmux.app` (Apple ID 6783338052), the App Store home of cmux-next. Beta: `dev.cmux.app.beta`. cmux INTERNAL, the cmux-next TestFlight build: `dev.cmux.app.internal` (Apple ID 6791408425); its products resolve once they exist in App Store Connect, and production answers it `purchases_unavailable` because it buys only in the Sandbox. Dev builds use a local StoreKit configuration file.
 
 Go is listed only when the server reports it enabled (the Go PostHog flag), same as web.
+
+A NEXT product's grant is mirrored in `cmuxNextPlan` (and `cmuxPlan` while no classic plan holds it), combined with a Stripe NEXT subscription, the higher plan winning; a classic product's grant goes to `cmuxPlan` as before. The two families are picked separately, so a NEXT subscription never counts as a classic plan or the reverse.
 
 ## Account linking
 
@@ -59,7 +71,7 @@ The server tells the two cases apart with one Sandbox probe per bundle per cron 
 
 The cron response carries `productionApi: { <bundleId>: "ok" | "locked_until_release" | "unauthorized" }` for every bundle it asked Production about. The admin `GET /api/admin/subscriptions/analytics` adds `billingHealth.appleServerApiProduction` for `com.cmux.app`, probed live (the report waits at most 3 s for it) and cached for 5 minutes: `ok`, `locked_until_release`, `unauthorized`, `not_configured` (no key) or `unknown` (Apple could not be asked).
 
-`GET /api/billing/plan` adds `billingSource` (`stripe` | `apple` | `none`) and `manageUrl` (`https://apps.apple.com/account/subscriptions` for Apple). For an App Store subscriber with no recoverable Stripe subscription, `billingManagement` is `external`, a value every installed client already decodes. Personal Stripe checkout redirects an App Store subscriber to `/dashboard/billing`, and the pricing and billing pages show "Manage in the App Store" instead of Stripe checkout.
+`GET /api/billing/plan` adds `billingSource` (`stripe` | `apple` | `none`) and `manageUrl` (`https://apps.apple.com/account/subscriptions` for Apple). For an App Store subscriber with no recoverable Stripe subscription, `billingManagement` is `external`, a value every installed client already decodes. Personal Stripe checkout redirects an App Store subscriber to `/dashboard/billing`, and the pricing and billing pages show "Manage in the App Store" instead of Stripe checkout. "App Store subscriber" here includes a subscription that grants nothing right now but can still charge; see Double billing.
 
 The same handler serves Production and Sandbox payloads; the `environment` field selects the App Store Server API host.
 
@@ -80,6 +92,32 @@ Only the purchaser gets the plan, never their family members. Family Sharing mus
 
 Each refusal logs `apple_iap.family_shared_refused`. `PURCHASED` transactions behave as before.
 
+## Double billing
+
+One cmux account must never pay for a personal plan through both Stripe and the App Store. Each side refuses the other, and anything that still gets through is recorded.
+
+Personal plans come in two families: classic (`go`, `pro`, `max`) and cmux NEXT (`next_plus`, `next_pro`, `next_max`). A person may hold one plan of each family, so only two subscriptions of the same family bill twice (`personalPlanFamily` in `services/billing/doubleBilling.ts`). Every rule below applies to both families: Stripe NEXT checkout (`stripeNextPlanCheckout`) refuses an App Store NEXT subscriber the way classic checkout refuses an App Store classic subscriber; the account-token route refuses a cmux-next app's App Store purchase to a user with an active Stripe NEXT (or, as before, classic) subscription; an App Store purchase expires only that user's open Checkout sessions of its own family; and incidents pair a Stripe and an App Store subscription only within one family. A classic App Store plan never blocks a Stripe NEXT checkout, nor a NEXT App Store plan a classic checkout.
+
+An App Store subscription "may bill" when it is a Production row for a personal plan in `active`, `grace_period`, or `billing_retry` and either its paid period or grace period has not ended, or its auto-renew is on (or unknown) and its expiry is less than 60 days ago (Apple's longest billing retry; a row still in billing retry past that only means a missed `EXPIRED`). It does not have to grant a plan: a billing-retry row past its grace period grants nothing, but Apple charges again the moment a retry succeeds. Sandbox rows never count, because Sandbox purchases are free. `services/billing/doubleBilling.ts` owns this rule (`appleSubscriptionMayBill`).
+
+- **Personal Stripe checkout** (`/api/billing/checkout`, GET and the native POST) checks this first, before the portal routing for an existing Stripe subscription (the portal would let an unpaid or cancelling Stripe subscription be paid or renewed next to the App Store one), and refuses whenever the user has an App Store subscription that may bill, or `billingSource` is `apple`, and redirects to `/dashboard/billing` (POST: `flow: "dashboard"`). A failed read of the App Store rows fails the checkout. The pricing pages, the in-app pricing page, and the dashboard billing screen show "Manage in the App Store" for the same users (`appStoreSubscription` on the dashboard's personal plan status), so no checkout button is offered. Changing an existing Stripe subscription through the portal is unaffected.
+- **App Store purchase**: the account-token route answers `eligible: false`, `stripe_subscription_active`, to a user with an active Stripe personal subscription (see Server API).
+- **Team checkout** is a different product billed to the team, so a personal App Store plan does not block it. When the buyer has an App Store subscription that may bill, the payment page says the Team plan does not cancel it and how to cancel it, the native POST adds `warning: "app_store_subscription_active"` and `warningAction` (the App Store subscriptions URL), and `cmux_billing_checkout_routed` records `decision: "app_store_warning"`. Whether to block a team plan for a team whose only member holds an App Store plan of the same or a higher tier is an open product decision.
+- **Open Stripe Checkout sessions.** A Stripe Checkout session stays open for 24 hours and completes regardless of what the user bought meanwhile. When the app-posted transaction route or an applied App Store notification records a subscription that may bill and whose billing period started within the last 24 hours (a purchase, renewal, resubscribe or recovery; open sessions can only predate it, since checkout refuses new ones), the server, after responding, expires every open personal-plan Checkout session of that user (open sessions created in the last 24 hours whose `client_reference_id` and `metadata.stackUserId` name the user; matched by user rather than Stripe customer because a first purchase starts checkout with only an email). Team sessions stay open. A failure (Stripe unreachable, a session that completed meanwhile) is logged and alerted and never fails the App Store path; it is not retried; the incident check below covers a session that completes first. The account-token route does not expire sessions: the app fetches it whenever the plans screen opens, so it would cancel a web checkout the user is in the middle of just because they opened the app, and it would add a Stripe call to every paywall load. The purchase itself is the right moment.
+- **Incidents.** A session can still complete in the seconds before its expiry lands, and a paywall can be stale. So the Stripe webhook (`checkout.session.completed` for a personal plan, `customer.subscription.created` or `.updated` for an active personal subscription, which covers a lapsed one paid again in the portal), the app-posted transaction route, and every applied App Store notification check the user for both an active personal Stripe subscription (`active`, `trialing`, `past_due`; Founder's Edition excluded) and an App Store subscription that may bill. Each such pair opens a row in `billing_double_subscription_incidents`, logs `billing: double subscription detected`, reports a `DoubleBillingDetectedError` to the error tracker (`subsystem: billing`), and sends the PostHog event `billing_double_subscription_detected` (properties `incident_id`, `detected_by`, `stripe_subscription_id`, `stripe_plan_id`, `stripe_status`, `apple_original_transaction_id`, `apple_plan_id`, `apple_status`, `apple_environment`, `apple_auto_renew_enabled`). A repeat detection only updates the row. The check never fails or retries a purchase, and nothing is refunded or cancelled automatically; that is a support decision.
+- **Daily scan.** `GET /api/cron/billing-double-subscriptions` (Vercel cron, `CRON_SECRET`, 06:53 UTC) checks every user with a Production App Store row and an active personal Stripe row, opens incidents for new pairs, resolves open incidents whose pair no longer bills twice (a user whose check failed keeps theirs, and an incident detected after the scan started stays open), and sends `billing_double_subscription_scan` with the counts. `GET /api/admin/subscriptions/double-billing` (admin; `status=open|all`, `limit` 1-500) lists the incidents.
+- **Not prevented:** an App Store purchase made outside the app (a resubscribe from iOS Settings, an offer code) never asks the account-token route, so only the incident check catches it; and a Stripe session can complete in the seconds between the App Store purchase and its expiry. We cannot cancel or refund an App Store subscription ourselves.
+- **Not detected:** whether the Apple ID on a device already pays for another cmux account's subscription. The account-token request carries nothing that identifies the Apple ID, and a repeat purchase in the same subscription group on the same Apple ID is an Apple-managed plan change, not a second charge (the subscription moves to the buyer; see Account linking). So there is no `apple_subscription_other_account` reason.
+
+## Client requirements
+
+The iOS app must meet these for the server-side guards above to hold:
+
+- **Re-fetch eligibility right before every purchase.** Call `POST /api/billing/apple/account-token` immediately before `Product.purchase(options:)`, not only when the paywall loads, and buy only if that response says `eligible: true` and lists the product. A paywall can stay open while the user subscribes on the web in another app; eligibility read when it loaded is stale. On `eligible: false`, show the reason's message (`stripe_subscription_active`: manage the plan on the web; `team_billing`: billed through the team) instead of buying.
+- Pass the `appAccountToken` from that same response to the purchase.
+- Post every transaction to `POST /api/billing/apple/transactions` as described in Server API, including at launch for unfinished transactions, so the server sees an App Store purchase (and runs the double billing check) even if notifications are delayed.
+- Never show or link Stripe checkout from the App Store build; personal plans there are App Store only.
+
 ## Data (Drizzle, Postgres)
 
 - `apple_account_tokens`: `user_id` (pk), `app_account_token` (uuid, unique), `created_at`.
@@ -89,7 +127,9 @@ Each refusal logs `apple_iap.family_shared_refused`. `PURCHASED` transactions be
 
 - `apple_notification_history_cursors`: `bundle_id`, `environment` (primary key together), `next_start_at` (where the next backfill window starts, before the overlap), `window_start_at`, `window_end_at`, `pagination_token` (set while a window is partly read), `retryable_runs` (consecutive runs stopped by a retryable verification failure on the current page), `updated_at`.
 
-Migrations: `web/db/migrations/20261002120000_apple_in_app_purchases`, `web/db/migrations/20261113120000_apple_iap_recheck_backfill`.
+- `billing_double_subscription_incidents`: `id` (uuid pk), `user_id`, `stripe_subscription_id`, `apple_original_transaction_id` (unique together), `stripe_plan_id`, `stripe_status`, `apple_plan_id`, `apple_status`, `apple_environment`, `apple_auto_renew_enabled`, `first_detected_by` / `last_detected_by` (`stripe_checkout` | `stripe_subscription` | `apple_transaction` | `daily_scan`), `first_detected_at`, `last_detected_at`, `resolved_at` (set by the daily scan; a new detection clears it). See Double billing.
+
+Migrations: `web/db/migrations/20261002120000_apple_in_app_purchases`, `web/db/migrations/20261113120000_apple_iap_recheck_backfill`, `web/db/migrations/20261116120000_apple_iap_carried_plan`, `web/db/migrations/20261201140000_billing_double_subscription_incidents`.
 
 ## Entitlement
 
@@ -117,7 +157,7 @@ The iOS app sends client events (`ios_paywall_viewed`, `ios_purchase_started`, `
 
 ## Plan allowances
 
-App Store and web subscribers get the same allowances, each reset by its own subscription period (App Store: newest transaction's purchase date to expiry, extended by a grace period; a yearly subscription resets monthly from its start date). Go: 40 VM-hours, one running machine, two saved; always enforced.
+App Store and web subscribers get the same allowances, each reset by its own subscription period (App Store: newest transaction's purchase date to expiry, extended by a grace period; a yearly subscription resets monthly from its start date). Go: one saved Cloud VM (running or paused), up to 8 vCPU / 16 GiB, no monthly hour cap (`web/services/vms/README.md`). NEXT plans: the machine-minutes in the table above.
 
 The Pro and Max allowances below are **off by default**: https://cmux.com/pricing promises no hour limits, so without `CMUX_VM_PLAN_BUDGETS=on` no Pro or Max user gets a compute-hour or disk limit and the 402 refusals never fire. With the switch on: Pro: 375 compute-hours and 160 GB of disk across saved machines. Max: 1,500 compute-hours and 640 GB. A compute-hour is 1 vCPU with 2 GB of memory running for one hour (a machine draws `max(vCPUs, memory GB / 2)` units). Create, resume, fork, and restore refuse with 402 `vm_compute_budget_reached` (with the reset date) when the compute-hours are used up, and create or disk growth refuses with 402 `vm_storage_budget_reached`; the minute job pauses running Pro and Max machines at the limit. Founder's Edition, operator plan grants, and Team have no allowance (an operator grant to a user who also holds a Pro or Max subscription is metered by that subscription). A machine is metered at its current recorded shape, so resizing a machine also re-rates its earlier runtime in the period. `CMUX_VM_PLAN_BUDGETS=on` turns them on.
 
@@ -133,14 +173,20 @@ Subscription group "cmux Plans" (localized name "cmux", en-US and ja) per app, a
 
 | Product ID | ASC ID | Level | USD |
 | --- | --- | --- | --- |
-| `com.cmux.app.max.monthly` | 6818444182 | 1 | 299.99 |
-| `com.cmux.app.pro.monthly` | 6818444960 | 2 | 74.99 |
-| `com.cmux.app.go.monthly` | 6818445194 | 3 | 14.99 |
+| `com.cmux.app.next_max.monthly` | to create | 1 | 299.99 |
+| `com.cmux.app.next_pro.monthly` | to create | 2 | 74.99 |
+| `com.cmux.app.next_plus.monthly` | to create | 3 | 29.99 |
+| `dev.cmux.app.internal.next_max.monthly` | to create | 1 | 299.99 |
+| `dev.cmux.app.internal.next_pro.monthly` | to create | 2 | 74.99 |
+| `dev.cmux.app.internal.next_plus.monthly` | to create | 3 | 29.99 |
+| `com.cmux.app.max.monthly` | 6818444182 | 1 | 299.99 (to take off sale) |
+| `com.cmux.app.pro.monthly` | 6818444960 | 2 | 74.99 (to take off sale) |
+| `com.cmux.app.go.monthly` | 6818445194 | 3 | 14.99 (to take off sale) |
 | `dev.cmux.app.beta.max.monthly` | 6818446208 | 1 | 299.99 |
 | `dev.cmux.app.beta.pro.monthly` | 6818447766 | 2 | 74.99 |
-| `dev.cmux.app.beta.go.monthly` | 6818447955 | 3 | 14.99 |
+| `dev.cmux.app.beta.go.monthly` | 6818447955 | 3 | 21.99 (App Store Connect still at 14.99 until changed) |
 
-Group IDs: `com.cmux.app` 22433557, `dev.cmux.app.beta` 22433386. Display names "cmux Max", "cmux Pro", "cmux Go" (en-US and ja). Descriptions, en-US / ja: Max "Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM" / "クラウドVM最大5台で80 vCPU・160 GB RAMを共有"; Pro "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM" / "クラウドVM最大5台で20 vCPU・40 GB RAMを共有"; Go "1 Cloud VM with 40 VM-hours a month" / "クラウドVM 1台、月40 VM時間". The VM resources are one pool shared by the plan's VMs, not a per-VM allowance; App Store Connect descriptions must use this pooled wording.
+Group IDs: `com.cmux.app` 22433557, `dev.cmux.app.beta` 22433386. Display names "cmux Max", "cmux Pro", "cmux Go" (en-US and ja). Descriptions, en-US / ja: Max "Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM" / "クラウドVM最大5台で80 vCPU・160 GB RAMを共有"; Pro "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM" / "クラウドVM最大5台で20 vCPU・40 GB RAMを共有"; Go "1 Cloud VM with up to 8 vCPUs and 16 GB RAM" / "クラウドVM 1台、最大8 vCPU・16 GB RAM" (App Store Connect still shows the old "40 VM-hours" text until changed). NEXT, to create: Plus "30,000 machine-minutes a month and 1 Chief" / "毎月30,000マシン分とChief 1体"; Pro "75,000 machine-minutes a month and 2 Chiefs" / "毎月75,000マシン分とChief 2体"; Max "300,000 machine-minutes a month and 5 Chiefs" / "毎月300,000マシン分とChief 5体", display names "cmux Plus", "cmux Pro", "cmux Max". The VM resources are one pool shared by the plan's VMs, not a per-VM allowance; App Store Connect descriptions must use this pooled wording.
 
 The products are in `MISSING_METADATA` until each gets an App Review screenshot of the paywall. The first subscriptions for an app must be submitted with an app version.
 

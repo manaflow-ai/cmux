@@ -26,9 +26,18 @@ on:
 run-name: >-
   ${{ github.event_name == 'workflow_dispatch' && inputs.pr_head_sha != '' && format('cmux NEXT DEV candidate · {0} · source {1}', inputs.pr_head_sha, inputs.source_run_id) || github.event_name == 'workflow_dispatch' && format('cmux NEXT DEV daily · publish {0}', inputs.source_run_id) || 'cmux NEXT DEV daily' }}
 
+# The source workflow and the backstop can both hand off one source run.
+# Serialize copies of that source while letting newer sources and candidates
+# proceed independently. If one copy fails, the pending copy can still retry.
+concurrency:
+  group: ${{ inputs.pr_head_sha == '' && format('cmux-next-dev-publish-source-{0}', inputs.source_run_id) || format('cmux-next-dev-publish-candidate-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 permissions: {}
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # Keep the source workflow pinned in the receipt and resolver checks.
   SOURCE_WORKFLOW_PATHS: .github/workflows/cmux-next.yml
 
@@ -36,7 +45,7 @@ jobs:
   sign:
     needs: rcodesign
     # The source run is checked again by id in the first step.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.rcodesign.outputs.sha256 != ''
     name: Sign cmux NEXT DEV
     # No concurrency group: a group keeps one pending run and replaces it with
     # each newer handoff, so while the signer waited for a runner every newer
@@ -52,7 +61,7 @@ jobs:
     # temporary directory). The Mac jobs check its output: verify runs codesign
     # on the archive publish ships, and tip runs it before building the DMG.
     # 4 vCPU: packing the app with deflate is CPU-bound.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 30
     permissions:
       actions: read
@@ -64,6 +73,7 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
@@ -79,8 +89,13 @@ jobs:
       TIP_APP_FLOOR_SHA: df21458196edaaf3de5192da56ecd2a315aacae7
       # A source run may have unrelated red checks while its app-producing Mac
       # job succeeded. Those independent reds must not suppress this channel.
+      # Every job name in cmux-next.yml that uploads cmux-next-dev-daily-unsigned-<sha>. A daily run whose
+      # only successful compile was the build-fleet one went unpublished: run 48664265227 (ce59a9f76bb6) built
+      # its app on 2026-12-11 and the publisher skipped it ("no successful app-producing job").
+      # The build-fleet name is cmux-next.yml's dev-release-fleet job (feat-cmux-next).
       SOURCE_APP_PRODUCER_JOBS: |-
         cmux NEXT DEV Release compile
+        cmux NEXT DEV Release compile (build fleet)
         cmux app scheme compile (Debug)
         cmux-next Release compile (Xcode 26)
     steps:
@@ -91,20 +106,36 @@ jobs:
       # 40298877772 failed in "Resolve the source run" with "API rate limit
       # exceeded for installation"). No App (a fork) or a failed mint leaves it
       # empty, and GITHUB_TOKEN reads as before.
+      - name: Check out the App token spread action
+        # Why: .github/actions/app-token-spread (mint on both Apps, spend the fuller one).
+        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
+          persist-credentials: false
+
       - name: Mint the source-run read token
         id: read-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          # The CI pool first (quota-goblin-9008/9009) when one has 500 calls left, then the fuller App.
+          pool-tokens: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
           permission-contents: read
 
       - name: Checkout the gh token wrapper from main
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -238,7 +269,7 @@ jobs:
 
       - name: Checkout trusted signing and updater scripts
         if: steps.source-artifact.outputs.archive != ''
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -351,6 +382,20 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # "Checkout trusted signing and updater scripts" checks out into the job's root and
+      # deletes .app-token-spread, and the read-token mint's post step (which revokes both
+      # App tokens) runs from that directory. Put it back so the revoke runs.
+      - name: Restore the App token spread action for its token revoke
+        if: always() && steps.read-token.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
+          persist-credentials: false
+
   # Cancels older publish runs this one supersedes before their Mac jobs
   # start (scripts/ci/cmux_next_dev_publish_supersede.py has the rule). On
   # 2026-11-09 13:30Z seven publish runs were open, each with its Linux jobs
@@ -372,7 +417,7 @@ jobs:
     needs: sign
     # A candidate (pr_head_sha) publishes nothing, so it supersedes nothing.
     if: needs.sign.outputs.signed == 'true' && inputs.pr_head_sha == ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     continue-on-error: true
     permissions:
@@ -380,7 +425,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout the supersede script from main
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -414,7 +459,7 @@ jobs:
     needs: sign
     if: needs.sign.outputs.signed == 'true'
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 7
     # Reads the queue janitor's pool snapshot (e2e_runner_pool.py's budget)
     # and the owned runners through the routing App's own budget.
@@ -437,19 +482,24 @@ jobs:
       attempt: ${{ steps.cloud.outputs.attempt }}
       # 'true' when every Blacksmith macOS 26 label shows dead: `cloud` then starts nothing.
       cloud_dead: ${{ steps.cloud.outputs.dead }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Only main's own dispatch of this workflow (the sign job's condition)
       # is offered an owned Mac, and only on its first attempt.
       - name: Checkout pool helper
         if: github.repository_owner == 'manaflow-ai'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: |
             scripts/ci/classic_nightly_build_runner.py
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
+            scripts/ci/warm_distance.py
             scripts/ci/simple_pool_picker.py
+            scripts/ci/mac_grants.py
+            .github/actions/app-token-spread/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -460,10 +510,12 @@ jobs:
         if: github.repository_owner == 'manaflow-ai' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -472,10 +524,12 @@ jobs:
         if: steps.route-token.outcome == 'failure'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
 
       # The Blacksmith macOS 26 label with a moving queue (the queue janitor's snapshot and the one
@@ -542,16 +596,16 @@ jobs:
           # owned Mac, and tip-dmg-build takes Blacksmith macOS.
           # The owned pool the configuration names (no API read), for a dead Blacksmith macOS 26.
           owned="$(pick 1 --owned-fallback)" || owned=""
-          case "$owned" in glaeda-*) ;; *) owned="" ;; esac
+          case "$owned" in glaeda-*|mac-std|mac-light|mac-gui) ;; *) owned="" ;; esac
           label="$(pick 2 --wait-owned)" || label=""
           if [ "${CLOUD_DEAD:-}" = "true" ] && [ -n "$owned" ]; then
             case "$label" in
-              glaeda-*) ;;
+              glaeda-*|mac-std|mac-light|mac-gui) ;;
               *) echo "Every Blacksmith macOS 26 label is taking a breather (picker said '${label:-nothing}'); verify and tip-dmg-build wait on $owned."; label="$owned" ;;
             esac
           fi
           case "$label" in
-            glaeda-*) dmg_label="$label" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) dmg_label="$label" ;;
             *)
               echo "No two owned Macs to take or wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes tip-dmg-build."
               dmg_label=""
@@ -561,7 +615,7 @@ jobs:
               ;;
           esac
           case "$label" in
-            glaeda-*) ;;
+            glaeda-*|mac-std|mac-light|mac-gui) ;;
             *) echo "No owned Mac to wait on (picker said '${label:-nothing}'); Blacksmith macOS 26 takes verify."; label="" ;;
           esac
           # verify (1.5 min of work) takes an owned label with an idle runner that no queued job
@@ -571,7 +625,7 @@ jobs:
           # (the download-bound rule above) and Xcode pin; tip-dmg-build keeps its own pick.
           free="$(pick 1 --free-now)" || free=""
           case "$free" in
-            glaeda-*) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
+            glaeda-*|mac-std|mac-light|mac-gui) echo "verify takes $free: an idle owned runner with no job queued on its labels."; label="$free" ;;
           esac
           echo "label=$label" >> "$GITHUB_OUTPUT"
           echo "dmg_label=$dmg_label" >> "$GITHUB_OUTPUT"
@@ -631,6 +685,7 @@ jobs:
       contents: read
     outputs:
       verified: ${{ steps.check.outputs.verified }}
+      archive_sha256: ${{ steps.check.outputs.archive_sha256 }}
     env:
       APP_NAME: cmux NEXT DEV
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
@@ -649,7 +704,7 @@ jobs:
           fi
 
       - name: Checkout trusted verification scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -681,6 +736,9 @@ jobs:
           scripts="$PWD/scripts"
           entitlements="$PWD/cmux.next-dev.entitlements"
           cd "$VERIFY_DIR"
+          receipt="$(cat "signed-handoff/$APP_ARCHIVE_NAME.sha256")"
+          digest="${receipt%% *}"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ && "$receipt" == "$digest  $APP_ARCHIVE_NAME" ]] || { echo "invalid signed archive receipt" >&2; exit 1; }
           (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           mkdir -p signed
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
@@ -695,7 +753,8 @@ jobs:
             --archs "$(lipo -archs "$APP_PATH/Contents/MacOS/cmux")" \
             --require-signed
           mkdir -p tested
-          cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tested/tested.sha256
+          printf '%s\n' "$receipt" > tested/tested.sha256
+          echo "archive_sha256=$digest" >> "$GITHUB_OUTPUT"
           echo "verified=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload the tested digest
@@ -729,24 +788,32 @@ jobs:
     # lease outlives the publish step's own timeout on R2's clock, so it is
     # never taken from a run that is still writing.
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     # Room for one wait of up to an hour for the API budget's reset (below).
     timeout-minutes: 75
     permissions:
       contents: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       RELEASE_TAG: cmux-next-dev
       APP_ARCHIVE_NAME: cmux-NEXT-DEV.zip
       SOURCE_SHA: ${{ needs.sign.outputs.source_sha }}
+      VERIFIED_SHA256: ${{ needs.verify.outputs.archive_sha256 }}
     steps:
+      - name: Make a fresh publication directory
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d "$RUNNER_TEMP/cmux-next-dev-publish.XXXXXX")"
+          echo "PUBLISH_ARCHIVE_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Download the signed app
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-next-dev-daily-signed
-          path: signed-handoff
+          path: ${{ env.PUBLISH_ARCHIVE_DIR }}
 
       - name: Checkout the gh token wrapper from main
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -785,11 +852,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "sign job gave no source SHA" >&2; exit 1; }
-          cp "signed-handoff/$APP_ARCHIVE_NAME" "$RUNNER_TEMP/$APP_ARCHIVE_NAME"
-          (cd signed-handoff && shasum -a 256 "$APP_ARCHIVE_NAME") > "$RUNNER_TEMP/$APP_ARCHIVE_NAME.sha256"
+          [[ "$VERIFIED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "verify job gave no archive digest" >&2; exit 1; }
+          cd "$PUBLISH_ARCHIVE_DIR"
+          receipt="$(shasum -a 256 "$APP_ARCHIVE_NAME")"
+          [[ "$receipt" == "$VERIFIED_SHA256  $APP_ARCHIVE_NAME" ]] || { echo "the publication archive differs from the verified archive" >&2; exit 1; }
+          printf '%s\n' "$receipt" > "$APP_ARCHIVE_NAME.sha256"
 
       - name: Checkout trusted R2 scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -837,7 +907,7 @@ jobs:
           LEASE_OWNER: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/$APP_ARCHIVE_NAME"
+          archive="$PUBLISH_ARCHIVE_DIR/$APP_ARCHIVE_NAME"
           notes="$(cat <<EOF
           Rolling cmux NEXT DEV Release build from feat-cmux-next commit $SOURCE_SHA.
 
@@ -987,6 +1057,13 @@ jobs:
           write
           echo "Published $RELEASE_TAG for $SOURCE_SHA"
 
+      - name: Remove the publication directory
+        if: always()
+        run: |
+          if [[ "${PUBLISH_ARCHIVE_DIR:-}" == "$RUNNER_TEMP"/cmux-next-dev-publish.* ]]; then
+            rm -rf -- "$PUBLISH_ARCHIVE_DIR"
+          fi
+
   # The tip feed (Leo, 2026-10-24: "a separate app ... that is able to just
   # track the latest tip"). cmux NEXT DEV reads it with Sparkle and installs
   # each build by itself; deltas from the last builds keep a pull small.
@@ -1068,7 +1145,7 @@ jobs:
           fi
 
       - name: Checkout trusted feed scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -1077,7 +1154,7 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      # The download, unpack and DMG happen in a new directory, removed in
+      # The feed check, download, unpack and DMG happen in a new directory, removed in
       # the always() step below, never in the reused workspace.
       - name: Make a fresh work directory
         run: |
@@ -1087,12 +1164,6 @@ jobs:
           mkdir -p "$dir"
           echo "TIP_WORK_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Download the signed app
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-next-dev-daily-signed
-          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
-
       # Never roll the feed back (tip-deltas fetches the delta bases later).
       - name: Read the live tip feed
         id: feed
@@ -1100,7 +1171,6 @@ jobs:
           set -euo pipefail
           scripts="$PWD/scripts"
           cd "$TIP_WORK_DIR"
-          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           [[ "$TIP_BUILD" =~ ^[0-9]+$ ]] || { echo "tip build '$TIP_BUILD' is not a number" >&2; exit 1; }
           if [[ -n "${PR_HEAD_SHA:-}" ]]; then
             echo "Candidate $PR_HEAD_SHA: a DMG for this run's artifact only; the feed is not read"
@@ -1123,7 +1193,14 @@ jobs:
           fi
           echo "fresh=true" >> "$GITHUB_OUTPUT"
 
-      # The signed archive the sign job made (its sha256 was checked above).
+      - name: Download the signed app
+        if: steps.feed.outputs.fresh == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-next-dev-daily-signed
+          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
+
+      # Verify the signed archive before any unpack or DMG work.
       # Apple's codesign check of it is verify's: tip publishes this DMG only
       # after verify passed, for the digest verify tested.
       - name: Build the tip DMG
@@ -1132,11 +1209,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$TIP_WORK_DIR"
+          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           mkdir -p signed tip-unsigned
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
           dmg_root="$TIP_WORK_DIR/dmg-root"
           mkdir -p "$dmg_root"
-          /usr/bin/ditto "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
+          # Both directories are in this attempt’s fresh work directory; rename the app in place.
+          mv "signed/$APP_NAME.app" "$dmg_root/$APP_NAME.app"
           ln -s /Applications "$dmg_root/Applications"
           hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$dmg_root" -format ULMO -ov "tip-unsigned/$TIP_DMG_NAME"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-unsigned/built-from.sha256
@@ -1171,9 +1250,10 @@ jobs:
     # after checking its sha256 against this job's output.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     name: Build the signer
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_m || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
     outputs:
       sha256: ${{ steps.digest.outputs.sha256 }}
@@ -1181,8 +1261,40 @@ jobs:
       # attempt, so the artifact name travels with them.
       artifact: rcodesign-${{ github.run_attempt }}
     steps:
+      - name: Check whether this source already published
+        id: publication
+        if: inputs.pr_head_sha == '' && github.run_attempt == 1
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        with:
+          script: |
+            const source = process.env.SOURCE_RUN_ID;
+            if (!/^[0-9]+$/.test(source)) return;
+            const title = `cmux NEXT DEV daily · publish ${source}`;
+            const { owner, repo } = context.repo;
+            const { data: { workflow_runs: runs } } = await github.rest.actions.listWorkflowRuns({
+              owner, repo, workflow_id: 'cmux-next-dev-daily.yml',
+              branch: 'main', event: 'workflow_dispatch', status: 'completed', per_page: 100,
+            });
+            for (const run of runs) {
+              if (run.id === context.runId || (run.display_title !== title && run.name !== title)) continue;
+              const { data: { jobs } } = await github.rest.actions.listJobsForWorkflowRun({
+                owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+              });
+              const succeeded = (name) => jobs.some((job) => job.name === name && job.conclusion === 'success');
+              if (succeeded('Publish cmux NEXT DEV') && succeeded('Publish the cmux NEXT DEV tip feed')) {
+                core.notice(`Source run ${source} already published both channels in run ${run.id}`);
+                core.setOutput('published', 'true');
+                return;
+              }
+            }
+
       - name: Checkout trusted build scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: steps.publication.outputs.published != 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -1190,6 +1302,7 @@ jobs:
 
       - name: Restore the signer
         id: cache
+        if: steps.publication.outputs.published != 'true'
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/rcodesign
@@ -1197,7 +1310,7 @@ jobs:
 
       # The runner image's rustup only; never a fetched installer script.
       - name: Set up Rust
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -1206,17 +1319,19 @@ jobs:
           dirname "$(rustup which --toolchain 1.95.0 cargo)" >> "$GITHUB_PATH"
 
       - name: Build rcodesign with our patch
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.publication.outputs.published != 'true' && steps.cache.outputs.cache-hit != 'true'
         run: ./scripts/ci/build-rcodesign.sh "$RUNNER_TEMP/rcodesign"
 
       - name: Digest the signer
         id: digest
+        if: steps.publication.outputs.published != 'true'
         run: |
           set -euo pipefail
           "$RUNNER_TEMP/rcodesign/rcodesign" --version
           echo "sha256=$(sha256sum "$RUNNER_TEMP/rcodesign/rcodesign" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the signer
+        if: steps.publication.outputs.published != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: rcodesign-${{ github.run_attempt }}
@@ -1240,7 +1355,7 @@ jobs:
     # one Ed25519 signature (scripts/ci/tip_appcast_linux.py), so the notary
     # wait never holds a Mac and no signing secret reaches one. tip-deltas
     # checks the published DMG with Apple's stapler and spctl.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1267,7 +1382,7 @@ jobs:
       SIGNER_SHA256: ${{ needs.rcodesign.outputs.sha256 }}
     steps:
       - name: Checkout trusted signing and feed scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -1323,9 +1438,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/rcodesign-notarize-dmg-dev.sh "tip-unsigned/$TIP_DMG_NAME"
-          # The archive name carries the build so each item keeps its own URL.
-          mkdir -p tip-new
-          cp "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
 
       # The full DMG alone: no previous archives, so no deltas (tip-deltas
       # adds them once tip has published this item). The script refuses an
@@ -1344,7 +1456,7 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "the sign job named no pull request" >&2; exit 1; }
           name="cmux-next-candidate-pr$PR_NUMBER-$PR_HEAD_SHA"
           mkdir -p candidate-out
-          cp "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
+          mv "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" candidate-out/built-from.sha256
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "Candidate DMG for #$PR_NUMBER at $PR_HEAD_SHA: artifact $name" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1368,7 +1480,9 @@ jobs:
           RELEASE_NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ needs.sign.outputs.source_sha }}
         run: |
           set -euo pipefail
-          mkdir -p tip-out
+          # The archive name carries the build so each item keeps its own URL.
+          mkdir -p tip-new tip-out
+          mv "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
           python3 scripts/ci/tip_appcast_linux.py SPARKLE_PRIVATE_KEY "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" \
             "signed-handoff/$APP_ARCHIVE_NAME" "$APP_NAME" "$DOWNLOAD_URL_PREFIX" "$RELEASE_NOTES_URL" "$TIP_BUILD" \
             "tip-out/$TIP_APPCAST"
@@ -1380,7 +1494,7 @@ jobs:
           # What tip publishes: the stapled DMG, the appcast, and the digest of
           # the archive the DMG holds (tip compares it with verify's).
           mkdir -p tip-handoff-out
-          cp "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
+          mv "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-handoff-out/built-from.sha256
           echo "handoff=cmux-next-dev-tip-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "run_tag=$TIP_RUN_TAG" >> "$GITHUB_OUTPUT"
@@ -1418,7 +1532,7 @@ jobs:
     # so an older build can never overwrite a newer one.
     environment: release
     # Linux: only R2 writes are left here.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404"]'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -1442,7 +1556,7 @@ jobs:
       TIP_KEEP: "3"
     steps:
       - name: Checkout trusted feed scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -1496,6 +1610,43 @@ jobs:
           text = text.replace("/" + dmg_from + '"', "/" + dmg_to + '"').replace("/" + delta_from, "/" + delta_to)
           open(out, "w", encoding="utf-8").write(text)
           EOF
+
+      # RFD 0217 parts 5-6, shadow ("NIGHTLY is a pointer"): this verified, notarized build of the source commit as
+      # a per-commit manifest. feat-cmux-next's app-pointer-shadow.yml keys it by app-input digest (the digest code
+      # lives there alone) and points its shadow feed at the newest landed commit with a notarized build. Here, in
+      # tip, after verify and before the feed write (tip-deltas needs tip to end on the feed's written=true). Write-once, under
+      # files.cmux.com/cmux-next-pointer-shadow/ only (no app reads it); it never fails or changes this job.
+      - name: Record this notarized build for the NIGHTLY pointer shadow
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "no source commit; nothing recorded"; exit 0; }
+          dmg="tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
+          python3 - "$dmg" "$SOURCE_SHA" > "$RUNNER_TEMP/pointer-build.json" <<'PY'
+          import datetime, hashlib, json, os, sys
+          dmg, commit = sys.argv[1], sys.argv[2]
+          h = hashlib.sha256()
+          with open(dmg, "rb") as f:
+              for chunk in iter(lambda: f.read(1 << 20), b""):
+                  h.update(chunk)
+          print(json.dumps({"schema": 1, "commit": commit, "bundle_sha256": h.hexdigest(),
+                            "bundle_name": os.path.basename(dmg), "identity": "cmux NEXT DEV", "notarized": True,
+                            "stapled": True, "notarization_submission_id": None,
+                            "run": f"{os.environ['GITHUB_RUN_ID']}/{os.environ['GITHUB_RUN_ATTEMPT']}",
+                            "built_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                           indent=2, sort_keys=True))
+          PY
+          python3 scripts/ci/upload-r2-object.py --write-once --file "$RUNNER_TEMP/pointer-build.json" \
+            --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
+            --key "cmux-next-pointer-shadow/builds/commit/$SOURCE_SHA/manifest.json" \
+            --content-type application/json --cache-control no-cache \
+            || echo "::warning::pointer shadow: could not record $SOURCE_SHA"
 
       # Archives and deltas first, the feed last: a feed never names a file
       # that is not there yet.
@@ -1621,7 +1772,7 @@ jobs:
       TIP_KEEP: "3"
     steps:
       - name: Checkout trusted feed scripts
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 1
@@ -1676,10 +1827,36 @@ jobs:
             exit 0
           fi
           mkdir -p tip-previous
-          tail -n +2 tip-bases.txt | while read -r url; do
-            curl --fail --silent --show-error --location --retry 3 -o "tip-previous/$(basename "$url")" "$url" \
-              || echo "::warning::could not fetch $url; no delta from it"
-          done
+          fetch_base() {
+            local url="$1" dest="$2" part
+            part="$(mktemp "tip-previous/.download.XXXXXX")" || return 1
+            if curl --fail --silent --show-error --location --retry 3 -o "$part" "$url"; then
+              mv -- "$part" "$dest" || { rm -f -- "$part"; return 1; }
+            else
+              rm -f -- "$part"
+              echo "::warning::could not fetch $url; no delta from it"
+            fi
+          }
+          # At most two transfers; skip duplicate names rather than race their writes.
+          pids=() seen=() active=0
+          while IFS= read -r url; do
+            [[ -n "$url" ]] || continue
+            dest="tip-previous/$(basename "$url")"
+            duplicate=false
+            for prior in ${seen[@]+"${seen[@]}"}; do
+              [[ "$prior" != "$dest" ]] || duplicate=true
+            done
+            [[ "$duplicate" == false ]] || continue
+            seen+=("$dest")
+            fetch_base "$url" "$dest" &
+            pids+=("$!")
+            active=$((active + 1))
+            if (( active == 2 )); then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=() active=0
+            fi
+          done < <(tail -n +2 tip-bases.txt)
+          for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
           if ! ls tip-previous/*.dmg >/dev/null 2>&1; then
             echo "::notice::no older build to make a delta from"
             exit 0
@@ -1782,7 +1959,7 @@ jobs:
     name: Delete the signed app handoff once its readers are done
     needs: [sign, supersede, runner, verify, publish, tip-dmg-build, rcodesign, tip-dmg, tip, tip-deltas]
     if: ${{ always() && needs.sign.outputs.signed == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     continue-on-error: true
     permissions:
@@ -1791,6 +1968,7 @@ jobs:
       - name: Delete cmux-next-dev-daily-signed from this run
         env:
           GH_TOKEN: ${{ github.token }}
+          UNSIGNED_HANDOFF: ${{ needs.tip-dmg.result == 'success' && needs.tip-dmg-build.outputs.unsigned || '' }}
         run: |
           set -euo pipefail
           # needs.*.result reads a failed continue-on-error job (tip-dmg-build, supersede) as success, and the owned
@@ -1805,10 +1983,18 @@ jobs:
             echo "keeping cmux-next-dev-daily-signed for a re-run; jobs not clean:"; cat unclean.txt
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=cmux-next-dev-daily-signed&per_page=10" \
-            --jq '.artifacts[] | "\(.id) \(.size_in_bytes)"' > artifacts.txt
-          [[ -s artifacts.txt ]] || { echo "no cmux-next-dev-daily-signed artifact in this run"; exit 0; }
-          while read -r id size; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            echo "deleted cmux-next-dev-daily-signed ($id, $(( size / 1000000 )) MB)" | tee -a "$GITHUB_STEP_SUMMARY"
-          done < artifacts.txt
+          # Only same-run private handoffs. Keep the candidate and signed tip DMG.
+          # Use the producer's exact name, including on a consumer-only retry.
+          names=(cmux-next-dev-daily-signed)
+          if [[ "${UNSIGNED_HANDOFF:-}" =~ ^cmux-next-dev-tip-unsigned-[1-9][0-9]*$ ]]; then
+            names+=("$UNSIGNED_HANDOFF")
+          fi
+          for name in "${names[@]}"; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=$name&per_page=100" \
+              --jq '.artifacts[] | "\(.name) \(.id) \(.size_in_bytes)"' > artifacts.txt
+            while read -r actual id size; do
+              [[ "$actual" == "$name" && "$id" =~ ^[0-9]+$ && "$size" =~ ^[0-9]+$ ]] || continue
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+              echo "deleted $name ($id, $(( size / 1000000 )) MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+            done < artifacts.txt
+          done

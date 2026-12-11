@@ -89,6 +89,11 @@ case "$1" in
   *) exit 2 ;;
 esac
 ''')
+        # The step logs `file` on each binary; some Linux guard runners (hetzner-1-16,
+        # run 46023799545) have no `file`, so the fixture brings its own like lipo and otool.
+        self.tool('bin/file', '''#!/bin/bash
+for f in "$@"; do printf '%s: Mach-O fixture\\n' "$f"; done
+''')
         self.tool('bin/otool', '''#!/bin/bash
 case "$2" in *ghostty-cli-helper*) sdk=15.5 ;; *) sdk=26.3 ;; esac
 printf 'cmd LC_BUILD_VERSION\\n sdk %s\\n' "$sdk"
@@ -122,7 +127,10 @@ case "$2" in arm64) archs=arm64 ;; universal) archs="arm64 x86_64" ;; *) exit 2 
 printf '%s\\n' "$archs" > "$app/Contents/Resources/bin/cmux-tui"
 chmod +x "$app/Contents/Resources/bin/cmux-tui"
 ''')
-        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'])
+        # release-build's job env names the SDK major its validator checks; the fixture's
+        # Xcode is 26.3, so 26 (run_step renders only step-level env).
+        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
+                        CMUX_CI_REQUIRED_MACOS_SDK_MAJOR='26')
         self.context = {'inputs': {'release_archs': 'default'}, 'vars': {'CI_RELEASE_BUILD_ARCHS': ''},
                         'steps': {}, 'needs': {}, 'github': {'token': 'fixture-no-token'}}
 

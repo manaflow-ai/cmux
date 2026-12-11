@@ -227,6 +227,11 @@ export const env = createEnv({
     // without rate limiting (the operator removed the limits deliberately).
     CMUX_BILLING_RECOVERY_RATE_LIMIT_ID: z.string().min(1).optional(),
     CMUX_FEEDBACK_RATE_LIMIT_ID: z.string().min(1).optional(),
+    // `cmux feedback` CLI reports go to this tracker first (full POST URL and
+    // its server-side key). Unset: they go to the feedback inbox by email.
+    CMUX_FEEDBACK_TRACKER_URL: z.string().url().startsWith("https://").optional(),
+    CMUX_FEEDBACK_TRACKER_API_KEY: z.string().min(1).optional(),
+    CMUX_FEEDBACK_TRACKER_DOMAIN: z.string().min(1).optional(),
     CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: z.string().min(1).optional(),
     CMUX_ANALYTICS_RATE_LIMIT_ID: z.string().min(1).optional(),
     // Team invite, invite-link, team-create, join, and accept routes.
@@ -514,6 +519,9 @@ export const env = createEnv({
     CMUX_FEEDBACK_FROM_EMAIL: trimEnv(process.env.CMUX_FEEDBACK_FROM_EMAIL),
     CMUX_TEAM_INVITE_FROM_EMAIL: trimEnv(process.env.CMUX_TEAM_INVITE_FROM_EMAIL),
     CMUX_FEEDBACK_RATE_LIMIT_ID: trimEnv(process.env.CMUX_FEEDBACK_RATE_LIMIT_ID),
+    CMUX_FEEDBACK_TRACKER_URL: trimEnv(process.env.CMUX_FEEDBACK_TRACKER_URL) || undefined,
+    CMUX_FEEDBACK_TRACKER_API_KEY: trimEnv(process.env.CMUX_FEEDBACK_TRACKER_API_KEY) || undefined,
+    CMUX_FEEDBACK_TRACKER_DOMAIN: trimEnv(process.env.CMUX_FEEDBACK_TRACKER_DOMAIN) || undefined,
     CMUX_CLIENT_CONFIG_RATE_LIMIT_ID: trimEnv(process.env.CMUX_CLIENT_CONFIG_RATE_LIMIT_ID),
     CMUX_ANALYTICS_RATE_LIMIT_ID: trimEnv(process.env.CMUX_ANALYTICS_RATE_LIMIT_ID),
     CMUX_TEAM_INVITE_RATE_LIMIT_ID: trimEnv(process.env.CMUX_TEAM_INVITE_RATE_LIMIT_ID),

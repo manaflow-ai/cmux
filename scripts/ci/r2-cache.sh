@@ -36,7 +36,29 @@ fi
 namespace="v1/${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}"
 set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi; }
 
+lan_cache="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lan_cache_fetch.py"
 fetch() { # <relative object path> <destination file>
+  # An archive comes from the site's LAN cache host first, through the mini's glaeda broker: the minis
+  # share one uplink, and the host fetches each object over it once. A miss there means the bucket has
+  # none; anything else (no broker, host down) falls through to the bucket. feat-cmux-next has had this
+  # since cmux#26169; main's restores (the seeders' SwiftPM and seed archives, about 1.4 GB a job) still
+  # crossed the uplink once per mini.
+  if [[ "$1" == */objects/* ]] && [[ -S "${CMUX_LAN_CACHE_SOCKET:-$HOME/.local/state/glaeda/lan-fetch/fetch.sock}" ]] \
+      && command -v python3 >/dev/null 2>&1; then
+    # The broker writes into a directory of its own, removed afterwards: a broker that answers late can
+    # never touch the file the bucket download below writes.
+    local lan_status=1 lan_dir
+    if lan_dir="$(mktemp -d "${TMPDIR:-/tmp}/r2-cache-lan.XXXXXX")"; then
+      lan_status=0
+      python3 "$lan_cache" "${CI_CACHE_R2_PUBLIC_URL%/}" "$1" "$lan_dir/object" || lan_status=$?
+      if [[ "$lan_status" == 0 ]] && mv -f "$lan_dir/object" "$2"; then
+        rm -rf "$lan_dir"
+        return 0
+      fi
+      rm -rf "$lan_dir"
+      [[ "$lan_status" == 3 ]] && return 22
+    fi
+  fi
   curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
 }
@@ -58,6 +80,13 @@ unpack() { # <extension> <archive>
 
 restore_key() { # <key>; returns 0 when the directory was restored
   local candidate="$1" work extension
+  # A directory the host mounted over the synced read-only toolchain store (an overlay target, see
+  # oer-toolchain-store) already holds the pinned crates. A restore would unpack a second copy beside it
+  # (registry.r2-restoring.*, ~600 MiB in the slot's private upper layer) and cannot rename over a mount.
+  if command -v mountpoint >/dev/null 2>&1 && mountpoint -q "$dir" 2>/dev/null; then
+    echo "r2-cache: $dir is mounted from the synced toolchain store; not restoring a second copy"
+    return 1
+  fi
   work="$(mktemp -d)"
   for extension in tar.zst tar.gz; do
     if [[ "$extension" == "tar.zst" ]] && ! command -v zstd >/dev/null 2>&1; then
@@ -185,7 +214,13 @@ save() {
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
   if [[ "$status" == 404 ]]; then
-    if [[ "$extension" == "tar.zst" ]]; then
+    if [[ -n "${CI_CACHE_R2_PREBUILT_ARCHIVE:-}" ]]; then
+      # An archive a fleet step already packed in this layout
+      # (scripts/ci/seed-derived-data-step.sh): upload its bytes as they are.
+      [[ "$extension" == "tar.zst" && -f "$CI_CACHE_R2_PREBUILT_ARCHIVE" ]] \
+        || { echo "::warning::r2-cache: prebuilt archive needs zstd and a file; nothing saved"; rm -rf "$work"; return 0; }
+      cp "$CI_CACHE_R2_PREBUILT_ARCHIVE" "$work/archive"
+    elif [[ "$extension" == "tar.zst" ]]; then
       # --long=27: a 128 MiB match window. Seeds and compilation caches repeat
       # content far apart; on real archives this cut seeds 27%, the compilation
       # cache 33% and SwiftPM 12% for about 5 s more on 11 GB. 2^27 is zstd's

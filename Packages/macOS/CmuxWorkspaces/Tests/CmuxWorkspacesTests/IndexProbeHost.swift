@@ -14,6 +14,9 @@ final class IndexProbeHost: WorkspacesHosting {
         indexMatchedIncomingTabs.append(
             Set(model.tabsById.keys) == incoming
                 && newValue.allSatisfy { model.tabsById[$0.id] === $0 }
+                && newValue.indices.allSatisfy {
+                    model.tabIndicesById[newValue[$0].id] == $0
+                }
         )
     }
 

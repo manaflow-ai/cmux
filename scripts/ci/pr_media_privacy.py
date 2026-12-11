@@ -69,6 +69,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Iterable, Mapping, TextIO
 import unicodedata
 
@@ -344,12 +346,27 @@ def ocr_lines(ocr: str, repo: Path, commit: str, path: str) -> list[str]:
         return ocr_file(ocr, local)
 
 
+OCR_TRIES = 3
+OCR_RETRY_WAIT_S = (10, 30)  # after the 1st and 2nd failed read
+
+
 def ocr_file(ocr: str, local: Path) -> list[str]:
-    """The text Vision reads in one local image or video, frame markers dropped."""
-    done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
-    if done.returncode != 0:
-        raise RuntimeError(f"OCR exited {done.returncode}")
-    return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+    """The text Vision reads in one local image or video, frame markers dropped.
+
+    Vision's accurate model compiles for the Neural Engine on a Mac's first read, and the compile fails (nil error,
+    35-80 s in) while the machine is starved of CPU. The accurate read is never swapped for a weaker one: it is
+    retried after a wait, and when every try fails the file is held unreadable (fail closed) with a message that says
+    what to do."""
+    last = ""
+    for attempt in range(OCR_TRIES):
+        if attempt:
+            time.sleep(OCR_RETRY_WAIT_S[min(attempt, len(OCR_RETRY_WAIT_S)) - 1])
+        done = subprocess.run([ocr, str(local)], capture_output=True, text=True, timeout=600)
+        if done.returncode == 0:
+            return [line for line in done.stdout.splitlines() if not FRAME_SEPARATOR.match(line)]
+        last = f"OCR exited {done.returncode}: {(done.stderr or '').strip()[-200:]}"
+    raise RuntimeError(f"{last}; Vision failed on all {OCR_TRIES} tries, so the file is held unreadable, not read less "
+                       "well. Retry when this Mac is less loaded, or run the check on another Mac.")
 
 
 def ocr_binary(env: Mapping[str, str] = os.environ, out: TextIO | None = None) -> str | None:
@@ -605,20 +622,63 @@ def annotation_property(text: str) -> str:
     return annotation(text).replace(":", "%3A").replace(",", "%2C")
 
 
-def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, apply: bool,
-         agents: frozenset[str], lookup, remote: str = "origin") -> dict:
-    report: dict = {"from": start, "to": end, "files": [], "unscanned": [], "removal": None, "marker": end}
-    if not start:
-        print(f"No scanned marker yet; recording {end[:12]} without scanning the existing branch.", flush=True)
-        return report
-    hits: dict[str, list[dict]] = {}
-    for path in changed_files(repo, start, end):
-        is_text = Path(path).suffix.lower() in TEXT_SUFFIXES
-        if not is_text and not ocr:
+def budget_seconds() -> float:
+    """PR_MEDIA_SCAN_BUDGET_SECONDS: stop at the next chunk boundary after this long; 0 or unset is no limit."""
+    try:
+        return float(os.environ.get("PR_MEDIA_SCAN_BUDGET_SECONDS") or 0)
+    except ValueError:
+        return 0.0
+
+
+def chunk_boundaries(repo: Path, start: str, end: str) -> list[str]:
+    """Commits oldest-first, every PR_MEDIA_SCAN_CHUNK_COMMITS-th (default 4), ending at end.
+
+    Falls back to [end] when start is not an ancestor (the weekly squash) or history is not fetched.
+    The budget is checked between chunks, so a chunk bounds how far a run overshoots it: at 20 commits one chunk
+    took 1067 s (job 141168094949, 2026-11-29), past the 600 s budget, and the job hit its 20 min timeout before
+    the marker step ran, so the next run read the same chunk again (12 such timeouts, 11-28 16Z to 11-29 03Z)."""
+    try:
+        size = max(1, int(os.environ.get("PR_MEDIA_SCAN_CHUNK_COMMITS") or 4))
+    except ValueError:
+        size = 4
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", start, end], cwd=repo,
+                              capture_output=True).returncode == 0
+    if not ancestor:
+        return [end]
+    commits = git("rev-list", "--reverse", "--first-parent", f"{start}..{end}", cwd=repo).split()
+    picks = commits[size - 1::size]
+    if not commits or picks[-1:] != commits[-1:]:
+        picks.append(end)
+    return picks
+
+
+def ocr_workers() -> int:
+    """PR_MEDIA_SCAN_WORKERS, default the CPU count: a chunk's files are read side by side (a still is one
+    single-threaded tesseract; read one after another, a chunk of screenshots used one core)."""
+    try:
+        return max(1, int(os.environ.get("PR_MEDIA_SCAN_WORKERS") or os.cpu_count() or 1))
+    except ValueError:
+        return max(1, os.cpu_count() or 1)
+
+
+def scan_chunk(repo: Path, start: str, boundary: str, end: str, ocr: str | None, patterns,
+               hits: dict[str, list[dict]], report: dict) -> None:
+    """OCR the files changed between two commits, in parallel; blobs are read at the boundary that holds them."""
+    paths = changed_files(repo, start, boundary)
+    for path in paths:
+        if Path(path).suffix.lower() not in TEXT_SUFFIXES and not ocr:
             raise BadInput("--ocr is required to scan media files")
+
+    def read(path: str):
         try:
-            lines = ocr_lines(ocr or "", repo, end, path)
+            return path, ocr_lines(ocr or "", repo, boundary, path), None
         except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+            return path, None, error
+
+    with ThreadPoolExecutor(max_workers=min(ocr_workers(), max(1, len(paths)))) as pool:
+        results = list(pool.map(read, paths))
+    for path, lines, error in results:
+        if error is not None:
             report["unscanned"].append({"path": path, "error": str(error)})
             print(f"::error file={annotation_property(path)},title=pr-media privacy::could not read {annotation(path)} ({error})",
                   flush=True)
@@ -626,6 +686,32 @@ def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, app
         found = findings(lines, patterns)
         if found:
             hits[path] = found
+
+
+def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, apply: bool,
+         agents: frozenset[str], lookup, remote: str = "origin") -> dict:
+    report: dict = {"from": start, "to": end, "files": [], "unscanned": [], "removal": None, "marker": end}
+    if not start:
+        print(f"No scanned marker yet; recording {end[:12]} without scanning the existing branch.", flush=True)
+        return report
+    hits: dict[str, list[dict]] = {}
+    started = time.monotonic()
+    boundaries = chunk_boundaries(repo, start, end)
+    previous = start
+    scanned_to = start
+    for index, boundary in enumerate(boundaries):
+        # A scan that stops at a chunk boundary still moves the marker there, so the next run
+        # resumes instead of rescanning from the old marker (the backlog once outlived the job timeout).
+        if budget_seconds() and index and time.monotonic() - started > budget_seconds():
+            print(f"pr-media privacy: time budget spent after {index}/{len(boundaries)} chunks; "
+                  f"marker moves to {scanned_to[:12]}, the next run continues.", flush=True)
+            report["marker"] = scanned_to
+            report["partial"] = True
+            break
+        scan_chunk(repo, previous, boundary, end, ocr, patterns, hits, report)
+        previous = scanned_to = boundary
+        print(f"pr-media privacy: chunk {index + 1}/{len(boundaries)} done at {boundary[:12]} "
+              f"({int(time.monotonic() - started)} s, {len(hits)} file(s) with hits)", flush=True)
     decisions = removable(hits, agents, lookup) if hits else {}
     blobs = {}
     if hits:
@@ -641,7 +727,8 @@ def scan(repo: Path, start: str | None, end: str, ocr: str | None, patterns, app
         lines += ["", "Found by scripts/ci/pr_media_privacy.py (.github/workflows/pr-media-privacy.yml)."]
         report["removal"] = apply_removal(repo, remote, to_remove, "\n".join(lines) + "\n")
         # The removal holds nothing new to scan when it sits right on the scanned tip.
-        if report["removal"] and git("rev-parse", f"{report['removal']}^", cwd=repo).strip() == end:
+        if (report["removal"] and not report.get("partial")
+                and git("rev-parse", f"{report['removal']}^", cwd=repo).strip() == end):
             report["marker"] = report["removal"]
     for path in sorted(hits):
         kinds = sorted({hit["kind"] for hit in hits[path]})
@@ -744,10 +831,12 @@ def main(argv: list[str] | None = None, lookup=github_authors) -> int:
     if args.report:
         args.report.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     write_summary(report)
+    found, unread = len(report["files"]), len(report["unscanned"])
+    blocking = bool(unread or any(item["action"] != "removed" for item in report["files"]))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
             handle.write(f"marker={report['marker']}\n")
-    found, unread = len(report["files"]), len(report["unscanned"])
+            handle.write(f"blocking={'true' if blocking else 'false'}\n")
     print(f"pr-media privacy: {found} file(s) with private names, {unread} unreadable.", flush=True)
     # An unreadable file is not retried, so it fails the run like a hit.
     return 1 if found or unread else 0

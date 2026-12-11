@@ -5,9 +5,11 @@ import { withSentryConfig } from "@sentry/nextjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { poweredByHeader, securityHeaderRules } from "./security-headers";
+import { buildWorkerCount } from "./build-workers";
 import { directDevBackendHost } from "./app/lib/direct-dev-backend-origin";
 import { isPlatformDownloadAvailable } from "./app/lib/download";
 import {
+  docsZoneSelfRewrites,
   isDocsZoneDeployment,
   nightlyDocsOrigin as configuredNightlyDocsOrigin,
   releaseDocsOrigin as configuredReleaseDocsOrigin,
@@ -58,6 +60,12 @@ const baseNightlyMoves = ["", ".md", ".txt"].flatMap((ext) => [
     permanent: false,
   },
 ]);
+const nextDocsNightlyMoves = [
+  { source: "/docs/next", destination: "/docs/nightly/next", permanent: false },
+  { source: "/en/docs/next", destination: "/docs/nightly/next", permanent: false },
+  { source: "/docs/next/:slug", destination: "/docs/nightly/next/:slug", permanent: false },
+  { source: "/en/docs/next/:slug", destination: "/docs/nightly/next/:slug", permanent: false },
+];
 const tuiInstallerHeaderRules = [
   {
     source: "/tui/install.sh",
@@ -90,6 +98,9 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   experimental: {
+    // Next sizes build workers to the core count; a many-core shared runner
+    // then OOM-kills `next build` (exit 137). build-workers.ts caps them.
+    cpus: buildWorkerCount(),
     exposeTestingApiInProductionBuild: process.env.NEXT_INSTANT_TEST === "1",
     // Vercel restores .next/cache between deployments. Local and CI builds do
     // not have a durable cache, so avoid writing and compacting a large cache
@@ -117,6 +128,7 @@ const nextConfig: NextConfig = {
             source: `/_docs-assets/${docsChannel}/_next/:path*`,
             destination: "/_next/:path*",
           },
+          ...docsZoneSelfRewrites(docsChannel === "nightly" ? "nightly" : "release"),
         ],
       };
     }
@@ -220,7 +232,7 @@ const nextConfig: NextConfig = {
           },
         ]);
     return [
-      ...(isDocsZone ? [] : baseNightlyMoves),
+      ...(isDocsZone ? [] : [...baseNightlyMoves, ...nextDocsNightlyMoves]),
       ...agentRedirects,
       ...(isDocsZone ? [] : linuxWaitlistRedirects),
     ];

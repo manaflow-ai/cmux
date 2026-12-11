@@ -52,6 +52,7 @@ GROUPS = (
 # imports, a working-directory, a submodule). Paths a step runs directly are
 # derived from ci-guards.yml by direct_path_owners() and need no entry here.
 PATH_OWNERS = {
+    "scripts/ci/app_host_cache_measure.py": frozenset(("app-host-cache",)),
     "scripts/ci/signing-runner-claim.sh": frozenset(("ci",)),
     ".github/workflows/ci-main-full-suite.yml": frozenset(("ci",)),
     # tests/test_ci_gate_absent_signal.py imports the gate verdict.
@@ -202,6 +203,8 @@ PATH_OWNERS = {
     # preflight and tesseract tool, and reads the action and its fixtures.
     "scripts/ci/pr_media_gate.py": frozenset(("ci",)),
     "scripts/ci/pr_media_ocr_tesseract.py": frozenset(("ci",)),
+    # tests/test_ci_pr_media_lint.py (ci) loads the warn-only lint by path.
+    "scripts/ci/pr_media_lint.py": frozenset(("ci",)),
     ".github/actions/pr-media-publish/action.yml": frozenset(("ci",)),
     ".github/actions/pr-media-publish/canary.png": frozenset(("ci",)),
     "tests/fixtures/pr_media_gate/clean.png": frozenset(("ci",)),
