@@ -245,6 +245,8 @@ struct ShellView: View {
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
             MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
+            // `devswitch.chat.openWarm` (off by default): what the first chat open would pay for, made ready now.
+            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() })
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }

@@ -1431,7 +1431,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     }
 
     func remember(_ insets: EdgeInsets, pageSize: CGSize) {
-        if insets != lastInsets { lastInsets = insets }
+        if insets != lastInsets {
+            lastInsets = insets
+            ChatOpenTrace.count("ws.insetsWrite")
+        }
         if insets.top != pageTopInset { pageTopInset = insets.top }
         rememberPageSize(pageSize)
     }
@@ -1440,7 +1443,10 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// layout size). Cards read it, so a new size draws them again.
     func rememberPageSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
-        if size.height != pageHeight { pageHeight = size.height }
+        if size.height != pageHeight {
+            pageHeight = size.height
+            ChatOpenTrace.count("ws.pageHeightWrite")
+        }
         if size.width != pageWidth { pageWidth = size.width }
     }
 

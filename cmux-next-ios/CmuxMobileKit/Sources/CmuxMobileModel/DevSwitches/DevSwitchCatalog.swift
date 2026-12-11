@@ -72,5 +72,8 @@ extension DevSwitches {
         .chatOpenLand,
         .chatStreamEnd,
         .chatStreamTail,
+        .chatOpenWarm,
+        .chatComposerLayout,
+        .shellTabBarApply,
     ]
 }
