@@ -2,7 +2,6 @@
 //! token over plain `ws://` to a host that is not loopback; it connects
 //! without it (and is served as Web), and its peer listing says so.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::{Config, StoreMode};

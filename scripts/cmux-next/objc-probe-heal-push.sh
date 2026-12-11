@@ -22,8 +22,12 @@ python="${PYTHON:-python3}"
 table=scripts/cmux-next/objc-selector-table.json
 macos="$("$python" -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("macos") or "unknown")' "$answers")"
 
+# A shallow checkout (the workflow's) fetches one commit; a full clone (the tests' fixtures) fetches normally,
+# so it never turns shallow (tests/test_ci_no_shallow_dev_fetch.py).
+depth=()
+[[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=1)
 for attempt in 1 2 3 4 5; do
-  git fetch --quiet --no-tags --depth=1 "$remote" "$branch"
+  git fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$branch"
   git reset --quiet --hard FETCH_HEAD
   tip="$(git rev-parse HEAD)"
   "$python" -I scripts/cmux-next/check-objc-selectors.py --merge-answers "$answers"
