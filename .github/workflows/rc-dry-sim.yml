@@ -52,12 +52,7 @@ jobs:
           sparse-checkout: |
             .github
             .node-version
-            scripts/ci
-            scripts/nightly-sim
-            scripts/cmux-next
-            scripts/cas
-            scripts/release
-            scripts/upload-sentry-dsyms.sh
+            /scripts/
             tests
           sparse-checkout-cone-mode: false
 
