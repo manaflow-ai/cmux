@@ -30,7 +30,7 @@ final class TopToastMovesWithScreenUITests: XCTestCase {
         }
     }
 
-    /// A push: Settings' Accent color page, then back (a pop), so a stuck end-of-push measure shows.
+    /// A push: Settings' Browser page, then back (a pop), so a stuck end-of-push measure shows.
     @MainActor
     func testTheToastMovesToAPushedPagesBar() {
         for look in ["light", "dark"] {
@@ -38,8 +38,8 @@ final class TopToastMovesWithScreenUITests: XCTestCase {
             app.tabBars.buttons["Settings"].tap()
             let settings = app.navigationBars["Settings"]
             XCTAssertTrue(settings.waitForExistence(timeout: 5), "\(look): Settings' bar\n\(app.debugDescription)")
-            let row = app.descendants(matching: .any)["settings.accentColor"].firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(look): Accent color\n\(app.debugDescription)")
+            let row = app.descendants(matching: .any)["settings.browser.row"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(look): Browser\n\(app.debugDescription)")
             row.tap()
             let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: settings)
             XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed, "\(look): the page pushes\n\(app.debugDescription)")
