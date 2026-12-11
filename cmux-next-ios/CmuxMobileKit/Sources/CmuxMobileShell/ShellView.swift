@@ -163,6 +163,7 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        .modifier(FolderTrustAlert(shell: shell))
         // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
         // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
         .onChange(of: shell.store.closeNotice?.id) { _, _ in
@@ -244,7 +245,7 @@ struct ShellView: View {
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
             PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
-            MockStripMac.start(shell.store)
+            MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
