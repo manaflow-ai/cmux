@@ -489,20 +489,25 @@ def classify_range(repo, base, head):
     names = []
     classify(files, diffs, lambda name: names.append(name) and False)
     users = {name: set() for name in names}
+    grep_complete = True
     if users:
-        out = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
-                             stdin=_file_input("\n".join(users)), capture_output=True, text=True,
-                             errors="replace").stdout
-        for hit in out.splitlines():
-            where, _, word = hit.partition("\0")
-            if word in users:
-                users[word].add(where.split(":", 1)[1])
+        with _file_input("\n".join(users)) as patterns:
+            result = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
+                                    stdin=patterns, capture_output=True, text=True, errors="replace")
+        # Git exits 1 for a complete search with no matches. A failed search
+        # (e.g. an unavailable blob in a partial clone) proves no confinement.
+        grep_complete = result.returncode in (0, 1)
+        if grep_complete:
+            for hit in result.stdout.splitlines():
+                where, _, word = hit.partition("\0")
+                if word in users:
+                    users[word].add(where.split(":", 1)[1])
 
     def confined(name):
         """Whether every Swift file that names `name` at `head` (a word match, app code and packages, tests aside)
         is one this change patches (modified): then every caller of its old signature is replaced too."""
         paths = users.get(name, set())
-        return all(p in changed or "/Tests/" in p or p.startswith("Tests/") for p in paths)
+        return grep_complete and all(p in changed or "/Tests/" in p or p.startswith("Tests/") for p in paths)
     return classify(files, diffs, confined)
 
 
