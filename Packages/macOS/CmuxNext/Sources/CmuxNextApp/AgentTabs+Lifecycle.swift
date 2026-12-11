@@ -29,11 +29,13 @@ extension AgentTabStore {
     ///   - idempotencyKey: The creation's key; a retry with it returns the same tab. Fresh by default.
     ///   - split: The tab opens in a new pane on that side of `pane` (`conversation-tab-split-v1`): one daemon
     ///     commit, shown at once in a provisional pane, never in `pane`'s strip.
+    ///   - revealTurn: The selection the page opens with, including a subagent within the session.
     /// - Throws: ``AgentTabRefusal`` when the pane cannot hold one (nothing is shown).
     func open(in pane: PaneID, of daemon: DaemonService, session: String? = nil, seed: AgentPaneSeedSource? = nil,
               newTab: (page: AgentPaneNewTab, handler: NewTabPageHandler)? = nil, spare: AgentPaneView? = nil,
               linked: Bool = false, adopt: AgentPaneAdopt? = nil, host: String? = nil,
-              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil, after previousCreate: ActionWork? = nil) throws -> AgentTabPending {
+              idempotencyKey: String = UUID().uuidString.lowercased(), split: SplitDirection? = nil, around: CmuxNextDaemon.SplitID? = nil, sizing: SplitSizingPolicy? = nil,
+              after previousCreate: ActionWork? = nil, revealTurn: String? = nil) throws -> AgentTabPending {
         guard let localHost, holdsTabs(daemon), reachable(daemon) else {
             if let spare, recycle?(spare) != true { retirer.retire(spare) }
             let reason = !reachable(daemon) ? RefusalStrings.agentTabsDisconnected
@@ -93,6 +95,8 @@ extension AgentTabStore {
             self?.tabCreated(provisional, as: AgentTabCreated(key: tab.id, surface: tab.surface), machine: machine)
         }
         let transaction = ClientTransactionID.generate()
+        // Publishing the provisional tab can immediately initialize its page, including a prewarmed spare.
+        if let revealTurn { pendingTurns[scoped] = revealTurn }
         store.intend(splitPane.map { Intent.splitPane(pane: pane, direction: $0.0, ratio: 0.5, provisional: $0.1) } ?? .createTab(pane: pane, provisional: snapshot),
                      transaction: transaction)
         if let session { sessions[scoped] = session }
@@ -214,7 +218,7 @@ extension AgentTabStore {
             views[realKey] = view
         }
         if let value = sessions.removeValue(forKey: scoped) { sessions[realKey] = value }
-        unsentDrafts.move(key, to: real, machine: scoped.machine)
+        unsentDrafts.move(key, to: real, machine: scoped.machine); newTabOmnibars.rekey(from: scoped, to: realKey, oldTabKey: scoped.key, newTabKey: realKey.key, row: views[realKey]?.topBar.view as? NewTabOmnibarRow)
         if let value = newTabPages.removeValue(forKey: scoped) { newTabPages[realKey] = value }
         if let value = seeds.removeValue(forKey: scoped) { seeds[realKey] = value }
         if let value = remoteSeeds.removeValue(forKey: scoped) { remoteSeeds[realKey] = value }
@@ -395,7 +399,7 @@ extension AgentTabStore {
         pendingTurns[scoped] = nil
         wakeStates[scoped] = nil
         tabStores[scoped] = nil; openedInPane[scoped] = nil
-        unsentDrafts.set("", for: key, machine: scoped.machine)
+        unsentDrafts.set("", for: key, machine: scoped.machine); newTabOmnibars.release(scoped)
         launchImages.drop(launchImages.slot(key, machine: scoped.machine))
         seenLive.remove(scoped)
         forgetUnusedStores()

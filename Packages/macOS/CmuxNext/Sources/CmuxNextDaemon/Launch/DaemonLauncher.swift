@@ -150,7 +150,7 @@ public struct DaemonLauncher: Sendable {
         let binary = try resolveBinary(bundle: bundle, environment: processEnvironment)
         DaemonLaunchTimings.shared.mark("daemon.binary_resolved")
         let (session, stateDirectory) = appNames(build: build, applicationSupport: applicationSupport, log: true)
-        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory)
+        let keyStore = FrontendInstallKeyStores.forApp(stateDirectory: stateDirectory, session: session, nextSupport: nextSupport(applicationSupport))
         let configuration = Configuration(binary: binary, session: session, stateDirectory: stateDirectory,
                                           rememberedSocket: socketMemory.socket(session: session).flatMap {
                                               DaemonLaunchRules.rememberedSocketFits($0, home: processEnvironment["HOME"]) ? $0 : nil
@@ -163,14 +163,14 @@ public struct DaemonLauncher: Sendable {
         // shell integration keeps the bundled `cmux` first (cmux-tui `cli_path`).
         let cli = bundle.resourceURL.map { BundledCLIEnvironment(binDirectory: $0.path + "/bin", pathIntegration: nil) }
         let environment = appEnvironment(cache: .shared, base: processEnvironment, overrides: overrides, cli: cli)
-        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its
-        // terminals' Files and Folders checks are one identity's for every DEV build.
-        // The helper check reads the disk, so it runs with the ensure, not here.
+        // A DEV build runs the owner under "cmux Files (dev)" (docs/cmux-files-host.md), so its terminals' Files and Folders
+        // checks are one identity's for every DEV build. The helper check reads the disk, so it runs with the ensure, not here.
         let bundleURL = bundle.bundleURL, bundleIdentifier = bundle.bundleIdentifier
         var launcher = DaemonLauncher(configuration: configuration, environment: {
             let ownerEnvironment = filesHostEnvironment(bundleURL: bundleURL, bundleIdentifier: bundleIdentifier,
                                                         processEnvironment: processEnvironment)
                 .merging(daemonEnvironment) { _, given in given }
+                .merging(DaemonAcpmuxHome.environment(build: build, processEnvironment: processEnvironment)) { given, _ in given }
             return await environment().merging(ownerEnvironment) { _, owner in owner }
         })
         launcher.health = health

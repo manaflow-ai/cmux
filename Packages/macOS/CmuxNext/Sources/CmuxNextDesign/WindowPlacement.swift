@@ -27,6 +27,10 @@ public struct WindowPlacement {
     public static var noActivate = false
     /// Offset between windows that would otherwise open on the same spot.
     public nonisolated static let cascadeStep: CGFloat = 24
+    /// A new shell window's size when it has no saved frame (a fresh launch, a new person's first window
+    /// after the cmux 2.0 walk), centered by ``frame(size:parentFrame:visible:cascade:)`` and kept inside
+    /// the visible frame: a landscape window on every display, portrait ones included.
+    public nonisolated static let newWindowSize = CGSize(width: 1100, height: 720)
 
     // MARK: Pure rules
 

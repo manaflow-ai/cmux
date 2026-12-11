@@ -197,7 +197,9 @@ jobs:
       CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS: ${{ vars.CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS }}
       CMUX_ARTIFACT_PEER_URLS: ${{ vars.CMUX_ARTIFACT_PEER_URLS }}
       CMUX_ARTIFACT_PEER_TOKEN_FILE: ${{ vars.CMUX_ARTIFACT_PEER_TOKEN_FILE }}
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)) || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15) }}
+      # No fixed Xcode off the pull-request lane: the runner label names whatever pool the overflow switch moves it to, so an
+      # empty pin lets select-ci-xcode.sh take xcode-pins.txt's Xcode for the booted macOS (cmux#78673).
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)) || '' }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       # Where an owned Mac keeps this job's build state (owned_build_state.py).
       CMUX_OWNED_STATE_ROOT: /Users/Shared/cmux-build-fleet/ci
@@ -370,6 +372,12 @@ jobs:
           print(f"hosted admission queue-to-start: {seconds:.3f}s")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Choose this job's canonical build root
         id: build-slot
         run: |
@@ -1419,6 +1427,12 @@ jobs:
           mkdir -p "$DERIVED_DATA_PATH"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Try node-local compiled product cache
         id: node-products
         continue-on-error: true
@@ -1616,19 +1630,61 @@ jobs:
 
       - name: Validate bash prompt bootstrap export compatibility
         if: ${{ !cancelled() }}
+        env:
+          BASH_VERSION_PIN: '5.3'
+          BASH_SHA256: 0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
         run: |
           set -euo pipefail
-          # macOS provides the legacy Bash 3.2 path; install Homebrew Bash so
-          # this regression also exercises the newer PROMPT_COMMAND array path.
-          if ! brew list --formula bash >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install bash
+          # macOS provides the legacy Bash 3.2 path; a Bash 5 also runs so this
+          # regression exercises the newer PROMPT_COMMAND array path. The host's
+          # Homebrew Bash when it has one; else a pinned, sha256-checked source
+          # build in this runner user's own cache, never `brew install`: fleet
+          # Macs run CI as separate users, and a job's user may not own /opt/homebrew.
+          BASH_NEW_BIN="$(brew --prefix bash 2>/dev/null || true)/bin/bash"
+          if [[ ! -x "$BASH_NEW_BIN" ]]; then
+            prefix="$HOME/Library/Caches/cmux-ci/bash/$BASH_VERSION_PIN"
+            BASH_NEW_BIN="$prefix/bin/bash"
+            if [[ ! -x "$BASH_NEW_BIN" ]]; then
+              work="$(mktemp -d "$RUNNER_TEMP/bash-src.XXXXXX")"
+              curl -fsSL --retry 3 --retry-delay 2 -o "$work/bash.tar.gz" "https://ftpmirror.gnu.org/bash/bash-$BASH_VERSION_PIN.tar.gz"
+              got="$(shasum -a 256 "$work/bash.tar.gz" | awk '{ print $1 }')"
+              [[ "$got" == "$BASH_SHA256" ]] || { echo "::error::bash-$BASH_VERSION_PIN.tar.gz has sha256 $got, expected $BASH_SHA256"; exit 1; }
+              tar -xzf "$work/bash.tar.gz" -C "$work"; rm -rf "$prefix.part"
+              ( cd "$work/bash-$BASH_VERSION_PIN" && ./configure --prefix="$prefix.part" --without-bash-malloc --disable-nls >/dev/null &&
+                make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null )
+              rm -rf "$prefix"; mv "$prefix.part" "$prefix"
+            fi
           fi
-          BASH_NEW_BIN="$(brew --prefix bash)/bin/bash"
           test -x /bin/bash
           test -x "$BASH_NEW_BIN"
           CMUX_BASH_32_BIN=/bin/bash \
             CMUX_BASH_NEW_BIN="$BASH_NEW_BIN" \
             python3 tests/test_issue_11257_prompt_command_export.py
+
+      # No fish on the host: the pinned, sha256-checked fish release (a self-contained binary) in this runner user's
+      # own cache, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own /opt/homebrew.
+      - name: fish for the shell regressions
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FISH_VERSION: 4.9.3
+          FISH_SHA256: 3619fa92d540ed0dff4816594429290550d21b92226e0523457e5f0242c5e9a8
+        run: |
+          set -euo pipefail
+          command -v fish >/dev/null 2>&1 && exit 0
+          dir="$HOME/Library/Caches/cmux-ci/fish/$FISH_VERSION"
+          bin="$dir/fish-$FISH_VERSION.app/Contents/Resources/base/usr/local/bin"
+          if [[ ! -x "$bin/fish" ]]; then
+            zip="$(mktemp "$RUNNER_TEMP/fish.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
+              "https://github.com/fish-shell/fish-shell/releases/download/$FISH_VERSION/fish-$FISH_VERSION.app.zip"
+            got="$(shasum -a 256 "$zip" | awk '{ print $1 }')"
+            [[ "$got" == "$FISH_SHA256" ]] || { echo "::error::fish-$FISH_VERSION.app.zip has sha256 $got, expected $FISH_SHA256"; exit 1; }
+            rm -rf "$dir.part"; mkdir -p "$dir.part"; unzip -q "$zip" -d "$dir.part"
+            rm -rf "$dir"; mv "$dir.part" "$dir"
+          fi
+          "$bin/fish" --version
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Run shell and no-socket regressions
         if: ${{ !cancelled() }}
@@ -1642,9 +1698,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          if ! command -v fish >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install fish
-          fi
           command -v fish >/dev/null 2>&1 || {
             echo "fish is required for the issue #9075 shell socket regression" >&2
             exit 1
@@ -1725,7 +1778,7 @@ jobs:
     env:
       # The owned label's Xcode (the lane pin) exactly when runs-on took it;
       # the pool picker's Wiring tests keep the two conditions equal.
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || '' }}
       CMUX_CI_HELPER_XCODE_APP: ${{ vars.CMUX_CI_HELPER_XCODE_APP_MACOS_15 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       # A same-repository pull request run skips the packages whose inputs
@@ -1800,6 +1853,13 @@ jobs:
           submodules: recursive
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Select package tests
         id: select
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
@@ -2292,6 +2352,12 @@ jobs:
           echo "Disk after cleanup:"
           df -h /
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Identify reusable unsigned Release product
         id: release-product-key
         env:
@@ -2500,7 +2566,7 @@ jobs:
           ./scripts/ci/verify-binary-archs.sh "$RELEASE_ARCHS" "$APP_BINARY" "$CLI_BINARY" "$HELPER_BINARY"
           test "$(shasum -a 256 "$HELPER_BINARY" | awk '{print $1}')" = "$EXPECTED_GHOSTTY_SHA256"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"
-          [[ "$SDK_VERSION" == 26.* ]]
+          [[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]
           ended="$(date +%s)"
           echo "validation_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
 

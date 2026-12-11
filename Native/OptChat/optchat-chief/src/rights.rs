@@ -709,12 +709,12 @@ fn short_tool(tool: &str) -> &str {
 /// hooks (turn_user_extras.rs) stay.
 pub fn add_turn_hooks(settings: &mut Value, exe: &str, socket: &Path) {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let socket_word = socket_word(
+        socket,
+        std::env::var_os("HOME").map(PathBuf::from).as_deref(),
+    );
     for (event, phase) in [("PreToolUse", "pre"), ("PostToolUse", "post")] {
-        let command = format!(
-            "{} rights-hook {phase} --socket {}",
-            quote(exe),
-            quote(&socket.display().to_string())
-        );
+        let command = format!("{} rights-hook {phase} --socket {socket_word}", quote(exe));
         let group = serde_json::json!({
             "matcher": "*",
             "hooks": [{"type": "command", "command": command, "timeout": 15}],
@@ -728,6 +728,41 @@ pub fn add_turn_hooks(settings: &mut Value, exe: &str, socket: &Path) {
         }
     }
     settings["disableAllHooks"] = serde_json::json!(false);
+}
+
+/// The hook command's socket word: a socket under `home` is written as
+/// `"$HOME"/rest`, so a settings file copied to another user or host (a
+/// folder's `.claude/settings.json` synced between Macs) names that user's
+/// own Chief home, never the first user's (another user's `/Users/...`
+/// path on a host whose user differs, 2026-12-07). Any other socket stays quoted whole.
+fn socket_word(socket: &Path, home: Option<&Path>) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    match home.and_then(|h| socket.strip_prefix(h).ok()) {
+        Some(rest) if !rest.as_os_str().is_empty() => {
+            format!("\"$HOME\"/{}", quote(&rest.display().to_string()))
+        }
+        _ => quote(&socket.display().to_string()),
+    }
+}
+
+/// Why a call is refused when no host answers on `socket`, with the path
+/// checked and the next step. A guard that passed whenever its socket was
+/// missing would pass whenever it is broken, so it refuses; the message
+/// makes the refusal one step to clear (2026-12-07: two lanes on a build host
+/// hit a hook copied from another user's settings and saw only "not running").
+fn no_host_reason(socket: &Path, error: &str) -> String {
+    let home = socket.parent().and_then(Path::parent);
+    let where_ = match home {
+        Some(h) if !h.is_dir() => format!(
+            " No Chief home {} exists on this host: this hook came in a settings file from another user or host; remove its `rights-hook` lines there.",
+            h.display()
+        ),
+        _ => String::new(),
+    };
+    format!(
+        "the Chief host did not answer the rights check at {} ({error}). Next: start the Chief (open cmux Home, or run `cmux chief` in a terminal, which starts its host).{where_}",
+        socket.display()
+    )
 }
 
 /// `optchat-chief rights-hook pre|post --socket PATH`: Claude Code's hook
@@ -750,7 +785,7 @@ pub fn hook(phase: &str, socket: &Path, stdin: &mut dyn std::io::Read) -> String
         Err(e) if phase == "pre" => serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": format!("the Chief host did not answer the rights check ({e})"),
+            "permissionDecisionReason": no_host_reason(socket, &e),
         }})
         .to_string(),
         Err(_) => String::new(),
@@ -1570,20 +1605,60 @@ mod tests {
 
     #[test]
     fn a_hook_with_no_host_refuses_before_and_says_nothing_after() {
-        let out = hook(
-            "pre",
-            Path::new("/nonexistent/tools.sock"),
-            &mut "{\"tool_name\":\"Bash\"}".as_bytes(),
-        );
+        // The Chief home is here but its host is down: refused before,
+        // naming the path it checked and how to bring the host up.
+        let dir = std::env::temp_dir().join(format!("rights-nohost-{}", std::process::id()));
+        let optchat = dir.join("optchat");
+        std::fs::create_dir_all(&optchat).unwrap();
+        let socket = optchat.join("tools.sock");
+        let out = hook("pre", &socket, &mut "{\"tool_name\":\"Bash\"}".as_bytes());
         assert!(out.contains("\"deny\""), "{out}");
-        assert_eq!(
-            hook(
-                "post",
-                Path::new("/nonexistent/tools.sock"),
-                &mut "{}".as_bytes()
-            ),
-            ""
+        assert!(out.contains(&socket.display().to_string()), "{out}");
+        assert!(out.contains("run `cmux chief` in a terminal"), "{out}");
+        assert!(!out.contains("another user"), "{out}");
+        assert_eq!(hook("post", &socket, &mut "{}".as_bytes()), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hook_whose_chief_home_is_not_on_this_host_refuses_and_says_so() {
+        // A settings file synced from another user's Mac names their home.
+        let socket = Path::new("/nonexistent-user/.cmux/chief/default/optchat/tools.sock");
+        let out = hook("pre", socket, &mut "{\"tool_name\":\"Bash\"}".as_bytes());
+        assert!(out.contains("\"deny\""), "{out}");
+        assert!(out.contains(&socket.display().to_string()), "{out}");
+        assert!(out.contains("run `cmux chief` in a terminal"), "{out}");
+        assert!(
+            out.contains("No Chief home /nonexistent-user/.cmux/chief/default exists"),
+            "{out}"
         );
+        assert!(out.contains("remove its `rights-hook` lines"), "{out}");
+    }
+
+    #[test]
+    fn the_hook_names_a_socket_under_home_through_home() {
+        let home = Path::new("/Users/alice");
+        let sock = Path::new("/Users/alice/.cmux/chief/default/optchat/tools.sock");
+        assert_eq!(
+            socket_word(sock, Some(home)),
+            "\"$HOME\"/'.cmux/chief/default/optchat/tools.sock'"
+        );
+        // Run by another user, the word follows their HOME.
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("printf %s {}", socket_word(sock, Some(home))))
+            .env("HOME", "/Users/bob")
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "/Users/bob/.cmux/chief/default/optchat/tools.sock"
+        );
+        assert_eq!(
+            socket_word(Path::new("/h/t.sock"), Some(home)),
+            "'/h/t.sock'"
+        );
+        assert_eq!(socket_word(Path::new("/h/t.sock"), None), "'/h/t.sock'");
     }
 
     #[test]

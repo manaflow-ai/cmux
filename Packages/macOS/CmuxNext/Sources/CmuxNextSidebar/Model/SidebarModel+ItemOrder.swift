@@ -82,10 +82,22 @@ extension SidebarModel {
         let listed = Set(sections.compactMap { section -> String? in if case let .custom(custom) = section.kind { custom.id } else { nil } })
         // A client item belongs to the section it is placed in (a remote chat under Home), not to no section:
         // else it would be a band stop ahead of the block's Home and take Cmd-1.
-        let inBlock = Dictionary(grouping: top, by: { item in placed.first { $0.items.contains(item) }?.id.rawValue ?? "" })
-        for id in listed { options.blockHeights[id] = 1 }
+        var inBlock = Dictionary(grouping: top, by: { item in placed.first { $0.items.contains(item) }?.id.rawValue ?? "" })
+        // A band whose groups sit between its items draws one block per run (`SidebarBandRuns`): a run's items are
+        // stops where its block draws, under the group it follows.
+        var blocks = listed
+        for (id, band) in SidebarBandRuns.cut(placed.filter { listed.contains($0.id.rawValue) }, orders: bandOrders, groups: bandGroups).bands {
+            let items = inBlock[id] ?? []
+            for run in band.runs {
+                let drawn = Set(run.items)
+                inBlock[run.key] = items.filter { drawn.contains($0.id.rawValue) }
+            }
+            blocks.formUnion(band.laterKeys)
+            options.blockRuns[id] = band.laterKeys
+        }
+        for id in blocks { options.blockHeights[id] = 1 }
         options.collapsedDocSections = Set(collapsedLayoutSections.map(\.rawValue))
-        return OrderSource(top: top, inBlock: inBlock, listed: listed, options: options)
+        return OrderSource(top: top, inBlock: inBlock, listed: blocks, options: options)
     }
 
     /// The list laid out as it draws, and what the rules read of it: the row keys, the selectable workspaces, the

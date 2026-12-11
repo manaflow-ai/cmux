@@ -88,6 +88,7 @@ br_main() {
   cp scripts/perf-bench/procs.py "$out/procs.py"
   cp scripts/measure/launch-ready-defaults.py "$out/defaults.py"
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
+  cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
   br_get_dmg "$out" "$dmg" "$headsha" || exit 3
   source scripts/ci/lib/signing-runtime-guard.sh
   cmux_signing_runtime_guard || exit 3

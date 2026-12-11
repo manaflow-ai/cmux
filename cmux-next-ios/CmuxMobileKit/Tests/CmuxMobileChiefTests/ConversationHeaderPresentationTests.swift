@@ -8,7 +8,7 @@ import UIKit
 @Suite(.serialized)
 struct ConversationHeaderPresentationTests {
     @Test func systemEdgeReservesTheFullHeaderAndCustomSpacing() {
-        let controller = makeController(header: .init(scrollEdge: .system, transcriptTopSpacing: 24))
+        let controller = makeController(header: .init(transcriptTopSpacing: 24))
         defer { controller.store.stop() }
         controller.additionalSafeAreaInsets.top = 62
         controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -19,7 +19,6 @@ struct ConversationHeaderPresentationTests {
         #expect(controller.collectionView.safeAreaInsets.top >= headerBottom + 24)
         if #available(iOS 26.0, *) {
             #expect(!controller.collectionView.topEdgeEffect.isHidden)
-            #expect(controller.topEdgeFade.isHidden)
         }
     }
 
@@ -56,21 +55,24 @@ struct ConversationHeaderPresentationTests {
     }
 
     /// The user, 2026-11-10: the top and bottom bars' scroll edge must be the
-    /// native one, not a manufactured blur. `.system` draws nothing of its
+    /// native one, not a manufactured blur; Aziz, 2026-12-05: every fake scroll
+    /// edge replaced by the native one. The conversation draws nothing of its
     /// own: UIKit's soft edge effect, its safe area reaching the header's
     /// bottom, covers the header, and the composer's bottom edge stays native.
-    @Test func systemHeaderUsesOnlyTheNativeScrollEdgeEffect() {
-        let controller = makeController(header: .init(scrollEdge: .system))
-        let messages = makeController()
-        defer { controller.store.stop(); messages.store.stop() }
-        for host in [controller, messages] {
-            host.additionalSafeAreaInsets.top = 62
-            host.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-            host.view.layoutIfNeeded()
-        }
-        // Opting in never changes the resting transcript layout.
-        #expect(controller.collectionView.contentInset == messages.collectionView.contentInset)
-        #expect(controller.header.frame == messages.header.frame)
+    /// With a conversation background too: the transcript is never masked.
+    @Test func headerUsesOnlyTheNativeScrollEdgeEffect() {
+        let controller = makeController()
+        defer { controller.store.stop() }
+        // Over a conversation background, where the transcript used to be masked under the header.
+        var info = ConversationInfo(id: "demo", title: "Chief", kind: .group, participants: [])
+        info.background = ConversationBackground(id: "bg", kind: .color, colors: ["#20304A"], luminance: 0.03)
+        controller.store.apply(.conversationChanged(info))
+        controller.applyBackground(animated: false)
+        #expect(controller.store.background != nil)
+        controller.additionalSafeAreaInsets.top = 62
+        controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        controller.view.layoutIfNeeded()
+        #expect(!controller.view.subviews.contains { String(describing: type(of: $0)).contains("Fade") })
         guard #available(iOS 26.0, *) else { return }
         let collection = controller.collectionView
         let headerBottom = controller.header.frame.maxY - collection.frame.minY
@@ -96,9 +98,7 @@ struct ConversationHeaderPresentationTests {
         controller.header.nameButton.sendActions(for: .touchUpInside)
         #expect(opened)
         #expect(controller.detailsController == nil)
-        #expect(controller.options.header.scrollEdge == .messages)
         #expect(controller.options.header.transcriptTopSpacing == nil)
-        #expect(controller.collectionView.edgeTopInset == 0)
         #expect(controller.collectionView.layer.mask == nil)
     }
 
@@ -114,9 +114,9 @@ struct ConversationHeaderPresentationTests {
     }
 
     @Test(.timeLimit(.minutes(1))) func hostMaterialCoversReplyCopiesWithoutClippingOrBlurringComposer() async throws {
-        for edge in [ConversationHeaderPresentation.ScrollEdge.messages, .system] {
+        do {
             let message = ConversationMessage(id: "reply-root", seq: 1, clientMessageID: nil, senderID: "agent", sentAt: Date(), text: "A long thread")
-            let controller = makeController(header: .init(scrollEdge: edge), history: [message])
+            let controller = makeController(history: [message])
             defer { controller.store.stop() }
             // Seed through the real newest-page path. Live messages arriving
             // before that page are buffered and cannot open a reply thread.
@@ -138,13 +138,13 @@ struct ConversationHeaderPresentationTests {
             controller.enterReplyMode(for: message)
             guard let overlay = controller.replyOverlay else {
                 Issue.record("Reply thread did not open")
-                continue
+                return
             }
             overlay.contentHeight = 2_000
             controller.composerContainer.frame.origin.y = 450
             controller.layoutReplyOverlay()
             #expect(!overlay.content.clipsToBounds)
-            if #available(iOS 26.0, *), edge == .system {
+            if #available(iOS 26.0, *) {
                 let siblings = controller.view.subviews
                 let replyIndex = siblings.firstIndex(of: overlay) ?? -1
                 let composerIndex = siblings.firstIndex(of: controller.composerContainer) ?? -1

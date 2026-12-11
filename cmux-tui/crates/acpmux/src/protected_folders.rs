@@ -185,9 +185,31 @@ pub fn spare_refusal(cwd: &Path) -> Option<String> {
 /// prompts, a cut turn, held agent messages: `hub/protected_hold.rs`), or `None` when it may. As
 /// `spare_refusal`: off macOS the home folder itself raises no privacy prompt, and a machine whose
 /// chats all run there (a fleet lane VM, a cmux Cloud machine) has no person to open each chat, so
-/// a hold there left every queue waiting for good after an update restarted the daemon.
+/// a hold there left every queue waiting for good after an update restarted the daemon. A Mac the
+/// fleet registry lists and does not mark as a person's own (`placement::personal`) is such a
+/// machine too: its chats run in the home folder with no person at it, so its home folder (and the
+/// home folder's repository) counts as off macOS here. Privacy-protected folders and other volumes
+/// stay held on every machine.
 pub fn restored_work_refusal(cwd: &Path) -> Option<String> {
-    spare_refusal(cwd)
+    let macos = cfg!(target_os = "macos") && !unattended_fleet_machine();
+    spare_refusal_in(cwd, dirs::home_dir().as_deref(), macos)
+}
+
+/// Whether this host is an unattended fleet machine (`restored_work_refusal`), read once per
+/// daemon: listed in the fleet registry and not a person's own machine.
+fn unattended_fleet_machine() -> bool {
+    static FLEET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FLEET.get_or_init(|| {
+        let registry = crate::placement::load_registry();
+        unattended_fleet_machine_in(registry.as_ref(), crate::host_label::host_label())
+    })
+}
+
+/// `unattended_fleet_machine` for `name` in `registry`: a machine the registry lists and does not
+/// mark as a person's own. False without a registry.
+pub fn unattended_fleet_machine_in(registry: Option<&serde_json::Value>, name: &str) -> bool {
+    crate::placement::machine(registry, name).is_some()
+        && !crate::placement::personal(registry, name)
 }
 
 /// `spare_refusal` for the user whose home folder is `home`, on macOS or not.
@@ -352,6 +374,26 @@ mod spare_tests {
         assert!(spare_refusal_in(Path::new("/"), Some(home), false).is_some());
         assert!(spare_refusal_in(Path::new("relative"), Some(home), false).is_some());
         assert!(spare_refusal_in(Path::new("/home/someone/work"), Some(home), false).is_none());
+    }
+
+    /// "why are sessions stuck." (Leo, 2026-12-07): a daemon update on an unattended fleet Mac held
+    /// every cut turn in its home folder for a person who never opens those chats. A machine the
+    /// registry lists and does not mark as a person's own counts as unattended; a person's own
+    /// machine, an unlisted one and no registry at all keep the macOS hold.
+    #[test]
+    fn an_unattended_fleet_machine_does_not_hold_restored_work_in_its_home_folder() {
+        let reg = serde_json::json!({"machines": {
+            "lane": {"aliases": ["lane-a"], "roles": ["session-host"]},
+            "mine": {"roles": ["leo-mac"]},
+            "desk": {"interactive": true},
+            "apps": {"roles": ["leo-apps"]}}});
+        for name in ["lane", "Lane-A.local"] {
+            assert!(unattended_fleet_machine_in(Some(&reg), name), "{name}");
+        }
+        for name in ["mine", "desk", "apps", "unlisted"] {
+            assert!(!unattended_fleet_machine_in(Some(&reg), name), "{name}");
+        }
+        assert!(!unattended_fleet_machine_in(None, "lane"), "no registry: the macOS hold stays");
     }
 }
 

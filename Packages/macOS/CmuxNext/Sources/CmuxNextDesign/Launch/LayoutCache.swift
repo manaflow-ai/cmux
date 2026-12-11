@@ -204,9 +204,10 @@ extension LayoutCacheWindow {
                                          sidebarCollapsed: Bool, workspaceId: String, panes: LayoutCachePaneNode?) -> LayoutCacheWindow {
         let rgba = surface.map(LayoutCacheTheme.byte)
         let dark = window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let screen = WindowPlacementFallback.screen(for: window.frame, preferred: window.screen)
         return LayoutCacheWindow(
-            id: id, frame: LayoutCacheRect(window.frame), displayId: LayoutCacheDisplay.id(of: window.screen),
-            backingScale: window.backingScaleFactor, fullscreen: window.styleMask.contains(.fullScreen), alpha: window.alphaValue,
+            id: id, frame: LayoutCacheRect(window.frame), displayId: LayoutCacheDisplay.id(of: screen),
+            backingScale: Double(screen?.backingScaleFactor ?? window.backingScaleFactor), fullscreen: window.styleMask.contains(.fullScreen), alpha: window.alphaValue,
             appearance: dark ? .dark : .light, theme: LayoutCacheTheme(backgroundRgba: rgba, barRgba: rgba),
             sidebar: LayoutCacheSidebar(width: sidebarWidth, collapsed: sidebarCollapsed),
             workspaceId: workspaceId, tabId: "", tabStrip: [], panes: panes)
@@ -437,5 +438,20 @@ public struct LayoutCacheLaunch: Sendable {
     /// Where window `id` goes now (its cached frame, or Rust's clamp onto a display that exists).
     public func frame(for id: String) -> CGRect? {
         usable.frames.first { $0.id == id }?.frame.cgRect
+    }
+
+    /// Where window `id` opens using the same restore rule as `WindowPlacement.restoredFrame`:
+    /// keeps the exact saved coordinates (including windows overhanging a screen edge or spanning
+    /// two displays) while its display is still connected and its title bar is grabbable, falling
+    /// back to `frame(for:)` when the display is gone or changed.
+    @MainActor public func restoredFrame(for id: String) -> CGRect? {
+        guard let cached = window(id) else { return frame(for: id) }
+        guard !cached.fullscreen else { return nil }
+        let raw = cached.frame.cgRect
+        let displayConnected = cached.displayId != 0 && NSScreen.screens.contains { LayoutCacheDisplay.id(of: $0) == cached.displayId }
+        if displayConnected, NSScreen.screens.contains(where: { WindowPlacement.canGrabTitleBar(of: raw, on: $0.visibleFrame) }) {
+            return raw
+        }
+        return frame(for: id)
     }
 }

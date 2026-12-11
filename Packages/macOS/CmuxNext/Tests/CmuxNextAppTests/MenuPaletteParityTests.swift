@@ -84,6 +84,10 @@ import Testing
         menu.items.flatMap { item -> [(String, NSMenuItem)] in
             if item.isSeparatorItem { return [] }
             let here = "\(path) > \(item.title)"
+            if let stepper = item as? GlassMenuStepperItem {
+                let parts = [stepper.decrement, stepper.increment, stepper.reset] + (stepper.trailingAction.map { [$0] } ?? [])
+                return parts.map { ("\(here) > \($0.title)", $0) }
+            }
             if let submenu = item.submenu { return rows(submenu, here) }
             return [(here, item)]
         }
@@ -169,24 +173,38 @@ import Testing
     ]
 
     /// The toolbar's profile menu for tab `tab-1`, whose profile is `current`.
-    static func toolbarProfileMenu(_ services: AppServices, current: String = BrowserProfileRecord.defaultID,
-                                   profileActions: Bool = true, header: (title: String, subtitle: String?, image: NSImage?)? = nil,
-                                   workspace: String? = nil, style: BrowserProfileMenuStyle = .list,
-                                   account: (name: String, image: NSImage?)? = nil) -> NSMenu {
-        services.registry.makeBrowserProfileMenu(tabKey: "tab-1", current: current, profiles: profiles.map { ($0.id, $0.name) },
-                                                 profileActions: profileActions, header: header, workspace: workspace,
-                                                 style: style, account: account)
+    static func toolbarProfileMenu(
+        _ services: AppServices,
+        current: String = BrowserProfileRecord.defaultID,
+        profiles list: [BrowserProfileRecord] = profiles,
+        profileActions: Bool = true,
+        header: (title: String, subtitle: String?, image: NSImage?)? = nil,
+        usageScores: [String: Double] = [:],
+        profileSwitchAction: ActionID = "browserProfile.moveTab"
+    ) -> NSMenu {
+        services.registry.makeBrowserProfileMenu(
+            tabKey: "tab-1",
+            current: current,
+            profiles: list.map { ($0.id, $0.name) },
+            profileActions: profileActions,
+            header: header,
+            images: BrowserProfileBadge.menuImages(list),
+            profileSwitchAction: profileSwitchAction,
+            usageScores: usageScores
+        )
     }
 
-    /// The menu as the toolbar's profile button opens it (cmuxterm-hq RFD 0050, D2): the tab's profile and why it has it
-    /// first, running nothing; each other profile moves the tab, or with Option becomes the workspace's; then New Browser
-    /// Profile and New Incognito Window, once each; Manage Browser Profiles last, opening Settings on the profiles card.
-    @Test func browserToolbarProfileMenuLeadsWithTheTabsProfileAndEndsWithManage() throws {
+    /// The simplified Chrome/Firefox-style toolbar profile menu on glass: current profile header first (non-interactive),
+    /// quick-switch profiles (at most 5), then Add Profile… and New Incognito Window.
+    @Test func browserToolbarProfileMenuIsCompactAndLeadsWithCurrentProfile() throws {
         let services = Self.services()
         let registry = services.registry
         registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
-        let menu = Self.toolbarProfileMenu(services, current: "work", header: BrowserProfileBadge(monogram: "W", color: nil, name: "Work").menuHeader(.workspace),
-                                           workspace: "ws-1")
+        let menu = Self.toolbarProfileMenu(
+            services,
+            current: "work",
+            header: BrowserProfileBadge(monogram: "W", color: nil, name: "Work").menuHeader(.workspace)
+        )
         let palette = Self.paletteIDs(registry)
         let gaps = Self.gaps(in: [("toolbar profile menu with a header", menu)], registry: registry, palette: palette)
         #expect(gaps.isEmpty, "\(gaps)")
@@ -194,153 +212,144 @@ import Testing
         let header = try #require(menu.items.first)
         #expect(header.identifier == ActionRegistry.browserProfileHeaderID && header.title == "Work")
         if #available(macOS 14.4, *) { #expect(header.subtitle == BrowserProfileStrings.reason(.workspace)) }
-        #expect(header.image != nil)
+        #expect(header.image != nil && header.view == nil)
         #expect(!header.isEnabled && ActionRegistry.menuRun(of: header) == nil)
-        #expect(BrowserProfileBadge(monogram: "D", color: nil, name: "Default").menuHeader(.builtIn).subtitle == BrowserProfileStrings.reason(.builtIn))
         #expect(menu.items.filter { $0.state == .on }.isEmpty, "the header names the tab's profile: no checked row repeats it")
 
         let runs = menu.items.compactMap { item in ActionRegistry.menuRun(of: item).map { (item, $0) } }
         let move = try #require(runs.first { $0.1.id == "browserProfile.moveTab" })
-        #expect(move.1.arguments["browserProfile"]?.stringValue == BrowserProfileRecord.defaultID && !move.0.isAlternate)
-        let alternate = try #require(runs.first { $0.1.id == "browserProfile.setWorkspaceDefault" })
-        #expect(alternate.0.isAlternate && alternate.0.keyEquivalentModifierMask == .option)
-        #expect(menu.index(of: alternate.0) == menu.index(of: move.0) + 1, "the Option row does not follow the row it replaces")
-        #expect(alternate.1.target == ActionTargetRef(kind: .workspace, id: "ws-1"))
-        #expect(alternate.1.arguments["browserProfile"]?.stringValue == BrowserProfileRecord.defaultID)
+        #expect(move.1.arguments["browserProfile"]?.stringValue == BrowserProfileRecord.defaultID)
+        #expect(move.0.image != nil && !move.0.isAlternate)
+        #expect(!menu.items.contains { $0.isAlternate }, "GlassMenu profile menu emits no hidden Option-alternate rows")
+        #expect(!menu.items.contains { $0.identifier == ActionRegistry.browserProfileOtherProfilesID }, "no Other Profiles submenu when all profiles fit")
 
         let ids = runs.map(\.1.id)
-        #expect(ids.filter { $0 == "browserProfile.new" }.count == 1, "New Browser Profile shows \(ids.filter { $0 == "browserProfile.new" }.count) times")
-        #expect(ids.contains("newIncognitoWindow") && ids.contains("importFromBrowser"))
-        let manage = try #require(runs.last)
-        #expect(manage.1.id == "openSettings" && manage.0 === menu.items.last)
-        #expect(manage.1.arguments["section"]?.stringValue == "rooms" && manage.1.arguments["setting"]?.stringValue == "card.browserProfiles")
+        #expect(ids == ["browserProfile.moveTab", "browserProfile.new", "newIncognitoWindow"],
+                "expected compact profile menu rows, got \(ids)")
+        #expect(!ids.contains("openSettings"), "Manage Profiles stays hidden from the profile picker until Settings > Browser Profiles is polished")
         // No separator first, last or doubled.
         let separators = menu.items.map(\.isSeparatorItem)
         #expect(separators.first == false && separators.last == false)
         #expect(!zip(separators, separators.dropFirst()).contains { $0 && $1 }, "two separators in a row")
     }
 
-    @Test(arguments: BrowserProfileMenuStyle.allCases) func everyBrowserToolbarProfileMenuRowHasAPaletteRow(style: BrowserProfileMenuStyle) {
+    /// Many profiles plus internal/test profiles: caps top-level switcher at 5 ranked by usage score, hides internal/lab/test
+    /// profiles from the top list, and tucks both overflow and internal profiles into the Other Profiles submenu.
+    @Test func browserToolbarProfileMenuCapsAtFiveRanksByUsageAndHidesInternalProfiles() throws {
+        let services = Self.services()
+        let registry = services.registry
+        registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
+        let many: [BrowserProfileRecord] = [
+            BrowserProfileRecord(id: BrowserProfileRecord.defaultID, name: "Default", position: 0),
+            BrowserProfileRecord(id: "chief", name: "Chief", icon: "🤖", position: 1),
+            BrowserProfileRecord(id: "personal", name: "Personal", icon: "👤", position: 2),
+            BrowserProfileRecord(id: ActionRegistry.agentBrowserProfileID, name: "Agents", position: 3),
+            BrowserProfileRecord(id: "work", name: "Work", icon: "🔑", position: 4),
+            BrowserProfileRecord(id: "staging", name: "Staging", icon: "👤", position: 5),
+            BrowserProfileRecord(id: "design", name: "Design", position: 6),
+            BrowserProfileRecord(id: "lab-1", name: "slack-lab-1", icon: "🧪", position: 7),
+            BrowserProfileRecord(id: "lab-2", name: "lab-fixture", icon: "🧪", position: 8),
+            BrowserProfileRecord(id: "p6", name: "Profile 6", position: 9),
+            BrowserProfileRecord(id: "probe", name: "e2e_probe", position: 10),
+        ]
+        // Profile 6 has the highest usage score, so it should rank first among the 5 top-level profiles.
+        let menu = Self.toolbarProfileMenu(
+            services,
+            current: BrowserProfileRecord.defaultID,
+            profiles: many,
+            header: BrowserProfileBadge(monogram: "D", color: nil, name: "Default").menuHeader(.builtIn),
+            usageScores: ["p6": 10.0, "staging": 5.0]
+        )
+
+        let topMoves = menu.items.compactMap { item -> (String, String)? in
+            guard let run = ActionRegistry.menuRun(of: item), run.id == "browserProfile.moveTab",
+                  let id = run.arguments["browserProfile"]?.stringValue else { return nil }
+            return (id, item.title)
+        }
+        #expect(topMoves.count == ActionRegistry.maxQuickBrowserProfiles)
+        #expect(topMoves.map(\.0) == ["p6", "staging", "chief", "personal", "work"])
+        #expect(topMoves.map(\.1) == ["Profile 6", "Staging", "Chief", "Personal", "Work"],
+                "titles stay clean without prepended emoji prefixes")
+
+        let other = try #require(menu.items.first { $0.identifier == ActionRegistry.browserProfileOtherProfilesID })
+        let submenu = try #require(other.submenu)
+        let subMoves = submenu.items.compactMap { item -> String? in
+            guard let run = ActionRegistry.menuRun(of: item), run.id == "browserProfile.moveTab" else { return nil }
+            return run.arguments["browserProfile"]?.stringValue
+        }
+        #expect(subMoves == ["design", ActionRegistry.agentBrowserProfileID, "lab-1", "lab-2", "probe"],
+                "overflow user profiles come first, then internal/lab/probe profiles")
+        #expect(submenu.items.contains { $0.isSeparatorItem }, "overflow and internal profiles are separated")
+
+        let palette = Self.paletteIDs(registry)
+        let gaps = Self.gaps(in: [("many-profile menu", menu)], registry: registry, palette: palette)
+        #expect(gaps.isEmpty, "\(gaps)")
+    }
+
+    @Test func everyBrowserToolbarProfileMenuRowHasAPaletteRow() {
         let services = Self.services()
         let palette = Self.paletteIDs(services.registry)
         let header = BrowserProfileBadge(monogram: "D", color: nil, name: "Default").menuHeader(.builtIn)
-        let gaps = Self.gaps(in: [("toolbar profile menu", Self.toolbarProfileMenu(services, header: header, style: style,
-                                                                                   account: ("leo@example.com", nil))),
-                                  ("incognito toolbar profile menu", Self.toolbarProfileMenu(services, profileActions: false, style: style))],
-                             registry: services.registry, palette: palette)
+        let gaps = Self.gaps(
+            in: [
+                ("toolbar profile menu", Self.toolbarProfileMenu(services, header: header)),
+                ("incognito toolbar profile menu", Self.toolbarProfileMenu(services, current: "", profileActions: false, profileSwitchAction: "browserProfile.newWindow")),
+            ],
+            registry: services.registry,
+            palette: palette
+        )
         #expect(gaps.isEmpty, "\(gaps.count) toolbar profile menu rows with no palette row:\n\(gaps.joined(separator: "\n"))")
     }
 
-    /// Settings > Experiments > Browser Profile Card off (the default): the button opens cmux#51248's menu, no card, no
-    /// account row, no avatars on the other profiles (Leo's UI hold, 2026-11-25).
-    @Test func browserToolbarProfileMenuIsTodaysWhileTheCardExperimentIsOff() throws {
+    /// `BrowserToolbarHandlers.profileMenu` uses no custom `item.view` (so `GlassMenu` renders every row on its glass),
+    /// omits legacy bloated actions, and preserves clean titles without emoji prefixes.
+    @Test func browserToolbarProfileMenuIsGlassReadyAndOmitsBloat() throws {
         let services = Self.services()
-        #expect(!DesignSettings.shared.experiment("browserProfileCard"))
         let menu = BrowserToolbarHandlers.profileMenu(forTab: "tab-1", services: services)
-        #expect(!menu.items.contains { $0.view != nil || $0.identifier == ActionRegistry.browserProfileAccountID
-            || $0.identifier == ActionRegistry.browserProfileCustomizeID })
-        let carded = BrowserToolbarHandlers.profileMenu(forTab: "tab-1", services: services, style: .card)
-        #expect(carded.items.first?.view is MenuProfileCardView)
+        #expect(!menu.items.contains { $0.view != nil }, "GlassMenu skips items with custom views")
+        let ids = Self.rows(menu, "").compactMap { ActionRegistry.menuRun(of: $0.1)?.id }
+        #expect(ids.contains("browserProfile.new") && ids.contains("newIncognitoWindow"))
+        #expect(!ids.contains("openSettings"), "Manage Profiles stays hidden from the profile picker")
+        #expect(!ids.contains("importFromBrowser") && !ids.contains("browser.extensions.webStore")
+            && !ids.contains("browserProfile.rename") && !ids.contains("browserProfile.delete"),
+                "legacy management/import rows stay in Settings > Browser Profiles and Command Palette")
     }
 
-    /// The look the experiment opens (Leo 2026-11-25, Helium's profile menu): the card leads, with who is signed in to cmux
-    /// under it opening Accounts; New Browser Profile, New Incognito Window and Manage Browser Profiles sit together;
-    /// the profile's own rows are one level down, in Customize Profile; Import from Browser and the Web Store end it.
-    @Test func browserToolbarProfileMenuCardLeadsWithTheProfileCard() throws {
+    /// An incognito tab's profile menu opens another profile in a new window rather than moving the incognito tab into a
+    /// persistent profile, and still offers Default as a switch target.
+    @Test func incognitoToolbarProfileMenuOpensProfilesInNewWindow() {
         let services = Self.services()
         let registry = services.registry
         registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
-        let menu = Self.toolbarProfileMenu(services, current: "work", header: BrowserProfileBadge(monogram: "W", color: nil, name: "Work")
-            .menuHeader(.workspace), workspace: "ws-1", style: .card, account: ("leo@example.com", nil))
-
-        let header = try #require(menu.items.first)
-        #expect(header.identifier == ActionRegistry.browserProfileHeaderID && !header.isEnabled)
-        let card = try #require(header.view as? MenuProfileCardView)
-        #expect(card.title == "Work" && card.subtitle == BrowserProfileStrings.reason(.workspace) && card.image != nil)
-        #expect(MenuProfileCardView.inset == MenuMetrics.highlightInset, "the card's plate lines up with a row's highlight")
-
-        let account = try #require(menu.items.dropFirst().first)
-        #expect(account.identifier == ActionRegistry.browserProfileAccountID && account.title.contains("leo@example.com"))
-        #expect(ActionRegistry.menuRun(of: account)?.id == "accounts.show")
-
-        let runs = menu.items.compactMap { item in ActionRegistry.menuRun(of: item).map { (item, $0.id) } }
-        let ids = runs.map(\.1)
-        let new = try #require(ids.firstIndex(of: "browserProfile.new"))
-        #expect(Array(ids[new...].prefix(3)) == ["browserProfile.new", "newIncognitoWindow", "openSettings"],
-                "New Browser Profile, New Incognito Window and Manage Browser Profiles sit together: \(ids)")
-        #expect(!ids.contains("importFromBrowser") && !ids.contains("browser.extensions.webStore"),
-                "compact card style omits Import from Browser and Chrome Web Store")
-        #expect(!ids.contains("browserProfile.rename"), "the profile's own rows are in Customize Profile, not at the top level")
-
-        let customize = try #require(menu.items.first { $0.identifier == ActionRegistry.browserProfileCustomizeID })
-        #expect(menu.items.last === customize)
-        let inside = Self.rows(try #require(customize.submenu), "").compactMap { ActionRegistry.menuRun(of: $0.1)?.id }
-        #expect(inside.contains("browserProfile.rename") && inside.contains("browserProfile.delete") && !inside.contains("browserProfile.new"))
-
-        // Signed out: no account row. Incognito: no card, no Customize Profile.
-        let signedOut = Self.toolbarProfileMenu(services, header: BrowserProfileBadge(monogram: "D", color: nil, name: "Default")
-            .menuHeader(.builtIn), style: .card)
-        #expect(!signedOut.items.contains { $0.identifier == ActionRegistry.browserProfileAccountID })
-        let incognito = Self.toolbarProfileMenu(services, profileActions: false, style: .card)
-        #expect(!incognito.items.contains { $0.identifier == ActionRegistry.browserProfileCustomizeID || $0.view != nil })
-        for shown in [menu, signedOut, incognito] {
-            let separators = shown.items.map(\.isSeparatorItem)
-            #expect(separators.first == false && separators.last == false)
-            #expect(!zip(separators, separators.dropFirst()).contains { $0 && $1 }, "two separators in a row")
-        }
-    }
-
-    /// The other way: the toolbar's profile menu offers every action of the profile's own menu
-    /// (the badge's, generated from the `browserProfile` placements), and each other profile moves
-    /// the tab there with `browserProfile.moveTab`.
-    @Test func browserToolbarProfileMenuOffersEveryProfileAction() {
-        let services = Self.services()
-        let registry = services.registry
-        registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
-        func shownIDs(_ menu: NSMenu) -> Set<ActionID> {
-            Set(Self.rows(menu, "").compactMap { _, item -> ActionID? in
-                if case .action(let id) = Self.run(of: item) { return id }
-                return nil
-            })
-        }
-        let menu = Self.toolbarProfileMenu(services)
-        let rows = Self.rows(menu, "toolbar profile menu").map(\.1)
-        let shown = shownIDs(menu)
-        // What the profile's badge menu offers for the same profile and tab.
-        let badge = shownIDs(registry.makeContextMenu(for: .browserProfile, target: ActionTargetRef(kind: .browserProfile, id: BrowserProfileRecord.defaultID),
-                                                      arguments: ["tab": .target(ActionTargetRef(kind: .tab, id: "tab-1"))], customize: false))
-        let required: Set<ActionID> = [
-            "browserProfile.newTab", "browserProfile.newWindow", "browserProfile.newWorkspace", "browserProfile.new",
-            "browserProfile.rename", "browserProfile.manageExtensions", "browserProfile.clearBrowsingData",
-        ]
-        let missing = badge.union(required).subtracting(shown)
-        #expect(missing.isEmpty, "the toolbar profile menu lacks \(missing.map(\.rawValue).sorted())")
-        let moves = rows.compactMap(ActionRegistry.menuRun(of:)).filter { $0.id == "browserProfile.moveTab" }
-        #expect(moves.map { $0.arguments["browserProfile"]?.stringValue } == ["work"], "moves: \(moves.map(\.arguments))")
-        #expect(moves.allSatisfy { $0.target == ActionTargetRef(kind: .tab, id: "tab-1") })
-    }
-
-    /// A tab of another profile: its rows act on that profile, and Default is the row that moves it.
-    @Test func browserToolbarProfileMenuActsOnTheTabsProfile() {
-        let services = Self.services()
-        let menu = Self.toolbarProfileMenu(services, current: "work")
-        let runs = Self.rows(menu, "").compactMap { ActionRegistry.menuRun(of: $0.1) }
-        #expect(runs.filter { $0.id == "browserProfile.moveTab" }.map { $0.arguments["browserProfile"]?.stringValue } == [BrowserProfileRecord.defaultID])
-        let profileRows = runs.filter { $0.target?.kind == .browserProfile }
-        #expect(!profileRows.isEmpty, "no row acts on the tab's profile")
-        #expect(profileRows.allSatisfy { $0.target?.id == "work" }, "rows on another profile: \(profileRows.map { "\($0.id) \($0.target?.id ?? "")" })")
-    }
-
-    /// An incognito tab's data belongs to no profile: no row clears or deletes one. New Browser Profile
-    /// and the tab's extensions, which touch no profile's data, stay.
-    @Test func incognitoToolbarProfileMenuHasNoProfileRows() {
-        let services = Self.services()
-        let registry = services.registry
-        registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
-        let menu = Self.toolbarProfileMenu(services, profileActions: false)
+        let menu = Self.toolbarProfileMenu(
+            services,
+            current: "",
+            profileActions: false,
+            header: BrowserProfileBadge.incognito(name: "Incognito").menuHeader(.builtIn),
+            profileSwitchAction: "browserProfile.newWindow"
+        )
         let runs = Self.rows(menu, "").compactMap { ActionRegistry.menuRun(of: $0.1) }
         #expect(runs.allSatisfy { $0.target?.kind != .browserProfile }, "\(runs.map(\.id))")
-        let ids = Set(runs.map(\.id))
-        #expect(ids.isSuperset(of: ["browserProfile.new", "browser.extensions.manage", "importFromBrowser"]), "\(ids)")
+        let switched = runs.filter { $0.id == "browserProfile.newWindow" }.compactMap { $0.arguments["browserProfile"]?.stringValue }
+        #expect(switched == [BrowserProfileRecord.defaultID, "work"])
+        #expect(!runs.contains { $0.id == "browserProfile.moveTab" })
+    }
+
+    /// Every clickable row in the Helium-style Browser More (⋮) menu and its submenus maps to a
+    /// registered palette action or whitelisted native Edit selector.
+    @Test func everyBrowserMoreMenuRowHasAPaletteRow() {
+        let services = Self.services()
+        let registry = services.registry
+        registry.context = registry.descriptors.reduce(into: ActionContext()) { $0.formUnion($1.requires) }
+        let palette = Self.paletteIDs(registry)
+        let buttons = BrowserToolbarButtonsView()
+        let more = registry.makeBrowserMoreMenu(
+            tabKey: "tab-1",
+            buttons: [.choices("browserTheme"), .action("browser.media.show")],
+            chromium: true,
+            toolsFooter: []
+        ) { buttons.zoomRow($0) }
+        let gaps = Self.gaps(in: [("browser more menu", more)], registry: registry, palette: palette)
+        #expect(gaps.isEmpty, "\(gaps.count) browser more menu rows with no palette row:\n\(gaps.joined(separator: "\n"))")
     }
 }

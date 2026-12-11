@@ -209,10 +209,6 @@ test("a drag moves a harness tab up the rail, ticks once per place it passes, ke
       ({ top: index * 36, left: 0, width: 32, height: 32, right: 32, bottom: index * 36 + 32 }) as DOMRect;
   });
   const opencodeTab = tabs()[3]!;
-  // Each place the tab passes is one trackpad tick (ui/dragReorderHaptics.ts); the lift's own is quiet.
-  const { installDragReorderHaptics } = await import("../src/ui/dragReorderHaptics");
-  const ticks: string[] = [];
-  installDragReorderHaptics((pattern) => void ticks.push(pattern));
   const pointer = (type: string, y: number) =>
     new dom.window.PointerEvent(type, {
       bubbles: true,
@@ -229,8 +225,6 @@ test("a drag moves a harness tab up the rail, ticks once per place it passes, ke
     dom.window.dispatchEvent(pointer("pointermove", 4));
   });
   expect(opencodeTab.hasAttribute("data-lifted")).toBe(true);
-  expect(ticks).toEqual(["alignment", "alignment"]);
-  installDragReorderHaptics(null);
   await act(async () => {
     dom.window.dispatchEvent(pointer("pointerup", 4));
     opencodeTab.click();

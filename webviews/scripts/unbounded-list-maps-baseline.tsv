@@ -2,7 +2,6 @@
 src/agent-activity/view.tsx	2
 src/agent-session/acpmux/auto/ComputerPanel.tsx	3
 src/agent-session/acpmux/autosize/AutoSizeRow.tsx	1
-src/agent-session/acpmux/avatars/AvatarSetSheet.tsx	1
 src/agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx	2
 src/agent-session/acpmux/browser/BrowserSidebar.tsx	1
 src/agent-session/acpmux/chips/FactsCard.tsx	1
@@ -25,7 +24,6 @@ src/agent-session/acpmux/conversation/ToolGroupRow.tsx	1
 src/agent-session/acpmux/conversation/ToolRow.tsx	1
 src/agent-session/acpmux/conversation/TurnRows.tsx	1
 src/agent-session/acpmux/conversation/UserBubble.tsx	1
-src/agent-session/acpmux/conversation/writtenArtifacts.tsx	1
 src/agent-session/acpmux/FileSearch.tsx	1
 src/agent-session/acpmux/harnesses/HarnessesScreen.tsx	1
 src/agent-session/acpmux/HarnessUpdates.tsx	1
@@ -102,7 +100,6 @@ src/pages/home-channels/EmojiPicker.tsx	1
 src/pages/home-channels/HomeToolGroup.tsx	1
 src/pages/home-channels/RunCard.tsx	1
 src/pages/home-channels/ScheduledStrip.tsx	1
-src/pages/onboarding/AgentsStep.tsx	1
 src/pages/onboarding/ComputerUseStep.tsx	1
 src/pages/onboarding/ImportStep.tsx	1
 src/pages/onboarding/walkArms.tsx	2
@@ -127,7 +124,6 @@ src/pages/settings/components/DevicesCard.tsx	1
 src/pages/settings/components/KeysCard.tsx	2
 src/pages/settings/components/LooksGalleryCard.tsx	1
 src/pages/settings/components/ModelsTeamSections.tsx	2
-src/pages/settings/components/MoreOptions.tsx	1
 src/pages/settings/components/RowNotes.tsx	1
 src/pages/settings/components/SharedLinksCard.tsx	1
 src/pages/settings/components/SlackAwakeCard.tsx	1

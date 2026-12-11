@@ -230,6 +230,9 @@ public final class HomeNativeTranscriptView: NSView {
         addSubview(firstRun)
         chiefOnboarding.isHidden = true
         chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
+        // While Meet Chief shows, a message typed in the box answers its step (Lucas 2026-12-08: "more interactable
+        // via text messages"); it is not sent to the Chief.
+        transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
         addSubview(chiefOnboarding)
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
@@ -269,7 +272,6 @@ public final class HomeNativeTranscriptView: NSView {
         followZoom()
         followBubbleStyle()
         followLanguage()
-        followChiefPet()
         followPresence()
         applyTheme()
         followTopFadeStyle()
@@ -653,9 +655,9 @@ public final class HomeNativeTranscriptView: NSView {
             firstRun.applyColors(primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary, fill: Palette.elevatedBackground,
                                  hover: Palette.hoverFill, border: Palette.separator, attention: Palette.attention,
                                  danger: Palette.danger, done: Palette.highlight)
-            chiefOnboarding.applyColors(primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
-                                        fill: Palette.elevatedBackground, hover: Palette.hoverFill, border: Palette.separator,
-                                        accent: Palette.accentFill, onAccent: Palette.onAccent, lit: Palette.litGlyph, danger: Palette.danger)
+            chiefOnboarding.applyColors(bubbles: active, primary: Palette.textPrimary, secondary: Palette.textSecondary, tertiary: Palette.textTertiary,
+                                        fill: Palette.elevatedBackground, hover: Palette.hoverFill, selection: Palette.selectionFill, inset: Palette.groupFill,
+                                        border: Palette.separator, lit: Palette.litGlyph, danger: Palette.danger)
             noticeLabel.textColor = Palette.textSecondary
         }
         drop.highlight.applyTheme()

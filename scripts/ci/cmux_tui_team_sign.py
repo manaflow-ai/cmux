@@ -195,6 +195,7 @@ def manifest(args) -> int:
                        "size": (out / file).stat().st_size}
     completion = {
         "schema": SCHEMA,
+        "purpose": "cmux-team-signed-set",
         "key": key,
         "target": TARGET,
         "team": args.team,
@@ -277,6 +278,9 @@ def objects(args) -> int:
             print(f"{PREFIX}/{key}/team-signed/{entry['sha256']}/{file} {out / file}")
             if entry.get("zst_size"):
                 print(f"{PREFIX}/{key}/team-signed/{entry['sha256']}/{file}.zst {out / (file + '.zst')}")
+    signed_completion = out / "completion.signed.json"
+    if signed_completion.is_file():
+        print(f"{PREFIX}/{key}/team-signed/completion.signed.json {signed_completion}")
     print(f"{PREFIX}/{key}/team-signed/completion.json {out / 'completion.json'}")
     return 0
 

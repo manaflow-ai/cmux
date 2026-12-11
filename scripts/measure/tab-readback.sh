@@ -78,7 +78,7 @@ for _ in $(seq 1 700); do
   sleep 0.1
 done
 grep -q '^READY' "$out/rec.log" || { echo "TRB FAIL rig: recorder did not start: $(head -c 300 "$out/rec.log")"; exit 3; }
-echo "TRB recording $(sed -n 's/^READY //p' "$out/rec.log")"
+( trap '' PIPE; echo "TRB recording $(sed -n 's/^READY //p' "$out/rec.log")" ) || true
 python3 scripts/measure/tab-readback.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --dmg "$dmg" --out "$out" 2>&1 | tee "$out/run.log"
 status=${PIPESTATUS[0]}

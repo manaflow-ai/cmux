@@ -435,3 +435,66 @@ fn a_projected_target_a_build_holds_is_kept() {
     assert!(still_an_entry(&opts, &family, &outside).is_err());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_tmp_folders_one_walk_answers_as_the_socket_check_and_activity_walk_did() {
+    let plain = scratch("tmp-one-walk-plain");
+    std::fs::create_dir_all(plain.join("a/b")).unwrap();
+    std::fs::write(plain.join("a/b/f"), b"x").unwrap();
+    let (newest, seen) = tmp_activity(&plain);
+    assert_eq!(newest, last_activity(&plain));
+    assert!(newest.is_some() && seen >= 3, "{newest:?} {seen}");
+    assert!(!holds_socket(&plain));
+
+    let live = scratch("tmp-one-walk-live");
+    std::fs::create_dir_all(live.join("run")).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(live.join("run/s.sock")).unwrap();
+    assert!(holds_socket(&live));
+    assert_eq!(tmp_activity(&live).0, None);
+}
+
+/// The cost of listing a large `/tmp` twice, the second pass from the memo:
+/// `cargo test --release -p cmux-worktree-care tmp_listing_cost -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement: builds a tree of tens of thousands of files"]
+fn tmp_listing_cost() {
+    let entries: usize =
+        std::env::var("TMP_LISTING_ENTRIES").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000);
+    let root = scratch("tmp-listing-cost");
+    let store = scratch("tmp-listing-cost-store");
+    for i in 0..entries {
+        for j in 0..4 {
+            let dir = root.join(format!("e{i}/d{j}/x"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for k in 0..6 {
+                std::fs::write(dir.join(format!("f{k}")), b"x").unwrap();
+            }
+        }
+    }
+    let family = Family {
+        name: "tmp-files",
+        root,
+        per_child: true,
+        idle_hours: [Some(1), Some(1), Some(1)],
+        kind: Kind::Regenerable,
+        source: Source::TmpEntries,
+    };
+    crate::walk_memo::reset_for_test();
+    let mut lines = Vec::new();
+    for pass in ["cold", "memo"] {
+        crate::walk_memo::open(&store);
+        let started = Instant::now();
+        let mut found = Vec::new();
+        tmp_entries(0, &family, &mut found);
+        let took = started.elapsed();
+        crate::walk_memo::close(crate::inventory::now_ms()).unwrap();
+        let cost = crate::walk_memo::take_cost();
+        assert_eq!(found.len(), entries);
+        lines.push(format!(
+            "tmp_listing_cost {pass}: {entries} entries in {took:?}, {} stats, {} walked, {} reused",
+            cost.activity_stats, cost.activity_walked, cost.activity_reused
+        ));
+    }
+    eprintln!("{}", lines.join("\n"));
+}

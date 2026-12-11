@@ -57,7 +57,14 @@ import Testing
         ]
         let lan = LinkReading(transport: "wireguard", path: "direct-lan", localCandidate: "host", remoteCandidate: "host",
                               rttMillis: 4, rttP50Millis: 5, echoMillis: 9, echoP50Millis: 10, echoSamples: 12,
-                              sendBytesPerSecond: 100, receiveBytesPerSecond: 2_000)
+                              sendBytesPerSecond: 100, receiveBytesPerSecond: 2_000,
+                              proof: LinkProofReading(
+                                  inputRoundTrip: .init(millis: 6, p50Millis: 7, samples: 12),
+                                  busyRoundTrip: .init(millis: 118, p50Millis: 110, samples: 31),
+                                  afterPathChange: .init(millis: 81, p50Millis: 92, samples: 3),
+                                  probes: 24, probesLate: 3, probesOnInputLane: 2, probesFailed: 1,
+                                  heldUploadBytesPerSecond: 2_267_000, peakSendBytesPerSecond: 2_300_000,
+                                  peakReceiveBytesPerSecond: 9_318_000, repairTurnOns: 2, repairRebuilt: 40))
         // A path name this build does not know reads as no path.
         let unknown = LinkReading(transport: "wireguard", path: "carrier-pigeon")
         let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
@@ -73,7 +80,17 @@ import Testing
         #expect(report.path == .directLAN)
         #expect(report.candidates == "host → host")
         #expect(report.rttMillis == 4 && report.echoMillis == 9 && report.echoSamples == 12)
+        // What the link measured under load, after a path change and in its checks comes through whole.
+        #expect(report.proof == MacLinkReport.Proof(
+            inputRoundTrip: .init(millis: 6, p50Millis: 7, samples: 12),
+            busyRoundTrip: .init(millis: 118, p50Millis: 110, samples: 31),
+            afterPathChange: .init(millis: 81, p50Millis: 92, samples: 3),
+            probes: 24, probesLate: 3, probesOnInputLane: 2, probesFailed: 1,
+            heldUploadBytesPerSecond: 2_267_000, peakSendBytesPerSecond: 2_300_000,
+            peakReceiveBytesPerSecond: 9_318_000, repairTurnOns: 2, repairRebuilt: 40))
         #expect(store.macLinkReport["m2"]?.path == MacLinkReport.Path.none)
+        // A link that measured none of it reports none of it.
+        #expect(store.macLinkReport["m2"]?.proof == MacLinkReport.Proof())
 
         live.stop()
         #expect(store.macLinkReport.isEmpty)

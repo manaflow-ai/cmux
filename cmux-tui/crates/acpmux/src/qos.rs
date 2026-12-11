@@ -223,7 +223,30 @@ pub fn enter(role: Role) {
 /// the thread back: blocking-pool threads are reused for other work.
 pub fn background<T>(work: impl FnOnce() -> T) -> T {
     let _guard = enabled().then(imp::ThreadBackground::enter);
+    let was = IN_BACKGROUND.with(|b| b.replace(true));
+    let _back = Restore(was);
     work()
+}
+
+thread_local! {
+    /// Whether this thread runs [`background`] work now, whatever the tier policy says.
+    static IN_BACKGROUND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Puts [`IN_BACKGROUND`] back as [`background`] found it, a panic too.
+struct Restore(bool);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        IN_BACKGROUND.with(|b| b.set(self.0));
+    }
+}
+
+/// Whether this thread runs [`background`] work now: a lock that a foreground request waits on
+/// can tell a background holder, whose hold may last a cold scan, from a request's own short one
+/// (`worker_lock::RwLock::write_unless`).
+pub fn in_background() -> bool {
+    IN_BACKGROUND.with(std::cell::Cell::get)
 }
 
 /// Run `work`, a request's blocking read (a chat's log page, its prompt index), without holding a

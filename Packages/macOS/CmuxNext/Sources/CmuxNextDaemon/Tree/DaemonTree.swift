@@ -64,14 +64,6 @@ public struct DaemonTree: Sendable, Hashable, Decodable {
         case savedTabGroups = "saved_tab_groups"
     }
 
-    private struct ScreenRevisionShell: Decodable {
-        var layoutRevision: UInt64?
-        enum CodingKeys: String, CodingKey { case layoutRevision = "layout_revision" }
-    }
-    private struct WorkspaceRevisionShell: Decodable {
-        var screens: [ScreenRevisionShell]?
-    }
-
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         generation = try c.decodeIfPresent(DaemonGeneration.self, forKey: .generation)
@@ -79,20 +71,7 @@ public struct DaemonTree: Sendable, Hashable, Decodable {
         workspaceRevision = try c.decodeIfPresent(UInt64.self, forKey: .workspaceRevision) ?? 0
         paneRevision = try c.decodeIfPresent(UInt64.self, forKey: .paneRevision)
         terminalRevision = try c.decodeIfPresent(UInt64.self, forKey: .terminalRevision)
-        var decodedWorkspaces = try c.decodeIfPresent([WorkspaceSnapshot].self, forKey: .workspaces) ?? []
-        if let shells = try? c.decodeIfPresent([WorkspaceRevisionShell].self, forKey: .workspaces) {
-            decodedWorkspaces = decodedWorkspaces.enumerated().map { wIndex, workspace in
-                guard let screenShells = shells.dropFirst(wIndex).first?.screens else { return workspace }
-                var copy = workspace
-                copy.screens = copy.screens.enumerated().map { sIndex, screen in
-                    var updated = screen
-                    updated.layoutRevision = screenShells.dropFirst(sIndex).first?.layoutRevision
-                    return updated
-                }
-                return copy
-            }
-        }
-        workspaces = decodedWorkspaces
+        workspaces = try c.decodeIfPresent([WorkspaceSnapshot].self, forKey: .workspaces) ?? []
         groups = try c.decodeIfPresent([WorkspaceGroupSnapshot].self, forKey: .groups) ?? []
         savedTabGroups = try c.decodeIfPresent([SavedTabGroupSnapshot].self, forKey: .savedTabGroups) ?? []
         personal = nil
