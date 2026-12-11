@@ -61,6 +61,14 @@ pub async fn serve(
         peer = peer.device_id,
         "channel opened"
     );
+    crate::timeline::Event::new("channel", "open")
+        .phone(&peer.device_id)
+        .id("service", crate::traffic::Kind::of_service(&service, &args).name())
+        .id("op", &service)
+        .code("lane", if format!("{lane:?}").eq_ignore_ascii_case("input") { "input" } else { "bulk" })
+        .flag("own_stream", sender.on_input_stream())
+        .num("channel", u64::from(sender.id()))
+        .emit();
     let gate = if config.pairing.is_none() || service == "auth" {
         crate::pairing::Gate::Paired
     } else {
