@@ -24,14 +24,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parent / "hot-verify.py"
-_spec = importlib.util.spec_from_file_location("git_fixture_env", HERE.parents[2] / "tests" / "git_fixture_env.py")
-git_fixture_env = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(git_fixture_env)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+git_fixture_env = _script_module.load(HERE.parents[2] / "tests" / "git_fixture_env.py", "git_fixture_env")
 
-_spec = importlib.util.spec_from_file_location("hot_verify", ENGINE)
-hv = importlib.util.module_from_spec(_spec)
-sys.modules["hot_verify"] = hv
-_spec.loader.exec_module(hv)
+hv = _script_module.load(ENGINE, "hot_verify")
 # The real reader, kept before PlanTest.setUp replaces it so no test reads the live controller.
 REAL_POOL_METRICS = hv._linux_pool_metrics
 # No test submits a real fleet build: a look that reaches build_swift_app without its own _ci_client patch finds no

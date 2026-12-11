@@ -27,9 +27,12 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("hot_verify_under_test", ROOT / "scripts/cmux-next/hot-verify.py")
-hv = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(hv)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+hv = _script_module.load(ROOT / "scripts/cmux-next/hot-verify.py", "hot_verify_under_test")
 
 SCHEMA = "schemas/settings/source/machines.json"
 RUST = "cmux-tui/crates/acpmux/src/lib.rs"

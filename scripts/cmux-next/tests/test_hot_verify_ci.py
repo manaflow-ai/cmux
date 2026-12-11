@@ -32,17 +32,15 @@ READ_PR = "Read the pull request"
 WEB_PUBLISH = ROOT / ".github" / "workflows" / "cmux-next-web-bundle-publish.yml"
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): the fetch fixture's
 # repositories get git's auto maintenance off, so no detached writer is left when the temp folder goes.
-_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
-git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
-_git_fixture_spec.loader.exec_module(git_fixture_env)
-spec = importlib.util.spec_from_file_location("hot_verify_ci", SCRIPT)
-hv = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = hv
-spec.loader.exec_module(hv)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[3] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+git_fixture_env = _script_module.load(ROOT / "tests" / "git_fixture_env.py", "git_fixture_env")
+hv = _script_module.load(SCRIPT, "hot_verify_ci")
 RECEIPT_SCRIPT = ROOT / "scripts" / "cmux-next" / "hot-verify-receipt.py"
-_receipt_spec = importlib.util.spec_from_file_location("hot_verify_receipt", RECEIPT_SCRIPT)
-hr = importlib.util.module_from_spec(_receipt_spec)
-_receipt_spec.loader.exec_module(hr)
+hr = _script_module.load(RECEIPT_SCRIPT, "hot_verify_receipt")
 
 HEAD = "a" * 40
 OTHER = "b" * 40

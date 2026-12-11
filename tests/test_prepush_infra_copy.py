@@ -10,9 +10,12 @@ import unittest
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "cmux-next" / "prepush-gate.py"
-spec = importlib.util.spec_from_file_location("prepush_gate_infra_copy", GATE)
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+gate = _script_module.load(GATE, "prepush_gate_infra_copy")
 
 
 def git(repo, *args):

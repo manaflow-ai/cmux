@@ -409,9 +409,12 @@ def routed_paths() -> list[str]:
     return json.loads(BATCH_MANIFEST.read_text(encoding="utf-8"))["suites"]["gallery-health"]["paths"]
 
 
-_spec = importlib.util.spec_from_file_location("gallery_unplaced", ROOT / "scripts/gallery-matrix/unplaced.py")
-unplaced_tool = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(unplaced_tool)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+unplaced_tool = _script_module.load(ROOT / "scripts/gallery-matrix/unplaced.py", "gallery_unplaced")
 triggered = unplaced_tool.routed
 
 

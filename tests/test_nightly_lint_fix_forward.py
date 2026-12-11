@@ -30,12 +30,15 @@ LINT_LIKE = re.compile(r"\blint\b|\bfmt\b|\bformat\b|\bstyle\b|design-token|ratc
 ADVISORY = "--advisory-out"
 
 
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+
+
 def load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _script_module.load(path, name)
 
 
 checks = load("fast_gate_webviews_checks", ROOT / "scripts/ci/fast_gate_webviews_checks.py")

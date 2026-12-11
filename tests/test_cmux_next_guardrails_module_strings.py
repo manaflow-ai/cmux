@@ -10,10 +10,12 @@ import sys
 import unittest
 
 _HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_file_location("cmux_next_guardrails_suite", _HERE / "test_cmux_next_guardrails.py")
-suite = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = suite
-_spec.loader.exec_module(suite)
+# tests/script_module.py, loaded by path: one module object per script file across test files.
+_script_module_spec = importlib.util.spec_from_file_location(
+    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
+_script_module = importlib.util.module_from_spec(_script_module_spec)
+_script_module_spec.loader.exec_module(_script_module)
+suite = _script_module.load(_HERE / "test_cmux_next_guardrails.py", "cmux_next_guardrails_suite")
 KIT = suite.KIT
 
 REFUSED = [

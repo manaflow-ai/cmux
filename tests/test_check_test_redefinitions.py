@@ -33,9 +33,7 @@ def _load(name: str, path: Path):
 
 check = _load("check_test_redefinitions", SCRIPT)
 # A private copy, never registered (tests/test_script_module_loads.py PRIVATE_COPIES).
-_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests/git_fixture_env.py")
-git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
-_git_fixture_spec.loader.exec_module(git_fixture_env)
+git_fixture_env = _script_module.load(ROOT / "tests/git_fixture_env.py", "git_fixture_env")
 gate = _load("cmux_next_prepush_gate", ROOT / "scripts/cmux-next/prepush-gate.py")
 py39_names = _load("py39_names", ROOT / "tests/test_py39_names.py")  # its python39(): a real 3.9
 gate.load_push_range(ROOT, ROOT / "scripts/cmux-next")  # gate_own reads it from sys.modules
