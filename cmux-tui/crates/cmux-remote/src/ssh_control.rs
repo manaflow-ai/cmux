@@ -427,8 +427,10 @@ struct ControlMaster {
     /// When it became ready, the network change count then, and when the host was last heard
     /// through it ([`redial`]).
     opened_at: Instant,
-    /// The network change count when it authenticated.
+    /// The network change count when its login began.
     opened_network: u64,
+    /// The network change count when it became ready.
+    ready_network: u64,
     proof: MasterProof,
     /// Held so the socket's private directory is removed with the master.
     _directory: PrivateDirectory,
@@ -535,6 +537,7 @@ impl ControlMaster {
             socket,
             opened_at: Instant::now(),
             opened_network: 0,
+            ready_network: 0,
             proof: MasterProof::default(),
             _directory: directory,
         };

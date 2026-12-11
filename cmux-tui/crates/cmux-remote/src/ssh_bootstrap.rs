@@ -771,11 +771,13 @@ impl SshBootstrapper {
         let target = self.ssh_target();
         let mut extra_args = self.config.connection_share.client_arguments(&target).await?;
         let login = if extra_args.is_empty() {
+            extra_args.extend(self.config.extra_args.iter().cloned());
             self.config.connection_share.login_slot(&target).await
         } else {
+            // Through the master, whose options forbid a later `-J`.
+            extra_args.extend(crate::ssh_args::jump_flag_as_option(&self.config.extra_args));
             None
         };
-        extra_args.extend(self.config.extra_args.iter().cloned());
         command.args(background_ssh_arguments(
             self.config.port,
             &extra_args,

@@ -17,7 +17,7 @@ use crate::provider::{
     ProviderCapabilities, ProviderError, ROUTING_SSH_PROBE_LINK, SupportedClientAuthModes,
     TransportProvider, sanitized_route,
 };
-use crate::ssh_args::{background_ssh_arguments, caller_connect_timeout};
+use crate::ssh_args::{background_ssh_arguments, caller_connect_timeout, jump_flag_as_option};
 use crate::ssh_bootstrap::{BootstrapError, RemoteProbe, posix_shell_command};
 use crate::ssh_control::{MasterProof, SshConnectionShare, SshTarget, own_connection_arguments};
 
@@ -340,7 +340,12 @@ impl LinkGroup for SshLinkGroup {
             None => (Vec::new(), None, share.login_slot(&target).await),
         };
         extra_args.extend(connect_timeout);
-        extra_args.extend(self.config.extra_args.iter().cloned());
+        if proof.is_some() {
+            // Through the master, whose options forbid a later `-J`.
+            extra_args.extend(jump_flag_as_option(&self.config.extra_args));
+        } else {
+            extra_args.extend(self.config.extra_args.iter().cloned());
+        }
         let probing = self.probe_in_link && request.generation == 0;
         let remote_command = if probing {
             vec![folded_probe_command(&self.config)]

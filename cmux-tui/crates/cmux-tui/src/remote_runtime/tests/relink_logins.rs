@@ -142,6 +142,11 @@ if path != "none":
 if through and cut:
     sys.stderr.write("mux_client_request_session: read from master failed: Broken pipe\n")
     sys.exit(255)
+if not through and path != "none" and options.get("proxycommand") == "false":
+    # OpenSSH with no control socket and ProxyCommand=false: no connection, no login.
+    note("nofallback")
+    sys.stderr.write("kex_exchange_identification: Connection closed by remote host\n")
+    sys.exit(255)
 if not through and cut:
     unreachable()
 if through:

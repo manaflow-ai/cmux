@@ -12,9 +12,10 @@
 //! remote exec) rides the same master: one login for each recovery, whatever the lease.
 //!
 //! A redial keeps the master it finds only when that master is known to reach the host now:
-//! - it authenticated after the redial began: the redial waited on its login (the network may
-//!   have changed during that login: macOS sends several change events as Wi-Fi comes back, and
-//!   each one starts a wave; dropping the master for each would cost a login each);
+//! - it authenticated after the redial began, and the network did not change since it was ready:
+//!   the redial waited on its login (the network may have changed during that login: macOS
+//!   sends several change events as Wi-Fi comes back, and each one starts a wave; dropping the
+//!   master for each would cost a login each);
 //! - it authenticated at most [`OPENED_FRESH`] before, and the network did not change since
 //!   ([`SshConnectionShare::follow_network`]). A redial round starts a dial every wave, and each
 //!   lane dials, while none has finished its handshake; the next round starts when the last one
@@ -124,7 +125,7 @@ impl ControlMaster {
     /// Whether a redial that began at `began` may keep this master (this module's docs).
     /// `network`: the network change count now.
     fn reaches_host_for(&self, began: Instant, network: u64) -> bool {
-        let born_for = self.opened_at >= began;
+        let born_for = self.opened_at >= began && self.ready_network == network;
         let fresh = self.opened_network == network && self.opened_at.elapsed() < OPENED_FRESH;
         let proven =
             began.checked_sub(FRESH).is_none_or(|since| self.proof.proven_since(since, network));
@@ -228,6 +229,7 @@ impl SshConnectionShare {
             return match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await? {
                 Some(mut master) => {
                     master.opened_network = before;
+                    master.ready_network = self.network_changes();
                     master.proof = MasterProof::following(self.network());
                     let run = master.run();
                     *shared = Some(Shared::Master(Box::new(master)));

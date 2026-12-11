@@ -68,8 +68,10 @@ const RESOLVE_EVERY: Duration = Duration::from_secs(2);
 pub(super) const UNREACHED_WAIT: Duration = Duration::from_secs(10);
 /// How long the dial probes without an answer before it logs in once anyway: the probes may not
 /// see a path ssh can take. Shorter than [`UNREACHED_WAIT`], so a run that waits from the dial's
-/// start sees that login.
+/// start sees that login. Each such login that could not reach the host doubles the time before
+/// the next one, up to [`BLIND_LOGIN_SLOWEST`]: a host that stays down gets few login attempts.
 pub(super) const BLIND_LOGIN_AFTER: Duration = Duration::from_secs(8);
+const BLIND_LOGIN_SLOWEST: Duration = Duration::from_secs(300);
 
 /// Where a dial's probes go: the host and port ssh connects to, and the address family it uses
 /// (`ssh -G`).
@@ -92,7 +94,10 @@ enum Family {
 pub(super) enum DialState {
     /// Waiting for the host's ssh port to answer; the last probe's failure, once one failed.
     Probing { failure: Option<String> },
-    /// The dial waits for the host's login slot, or one ssh is logging in.
+    /// The host answered; the dial waits for the host's one login slot (another login to the
+    /// host is in flight).
+    WaitingForSlot,
+    /// One ssh is logging in.
     LoggingIn,
     /// The dial ended; a master, when it opened, is in the share's entry.
     Ended(Result<(), Arc<SshConnectionError>>),
@@ -146,10 +151,15 @@ struct Reachable<'a> {
 impl<'a> Unprobed<'a> {
     /// Waits until the host's ssh port answers a TCP connect, at most [`BLIND_LOGIN_AFTER`].
     /// `woke` is told when a probe answered after one failed.
-    async fn reachable(self, state: &watch::Sender<DialState>, woke: &impl Fn()) -> Reachable<'a> {
+    async fn reachable(
+        self,
+        state: &watch::Sender<DialState>,
+        woke: &impl Fn(),
+        blind_after: Duration,
+    ) -> Reachable<'a> {
         let verified = match &self.endpoint {
             None => true,
-            Some(endpoint) => match probe_until_answered(endpoint, state).await {
+            Some(endpoint) => match probe_until_answered(endpoint, state, blind_after).await {
                 Probed::Answered => true,
                 Probed::AnsweredAfterFailing => {
                     woke();
@@ -214,11 +224,15 @@ async fn dial(
             inner.reachable.send_modify(|count| *count = count.wrapping_add(1));
         }
     };
+    let mut blind_after = BLIND_LOGIN_AFTER;
     loop {
-        let reachable =
-            Unprobed { target, endpoint: endpoint.clone() }.reachable(state, &woke).await;
+        let reachable = Unprobed { target, endpoint: endpoint.clone() }
+            .reachable(state, &woke, blind_after)
+            .await;
+        state.send_replace(DialState::WaitingForSlot);
+        let slot = Arc::clone(&slot).acquire_owned().await;
         state.send_replace(DialState::LoggingIn);
-        let Ok(slot) = Arc::clone(&slot).acquire_owned().await else {
+        let Ok(slot) = slot else {
             return (Err(SshConnectionError::Io(std::io::Error::other("the SSH dial ended"))), 0);
         };
         let _clock = clock.begin();
@@ -240,6 +254,7 @@ async fn dial(
         match result {
             Err(error) if !reachable.verified && error.is_transient() => {
                 state.send_replace(DialState::Probing { failure: Some(error.to_string()) });
+                blind_after = (blind_after * 2).min(BLIND_LOGIN_SLOWEST);
             }
             result => return (result, before),
         }
@@ -268,6 +283,9 @@ async fn finish(
                     // master serves only the redials that waited on it until the host is heard
                     // through it.
                     master.opened_network = before;
+                    master.ready_network = share
+                        .upgrade()
+                        .map_or(0, |inner| SshConnectionShare::of(inner).network_changes());
                     master.proof = MasterProof::following(
                         share.upgrade().and_then(|inner| SshConnectionShare::of(inner).network()),
                     );
@@ -302,7 +320,11 @@ pub(super) async fn wait(
                     return Ok(());
                 }
             }
-            DialState::Probing { failure } => {
+            DialState::Probing { .. } | DialState::WaitingForSlot => {
+                let failure = match current {
+                    DialState::Probing { failure } => failure,
+                    _ => Some("another SSH login to this host is still in flight".into()),
+                };
                 tokio::select! {
                     changed = state.changed() => if changed.is_err() {
                         return Ok(());
@@ -391,9 +413,13 @@ enum Probed {
     Silent,
 }
 
-/// Probes `endpoint` until one probe answers, at most [`BLIND_LOGIN_AFTER`].
-async fn probe_until_answered(endpoint: &Endpoint, state: &watch::Sender<DialState>) -> Probed {
-    let blind_at = tokio::time::Instant::now() + BLIND_LOGIN_AFTER;
+/// Probes `endpoint` until one probe answers, at most `blind_after`.
+async fn probe_until_answered(
+    endpoint: &Endpoint,
+    state: &watch::Sender<DialState>,
+    blind_after: Duration,
+) -> Probed {
+    let blind_at = tokio::time::Instant::now() + blind_after;
     let mut failed = false;
     let mut probes = FuturesUnordered::new();
     let mut next = tokio::time::Instant::now();

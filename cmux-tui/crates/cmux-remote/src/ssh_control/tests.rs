@@ -141,6 +141,11 @@ if master == "yes":
         signal.pause()
 if master == "no" and path and os.path.exists(path):
     log("mux " + " ".join(command))
+elif master == "no" and path and option("ProxyCommand") == "false":
+    # OpenSSH with no control socket and ProxyCommand=false: no connection, no login.
+    log("nofallback " + " ".join(command))
+    sys.stderr.write("kex_exchange_identification: Connection closed by remote host\n")
+    sys.exit(255)
 else:
     log("auth direct " + " ".join(command))
 if "remote-probe" in command:
@@ -544,6 +549,9 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
 /// round ends) do not end the login: the share owns it.
 #[tokio::test]
 async fn an_unattended_open_keeps_one_login_in_flight_and_outlives_its_runs() {
+    if ssh_can_prompt() {
+        return;
+    }
     let fake = FakeSsh::new(Mode::HangFirst);
     let share = SshConnectionShare::new().with_unattended_dials();
     let target = fake.target();
@@ -570,6 +578,10 @@ async fn an_unattended_open_keeps_one_login_in_flight_and_outlives_its_runs() {
 /// without an answer (the probes may not see every path ssh can take), once.
 #[tokio::test]
 async fn an_unattended_open_logs_in_only_once_the_host_answers() {
+    if ssh_can_prompt() {
+        // The attended path opens at once (a person may answer); this is the unattended one.
+        return;
+    }
     let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
     std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
     let share = SshConnectionShare::new().with_unattended_dials();
