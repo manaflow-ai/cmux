@@ -543,14 +543,14 @@
     "nightly.yml#await-release-surface-ack": {
       "class": "portable-checks"
     },
-    "nightly.yml#retry-nightly-next": {
-      "class": "portable-checks"
-    },
     "nightly-close-failure-issue.yml#close-nightly-failure-issue": {
-      "class": "portable-checks"
+      "class": "apple-signing-release"
     },
     "nightly-classic-handoff.yml#nightly-handoff-gate": {
-      "class": "portable-checks"
+      "class": "apple-signing-release"
+    },
+    "nightly.yml#supersede-queued-nightly-next": {
+      "class": "apple-signing-release"
     },
     "nightly.yml#pick-nightly-build-runner": {
       "class": "portable-checks"
@@ -852,8 +852,7 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#nightly-next-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
+      "class": "apple-signing-release"
     },
     "nightly.yml#published-build": {
       "class": "portable-checks"
