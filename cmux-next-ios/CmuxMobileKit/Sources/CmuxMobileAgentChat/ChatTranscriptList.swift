@@ -2198,10 +2198,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard let first = rows.first else { return nil }
         let offset = collectionView.contentOffset.y
         let visibleTop = offset + collectionView.adjustedContentInset.top
-        let visibleBottom = offset + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
-        if first.top >= visibleTop - 0.5 { return ReaderPlace(id: first.id, y: first.top - offset) }
-        // The first row spans the top edge: the row that starts under it, while one does on screen.
-        if let next = rows.dropFirst().first, next.top < visibleBottom - 24 { return ReaderPlace(id: next.id, y: next.top - offset) }
+        // The first row that starts under the header (the line the reader is on), as far down as
+        // the hold has always looked for one.
+        if let starts = rows.first(where: { $0.top >= visibleTop - 0.5 && $0.top < visibleTop + collectionView.bounds.height * 0.6 }) {
+            return ReaderPlace(id: starts.id, y: starts.top - offset)
+        }
+        // None does: the reader is inside the row that fills the screen from above the header.
         guard let height = layout.height(of: first.id), height > 1 else { return ReaderPlace(id: first.id, y: first.top - offset) }
         return ReaderPlace(id: first.id, y: first.top - offset, depth: min(max((visibleTop - first.top) / height, 0), 1))
     }
@@ -4213,6 +4215,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func benchTop(of id: String) -> CGFloat? { layout.top(of: id) }
     func benchHeight(of id: String) -> CGFloat? { layout.height(of: id) }
     var benchLandsWhole: Bool { landsWhole }
+    /// The reader's row as a relayout would hold it now (the bench watches the same row).
+    func benchReader() -> (id: String, depth: CGFloat?)? { readerPlace().map { ($0.id, $0.depth) } }
 
     /// The first row in the list whose id starts with `prefix` (the bench names a row by what its lines print).
     func benchRowID(prefix: String) -> String? { rows.keys.filter { $0.hasPrefix(prefix) && layout.row(of: $0) != nil }.min() }

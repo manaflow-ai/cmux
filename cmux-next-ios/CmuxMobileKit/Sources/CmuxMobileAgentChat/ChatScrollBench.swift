@@ -1777,14 +1777,17 @@ final class ChatScrollBench: NSObject {
         case .zoom, .rotate:
             checksAnchors = false
             if stepFrames == 0 {
-                // The reader's row: the first that starts under the header.
-                if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
+                // The reader's row as the list takes it (`ChatTranscriptList.keepingReader`): the first
+                // that starts under the header, or, inside a row that fills the screen, the part of that
+                // row at the header's bottom. Following, the first row that starts under the header.
+                let place = surface.following ? nil : list.benchReader()
+                if let place, place.depth == nil, let reader = rows.first(where: { $0.id == place.id }) {
                     beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: surface.following)
-                } else if let fill = rows.filter({ $0.frame.minY - offset < bandTop - 0.5 }).max(by: { $0.frame.minY < $1.frame.minY }),
-                          fill.frame.height > 1 {
-                    // No row starts under the header: the reader is inside the one that fills the screen.
+                } else if let place, place.depth != nil, let fill = rows.first(where: { $0.id == place.id }), fill.frame.height > 1 {
                     beginWatch(fill, among: rows, offset: offset, base: bandTop, kind: "fill", following: surface.following)
                     watch?.depth0 = (bandTop - (fill.frame.minY - offset)) / fill.frame.height
+                } else if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
+                    beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: surface.following)
                 }
                 if case .zoom(let to) = step.drive { port.setZoomStep(to) }
                 if case .rotate(let landscape) = step.drive {
