@@ -482,6 +482,10 @@ path = "tests/test_gate_read_errors.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_generate_stays_on_signer.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_generated_files_guard.py"
 lane = "linux-guard"
 
@@ -1198,6 +1202,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_reload_build_only_app_path_readers.py"
 lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks that every workflow or script that reads reload.sh's App path after --build-only passes --keep-app (without it the bundle is deleted and no App path is printed); run python3 tests/test_reload_build_only_app_path_readers.py yourself after adding such a caller (under 1 s, no build)."
+
+[[test]]
+path = "tests/test_reload_relink_keeps_output.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_reload_tag_lock.py"
