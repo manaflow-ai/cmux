@@ -69,15 +69,19 @@ pub const LINK_PORT: u16 = 7420;
 pub const CHAT_PORT: u16 = 7430;
 /// Overlay TCP port of the stream for large bodies (PROTOCOL.md "Lanes", `body`).
 pub const BODY_PORT: u16 = 7431;
+/// The overlay TCP port of the Workspaces list's stream (PROTOCOL.md "Lanes", `list`).
+pub const LIST_PORT: u16 = 7432;
 
-/// The overlay TCP port of a lane that is told apart by its port.
 /// The tunnel's ranks between this link's TCP streams when more than one has a backlog
-/// (`cmux_wg::WgNet::set_port_ranks`; lower first): the chats on screen, then the link's two
-/// first streams on [`LINK_PORT`] (input and everything else, [`cmux_wg::UNRANKED`]), then
-/// large bodies. A stream with a few packets queued is not held by any rank, so a key or a
-/// word never waits; a held stream still sends one packet each 250 ms, so none is starved.
-/// Both ends set the same ranks; each ranks what it sends.
-pub const STREAM_RANKS: [(u16, u8); 2] = [(CHAT_PORT, 50), (BODY_PORT, 200)];
+/// (`cmux_wg::WgNet::set_port_rank`; lower first): input ([`INPUT_RANK`]), the chats on
+/// screen, the Workspaces list, the main stream (everything else, [`cmux_wg::UNRANKED`]),
+/// then large bodies. A stream with a few packets queued is not held by any rank, so a key
+/// or a word never waits; a held stream still sends one packet each 250 ms, so none is
+/// starved. Both ends set the same ranks; each ranks what it sends.
+pub const STREAM_RANKS: [(u16, u8); 3] = [(CHAT_PORT, 50), (LIST_PORT, 75), (BODY_PORT, 200)];
+/// The input stream's rank. It shares [`LINK_PORT`] with the main stream, so each end ranks
+/// it by the phone's port of that connection once it is open.
+pub const INPUT_RANK: u8 = 25;
 
 /// `CMUX_LINK_STREAM_RANKS=off` leaves the streams unranked (to compare), read once.
 fn stream_ranks_on() -> bool {
@@ -87,10 +91,12 @@ fn stream_ranks_on() -> bool {
     })
 }
 
+/// The overlay TCP port of a lane that is told apart by its port.
 fn side_port(lane: crate::link::Lane) -> Option<u16> {
     match lane {
         crate::link::Lane::Chat => Some(CHAT_PORT),
         crate::link::Lane::Body => Some(BODY_PORT),
+        crate::link::Lane::List => Some(LIST_PORT),
         crate::link::Lane::Bulk | crate::link::Lane::Input => None,
     }
 }
@@ -2461,7 +2467,9 @@ fn start_tunnel(
     let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
     if stream_ranks_on() {
         // Not fatal: without ranks the streams share a slow path evenly, as before.
-        let _ = net.set_port_ranks(STREAM_RANKS.to_vec());
+        for (port, rank) in STREAM_RANKS {
+            let _ = net.set_port_rank(port, rank);
+        }
     }
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
@@ -2725,6 +2733,9 @@ impl Dialer for WireGuardDialer {
                             async move {
                                 match tokio::time::timeout(LANE_TIMEOUT, net.connect(addr)).await {
                                     Ok(Ok(stream)) => {
+                                        if name == "input" && stream_ranks_on() {
+                                            let _ = net.set_port_rank(stream.local_addr().port(), INPUT_RANK);
+                                        }
                                         let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
                                     }
                                     Ok(Err(error)) => {
@@ -2734,25 +2745,15 @@ impl Dialer for WireGuardDialer {
                                 }
                             }
                         };
-                    let mut sides = side_txs.into_iter();
                     let input = async {
                         if let Some(tx) = input_tx {
                             open("input".to_owned(), link_addr, tx).await;
                         }
                     };
-                    let first = sides.next();
-                    let second = sides.next();
-                    let first = async {
-                        if let Some((lane, addr, tx)) = first {
-                            open(format!("{lane:?}"), addr, tx).await;
-                        }
-                    };
-                    let second = async {
-                        if let Some((lane, addr, tx)) = second {
-                            open(format!("{lane:?}"), addr, tx).await;
-                        }
-                    };
-                    tokio::join!(input, first, second);
+                    let sides = futures_util::future::join_all(
+                        side_txs.into_iter().map(|(lane, addr, tx)| open(format!("{lane:?}"), addr, tx)),
+                    );
+                    tokio::join!(input, sides);
                 });
             }
             // A media session needs the tunnel's lane as its floor.
@@ -2908,6 +2909,7 @@ impl Dialer for WireGuardDialer {
             } else {
                 None
             };
+            let rank_net = stream_ranks_on().then(|| Arc::clone(&net));
             drop(net);
             signaling
                 .send_signal(
@@ -2942,6 +2944,9 @@ impl Dialer for WireGuardDialer {
                 let (tx, rx) = oneshot::channel();
                 tokio::spawn(async move {
                     if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await {
+                        if let Some(net) = rank_net {
+                            let _ = net.set_port_rank(stream.peer_addr().port(), INPUT_RANK);
+                        }
                         let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
                     } else {
                         tracing::info!("input lane was not opened in time");

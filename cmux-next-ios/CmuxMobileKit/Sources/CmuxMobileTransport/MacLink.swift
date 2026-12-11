@@ -88,6 +88,11 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the Workspaces list's lane (PROTOCOL.md "Lanes", `list`): a list load
+    /// then sits in front of no keystroke, and nothing a chat or a file sends in front of the
+    /// list. A link or a Mac without that lane opens what ``openInputChannel(service:args:)``
+    /// does, as the list's channel was before the lane.
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel
     /// Opens the chats' `acpmux` channel. The real link splits it by what is on screen
     /// (PROTOCOL.md "Lanes", `chat` and `body`; cmux-mobile-link `chat_split`): the chats on
     /// screen and a prompt's images each get an acpmux connection of their own, and the channel
@@ -293,6 +298,10 @@ extension MacLink {
     /// A link that only pings: the pong or nothing.
     public func probe(timeout: Duration) async throws -> UInt32? {
         try await ping()
+    }
+
+    public func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openInputChannel(service: service, args: args)
     }
 
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {

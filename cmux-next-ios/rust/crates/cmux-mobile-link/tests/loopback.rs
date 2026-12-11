@@ -748,10 +748,57 @@ async fn wireguard_chat_and_body_channels_are_bulk_with_an_older_phone() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn wireguard_one_side_lane_without_the_other() {
-    let chat_only = DialOptions { body_lane: false, ..options() };
+    let chat_only = DialOptions { body_lane: false, list_lane: false, ..options() };
     side_lanes(TransportKind::WireGuard, chat_only, options(), [true, false]).await;
     let no_input = DialOptions { input_lane: false, ..options() };
     side_lanes(TransportKind::WireGuard, no_input, options(), [true, true]).await;
+}
+
+/// The list's lane: its own stream when both sides have it; with an older side the channel
+/// is the input-lane channel the list had before (never bulk).
+async fn list_lane(mac: DialOptions, phone_options: DialOptions, own: bool) {
+    let server = FakeSignaling::start().await;
+    let phone_id = uuid::Uuid::new_v4().to_string();
+    let mac_id = uuid::Uuid::new_v4().to_string();
+    let mac_client = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
+    let _mac_task = spawn_echo_mac_with(mac_client, mac);
+    let phone = SignalingClient::connect(&server.base_url, "user:alice", "team", &phone_id).await.unwrap();
+    let connected =
+        dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default())
+            .await
+            .expect("dial");
+    let mut bulk = connected.link.open("echo", serde_json::json!({})).await.unwrap();
+    bulk.send(Bytes::from(vec![9u8; 300_000])).await.unwrap();
+    // Opened twice: a list channel that is opened again finds the same lane.
+    for _ in 0..2 {
+        let mut channel = connected.link.open_on("echo", serde_json::json!({}), Lane::List).await.unwrap();
+        assert_eq!(channel.lane(), if own { Lane::List } else { Lane::Input });
+        assert!(channel.sender.on_own_stream(), "the list's own stream, or the input lane's");
+        let state = if own { LaneState::Ready } else { LaneState::Unavailable };
+        assert_eq!(connected.link.lane_state(Lane::List), state);
+        channel.send(Bytes::from_static(b"page")).await.unwrap();
+        match tokio::time::timeout(Duration::from_secs(20), channel.recv()).await.expect("echo in time") {
+            Some(ChannelEvent::Data(bytes)) => assert_eq!(&bytes[..], b"page"),
+            other => panic!("unexpected {other:?}"),
+        }
+        channel.close("eof", "done").await;
+    }
+    connected.link.close("done");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wireguard_list_lane_has_its_own_tcp_stream() {
+    list_lane(options(), options(), true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wireguard_list_channel_is_an_input_channel_with_an_older_mac() {
+    list_lane(DialOptions { list_lane: false, ..options() }, options(), false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wireguard_list_channel_is_an_input_channel_with_an_older_phone() {
+    list_lane(options(), DialOptions { list_lane: false, ..options() }, false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

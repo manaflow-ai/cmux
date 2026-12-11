@@ -104,6 +104,12 @@ pub enum Lane {
     /// of their own, so they wait behind nothing and nothing waits behind
     /// them. Without the stream the channel is bulk.
     Body,
+    /// The Workspaces list and its deltas, on a stream of their own: a list
+    /// load never sits in front of a keystroke's echo on the input lane, and
+    /// nothing a chat or a file sends sits in front of the list. Without the
+    /// stream the channel is an input-lane channel, as the list's was before
+    /// there was this lane.
+    List,
 }
 
 impl Lane {
@@ -123,10 +129,13 @@ pub const CHAT_LANE: &str = "chat";
 /// bodies. Not `media` (PROTOCOL.md "Media lane" is browser video as RTP).
 pub const BODY_LANE: &str = "body";
 
+/// The name both sides advertise when they support the Workspaces list's stream.
+pub const LIST_LANE: &str = "list";
+
 impl Lane {
     /// The lanes that have a stream of their own, in the order the phone
     /// opens them.
-    pub const OWN_STREAMS: [Lane; 3] = [Lane::Input, Lane::Chat, Lane::Body];
+    pub const OWN_STREAMS: [Lane; 4] = [Lane::Input, Lane::Chat, Lane::Body, Lane::List];
 
     /// The name in signaling's `lanes`; `None` for bulk.
     pub fn signal_name(self) -> Option<&'static str> {
@@ -135,10 +144,11 @@ impl Lane {
             Self::Input => Some(INPUT_LANE),
             Self::Chat => Some(CHAT_LANE),
             Self::Body => Some(BODY_LANE),
+            Self::List => Some(LIST_LANE),
         }
     }
 
-    /// The lane's fixed name in reports ([`LaneStats`]): `bulk`, `input`, `chat`, `body`.
+    /// The lane's fixed name in reports ([`LaneStats`]): `bulk`, `input`, `chat`, `body`, `list`.
     pub fn name(self) -> &'static str {
         self.signal_name().unwrap_or("bulk")
     }
@@ -150,6 +160,7 @@ impl Lane {
             Self::Input => 1,
             Self::Chat => 2,
             Self::Body => 3,
+            Self::List => 4,
         }
     }
 
@@ -160,6 +171,7 @@ impl Lane {
             1 => Some(Self::Input),
             2 => Some(Self::Chat),
             3 => Some(Self::Body),
+            4 => Some(Self::List),
             _ => None,
         }
     }
@@ -293,7 +305,7 @@ impl From<Lane> for Class {
         match lane {
             // A chat or body channel has a stream of its own (or, without
             // one, is an ordinary bulk channel): its channels take turns.
-            Lane::Bulk | Lane::Chat | Lane::Body => Self::Bulk,
+            Lane::Bulk | Lane::Chat | Lane::Body | Lane::List => Self::Bulk,
             Lane::Input => Self::Input,
         }
     }
@@ -304,7 +316,8 @@ const MAIN: usize = 0;
 const INPUT: usize = 1;
 const CHAT: usize = 2;
 const BODY: usize = 3;
-const STREAMS: usize = 4;
+const LIST: usize = 4;
+const STREAMS: usize = 5;
 
 fn stream_of(lane: Lane) -> usize {
     usize::from(lane.stream_index())
@@ -644,8 +657,8 @@ struct Inner {
     /// The lane's stream was attached (at most once).
     lane_attached: AtomicBool,
     /// The same pair for [`CHAT`] and [`BODY`].
-    side_lanes: [watch::Sender<LaneState>; 2],
-    side_attached: [AtomicBool; 2],
+    side_lanes: [watch::Sender<LaneState>; 3],
+    side_attached: [AtomicBool; 3],
     /// When the reader last received a frame. Any inbound frame proves the
     /// peer is alive, so a busy link never times out on a slow pong.
     last_rx: Mutex<Instant>,
@@ -760,7 +773,7 @@ impl Inner {
         for outbox in &self.outboxes {
             outbox.shut();
         }
-        for stream in [INPUT, CHAT, BODY] {
+        for stream in [INPUT, CHAT, BODY, LIST] {
             self.lane_of(stream).send_if_modified(|state| {
                 let changed = *state == LaneState::Pending;
                 if changed {
@@ -804,6 +817,7 @@ impl Inner {
         match stream {
             CHAT => &self.side_lanes[0],
             BODY => &self.side_lanes[1],
+            LIST => &self.side_lanes[2],
             _ => &self.lane,
         }
     }
@@ -812,6 +826,7 @@ impl Inner {
         match stream {
             CHAT => &self.side_attached[0],
             BODY => &self.side_attached[1],
+            LIST => &self.side_attached[2],
             _ => &self.lane_attached,
         }
     }
@@ -1045,10 +1060,10 @@ impl Link {
     }
 
     /// Each lane's counters since the link opened, in the order `bulk`, `input`, `chat`,
-    /// `body` ([`LaneStats`]). Read-only, and cheap enough for a report every second.
+    /// `body`, `list` ([`LaneStats`]). Read-only, and cheap enough for a report every second.
     pub fn lane_stats(&self) -> Vec<LaneStats> {
         let now = Instant::now();
-        [Lane::Bulk, Lane::Input, Lane::Chat, Lane::Body]
+        [Lane::Bulk, Lane::Input, Lane::Chat, Lane::Body, Lane::List]
             .into_iter()
             .map(|lane| {
                 let stream = stream_of(lane);
@@ -1099,19 +1114,14 @@ impl Link {
         args: serde_json::Value,
         lane: Lane,
     ) -> Result<Channel, LinkError> {
-        let stream = match stream_of(lane) {
-            MAIN => MAIN,
-            own => {
-                let mut state = self.inner.lane_of(own).subscribe();
-                let settled =
-                    tokio::time::timeout(LANE_WAIT, state.wait_for(|state| *state != LaneState::Pending))
-                        .await;
-                match settled {
-                    Ok(Ok(state)) if *state == LaneState::Ready => own,
-                    _ => MAIN,
-                }
-            }
-        };
+        let mut lane = lane;
+        let mut stream = self.own_stream(lane).await;
+        if stream == MAIN && lane == Lane::List {
+            // The list without its stream is what it was before the lane: an
+            // input-lane channel.
+            lane = Lane::Input;
+            stream = self.own_stream(lane).await;
+        }
         // A chat or body channel without its stream is an ordinary bulk
         // channel, and says so: a peer that does not know the lane (the only
         // way the stream is missing after a negotiation) must still parse it.
@@ -1129,6 +1139,24 @@ impl Link {
             return Err(error);
         }
         Ok(Channel::new(id, stream, class, Arc::clone(&self.inner), rx, closed))
+    }
+
+    /// `lane`'s own stream when the link has it (waiting up to [`LANE_WAIT`] for one that is
+    /// still opening), else the main stream.
+    async fn own_stream(&self, lane: Lane) -> usize {
+        match stream_of(lane) {
+            MAIN => MAIN,
+            own => {
+                let mut state = self.inner.lane_of(own).subscribe();
+                let settled =
+                    tokio::time::timeout(LANE_WAIT, state.wait_for(|state| *state != LaneState::Pending))
+                        .await;
+                match settled {
+                    Ok(Ok(state)) if *state == LaneState::Ready => own,
+                    _ => MAIN,
+                }
+            }
+        }
     }
 
     /// The next channel the peer opened, or `None` once the link is closed.
@@ -1635,6 +1663,7 @@ impl ChannelSender {
         match (self.stream, self.class) {
             (CHAT, _) => Lane::Chat,
             (BODY, _) => Lane::Body,
+            (LIST, _) => Lane::List,
             (_, Class::Input) => Lane::Input,
             _ => Lane::Bulk,
         }
@@ -2008,7 +2037,7 @@ mod tests {
         let phone = Link::new(a, Role::Phone, config.clone(), None);
         let mac = Link::new(b, Role::Mac, config, None);
         let names: Vec<_> = phone.lane_stats().iter().map(|stats| stats.lane.name()).collect();
-        assert_eq!(names, ["bulk", "input", "chat", "body"]);
+        assert_eq!(names, ["bulk", "input", "chat", "body", "list"]);
         let sink = tokio::spawn(async move {
             let mut incoming = mac.accept().await.expect("incoming");
             let mut total = 0;

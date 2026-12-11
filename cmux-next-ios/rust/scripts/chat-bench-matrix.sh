@@ -31,7 +31,8 @@ run() {
     if [[ "$group" == video && "$policy" == after-main ]]; then continue; fi
     for ((i = 1; i <= runs; i++)); do
       local out
-      out="$(CMUX_LINK_STREAM_RANKS="$ranks" "${bench[@]}" "${link[@]}" --policy "$policy" "$@" 2>/dev/null || true)"
+      # A run that hangs costs one run, not the job.
+      out="$(CMUX_LINK_STREAM_RANKS="$ranks" timeout -k 5 240 "${bench[@]}" "${link[@]}" --policy "$policy" "$@" 2>/dev/null || true)"
       echo "RESULT {\"cell\":\"$cell\",\"run\":$i,${out#\{}"
     done
   done

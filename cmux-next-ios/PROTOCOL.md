@@ -1237,7 +1237,7 @@ channel its own SCTP stream:
   took (an upload through a narrow relay) is not a dead link. No wire
   change: each side already answers a ping on the stream it arrived on.
 
-### Chat and body lanes (`chat`, `body`; added 2026-12-11, backward compatible)
+### Chat, body and list lanes (`chat`, `body`, `list`; added 2026-12-11, backward compatible)
 
 The input lane took keystrokes and the list out of the main stream. Everything
 of the chats stayed in it, in ONE `acpmux` channel: the open chat's words, every
@@ -1265,17 +1265,30 @@ channels of their own, but on the main stream too. Two more lanes:
   older peer, WebRTC, a lane that did not open) the opener sends the same
   `open` on the main stream with no `lane`: an ordinary bulk channel, which
   every Mac serves. The peer replies on the stream the `open` arrived on.
+- **The list's lane (`list`).** Negotiated the same way; WireGuard
+  `overlayIP:7432`, tailnet hello `4`. The Workspaces list's channel opens on
+  it with `"lane":"list"`. Without the stream the opener sends what it sent
+  before the lane: `"lane":"input"` on the input lane (or the main stream at
+  input priority), so a Mac or a phone from before `list` sees no change. With
+  it, a list load is never in front of a keystroke's echo in the input stream.
 - **Scheduling.** Inside each stream as before (control, then round robin
-  across its channels, 16 KiB a turn). Across streams the link adds nothing:
-  each stream is a TCP connection of the tunnel, and the tunnel's pacer
-  (cmux-wg `pacing.rs`) already sends a connection with a short queue (4
-  packets or fewer, under 12 KB in flight) ahead of every connection with a
-  long one, and shares the rest by turns under each connection's own delay
-  window. So keystrokes and the open chat's words (small, sparse) leave first;
-  the list, the other chats and bodies (long queues) share what is left, and
-  none is starved: a connection with a long queue still sends whenever its
-  window is open. The order is by what a stream carries now, not by its name:
-  an open chat that pours out megabytes is bulk while it does.
+  across its channels, 16 KiB a turn). Across streams, on WireGuard, the
+  tunnel's pacer (cmux-wg `pacing.rs`) orders the link's TCP connections:
+  1. A connection with a short queue (4 packets or fewer, under 12 KB in
+     flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
+  2. Among connections with a backlog, each end ranks them (lower first):
+     input 25 (by the phone's port of that connection), `chat` 50, `list` 75,
+     main 100, `body` 200. While a better rank has a backlog queued, a worse
+     rank sends no new data.
+  3. No rank is starved: a held connection still sends its ACKs and resends
+     at once, and one data packet each 250 ms (about 38 kbit/s), and all of
+     its backlog as soon as the better ranks' is gone.
+  4. Equal ranks: shortest queue first, each under its own delay window.
+  So the unit a higher class can wait behind is one packet across streams and
+  one 16 KiB frame inside a stream. The tailnet carrier has the streams but no
+  ranks (each is a TCP connection of the system's tunnel). `Link::lane_stats`
+  reports bytes in and out, queue depth, the oldest queued frame's age and the
+  time senders were held for room, per lane.
 - **Use.** The phone opens the chats as up to three `acpmux` channels behind
   one handle (cmux-mobile-link `chat_split`, cmux-mobile-link-ffi
   `open_acpmux_split`): the shared one on the main stream (the chat list, the

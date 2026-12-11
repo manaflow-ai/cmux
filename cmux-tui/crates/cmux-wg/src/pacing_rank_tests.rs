@@ -1,4 +1,4 @@
-//! Ranks between bulk connections ([`Pacer::set_port_ranks`]).
+//! Ranks between bulk connections ([`Pacer::set_port_rank`]).
 
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,8 @@ fn tcp(from: u16, to: u16, seq: u32, ack: Option<u32>, payload: usize) -> Vec<u8
 
 fn ranked() -> Pacer {
     let mut pacer = Pacer::default();
-    pacer.set_port_ranks(vec![(CHAT, 50), (BODY, 200)]);
+    pacer.set_port_rank(CHAT, 50);
+    pacer.set_port_rank(BODY, 200);
     pacer
 }
 
@@ -202,4 +203,169 @@ fn a_few_packets_on_a_worse_rank_do_not_wait() {
     backlog(&mut pacer, BODY, 2, start);
     let left = run(&mut pacer, start, Duration::from_millis(30));
     assert_eq!(bytes(&left, BODY), 2 * SEGMENT);
+}
+
+/// The chunk bound: a better rank's data never waits behind a worse rank's. When it arrives
+/// while the worse rank pours it is the next data to leave, and from then until it is all
+/// gone no packet of the worse rank leaves at a moment one of the better rank could.
+#[test]
+fn a_better_ranks_data_never_waits_behind_a_worse_ranks() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    backlog(&mut pacer, BODY, 4000, start);
+    // The worse rank alone for a while: it pours.
+    let alone = run(&mut pacer, start, Duration::from_secs(2));
+    assert!(bytes(&alone, BODY) > 50 * SEGMENT, "alone, the worse rank has the path");
+    let mut acks: Vec<(Instant, Vec<u8>)> = Vec::new();
+    for round in 0..20u32 {
+        let begun = start + Duration::from_secs(2) + Duration::from_millis(u64::from(round) * 400);
+        // Six packets: more than a short queue, so only its rank puts it first.
+        for index in 0..6 {
+            let seq = 1 + (round * 6 + index) * SEGMENT;
+            pacer.push(tcp(40_000 + CHAT % 100, CHAT, seq, Some(1), SEGMENT as usize), begun);
+        }
+        let (mut chat_left, mut body_left, mut first) = (0, 0, None);
+        let mut now = begun;
+        while now < begun + Duration::from_millis(400) {
+            acks.retain(|(at, ack)| {
+                let due = *at <= now;
+                if due {
+                    pacer.received(ack, now);
+                }
+                !due
+            });
+            // Whether a packet of the better rank could leave at this moment.
+            let ready = pacer.connections.iter().any(|(flow, chat)| {
+                flow.3 == CHAT && !chat.queue.is_empty() && chat.next_free <= now
+            });
+            match pacer.pop(now) {
+                Ok(Some(packet)) => {
+                    let sent = segment(&packet).unwrap();
+                    if sent.len == 0 {
+                        continue;
+                    }
+                    first.get_or_insert(sent.destination.1);
+                    if sent.destination.1 == CHAT {
+                        chat_left += 1;
+                    } else {
+                        assert!(
+                            !ready,
+                            "round {round}: the worse rank left ahead of a ready better one"
+                        );
+                        body_left += 1;
+                    }
+                    let ack = tcp(
+                        sent.destination.1,
+                        sent.source.1,
+                        1,
+                        Some(sent.seq.wrapping_add(sent.len)),
+                        0,
+                    );
+                    acks.push((now + Duration::from_millis(20), ack));
+                }
+                Ok(None) | Err(_) => now += Duration::from_millis(1),
+            }
+        }
+        assert_eq!(
+            first,
+            Some(CHAT),
+            "round {round}: the better rank's data was not the next to leave"
+        );
+        assert_eq!(chat_left, 6, "round {round}");
+        assert!(body_left > 0, "round {round}: the worse rank did not go on afterwards");
+    }
+}
+
+/// Order inside a connection is kept whatever its rank does to it: held, let through one
+/// packet at a time by the starve rule, then released.
+#[test]
+fn order_inside_each_connection_is_kept() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    backlog(&mut pacer, BODY, 300, start);
+    backlog(&mut pacer, PLAIN, 300, start);
+    backlog(&mut pacer, CHAT, 300, start);
+    let mut next = std::collections::HashMap::new();
+    let mut now = start;
+    let mut acks: Vec<(Instant, Vec<u8>)> = Vec::new();
+    let mut left = 0;
+    while left < 900 && now < start + Duration::from_secs(60) {
+        acks.retain(|(at, ack)| {
+            let due = *at <= now;
+            if due {
+                pacer.received(ack, now);
+            }
+            !due
+        });
+        match pacer.pop(now) {
+            Ok(Some(packet)) => {
+                let sent = segment(&packet).unwrap();
+                if sent.len == 0 {
+                    continue;
+                }
+                let expected = next.entry(sent.destination.1).or_insert(1u32);
+                assert_eq!(sent.seq, *expected, "port {} out of order", sent.destination.1);
+                *expected = sent.seq + sent.len;
+                left += 1;
+                let ack = tcp(sent.destination.1, sent.source.1, 1, Some(sent.seq + sent.len), 0);
+                acks.push((now + Duration::from_millis(20), ack));
+            }
+            Ok(None) | Err(_) => now += Duration::from_millis(1),
+        }
+    }
+    assert_eq!(left, 900, "every segment left");
+}
+
+/// The starve bound for every held rank at once: with the best rank never done, each worse
+/// one still sends a packet in every window of twice [`STARVE_AFTER`].
+#[test]
+fn every_held_rank_sends_within_the_starve_bound() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    backlog(&mut pacer, BODY, 400, start);
+    backlog(&mut pacer, PLAIN, 400, start);
+    backlog(&mut pacer, CHAT, 3000, start);
+    let left = run(&mut pacer, start, Duration::from_secs(4));
+    assert!(bytes(&left, CHAT) < 3000 * SEGMENT, "the best rank still has a backlog at the end");
+    for port in [PLAIN, BODY] {
+        let times: Vec<Duration> = left
+            .iter()
+            .filter(|(_, to, len)| *to == port && *len > 0)
+            .map(|(at, _, _)| *at)
+            .collect();
+        assert!(times.len() >= 8, "port {port}: {} packets in 4 s", times.len());
+        // Past the first packets (a short queue is not held), never a gap over the bound.
+        for pair in times.windows(2).skip(6) {
+            assert!(
+                pair[1] - pair[0] <= 2 * STARVE_AFTER,
+                "port {port}: starved {:?}",
+                pair[1] - pair[0]
+            );
+        }
+        let last = times.last().copied().unwrap();
+        assert!(
+            Duration::from_secs(4) - last <= 2 * STARVE_AFTER,
+            "port {port}: silent since {last:?}"
+        );
+    }
+}
+
+/// A port named again takes its new rank, for the connections open now too.
+#[test]
+fn a_port_ranked_again_takes_the_new_rank() {
+    let start = Instant::now();
+    let mut pacer = ranked();
+    backlog(&mut pacer, BODY, 200, start);
+    backlog(&mut pacer, CHAT, 200, start);
+    // An ephemeral port's rank, as the phone link ranks its input stream: best of all.
+    pacer.set_port_rank(40_000 + BODY % 100, 10);
+    let left = run(&mut pacer, start, Duration::from_secs(30));
+    let done = |port: u16| {
+        left.iter()
+            .filter(|(_, to, len)| *to == port && *len > 0)
+            .map(|(at, _, _)| *at)
+            .max()
+            .unwrap()
+    };
+    assert!(done(BODY) < done(CHAT), "{:?} {:?}", done(BODY), done(CHAT));
 }

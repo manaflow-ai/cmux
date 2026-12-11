@@ -39,7 +39,7 @@
 //! Its backlog waits here, behind them. An interactive connection is never
 //! held.
 //!
-//! Ranks between bulk connections ([`Pacer::set_port_ranks`], off unless a
+//! Ranks between bulk connections ([`Pacer::set_port_rank`], off unless a
 //! caller sets them): a caller that runs several streams to one peer gives
 //! each stream's port a rank. While a connection of a better rank has a
 //! backlog here, one of a worse rank sends no fresh data: the path's rate is
@@ -92,7 +92,7 @@ const MAX_ACK_HOLD: Duration = Duration::from_millis(5);
 /// A connection with nothing queued and no packet for this long is
 /// forgotten (it closed, or it will measure afresh).
 const FORGET_AFTER: Duration = Duration::from_secs(120);
-/// The rank of a connection on a port [`Pacer::set_port_ranks`] does not name.
+/// The rank of a connection on a port [`Pacer::set_port_rank`] does not name.
 pub const UNRANKED: u8 = 100;
 /// How long a connection a better rank holds goes without sending data
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
@@ -272,7 +272,7 @@ struct Connection {
     /// [`Pacer::pop_held_ack`]).
     ack_out: Option<(u32, u16)>,
     ack_left: Option<u32>,
-    /// Its place among the bulk connections ([`Pacer::set_port_ranks`]); lower goes first.
+    /// Its place among the bulk connections ([`Pacer::set_port_rank`]); lower goes first.
     rank: u8,
     /// When data last left on it (its creation before any did).
     data_left: Instant,
@@ -621,17 +621,19 @@ pub(crate) struct Pacer {
     /// The stack was told the path changed (see [`Pacer::path_changed`]):
     /// what it sends again now is forced, not lost.
     forced: bool,
-    /// Ranks by TCP port, either end's ([`Pacer::set_port_ranks`]). Empty: every connection
+    /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
     /// is [`UNRANKED`], and nothing is held for rank.
     port_ranks: Vec<(u16, u8)>,
 }
 
 impl Pacer {
-    /// Rank the bulk connections by TCP port (either end's; lower goes first, a port not
-    /// named is [`UNRANKED`]): see the module documentation. Connections open now are ranked
-    /// again. Empty (the default) ranks nothing.
-    pub(crate) fn set_port_ranks(&mut self, ranks: Vec<(u16, u8)>) {
-        self.port_ranks = ranks;
+    /// Rank the bulk connections with `port` at either end (lower goes first, a port not
+    /// named is [`UNRANKED`]): see the module documentation. A port named again takes the new
+    /// rank, and connections open now are ranked again. With no port named (the default)
+    /// nothing is held for rank.
+    pub(crate) fn set_port_rank(&mut self, port: u16, rank: u8) {
+        self.port_ranks.retain(|(named, _)| *named != port);
+        self.port_ranks.push((port, rank));
         let ranks = &self.port_ranks;
         for (flow, connection) in &mut self.connections {
             connection.rank = rank_of(ranks, flow.1, flow.3);

@@ -121,6 +121,15 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         }
     }
 
+    func openListChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openListChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
     func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
         // `devswitch.chat.lanes = off`: the one ordinary channel, as before.
         if UserDefaults.standard.string(forKey: "devswitch.chat.lanes") == "off" {

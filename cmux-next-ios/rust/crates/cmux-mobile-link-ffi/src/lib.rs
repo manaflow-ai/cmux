@@ -674,6 +674,22 @@ impl LinkHandle {
         self.open(service, args_json, cmux_mobile_link::Lane::Body).await
     }
 
+    /// `open_channel` on the Workspaces list's lane (PROTOCOL.md "Lanes",
+    /// `list`). With a Mac or a carrier that has no such stream it is what
+    /// `open_input_channel` opens, as the list's channel was before the lane.
+    pub async fn open_list_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::List).await
+    }
+
+    /// Whether the link has the Workspaces list's own stream now.
+    pub fn has_list_lane(&self) -> bool {
+        self.link.lane_state(cmux_mobile_link::Lane::List) == cmux_mobile_link::LaneState::Ready
+    }
+
     /// Whether the link has the open chat's own stream now.
     pub fn has_chat_lane(&self) -> bool {
         self.link.lane_state(cmux_mobile_link::Lane::Chat) == cmux_mobile_link::LaneState::Ready
