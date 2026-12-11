@@ -525,11 +525,12 @@ if [ -e {shlex.quote(str(workdir / 'cut'))} ]; then
   echo "ssh: connect to host: Network is unreachable" >&2
   exit 255
 fi
-master=; own=; control=; take=
+master=; own=; control=; take=; nofallback=
 for a in "$@"; do
   if [ -n "$take" ]; then control=$a; take=; continue; fi
   case "$a" in
     -M|*ControlMaster=yes*) master=1 ;;
+    *ProxyCommand=false*) nofallback=1 ;;
     *ControlPath=none*) own=1 ;;
     *ControlPath=*) control=${{a#*ControlPath=}} ;;
     -S) take=1 ;;
@@ -539,6 +540,7 @@ case "$control" in *%%*) control=$(printf '%s' "$control" | sed 's/%%/%/g') ;; e
 if [ -n "$master" ]; then kind=master
 elif [ -n "$own" ]; then kind=own
 elif [ -n "$control" ] && [ -S "$control" ]; then kind=mux
+elif [ -n "$control" ] && [ -n "$nofallback" ]; then kind=nofallback
 elif [ -n "$control" ]; then kind=fallback
 else kind=plain
 fi
@@ -547,7 +549,7 @@ case $kind in
   master) watch_socket=$control ;;
   *) watch_socket= ;;
 esac
-if [ "$kind" != mux ]; then
+if [ "$kind" != mux ] && [ "$kind" != nofallback ]; then
   python3 {shlex.quote(str(watcher))} $$ {runs} "$watch_socket" </dev/null >/dev/null 2>&1 &
 fi
 exec {real} "$@"

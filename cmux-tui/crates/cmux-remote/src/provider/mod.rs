@@ -246,7 +246,8 @@ pub trait LinkGroup: Send + Sync {
     /// The far end answered this group's newest link and ended it before the link carried a
     /// frame (an ssh run whose remote command exited: the host's daemon was not taking links
     /// yet, a restart or an update). The path works, so a redial tries again within moments
-    /// instead of waiting for its next wave. `false` for a group that cannot tell.
+    /// instead of waiting for its next wave. Read once: the read clears it. `false` for a group
+    /// that cannot tell.
     fn answered_without_link(&self) -> bool {
         false
     }

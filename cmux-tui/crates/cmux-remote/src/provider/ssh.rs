@@ -326,7 +326,6 @@ impl LinkGroup for SshLinkGroup {
             extra_args: self.config.extra_args.clone(),
         };
         let redial = self.redials_through_a_new_master(request.generation, &target);
-        self.answered.store(false, Ordering::Release);
         let share = &self.config.connection_share;
         let run = share
             .shared_run(&target, &connect_timeout, redial.then_some(began))
@@ -412,7 +411,7 @@ impl LinkGroup for SshLinkGroup {
     }
 
     fn answered_without_link(&self) -> bool {
-        self.answered.load(Ordering::Acquire)
+        self.answered.swap(false, Ordering::AcqRel)
     }
 
     async fn close(&self) -> Result<(), ProviderError> {
@@ -595,8 +594,9 @@ impl SshProcessLink {
             if let Some(proof) = &self.proof {
                 proof.run_exited(code);
             }
-            // ssh exits 255 for its own failures; any other status is the remote command's.
-            if code != 255 && !self.framed.load(Ordering::Acquire) {
+            // ssh exits 255 for its own failures; any other status is the remote command's. Only
+            // a run through a master counts: a quick wave then rides it, with no login.
+            if code != 255 && self.proof.is_some() && !self.framed.load(Ordering::Acquire) {
                 self.answered.store(true, Ordering::Release);
             }
         }
@@ -869,7 +869,11 @@ fn master_open_error(
 ) -> ProviderError {
     use crate::ssh_control::SshConnectionError;
     match error {
-        SshConnectionError::Exited { .. } | SshConnectionError::Timeout if generation > 0 => {
+        SshConnectionError::Exited { .. }
+        | SshConnectionError::Timeout
+        | SshConnectionError::Unreachable { .. }
+            if generation > 0 =>
+        {
             ProviderError::Link(LinkError::Transport(error.to_string()))
         }
         _ if error.is_transient() => ProviderError::Link(LinkError::Transport(error.to_string())),

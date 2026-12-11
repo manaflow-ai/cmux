@@ -565,25 +565,29 @@ async fn an_unattended_open_keeps_one_login_in_flight_and_outlives_its_runs() {
     assert_eq!(timeouts.trim(), MASTER_DIAL_CONNECT_SECS.to_string());
 }
 
-/// No login into a path that does not reach the host: the dial probes the host's ssh port first,
-/// and a run that waited [`dial::UNREACHED_WAIT`] fails with the probe's reason, which a link
-/// redials (a transient failure). TEST-NET-1 (RFC 5737) reaches no host.
+/// No login into a path that does not reach the host: the dial probes the host's ssh port first
+/// (TEST-NET-1, RFC 5737, reaches no host), and logs in only after [`dial::BLIND_LOGIN_AFTER`]
+/// without an answer (the probes may not see every path ssh can take), once.
 #[tokio::test]
 async fn an_unattended_open_logs_in_only_once_the_host_answers() {
     let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
     std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
     let share = SshConnectionShare::new().with_unattended_dials();
+    let began = Instant::now();
 
     let opened = tokio::time::timeout(
-        dial::UNREACHED_WAIT + Duration::from_secs(5),
+        dial::BLIND_LOGIN_AFTER + Duration::from_secs(5),
         share.client_arguments(&fake.target()),
     )
     .await
     .expect("the run waited past its bound");
 
-    let error = opened.expect_err("a host that does not answer opened");
-    assert!(error.is_transient(), "{error}");
-    assert_eq!(fake.authentications(), 0, "{:?}", fake.lines());
+    assert!(opened.is_ok(), "{opened:?}");
+    assert!(
+        began.elapsed() >= dial::BLIND_LOGIN_AFTER,
+        "a login went out before the probes' bound"
+    );
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
 }
 
 /// An unhedged share (the default) still opens one master: a second would prompt a person

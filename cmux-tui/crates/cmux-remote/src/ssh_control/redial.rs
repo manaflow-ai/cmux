@@ -12,6 +12,9 @@
 //! remote exec) rides the same master: one login for each recovery, whatever the lease.
 //!
 //! A redial keeps the master it finds only when that master is known to reach the host now:
+//! - it authenticated after the redial began: the redial waited on its login (the network may
+//!   have changed during that login: macOS sends several change events as Wi-Fi comes back, and
+//!   each one starts a wave; dropping the master for each would cost a login each);
 //! - it authenticated at most [`OPENED_FRESH`] before, and the network did not change since
 //!   ([`SshConnectionShare::follow_network`]). A redial round starts a dial every wave, and each
 //!   lane dials, while none has finished its handshake; the next round starts when the last one
@@ -121,10 +124,11 @@ impl ControlMaster {
     /// Whether a redial that began at `began` may keep this master (this module's docs).
     /// `network`: the network change count now.
     fn reaches_host_for(&self, began: Instant, network: u64) -> bool {
+        let born_for = self.opened_at >= began;
         let fresh = self.opened_network == network && self.opened_at.elapsed() < OPENED_FRESH;
         let proven =
             began.checked_sub(FRESH).is_none_or(|since| self.proof.proven_since(since, network));
-        fresh || proven
+        born_for || fresh || proven
     }
 
     fn run(&self) -> SharedRun {
@@ -188,10 +192,12 @@ impl SshConnectionShare {
                     && redial_began.is_none_or(|began| master.reaches_host_for(began, network)))
                 .then(|| master.run()),
                 Some(Shared::Unavailable(failed)) if *failed == generation => return Ok(None),
-                Some(Shared::Opening(opening)) => {
+                Some(Shared::Opening(opening)) if !opening.abandoned() => {
                     let state = opening.state();
                     drop(shared);
                     dial::wait(state, waiting_since).await?;
+                    // The dial's task may end just after its state did: let it.
+                    tokio::task::yield_now().await;
                     continue;
                 }
                 _ => None,
@@ -205,7 +211,7 @@ impl SshConnectionShare {
                 if dials == MAX_DIALS_PER_RUN {
                     return Err(SshConnectionError::Exited {
                         status: None,
-                        stderr: "the shared SSH connection ended as soon as it opened".into(),
+                        stderr: "the shared SSH connection did not stay open for this run".into(),
                     });
                 }
                 dials += 1;
@@ -216,7 +222,7 @@ impl SshConnectionShare {
             }
             // A person may answer ssh: this run opens the master itself, holding the entry, so a
             // dropped run (Ctrl-C, a timeout) ends ssh and its prompt with it.
-            let Some(_slot) = self.login_slot(target).await else { return Ok(None) };
+            let _slot = self.attended_login_slot(target).await;
             let _clock = inner.clock.begin();
             let before = self.network_changes();
             return match ControlMaster::open(target, open_args, SSH_MASTER_AUTH_TIMEOUT).await? {

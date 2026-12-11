@@ -1,9 +1,9 @@
 //! One ssh login in flight per host, and no login into a path that does not reach the host.
 //!
 //! Each login can cost the person something on a managed network: a multi-factor prompt, an
-//! alarm in the host's authentication log, a lockout after a burst. So a share never has two
-//! logins to one host in flight ([`SshConnectionShare::login_slot`]): a second starts only after
-//! the first ended (it authenticated, ssh exited, or its ConnectTimeout or
+//! alarm in the host's authentication log, a lockout after a burst. So this process never has two
+//! logins to one host in flight ([`login_slot`], shared by every share of the process): a second
+//! starts only after the first ended (it authenticated, ssh exited, or its ConnectTimeout or
 //! [`UNATTENDED_LOGIN_TIMEOUT`] ended it).
 //!
 //! An unattended master open ([`SshConnectionShare::fresh_dials`]) is a dial the share owns
@@ -21,16 +21,25 @@
 //! ([`SshConnectionShare::reachability`]): a link that waits in its backoff dials at once, with
 //! no network event (a path that came back by itself: a tunnel, a lift, a long cut).
 //!
+//! While the host does not answer, the dial stays in flight and keeps probing, so the path's
+//! return is seen whenever it comes; runs that wait give up after [`UNREACHED_WAIT`] with a
+//! transient failure the link shows and redials. The probes cannot see every path ssh can take
+//! (a bound source address or interface, a name only ssh's own resolver knows): after
+//! [`BLIND_LOGIN_AFTER`] without an answer the dial logs in once anyway, and back to probing when
+//! that login could not reach the host either.
+//!
 //! Each probe that connects is one TCP connection the host's sshd logs as closed before
 //! authentication.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, LazyLock, Mutex as StdMutex, PoisonError, Weak};
+use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
-use tokio::sync::{OwnedSemaphorePermit, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 
 use super::{
     ControlMaster, MasterProof, SSH_BANNER_TIMEOUT, ShareInner, Shared, SharedTarget,
@@ -49,17 +58,33 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 /// The most probes in flight at once.
 const PROBES_IN_FLIGHT: usize = 4;
 /// How long `ssh -G` may take to say where the host is.
-const RESOLVE_TIMEOUT: Duration = Duration::from_secs(2);
-/// How long a run waits for a dial that has not reached the host. It then fails with the last
-/// probe's reason (a transient failure the link shows and redials), and the dial goes on for the
-/// next run.
+const CONFIG_TIMEOUT: Duration = Duration::from_secs(2);
+/// How often a dial looks the host's name up again while its probes fail: each lookup may hold a
+/// thread of the resolver for as long as the name server does not answer.
+const RESOLVE_EVERY: Duration = Duration::from_secs(2);
+/// How long a run waits for a dial whose probes have not reached the host. It then fails with
+/// the last probe's reason (a transient failure the link shows and redials), and the dial goes
+/// on for the next run.
 pub(super) const UNREACHED_WAIT: Duration = Duration::from_secs(10);
+/// How long the dial probes without an answer before it logs in once anyway: the probes may not
+/// see a path ssh can take. Shorter than [`UNREACHED_WAIT`], so a run that waits from the dial's
+/// start sees that login.
+pub(super) const BLIND_LOGIN_AFTER: Duration = Duration::from_secs(8);
 
-/// Where a dial's probes go: the host and port ssh connects to (`ssh -G`).
-#[derive(Debug, Clone)]
+/// Where a dial's probes go: the host and port ssh connects to, and the address family it uses
+/// (`ssh -G`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Endpoint {
     host: String,
     port: u16,
+    family: Family,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    Any,
+    V4,
+    V6,
 }
 
 /// What a share's dial for one target is doing.
@@ -67,7 +92,7 @@ struct Endpoint {
 pub(super) enum DialState {
     /// Waiting for the host's ssh port to answer; the last probe's failure, once one failed.
     Probing { failure: Option<String> },
-    /// One ssh is logging in.
+    /// The dial waits for the host's login slot, or one ssh is logging in.
     LoggingIn,
     /// The dial ended; a master, when it opened, is in the share's entry.
     Ended(Result<(), Arc<SshConnectionError>>),
@@ -85,6 +110,11 @@ impl Opening {
         self.state.clone()
     }
 
+    /// The dial's task is over but left this entry in place (it panicked): the entry is free.
+    pub(super) fn abandoned(&self) -> bool {
+        self.task.as_ref().is_none_or(tokio::task::JoinHandle::is_finished)
+    }
+
     /// The dial itself replaced this entry: let it finish.
     fn disarm(&mut self) {
         self.task.take();
@@ -100,39 +130,48 @@ impl Drop for Opening {
 }
 
 /// A dial that has not probed the host yet.
-struct Unprobed {
-    target: SshTarget,
+struct Unprobed<'a> {
+    target: &'a SshTarget,
+    endpoint: Option<Endpoint>,
 }
 
-/// A dial whose host answered on its ssh port (or one the probes cannot see: a proxy, a jump
-/// host, a name `ssh -G` could not resolve).
-struct Reachable {
-    target: SshTarget,
+/// A dial whose host answered on its ssh port, or one the probes cannot see (a proxy, a jump
+/// host, an `ssh -G` that did not answer), or one that probed [`BLIND_LOGIN_AFTER`] in vain
+/// (`verified: false`).
+struct Reachable<'a> {
+    target: &'a SshTarget,
+    verified: bool,
 }
 
-impl Unprobed {
-    /// Waits until the host's ssh port answers a TCP connect. `woke` is told when a probe
-    /// answered after one failed.
-    async fn reachable(self, state: &watch::Sender<DialState>, woke: impl FnOnce()) -> Reachable {
-        if let Some(endpoint) = endpoint(&self.target).await
-            && probe_until_answered(&endpoint, state).await
-        {
-            woke();
-        }
-        Reachable { target: self.target }
+impl<'a> Unprobed<'a> {
+    /// Waits until the host's ssh port answers a TCP connect, at most [`BLIND_LOGIN_AFTER`].
+    /// `woke` is told when a probe answered after one failed.
+    async fn reachable(self, state: &watch::Sender<DialState>, woke: &impl Fn()) -> Reachable<'a> {
+        let verified = match &self.endpoint {
+            None => true,
+            Some(endpoint) => match probe_until_answered(endpoint, state).await {
+                Probed::Answered => true,
+                Probed::AnsweredAfterFailing => {
+                    woke();
+                    true
+                }
+                Probed::Silent => false,
+            },
+        };
+        Reachable { target: self.target, verified }
     }
 }
 
-impl Reachable {
+impl Reachable<'_> {
     /// One login, holding the host's login slot until it ended.
     async fn log_in(
-        self,
+        &self,
         _slot: OwnedSemaphorePermit,
         open_args: &[String],
         slow_banner: bool,
     ) -> Result<Option<ControlMaster>, SshConnectionError> {
-        let arguments = unattended_open_arguments(&self.target, open_args, slow_banner);
-        ControlMaster::open(&self.target, &arguments, UNATTENDED_LOGIN_TIMEOUT).await
+        let arguments = unattended_open_arguments(self.target, open_args, slow_banner);
+        ControlMaster::open(self.target, &arguments, UNATTENDED_LOGIN_TIMEOUT).await
     }
 }
 
@@ -149,20 +188,39 @@ pub(super) fn start(
     let (state, receiver) = watch::channel(DialState::Probing { failure: None });
     let share = Arc::downgrade(inner);
     let entry = Arc::downgrade(entry);
-    let slot = inner.login_slot(target);
     let clock = Arc::clone(&inner.clock);
     let target = target.clone();
     let open_args = open_args.to_vec();
     let task = tokio::spawn(async move {
-        let reachable = Unprobed { target }
-            .reachable(&state, || {
-                if let Some(inner) = share.upgrade() {
-                    inner.reachable.send_modify(|count| *count = count.wrapping_add(1));
-                }
-            })
-            .await;
-        let Ok(slot) = slot.acquire_owned().await else { return };
+        let outcome = dial(&share, &target, &open_args, &clock, &state).await;
+        finish(&share, &entry, generation, outcome, &state).await;
+    });
+    Opening { state: receiver, task: Some(task) }
+}
+
+/// The dial's loop: probe, log in once; on a login that could not reach the host after probes
+/// that never answered, probe again.
+async fn dial(
+    share: &Weak<ShareInner>,
+    target: &SshTarget,
+    open_args: &[String],
+    clock: &Arc<super::SshAuthClock>,
+    state: &watch::Sender<DialState>,
+) -> (Result<Option<ControlMaster>, SshConnectionError>, u64) {
+    let endpoint = endpoint(target).await;
+    let slot = login_slot(target);
+    let woke = || {
+        if let Some(inner) = share.upgrade() {
+            inner.reachable.send_modify(|count| *count = count.wrapping_add(1));
+        }
+    };
+    loop {
+        let reachable =
+            Unprobed { target, endpoint: endpoint.clone() }.reachable(state, &woke).await;
         state.send_replace(DialState::LoggingIn);
+        let Ok(slot) = Arc::clone(&slot).acquire_owned().await else {
+            return (Err(SshConnectionError::Io(std::io::Error::other("the SSH dial ended"))), 0);
+        };
         let _clock = clock.begin();
         let network_now =
             || share.upgrade().map_or(0, |inner| SshConnectionShare::of(inner).network_changes());
@@ -172,40 +230,62 @@ pub(super) fn start(
         // (`ControlMaster::reaches_host_for`): a change during the login may have come while
         // ssh's TCP connection was on the old network, so such a master gets no fresh pass.
         let before = network_now();
-        let result = reachable.log_in(slot, &open_args, slow_banner).await;
+        let result = reachable.log_in(slot, open_args, slow_banner).await;
         if let Err(SshConnectionError::Exited { stderr, .. }) = &result
             && stderr.to_ascii_lowercase().contains(SSH_BANNER_TIMEOUT)
             && let Some(inner) = share.upgrade()
         {
             inner.slow_banner.store(true, Ordering::Release);
         }
-        let Some(entry) = entry.upgrade() else { return };
-        let mut shared = entry.lock().await;
-        if !matches!(*shared, Some(Shared::Opening(_))) {
-            return;
-        }
-        let (next, outcome) = match result {
-            Ok(Some(mut master)) => {
-                // A change during the login leaves `before` behind the count now, so the
-                // master serves a redial only once the host was heard through it.
-                master.opened_network = before;
-                master.proof = MasterProof::following(
-                    share.upgrade().and_then(|inner| SshConnectionShare::of(inner).network()),
-                );
-                (Some(Shared::Master(Box::new(master))), Ok(()))
+        match result {
+            Err(error) if !reachable.verified && error.is_transient() => {
+                state.send_replace(DialState::Probing { failure: Some(error.to_string()) });
             }
-            Ok(None) => (Some(Shared::Unavailable(generation)), Ok(())),
-            Err(error) => (None, Err(Arc::new(error))),
-        };
-        if let Some(Shared::Opening(mut opening)) = std::mem::replace(&mut *shared, next) {
-            opening.disarm();
+            result => return (result, before),
         }
-        state.send_replace(DialState::Ended(outcome));
-    });
-    Opening { state: receiver, task: Some(task) }
+    }
 }
 
-/// Waits for the dial behind `state` to end. A dial that has not reached the host within
+/// Puts the dial's outcome in the share's entry (when the entry is still this dial's) and tells
+/// every run that waits on it.
+async fn finish(
+    share: &Weak<ShareInner>,
+    entry: &Weak<tokio::sync::Mutex<Option<Shared>>>,
+    generation: u64,
+    (result, before): (Result<Option<ControlMaster>, SshConnectionError>, u64),
+    state: &watch::Sender<DialState>,
+) {
+    let outcome = match &result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(Arc::new(error.duplicate())),
+    };
+    if let Some(entry) = entry.upgrade() {
+        let mut shared = entry.lock().await;
+        if matches!(*shared, Some(Shared::Opening(_))) {
+            let next = match result {
+                Ok(Some(mut master)) => {
+                    // A change during the login leaves `before` behind the count now, so the
+                    // master serves only the redials that waited on it until the host is heard
+                    // through it.
+                    master.opened_network = before;
+                    master.proof = MasterProof::following(
+                        share.upgrade().and_then(|inner| SshConnectionShare::of(inner).network()),
+                    );
+                    Some(Shared::Master(Box::new(master)))
+                }
+                Ok(None) => Some(Shared::Unavailable(generation)),
+                Err(_) => None,
+            };
+            if let Some(Shared::Opening(mut opening)) = std::mem::replace(&mut *shared, next) {
+                opening.disarm();
+            }
+        }
+    }
+    state.send_replace(DialState::Ended(outcome));
+}
+
+/// Waits for the dial behind `state` to end. `Ok(())`: look at the entry again (the dial ended,
+/// or its task went away). A dial whose probes have not reached the host within
 /// [`UNREACHED_WAIT`] of `since` fails this run with the last probe's reason, and goes on.
 pub(super) async fn wait(
     mut state: watch::Receiver<DialState>,
@@ -219,18 +299,17 @@ pub(super) async fn wait(
             DialState::Ended(Err(error)) => return Err(error.duplicate()),
             DialState::LoggingIn => {
                 if state.changed().await.is_err() {
-                    return Err(dial_ended());
+                    return Ok(());
                 }
             }
             DialState::Probing { failure } => {
                 tokio::select! {
                     changed = state.changed() => if changed.is_err() {
-                        return Err(dial_ended());
+                        return Ok(());
                     },
                     () = tokio::time::sleep_until(deadline) => {
-                        return Err(SshConnectionError::Exited {
-                            status: Some(255),
-                            stderr: failure.unwrap_or_else(|| {
+                        return Err(SshConnectionError::Unreachable {
+                            reason: failure.unwrap_or_else(|| {
                                 "ssh: connect to host: Operation timed out".into()
                             }),
                         });
@@ -241,9 +320,23 @@ pub(super) async fn wait(
     }
 }
 
-/// The dial's task ended without an outcome (the runtime is shutting down).
-fn dial_ended() -> SshConnectionError {
-    SshConnectionError::Io(std::io::Error::other("the SSH dial ended"))
+/// One login slot per host (the ssh that reaches it, its destination and its port; not the
+/// caller's options, so runs with options of their own share it), for every share of this
+/// process.
+fn login_slot(target: &SshTarget) -> Arc<Semaphore> {
+    type HostKey = (String, String, Option<u16>);
+    static SLOTS: LazyLock<StdMutex<HashMap<HostKey, Weak<Semaphore>>>> =
+        LazyLock::new(Default::default);
+    let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let key = (target.ssh_binary.clone(), target.destination.clone(), target.port);
+    if let Some(slot) = slots.get(&key).and_then(Weak::upgrade) {
+        return slot;
+    }
+    // Slots nobody holds go: a process that reaches many hosts keeps no entry per host forever.
+    slots.retain(|_, slot| slot.strong_count() > 0);
+    let slot = Arc::new(Semaphore::new(1));
+    slots.insert(key, Arc::downgrade(&slot));
+    slot
 }
 
 /// Where `target`'s ssh connects, from `ssh -G`. `None` (no probes) when ssh goes through a
@@ -257,79 +350,133 @@ async fn endpoint(target: &SshTarget) -> Option<Endpoint> {
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(RESOLVE_TIMEOUT, command.output()).await.ok()?.ok()?;
+    let output = tokio::time::timeout(CONFIG_TIMEOUT, command.output()).await.ok()?.ok()?;
     if !output.status.success() {
         return None;
     }
     parse_endpoint(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// Reads `hostname` and `port` from `ssh -G` output; `None` when a proxy or a jump host is set.
+/// Reads `hostname`, `port` and `addressfamily` from `ssh -G` output; `None` when a proxy or a
+/// jump host is set.
 fn parse_endpoint(config: &str) -> Option<Endpoint> {
     let mut host = None;
     let mut port = None;
+    let mut family = Family::Any;
     for line in config.lines() {
         let Some((keyword, value)) = line.trim().split_once(' ') else { continue };
         let value = value.trim();
         match keyword.to_ascii_lowercase().as_str() {
             "hostname" => host = Some(value.to_owned()),
             "port" => port = value.parse().ok(),
+            "addressfamily" => {
+                family = match value.to_ascii_lowercase().as_str() {
+                    "inet" => Family::V4,
+                    "inet6" => Family::V6,
+                    _ => Family::Any,
+                };
+            }
             "proxycommand" | "proxyjump" if !value.eq_ignore_ascii_case("none") => return None,
             _ => {}
         }
     }
-    Some(Endpoint { host: host?, port: port? })
+    Some(Endpoint { host: host?, port: port?, family })
 }
 
-/// Probes `endpoint` until one probe answers. Returns whether a probe failed first.
-async fn probe_until_answered(endpoint: &Endpoint, state: &watch::Sender<DialState>) -> bool {
+/// How a dial's probes ended.
+enum Probed {
+    Answered,
+    AnsweredAfterFailing,
+    /// No probe answered within [`BLIND_LOGIN_AFTER`].
+    Silent,
+}
+
+/// Probes `endpoint` until one probe answers, at most [`BLIND_LOGIN_AFTER`].
+async fn probe_until_answered(endpoint: &Endpoint, state: &watch::Sender<DialState>) -> Probed {
+    let blind_at = tokio::time::Instant::now() + BLIND_LOGIN_AFTER;
     let mut failed = false;
     let mut probes = FuturesUnordered::new();
     let mut next = tokio::time::Instant::now();
+    let mut addresses: Result<Vec<SocketAddr>, String> = Err(String::new());
+    let mut resolved_at: Option<tokio::time::Instant> = None;
     loop {
-        if probes.len() < PROBES_IN_FLIGHT && tokio::time::Instant::now() >= next {
-            probes.push(probe(endpoint));
+        let now = tokio::time::Instant::now();
+        if probes.len() < PROBES_IN_FLIGHT && now >= next {
+            if addresses.is_err() && resolved_at.is_none_or(|at| now >= at + RESOLVE_EVERY) {
+                addresses = resolve(endpoint).await;
+                resolved_at = Some(tokio::time::Instant::now());
+            }
+            match &addresses {
+                Ok(found) => probes.push(probe(endpoint, found.clone())),
+                Err(reason) if !reason.is_empty() => {
+                    failed = true;
+                    state.send_replace(DialState::Probing { failure: Some(reason.clone()) });
+                }
+                Err(_) => {}
+            }
             next = tokio::time::Instant::now() + PROBE_EVERY;
             continue;
         }
         tokio::select! {
             Some(answer) = probes.next(), if !probes.is_empty() => match answer {
-                Ok(()) => return failed,
+                Ok(()) if failed => return Probed::AnsweredAfterFailing,
+                Ok(()) => return Probed::Answered,
                 Err(reason) => {
                     failed = true;
                     state.send_replace(DialState::Probing { failure: Some(reason) });
                 }
             },
             () = tokio::time::sleep_until(next), if probes.len() < PROBES_IN_FLIGHT => {}
+            () = tokio::time::sleep_until(blind_at) => return Probed::Silent,
         }
     }
 }
 
-/// One TCP connect to `endpoint`, closed at once. A refused connect is an answer: the host is
-/// there (its ssh will say why it does not take the login).
-async fn probe(endpoint: &Endpoint) -> Result<(), String> {
-    let began = Instant::now();
-    let failure = |reason: &dyn std::fmt::Display| {
-        format!("ssh: connect to host {} port {}: {reason}", endpoint.host, endpoint.port)
-    };
-    let addresses = tokio::time::timeout(
+fn failure(endpoint: &Endpoint, reason: &dyn std::fmt::Display) -> String {
+    format!("ssh: connect to host {} port {}: {reason}", endpoint.host, endpoint.port)
+}
+
+/// The addresses of `endpoint` of the family ssh uses.
+async fn resolve(endpoint: &Endpoint) -> Result<Vec<SocketAddr>, String> {
+    let found = tokio::time::timeout(
         PROBE_TIMEOUT,
         tokio::net::lookup_host((endpoint.host.as_str(), endpoint.port)),
     )
     .await
-    .map_err(|_| failure(&"Operation timed out"))?
-    .map_err(|error| failure(&error))?
+    .map_err(|_| failure(endpoint, &"Could not resolve hostname: timed out"))?
+    .map_err(|error| failure(endpoint, &format!("Could not resolve hostname: {error}")))?
+    .filter(|address| match endpoint.family {
+        Family::Any => true,
+        Family::V4 => address.is_ipv4(),
+        Family::V6 => address.is_ipv6(),
+    })
     .collect::<Vec<_>>();
-    let Some(address) = addresses.first().copied() else {
-        return Err(failure(&"Could not resolve hostname"));
-    };
-    let left = PROBE_TIMEOUT.saturating_sub(began.elapsed());
-    match tokio::time::timeout(left, tokio::net::TcpStream::connect(address)).await {
-        Ok(Ok(_stream)) => Ok(()),
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => Ok(()),
-        Ok(Err(error)) => Err(failure(&error)),
-        Err(_) => Err(failure(&"Operation timed out")),
+    if found.is_empty() {
+        return Err(failure(endpoint, &"Could not resolve hostname"));
     }
+    Ok(found)
+}
+
+/// One TCP connect to every address of `endpoint` at once, closed at once: the first that
+/// answers is the probe's answer. A refused connect is an answer: the host is there (its ssh will
+/// say why it does not take the login).
+async fn probe(endpoint: &Endpoint, addresses: Vec<SocketAddr>) -> Result<(), String> {
+    let mut connects = addresses
+        .into_iter()
+        .map(|address| tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(address)))
+        .collect::<FuturesUnordered<_>>();
+    let mut last = failure(endpoint, &"Operation timed out");
+    while let Some(connected) = connects.next().await {
+        match connected {
+            Ok(Ok(_stream)) => return Ok(()),
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+                return Ok(());
+            }
+            Ok(Err(error)) => last = failure(endpoint, &error),
+            Err(_) => {}
+        }
+    }
+    Err(last)
 }
 
 impl SshConnectionError {
@@ -341,26 +488,13 @@ impl SshConnectionError {
                 Self::Exited { status: *status, stderr: stderr.clone() }
             }
             Self::Timeout => Self::Timeout,
+            Self::Unreachable { reason } => Self::Unreachable { reason: reason.clone() },
         }
     }
 }
 
-impl ShareInner {
-    /// The login slot for `target`'s host (the ssh that reaches it, its destination and its
-    /// port; not the caller's options, so a run with options of its own shares the slot): one
-    /// login in flight.
-    pub(super) fn login_slot(&self, target: &SshTarget) -> Arc<tokio::sync::Semaphore> {
-        let mut slots = self.logins.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Arc::clone(
-            slots
-                .entry((target.ssh_binary.clone(), target.destination.clone(), target.port))
-                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1))),
-        )
-    }
-}
-
 impl SshConnectionShare {
-    fn of(inner: Arc<ShareInner>) -> Self {
+    pub(super) fn of(inner: Arc<ShareInner>) -> Self {
         Self { inner: Some(inner) }
     }
 
@@ -368,11 +502,16 @@ impl SshConnectionShare {
     /// [`Shared::Unavailable`]): held until its login ended (the host's first frame, or the run
     /// ended). `None` when sharing is off or the caller manages it.
     pub async fn login_slot(&self, target: &SshTarget) -> Option<OwnedSemaphorePermit> {
-        let inner = self.inner.as_ref()?;
+        self.inner.as_ref()?;
         if crate::ssh_args::caller_manages_connection_sharing(&target.extra_args) {
             return None;
         }
-        inner.login_slot(target).acquire_owned().await.ok()
+        login_slot(target).acquire_owned().await.ok()
+    }
+
+    /// The slot this share's attended master open holds while a person may type into it.
+    pub(super) async fn attended_login_slot(&self, target: &SshTarget) -> OwnedSemaphorePermit {
+        login_slot(target).acquire_owned().await.expect("login slots are never closed")
     }
 
     /// A count that grows each time a dial's probe answered after one failed: the host's path

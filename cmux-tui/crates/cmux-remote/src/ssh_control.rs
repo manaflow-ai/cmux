@@ -77,6 +77,9 @@ pub enum SshConnectionError {
     /// No authenticated connection within [`SSH_MASTER_AUTH_TIMEOUT`] (a person may type a
     /// password), or [`dial::UNATTENDED_LOGIN_TIMEOUT`] when no person can.
     Timeout,
+    /// The host's ssh port did not answer a plain TCP connect, so no login was started
+    /// ([`dial`]). `reason`: the last probe's failure.
+    Unreachable { reason: String },
 }
 
 impl SshConnectionError {
@@ -100,6 +103,7 @@ impl SshConnectionError {
             Self::Exited { status: Some(255), stderr } => {
                 !ssh_refused_permanently(stderr) && ssh_failed_transiently(stderr)
             }
+            Self::Unreachable { .. } => true,
             Self::Exited { .. } | Self::Io(_) | Self::Timeout => false,
         }
     }
@@ -124,6 +128,9 @@ impl fmt::Display for SshConnectionError {
                 }
             }
             Self::Timeout => formatter.write_str("SSH did not connect and authenticate in time"),
+            Self::Unreachable { reason } => {
+                write!(formatter, "SSH could not reach the host: {reason}")
+            }
         }
     }
 }
@@ -245,9 +252,6 @@ pub struct SshConnectionShare {
 
 type SharedTarget = Arc<Mutex<Option<Shared>>>;
 
-/// One host of a share's targets: the ssh that reaches it, its destination and its port.
-type HostKey = (String, String, Option<u16>);
-
 struct ShareInner {
     masters: Mutex<HashMap<SshTarget, SharedTarget>>,
     reconnect_generation: AtomicU64,
@@ -261,9 +265,6 @@ struct ShareInner {
     /// The count of network changes, once the caller follows them
     /// ([`SshConnectionShare::follow_network`]).
     network: StdMutex<Option<tokio::sync::watch::Receiver<u64>>>,
-    /// One login slot per host (destination and port): never two logins to one host in flight
-    /// ([`dial`]).
-    logins: StdMutex<HashMap<HostKey, Arc<tokio::sync::Semaphore>>>,
     /// Grows each time a dial's probe answered after one failed
     /// ([`SshConnectionShare::reachability`]).
     reachable: tokio::sync::watch::Sender<u64>,
@@ -291,7 +292,6 @@ impl SshConnectionShare {
                     slow_banner: AtomicBool::new(false),
                     unattended: false,
                     network: StdMutex::new(None),
-                    logins: StdMutex::new(HashMap::new()),
                     reachable: tokio::sync::watch::channel(0).0,
                 })),
             }
@@ -555,12 +555,20 @@ impl ControlMaster {
         socket_exists(&self.socket)
     }
 
+    /// A run through the master. When the control socket is gone by the time the run starts
+    /// (the master died, or a redial replaced it), OpenSSH does not fail: it logs in on its own,
+    /// beside whatever login is in flight. `ProxyCommand=false` makes that fallback fail at once
+    /// with no connection to the host (ssh tries the control socket first, so a run that reaches
+    /// the master never uses it, and given first it wins over a configured ProxyJump); the run
+    /// ends with 255 and is redialed like any lost carrier.
     fn client_arguments(&self) -> Vec<String> {
         vec![
             "-o".into(),
             "ControlMaster=no".into(),
             "-o".into(),
             format!("ControlPath={}", control_path_value(&self.socket)),
+            "-o".into(),
+            "ProxyCommand=false".into(),
         ]
     }
 }

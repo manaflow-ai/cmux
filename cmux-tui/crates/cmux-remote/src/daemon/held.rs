@@ -29,6 +29,11 @@ impl ServerConnection {
     /// the replay) still counts: the limit is hard. While held, the diagnostics' generation is
     /// the one it lost (only a resume that succeeded moves it, and that ends the hold).
     fn held(&self) -> Option<(Instant, u64)> {
+        // A session whose close began is held no more, though its lease is still written down
+        // until the close takes the lifecycle lock.
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
         let diagnostics =
             self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Some((diagnostics.resume_deadline?, diagnostics.generation))

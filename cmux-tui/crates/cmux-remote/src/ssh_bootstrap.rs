@@ -749,7 +749,7 @@ impl SshBootstrapper {
         timeout: Duration,
     ) -> Result<RemoteOutput, BootstrapError> {
         let mut command = Command::new(&self.config.ssh_binary);
-        self.configure_ssh_command(&mut command).await?;
+        let _login = self.configure_ssh_command(&mut command).await?;
         for argument in remote_arguments {
             command.arg(argument);
         }
@@ -762,17 +762,26 @@ impl SshBootstrapper {
     /// off); this happens before the command's timeout starts. Otherwise
     /// forwarding stays as configured unless `extra_args` pin
     /// `ControlMaster=no`, since this run can become the shared master that
-    /// interactive sessions reuse.
-    async fn configure_ssh_command(&self, command: &mut Command) -> Result<(), BootstrapError> {
-        let mut extra_args =
-            self.config.connection_share.client_arguments(&self.ssh_target()).await?;
+    /// interactive sessions reuse. A run with no master logs in on its own: the returned slot
+    /// (held for the run) keeps it the host's one login in flight.
+    async fn configure_ssh_command(
+        &self,
+        command: &mut Command,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, BootstrapError> {
+        let target = self.ssh_target();
+        let mut extra_args = self.config.connection_share.client_arguments(&target).await?;
+        let login = if extra_args.is_empty() {
+            self.config.connection_share.login_slot(&target).await
+        } else {
+            None
+        };
         extra_args.extend(self.config.extra_args.iter().cloned());
         command.args(background_ssh_arguments(
             self.config.port,
             &extra_args,
             &self.config.destination,
         ));
-        Ok(())
+        Ok(login)
     }
 
     /// Runs one ssh command. With `compressed_input`, that file is gzipped
@@ -861,7 +870,7 @@ impl SshBootstrapper {
         encoding: UploadEncoding,
     ) -> Result<RemoteOutput, BootstrapError> {
         let mut command = Command::new(&self.config.ssh_binary);
-        self.configure_ssh_command(&mut command).await?;
+        let _login = self.configure_ssh_command(&mut command).await?;
         command.arg(posix_shell_command(remote_command));
         match encoding {
             UploadEncoding::Raw => {
