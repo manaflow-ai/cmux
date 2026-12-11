@@ -650,7 +650,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-promote-nightly-next-comments.md
     environment: nightly-next-promote
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-promote-nightly-next-1.md
-    runs-on: &rc-dry-aware-runner ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 10 }}
     permissions:
       contents: read
@@ -785,7 +785,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-promote-nightly-next-acked-4.md
     environment: nightly-next-promote
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-promote-nightly-next-acked-comments.md
-    runs-on: *rc-dry-aware-runner
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 10 }}
     permissions:
       contents: read
@@ -3927,7 +3927,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-signed-nightly-2.md
-    runs-on: &rc-dry-aware-runner-2 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 40 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
@@ -4039,7 +4039,7 @@ jobs:
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-final-dmg-nightly-comments.md
       smoked_in_job: ${{ steps.own-smoke.outcome == 'success' }}
-    runs-on: *rc-dry-aware-runner-2
+    runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 30 }}
     strategy: *per-variant
     continue-on-error: *same-continue-on-error-20
@@ -5281,36 +5281,7 @@ jobs:
           OPTIONAL_VARIANTS: ${{ needs.decide.outputs.optional_variants }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
           SOURCE: ${{ steps.source.outputs.source }}
-        run: |
-          set -euo pipefail
-          read -ra variants <<< "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])))' "$VARIANTS")"
-          publish=() feeds=" $NIGHTLY_FEEDS "
-          for variant in "${variants[@]}"; do
-            if [[ " $OPTIONAL_VARIANTS " != *" $variant "* ]]; then
-              publish+=("$variant")
-              continue
-            fi
-            if [ "$SOURCE" = own ] \
-              && [ -f "tested/tested-${variant}.sha256" ] \
-              && [ "$(cat "signed-verified/signed-verified-${variant}" 2>/dev/null)" = "$NIGHTLY_BUILD" ] \
-              && [ -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}-${NIGHTLY_BUILD}.dmg" ] \
-              && [ -f "nightly-out/appcast-${variant}.xml" ]; then
-              publish+=("$variant")
-              continue
-            fi
-            echo "::warning title=Optional variant not published::${variant} did not pass every leg of build $NIGHTLY_BUILD; its downloads and feed keep their last build"
-            rm -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.dmg "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}.dmg" \
-              "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.delta "nightly-out/appcast-${variant}.xml"
-            feeds="${feeds// appcast-${variant}.xml / }"
-          done
-          read -ra feeds <<< "$feeds"
-          echo "Publishing variants: ${publish[*]}; feeds: ${feeds[*]}"
-          {
-            echo "NIGHTLY_PUBLISH_VARIANTS=${publish[*]}"
-            echo "NIGHTLY_PUBLISH_FEEDS=${feeds[*]}"
-            echo "NIGHTLY_FEEDS=${feeds[*]}"
-          } >> "$GITHUB_ENV"
-          echo "variants=${publish[*]}" >> "$GITHUB_OUTPUT"
+        run: bash .publish-tooling/scripts/nightly/publish-choose-variants.sh
 
       - &x80
         name: Require every DMG to match a tested digest
@@ -6253,7 +6224,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: &published-resolve-sha ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           filter: blob:none
           sparse-checkout: |
             scripts
@@ -6445,7 +6416,7 @@ jobs:
           GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }} # the uploader: App first, GH_TOKEN as fallback
           TRACK: ${{ needs.published-build.outputs.track }}
           DEV_RING: ${{ steps.ring.outputs.mode || 'off' }}
-          RESOLVE_BUILD_SHA: *published-resolve-sha
+          RESOLVE_BUILD_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/republish-deltas-and-appcasts.sh
 
       - name: Upload revised appcasts to R2
@@ -8401,7 +8372,7 @@ jobs:
     env:
       NIGHTLY_BUILD: *published-build
       FEED_BASE: *published-feed-base
-      HEAD_SHA: *published-resolve-sha
+      HEAD_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
       PUBLISHED_SHA: ${{ needs.published-build.outputs.published_sha }}
     steps:
       - *github-token-for-git
@@ -8414,14 +8385,14 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts
           keep-git: true
       - name: Checkout the scripts at the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
           sparse-checkout: scripts
       - *ci-infra-scripts
@@ -8469,7 +8440,7 @@ jobs:
     env:
       NIGHTLY_BUILD: *same-nightly-build-16
       NIGHTLY_VERSION: ${{ needs.published-build.outputs.daemon_version }}
-      HEAD_SHA: *published-resolve-sha
+      HEAD_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-sign-release-notes-2.md
       PUBLISHED_SHA: ${{ needs.published-build.outputs.published_sha }}
       CONTENT_PUBLIC_KEY: AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4=
@@ -8484,12 +8455,12 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
       - name: Checkout the build commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
       - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-sign-release-notes-1.md
@@ -8607,13 +8578,13 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           sparse: scripts/ci
       - name: Checkout the build's CI scripts
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: *published-resolve-sha
+          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-release-notes-3.md
@@ -8682,7 +8653,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RELEASE_TAG: *published-release-tag
-          EXPECTED_SHA: *published-resolve-sha
+          EXPECTED_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
           EXPECTED_BUILD: *published-build
           FEED_BASE: *published-feed-base
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
