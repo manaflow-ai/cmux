@@ -1207,6 +1207,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var began = CACurrentMediaTime()
         var opens = false
         var reloads = 0, applies = 0, measures = 0, madeNow = 0, kept = 0, slices = 0, turns = 0
+        /// Reloads of this landing that looked at the last turn alone (`chat.reload` at `tail`).
+        var tails = 0
         var cpuMs = 0.0, worstMs = 0.0
         var causes: [String: Int] = [:]
         /// Each reload in order: what asked for it, turns waiting before and after, turns that went in, list changes.
@@ -1997,7 +1999,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A finger scrolls the list itself: a place the indicator asked for is dropped.
         if !placeSeeks { wantedPlace = nil }
         // So is the place a relayout holds: the reader moves from it.
-        relayoutReader = nil
+        endRelayoutHold("drag")
         scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
     }
 
@@ -2534,6 +2536,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Rows the last reload left in the list at estimates (`steadyCommit`); unknown (`.max`) while
     /// a relayout's reload is owed.
     private var lateOut = 0
+    #if DEBUG
+    /// When the relayout's hold began, and the reloads that ran under it (`endRelayoutHold`'s line).
+    private var relayoutBegan: CFTimeInterval = 0
+    private var relayoutReloads = 0
+    #endif
+
+    /// Ends the hold a relayout began. DEBUG: one line for how long it lasted and what ended it.
+    private func endRelayoutHold(_ why: String) {
+        guard relayoutReader != nil else { return }
+        relayoutReader = nil
+        #if DEBUG
+        let ms = (CACurrentMediaTime() - relayoutBegan) * 1000
+        ChatPerfSignal.count("chat.relayoutHoldEnds")
+        ChatPerfSignal.count("chat.relayoutHoldMs", ms)
+        ChatPerfSignal.event("chat.relayoutHold", String(format: "why=%@ ms=%.0f reloads=%d", why, ms, relayoutReloads))
+        #endif
+    }
 
     /// `chat.relayoutHold` at `reader` as corrected on 2026-12-11 (a reader far above the newest
     /// rows): the rows around the reader get their heights in the relayout's own reload, and the
@@ -2582,18 +2601,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private func relayoutAnchor() -> [(id: String, top: CGFloat)] {
         guard var place = relayoutReader else { return [] }
         if surface.following {
-            relayoutReader = nil
+            endRelayoutHold("following")
             return []
         }
         // Until the relayout's own reload has run the rows are at forgotten heights: the reader did not move.
         if heldReader == nil, lateOut != .max {
             guard let top = layout.top(of: place.id), let y = readerY(place) else {
-                relayoutReader = nil
+                endRelayoutHold("gone")
                 return []
             }
             if abs(top - collectionView.contentOffset.y - y) > 0.5 {
                 guard let now = readerPlace() else {
-                    relayoutReader = nil
+                    endRelayoutHold("noplace")
                     return []
                 }
                 place = now
@@ -2626,6 +2645,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         } else {
             return relayout()
         }
+        #if DEBUG
+        if relayoutReader == nil {
+            relayoutBegan = CACurrentMediaTime()
+            relayoutReloads = 0
+            ChatPerfSignal.count("chat.relayoutHolds")
+        }
+        #endif
         relayoutReader = place
         heldReader = (place.id, place.y)
         lateOut = .max
@@ -2644,7 +2670,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #if DEBUG
         ChatShiftRecorder.cause("relayout held late\(lateOut == .max ? -1 : lateOut)")
         #endif
-        if lateOut == 0 { relayoutReader = nil }
+        if lateOut == 0 { endRelayoutHold("measured") }
         #if DEBUG
         // The bench's plant: the reader's row left 37 pt from its place, for the watch to report.
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_RELAYOUT_PLANT"] == "1" { collectionView.contentOffset.y += 37 }
@@ -3716,7 +3742,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if relayoutReader != nil, heldReader == nil {
             holdReaderPlace()
             relayoutOffset = collectionView.contentOffset.y
-            if lateOut == 0 { relayoutReader = nil }
+            #if DEBUG
+            relayoutReloads += 1
+            #endif
+            if lateOut == 0 { endRelayoutHold("measured") }
         }
         holdsReaderInUpdate = false
         #if DEBUG
@@ -4654,12 +4683,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         open.reloads += 1
         open.causes[cause, default: 0] += 1
         open.turns += landEntered
+        if tailed { open.tails += 1 }
         let applied = snapshotApplies - applies
         if applied > 0 {
             open.applies += applied
             ChatPerfSignal.count("chat.landApplies", Double(applied))
         }
-        if open.order.count < 12 { open.order.append("\(cause):\(waited)>\(waiting)e\(landEntered)a\(applied)") }
+        if open.order.count < 12 { open.order.append("\(cause):\(waited)>\(waiting)e\(landEntered)a\(applied)\(tailed ? "t" : "")") }
         let measured = (steady?.measures ?? 0) - measures
         if measured > 0 {
             open.measures += measured
@@ -4675,10 +4705,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         landing = nil
         ChatPerfSignal.count(open.opens ? "chat.landingsOpen" : "chat.landings")
         let causes = open.causes.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ",")
-        ChatPerfSignal.event("chat.landing", String(format: "kind=%@ turns=%d reloads=%d applies=%d measures=%d madeNow=%d kept=%d slices=%d cpuMs=%.1f worstMs=%.1f wallMs=%.0f causes=%@ order=%@",
+        ChatPerfSignal.event("chat.landing", String(format: "kind=%@ turns=%d reloads=%d applies=%d measures=%d madeNow=%d kept=%d slices=%d cpuMs=%.1f worstMs=%.1f wallMs=%.0f tails=%d endTail=%d following=%d causes=%@ order=%@",
                                                     open.opens ? "open" : (landsWhole ? "whole" : "steps"), open.turns, open.reloads, open.applies,
                                                     open.measures, open.madeNow, open.kept, open.slices, open.cpuMs, open.worstMs,
-                                                    (CACurrentMediaTime() - open.began) * 1000, causes, open.order.joined(separator: "|")))
+                                                    (CACurrentMediaTime() - open.began) * 1000, open.tails, tailed ? 1 : 0, surface.following ? 1 : 0,
+                                                    causes, open.order.joined(separator: "|")))
     }
 
     /// Turns waited `steadyWaitSeconds`: which of their rows have no height, and why not.

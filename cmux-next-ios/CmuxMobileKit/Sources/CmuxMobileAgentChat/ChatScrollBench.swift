@@ -741,8 +741,9 @@ final class ChatScrollBench: NSObject {
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
         }
         // One page landing, start to end: its reloads and why, list changes, rows measured on the main thread, CPU.
-        if name == "chat.landing" {
-            var line: [String: Any] = ["phase": "landing", "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+        // And one relayout's hold of the reader: how long it lasted, the reloads under it, what ended it.
+        if name == "chat.landing" || name == "chat.relayoutHold" {
+            var line: [String: Any] = ["phase": name == "chat.landing" ? "landing" : "hold", "step": stepIndex >= 0 ? steps[stepIndex].name : "",
                                        "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]
             for part in detail.split(separator: " ") {
                 let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
@@ -761,7 +762,7 @@ final class ChatScrollBench: NSObject {
         // shift counters, and the reload check's (a new prompt arrives in such a step).
         if Self.runCounted.contains(name) || name.hasPrefix("chat.mismatch.") || name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized")
             || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.") || name.hasPrefix("chat.late") || name.hasPrefix("chat.near")
-            || name == "chat.forcedIn" || name == "chat.opens" || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
+            || name == "chat.forcedIn" || name == "chat.opens" || name == "chat.measuredNow" || name == "chat.foldSpring" || name.hasPrefix("chat.relayoutH") {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
         if name == "chat.landCpuMs" { stats.landWorstSliceMs = max(stats.landWorstSliceMs, by) }
@@ -827,13 +828,28 @@ final class ChatScrollBench: NSObject {
                 steps += toNewest
                 continue
             }
-            if name == "textsize" || name == "width" {
+            if name == "landfollowstream" {
+                // A page of older turns asked for at the top lands after the reader is back at the
+                // newest row of an answer that streams.
+                steps.append(quiet("streamOn", .stream(on: true), 20))
+                for round in 1...3 {
+                    steps += toNewest
+                    steps.append(quiet("flingUpToTop", .flingToEdge(up: true), edgeSeconds))
+                    steps.append(Step(pass: name, name: "backToNewest\(round)", drive: .jump(toTop: false), seconds: 8))
+                    steps.append(Step(pass: name, name: "followLanding\(round)", drive: .rest, seconds: 5))
+                }
+                steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                continue
+            }
+            if name == "textsize" || name == "width" || name == "textsizestream" {
                 // Every row is laid out again (a new text size, a new width): following, two screens
                 // above, and far above, where the rows on screen are past the newest ones a reload measures.
+                // `textsizestream`: the same beside an answer that streams.
                 func change(_ label: String, _ on: Bool) -> Step {
-                    Step(pass: name, name: label, drive: name == "textsize" ? .zoom(step: on ? 1 : 0) : .rotate(landscape: on), seconds: 3)
+                    Step(pass: name, name: label, drive: name != "width" ? .zoom(step: on ? 1 : 0) : .rotate(landscape: on), seconds: 3)
                 }
                 if index > 0 { steps += toNewest }
+                if name == "textsizestream" { steps += [quiet("streamOn", .stream(on: true), 20)] + toNewest }
                 steps += [
                     change("changeFollowing", true), change("backFollowing", false),
                     quiet("dragUpTwoScreens", .drag(velocity: -2 * screen / 0.8), 0.8), quiet("rest", .rest, 1),
@@ -853,6 +869,7 @@ final class ChatScrollBench: NSObject {
                         change("changeAt\(at + 1)", true), change("backAt\(at + 1)", false),
                     ]
                 }
+                if name == "textsizestream" { steps.append(quiet("streamOff", .stream(on: false), 0.2)) }
                 continue
             }
             if name == "disclose" {
