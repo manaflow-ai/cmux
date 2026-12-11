@@ -2006,7 +2006,7 @@ def web_served(port: int, timeout: float = 5) -> str:
     import urllib.request
     url = f"http://127.0.0.1:{port}/{WEB_CANARY[len('webviews/'):]}"
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(url, timeout=timeout) as r:  # user-agent: loopback Vite dev server
             return r.read().decode("utf-8", "replace")
     except OSError as e:
         return f"<{e}>"
