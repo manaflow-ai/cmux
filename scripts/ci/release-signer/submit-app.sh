@@ -18,6 +18,7 @@
 # trap removes once the upload ends, never on a command line or in a signer process's
 # environment.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 state_dir="${RUNNER_TEMP:?}/submit-app"
 fifo="$state_dir/status.fifo"
