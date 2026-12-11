@@ -1002,20 +1002,26 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
         await act(async () => fieldGrows(chat.stack.field, 62));
-        // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
-        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
-        expect(moved(before, chat.tops())).toEqual([]);
+        const placed = chat.tops();
+        // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
+        expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
         expect(plays.list).toEqual([
-          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+          { from: "0 22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
         ]);
-        // A frame of the motion: the field draws taller, and nothing is placed.
+        // A frame of the motion: the field draws taller, and nothing is placed again.
         await chat.stack.set({ card: 100 });
-        expect(moved(before, chat.tops())).toEqual([]);
-        // It lands: the room takes the end height once, where the rise drew the rows.
+        expect(moved(placed, chat.tops())).toEqual([]);
+        // It lands: the last row rests the rest gap over the taller composer.
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
-        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        expect(moved(placed, chat.tops())).toEqual([]);
         expect(chat.gap()).toBeCloseTo(rest, 0);
+        // A line deleted: the same, down.
+        await act(async () => fieldGrows(chat.stack.field, 40));
+        expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
+        expect(plays.list.slice(1)).toEqual([
+          { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+        ]);
       } finally {
         plays.stop();
         await chat.unmount();
@@ -1043,9 +1049,8 @@ for (const list of ["shipped", "anchored"] as const) {
         });
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
-        // The rows ride the field up on `translate`; the room waits for it to land.
-        expect(moved(before, chat.tops())).toEqual([]);
-        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 22px", "0 0px"]]);
       } finally {
         markGrowthPending(field, false);
         plays.stop();
@@ -1116,10 +1121,8 @@ for (const list of ["shipped", "anchored"] as const) {
     // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
     // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
     if (list === "anchored") {
-      // The hold: the room the rise waited for is taken first (its rise dropped, the rest replayed from
-      // where the rows are drawn), then paused at the time it showed at the wheel (a pause alone takes
-      // a frame later).
-      const HELD = ["cancel", "pause", "at 30"];
+      // The hold: paused, and at the time it showed at the wheel (a pause alone takes a frame later).
+      const HELD = ["pause", "at 30"];
       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });
         const plays = playsOnThread();

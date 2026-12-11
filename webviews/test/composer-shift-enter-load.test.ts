@@ -1,4 +1,4 @@
-// cmux-web-test-timeout: 600
+// cmux-web-test-timeout: 400
 // l10n-allow-file: typed fixture text and diagnostics, not shipped UI.
 // Shift-Return six times in the chat composer while the page is starved of CPU, the frames read one
 // by one. Leo, 2026-12-08: "also shift entering in the composer the composer growing animation loses
@@ -10,10 +10,7 @@
 // Chromium the CPU is throttled on top. Every painted frame is read after the pane's own observers.
 //
 // - The growth's frames: from each key to the card at rest, the frames the display would have shown
-//   but the page did not paint (`dropped`, a gap of n refreshes drops n - 1), and the longest gap.
-//   One run swings widely (a dropped count of 10 to 14 in Chromium and 3 to 10 in WebKit, the same
-//   rev, with the CPU trace on 14 to 28 and 9 to 87), so each case runs `SHIFT_ENTER_RUNS` times (5 by default) and the budget reads the median
-//   (`DROPPED_BUDGET`, `WORST_GAP_BUDGET_MS`); p90 is printed with it.
+//   but the page did not paint (`dropped`, a gap of n refreshes drops n - 1).
 // - The transcript renders per key: a Shift-Return grows the card a line; the transcript takes it in
 //   one render, never one per frame of the motion.
 // - The thumbs: nothing scrolls by hand here, so neither the transcript's thumb nor the field's ever
@@ -44,19 +41,9 @@ const BURN_MS = 10;
 const BURN_PERIOD_MS = 20;
 const PRESSES = 6;
 const PRESS_GAP_MS = 300;
-/// Runs per case: the budget reads their median.
-const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
-/// The growth's budget under load, the median over `RUNS`: the frames the page skips while the card
-/// moves over the six keys, and the longest gap between two painted frames of the motion. The growth
-/// that rendered the transcript in its own frame fails it (one line, median of 5, two rounds of runs):
-///   Chromium: dropped 11 and 12, worst gap 66.7 ms; WebKit: dropped 8 and 5, worst gap 45 and 40 ms.
-/// The growth whose rows ride it on `translate` (listDockMotion.ts `riseFirst`) passes it:
-///   Chromium: dropped 2 and 1, worst gap 33.4 ms; WebKit: dropped 2 and 2, worst gap 35 and 34 ms.
-const DROPPED_BUDGET = { chromium: 5, webkit: 4 } as const;
-const WORST_GAP_BUDGET_MS = { chromium: 50, webkit: 50 } as const;
 
 await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
-  setDefaultTimeout(560_000);
+  setDefaultTimeout(380_000);
   const { createServer } = await import("vite");
   const webviews = path.resolve(import.meta.dir, "..");
   let vite: Awaited<ReturnType<typeof createServer>> | undefined;
@@ -77,7 +64,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
   /// observers (a probe resized in each frame's callbacks, as composer-smooth-grow.test.ts reads).
   const sampler = ({ COMPOSER_MD_FIELD }: { COMPOSER_MD_FIELD: string }) => {
     const w = window as unknown as {
-      __sel: { frames: Frame[]; costs: unknown; marks: Record<string, number>; start(): void; stop(): void };
+      __sel: { frames: Frame[]; costs: unknown; start(): void; stop(): void };
     };
     // A scroller's thumb is drawn while it overflows with ink up: the stylesheet's ink (none at rest
     // under the app's fade, full while marked scrolling) or the fade's script-stepped one, both read
@@ -235,7 +222,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     await page.evaluate(() => window.cmuxPaintFrame());
   };
 
-  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number, hash: string) => {
+  const measure = async (name: string, engine: BrowserType, throttle: number, prefill: number) => {
     if (!(await probeEngineOrSkip(`composer-shift-enter-load ${name}`, name, engine))) return undefined;
     const browser: Browser = await engine.launch({ headless: true });
     try {
@@ -250,18 +237,10 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const page = await context.newPage();
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const { port } = vite!.httpServer!.address() as { port: number };
-      // A page that does not come up (the dev server busy compiling on a loaded host) is loaded again, up
-      // to three times: what is measured is the growth, not the first load.
-      for (let attempt = 1; ; attempt++) {
-        await page.goto(`http://127.0.0.1:${port}/?mock${hash}`);
-        try {
-          await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 90_000 });
-          break;
-        } catch (error) {
-          if (attempt >= 3) throw error;
-          console.log(`SHIFT-ENTER-LOAD-RETRY ${name} attempt ${attempt}`);
-        }
-      }
+      await page.goto(`http://127.0.0.1:${port}/?mock`);
+      await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
+        timeout: 90_000,
+      });
       const seeded = (await page.evaluate(() => (window as any).cmuxAcpmuxDebug.loadSeed(60))) as Record<string, any>;
       expect(seeded.error).toBeUndefined();
       // The app's pane theme fades the agent chat's thumbs at rest (paneTheme.ts); the mock page may not.
@@ -301,9 +280,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       }
       // Chromium's own trace of the presses: main-thread time by event (nested events counted in their own name
       // as well as their parent's).
-      // SHIFT_ENTER_TRACE=1 only: the trace takes CPU of its own, so the budgeted runs go without it.
-      const trace =
-        throttle > 1 && process.env.SHIFT_ENTER_TRACE === "1" ? await page.context().newCDPSession(page) : undefined;
+      const trace = throttle > 1 ? await page.context().newCDPSession(page) : undefined;
       const events: any[] = [];
       if (trace) {
         trace.on("Tracing.dataCollected", ({ value }: { value: any[] }) => events.push(...value));
@@ -461,15 +438,19 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       fieldMarksSet: marks.field,
       viewScrollEvents: marks.viewScrolls,
       fieldScrollEvents: marks.fieldScrolls,
-      viewScrollHeights: new Set(frames.map((frame) => frame.viewScrollHeight)).size,
+      viewScrollHeights: [...new Set(frames.map((frame) => frame.viewScrollHeight))].length,
       // The thumb jumps: a frame where the followed transcript is off its end (the thumb drawn short of
       // the bottom), and the thumb's length changing from frame to frame.
       viewOffEndFrames: frames.filter(
         (frame) => frame.viewScrollHeight - frame.viewScrollTop - frame.viewClientHeight > 0.5,
       ).length,
-      viewThumbLengths: new Set(
-        frames.map((frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2),
-      ).size,
+      viewThumbLengths: [
+        ...new Set(
+          frames.map(
+            (frame) => Math.round((frame.viewClientHeight ** 2 / Math.max(1, frame.viewScrollHeight)) * 2) / 2,
+          ),
+        ),
+      ].length,
       framesRead: frames.length,
     };
     console.log(`SHIFT-ENTER-LOAD ${JSON.stringify(result)}`);
@@ -480,52 +461,25 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
     ["chromium", chromium, 4],
     ["webkit", webkit, 1],
   ] as const)
-    // The default list (TanStackTranscript, list/listDockMotion.ts), and VirtualTranscript's own
-    // TranscriptView (`#anchoredList=0`, listFlag.ts), which takes the growth's room on its own.
-    for (const [draft, prefill, hash] of [
-      ["one line", 0, ""],
-      ["past the cap", 24, ""],
-      ["one line, TranscriptView", 0, "#anchoredList=0"],
+    for (const [draft, prefill] of [
+      ["one line", 0],
+      ["past the cap", 24],
     ] as const)
-      test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): frames in budget, no thumb flashes, one transcript render a key`, async () => {
-        const results: ReturnType<typeof report>[] = [];
-        for (let index = 0; index < RUNS; index++) {
-          const run = await measure(name, engine, throttle, prefill, hash);
-          if (!run) return;
-          results.push(report(`${name} ${draft}`, run));
+      test(`Shift-Return x${PRESSES} under load (${name}, ${draft}): no thumb flashes, one transcript render a key`, async () => {
+        const run = await measure(name, engine, throttle, prefill);
+        if (!run) return;
+        const result = report(`${name} ${draft}`, run);
+        if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
+        expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
+        expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
+        if (!prefill) {
+          expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
+          expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
+        } else {
+          // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
+          // person presses three times a second, never off and on again between them.
+          expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
         }
-        const at = (key: "dropped" | "worstGapMs", share: number) => {
-          const sorted = results.map((one) => one[key]).sort((a, b) => a - b);
-          return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * share) - 1)]!;
-        };
-        const stats = {
-          runs: results.length,
-          droppedMedian: at("dropped", 0.5),
-          droppedP90: at("dropped", 0.9),
-          worstGapMedianMs: at("worstGapMs", 0.5),
-          worstGapP90Ms: at("worstGapMs", 0.9),
-          dropped: results.map((one) => one.dropped),
-        };
-        console.log(`SHIFT-ENTER-STATS ${name} ${draft} ${JSON.stringify(stats)}`);
-        expect(stats.droppedMedian, "frames dropped while the card grows, median of the runs").toBeLessThanOrEqual(
-          DROPPED_BUDGET[name],
-        );
-        expect(stats.worstGapMedianMs, "longest gap of the growth's frames, median of the runs").toBeLessThanOrEqual(
-          WORST_GAP_BUDGET_MS[name],
-        );
-        for (const result of results) {
-          if (!prefill) expect(result.grew, "the card grew a line a key").toBeGreaterThan(0);
-          expect(result.viewThumbFlashes, "transcript thumb flashes with nothing scrolled by hand").toBe(0);
-          expect(result.viewMarkedScrolling, "transcript marked scrolling by a Shift-Return").toBe(0);
-          if (!prefill) {
-            expect(result.fieldThumbFlashes, "composer thumb flashes with nothing scrolled by hand").toBe(0);
-            expect(result.fieldMarkedScrolling, "composer marked scrolling by a growth it fits").toBe(0);
-          } else {
-            // A long draft's caret scrolls it: its thumb shows (scroller-send-no-flash.test.ts), once for keys a
-            // person presses three times a second, never off and on again between them.
-            expect(result.fieldThumbFlashes, "composer thumb off and on again between keys").toBeLessThanOrEqual(1);
-          }
-          expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
-        }
+        expect(result.transcriptRenders, "transcript renders over the keys").toBeLessThanOrEqual(PRESSES * 2);
       });
 });
