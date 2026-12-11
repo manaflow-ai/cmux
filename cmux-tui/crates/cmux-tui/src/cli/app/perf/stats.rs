@@ -15,7 +15,7 @@ pub(super) fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
         return None;
     }
     let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
-    Some(sorted[rank.clamp(1, sorted.len()) - 1])
+    sorted.get(rank.clamp(1, sorted.len()) - 1).copied()
 }
 
 /// One series summarized against a budget (a value over `budget` misses it).
@@ -30,13 +30,6 @@ pub(super) struct Summary {
     pub total: f64,
     /// How many values are over the budget.
     pub over: usize,
-}
-
-impl Summary {
-    /// The share of values over the budget, in percent.
-    pub fn over_pct(&self) -> f64 {
-        if self.count == 0 { 0.0 } else { self.over as f64 * 100.0 / self.count as f64 }
-    }
 }
 
 /// `values` summarized; `None` when there are none. Non-finite values are dropped.

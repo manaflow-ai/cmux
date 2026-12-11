@@ -1,24 +1,27 @@
-//! `cmux perf profile|compare|ab|sim`: a profiler for the running app against a 120 Hz frame
-//! (8.33 ms), and the load that stresses it (docs/cmux-next/perf-loop.md).
+//! `cmux app perf compare|ab|sim`: the perf loop around `cmux app perf doctor` (perf_doctor.rs),
+//! against a 120 Hz frame (8.33 ms) (docs/cmux-next/perf-loop.md).
 //!
-//! - `profile` samples the app through its control socket and the host (CPU, RAM, GPU, disk)
-//!   for a window and writes one JSON report: frames, main-thread stalls, layout shifts and the
-//!   responsiveness of the interactive elements. Each number names its source and whether that
-//!   source exists in a Release build: the native frame, hang, layout and switch timers are
-//!   `debug.*` methods, registered only in Debug (and bench-hook) builds.
-//! - `compare` prints two reports side by side with the change and a verdict per row.
-//! - `ab` profiles, applies a patch with `scripts/cmux-next/hot-apply.py`, profiles again and
-//!   compares (and rolls back with `--rollback`).
+//! - `compare` prints two doctor reports (`cmux app perf doctor --json`, or a line of its `--log`)
+//!   side by side with the change and a verdict per number.
+//! - `ab` runs the doctor, applies a patch with `scripts/cmux-next/hot-apply.py`, runs the doctor
+//!   again and compares (and rolls back with `--rollback`).
 //! - `sim` drives load on a named app socket from a JSON shape file and cleans up what it made.
+//!
+//! The doctor's own additions live here too: `--probe` (probe.rs) drives the interactive elements
+//! and times each; `--gpu` (host.rs) samples the host's GPU busy over the window.
 
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use super::{GlobalArgs, Options, UsageError};
+use serde_json::Value;
+
+use super::{AppCommand, GlobalArgs, Options, UsageError, perf_doctor};
 
 mod ab;
 mod compare;
-mod host;
-mod profile;
+pub(super) mod host;
+pub(super) mod probe;
 mod pty;
 mod report;
 mod sim;
@@ -26,8 +29,6 @@ mod stats;
 #[cfg(test)]
 mod tests;
 
-pub(super) const DEFAULT_PROFILE_SECONDS: u64 = 10;
-pub(super) const MAX_PROFILE_SECONDS: u64 = 600;
 pub(super) const DEFAULT_SIM_SECONDS: u64 = 60;
 pub(super) const DEFAULT_SIM_EVENTS: u64 = 10_000;
 /// Timed samples `--probe` takes per action (after its warmup), unless `--probe-samples`.
@@ -35,25 +36,20 @@ pub(super) const DEFAULT_PROBE_SAMPLES: usize = 30;
 pub(super) const MAX_PROBE_SAMPLES: usize = 500;
 /// The longest a sim's build may take before it is cut short and the run starts.
 pub(super) const DEFAULT_SIM_BUILD_SECONDS: u64 = 180;
+// timeout: bounded RPC request deadline; a slow app must not stall the perf run.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A parsed `cmux perf` command.
+/// A parsed `cmux app perf` command: the doctor, or the loop around it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Command {
-    Profile(ProfileArgs),
-    Compare { before: PathBuf, after: PathBuf },
+pub(in crate::cli) enum Command {
+    /// `cmux app perf [doctor]`: runs over the app's connection (perf_doctor.rs).
+    Doctor(perf_doctor::Command),
+    Compare {
+        before: PathBuf,
+        after: PathBuf,
+    },
     Ab(AbArgs),
     Sim(SimArgs),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProfileArgs {
-    pub seconds: u64,
-    pub out: Option<PathBuf>,
-    pub label: Option<String>,
-    /// Also drive the interactive elements (tab, sidebar, palette, typing) and time them.
-    pub probe: bool,
-    /// Timed samples per action `--probe` keeps (its warmup round is taken on top).
-    pub probe_samples: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,8 +57,8 @@ pub(crate) struct AbArgs {
     pub patch: String,
     pub rollback: bool,
     pub seconds: u64,
-    pub probe: bool,
-    pub probe_samples: usize,
+    /// `--probe`'s samples per action, when the doctor also drives the interactive elements.
+    pub probe: Option<usize>,
     /// Where the reports go (default: a new directory under the temp dir).
     pub out_dir: Option<PathBuf>,
     /// The cmux checkout that has scripts/cmux-next/hot-apply.py.
@@ -91,16 +87,22 @@ pub(crate) struct SimArgs {
     pub scale: usize,
 }
 
-fn probe_samples(value: Option<&str>) -> Result<usize, UsageError> {
+/// `--probe` / `--probe-samples N`: `None` without `--probe`; `--probe-samples` alone implies it.
+pub(super) fn probe_option(
+    probe: bool,
+    samples: Option<&str>,
+) -> Result<Option<usize>, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
-    match value {
-        None => Ok(DEFAULT_PROBE_SAMPLES),
+    let samples_present = samples.is_some();
+    let samples = match samples {
+        None => DEFAULT_PROBE_SAMPLES,
         Some(text) => text
             .parse::<usize>()
             .ok()
             .filter(|n| (1..=MAX_PROBE_SAMPLES).contains(n))
-            .ok_or_else(|| UsageError::new(messages.probe_samples)),
-    }
+            .ok_or_else(|| UsageError::new(messages.probe_samples))?,
+    };
+    Ok((probe || samples_present).then_some(samples))
 }
 
 fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageError> {
@@ -115,27 +117,12 @@ fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageErro
     }
 }
 
-/// `args` is what follows `perf`.
+/// `args` is what follows `perf` (the verb first: `compare`, `ab` or `sim`).
 pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
     let usage = || UsageError::new(messages.usage);
     let Some((verb, rest)) = args.split_first() else { return Err(usage()) };
     match verb.as_str() {
-        "profile" => {
-            let options =
-                Options::parse(rest, &["seconds", "out", "label", "probe-samples"], &["probe"])?;
-            Ok(Command::Profile(ProfileArgs {
-                seconds: seconds(
-                    options.value("seconds"),
-                    DEFAULT_PROFILE_SECONDS,
-                    MAX_PROFILE_SECONDS,
-                )?,
-                out: options.value("out").map(PathBuf::from),
-                label: options.value("label").map(str::to_owned),
-                probe: options.flag("probe"),
-                probe_samples: probe_samples(options.value("probe-samples"))?,
-            }))
-        }
         "compare" => {
             let [before, after] = rest else { return Err(usage()) };
             if before.starts_with("--") || after.starts_with("--") {
@@ -157,11 +144,10 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
                 rollback: options.flag("rollback"),
                 seconds: seconds(
                     options.value("seconds"),
-                    DEFAULT_PROFILE_SECONDS,
-                    MAX_PROFILE_SECONDS,
+                    perf_doctor::DEFAULT_SECONDS,
+                    perf_doctor::MAX_SECONDS,
                 )?,
-                probe: options.flag("probe"),
-                probe_samples: probe_samples(options.value("probe-samples"))?,
+                probe: probe_option(options.flag("probe"), options.value("probe-samples"))?,
                 out_dir: options.value("out-dir").map(PathBuf::from),
                 repo: options.value("repo").map(PathBuf::from),
                 parts: options.value("parts").map(str::to_owned),
@@ -212,23 +198,57 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     }
 }
 
-/// Runs a parsed `cmux perf` command; the exit code.
+/// `cmux app perf ...`: `compare`, `ab` and `sim` here; anything else is the doctor's.
+pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
+    match rest.get(1).map(String::as_str) {
+        Some("compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
+        _ => perf_doctor::parse(rest),
+    }
+}
+
+impl Command {
+    /// Runs without the app's connection: everything but the doctor opens its own, or none.
+    pub(super) fn local(&self) -> bool {
+        !matches!(self, Command::Doctor(_))
+    }
+}
+
+/// The doctor over `stream`; the rest never needs it.
+pub(super) fn run_on(global: &GlobalArgs, stream: &mut UnixStream, command: &Command) -> i32 {
+    match command {
+        Command::Doctor(doctor) => perf_doctor::run(global, stream, doctor),
+        _ => run(global, command),
+    }
+}
+
+/// Runs a parsed `cmux app perf` command; the exit code. The doctor connects first.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     match command {
-        Command::Profile(args) => profile::run(global, args),
+        Command::Doctor(doctor) => match super::connect_command(global) {
+            Ok(mut stream) => perf_doctor::run(global, &mut stream, doctor),
+            Err(error) => super::super::wire::print_local_error(&error, global.output, 3),
+        },
         Command::Compare { before, after } => compare::run(global, before, after),
         Command::Ab(args) => ab::run(global, args),
         Command::Sim(args) => sim::run(global, args),
     }
 }
 
+/// One request on `stream`; its answer, or `None` on any error.
+pub(super) fn call(stream: &mut UnixStream, method: &str, params: Value) -> Option<Value> {
+    match super::exchange(stream, method, params, REQUEST_TIMEOUT) {
+        Ok(Ok(value)) => Some(value),
+        _ => None,
+    }
+}
+
 /// `{name}` placeholders filled from `pairs`.
-fn fill(template: &str, pairs: &[(&str, String)]) -> String {
+pub(super) fn fill(template: &str, pairs: &[(&str, String)]) -> String {
     pairs.iter().fold(template.to_owned(), |text, (name, value)| {
         text.replace(&format!("{{{name}}}"), value)
     })
 }
 
-fn local_error(code: &str, message: String) -> serde_json::Value {
+fn local_error(code: &str, message: String) -> Value {
     serde_json::json!({ "code": code, "message": message, "details": {}, "retryable": false })
 }

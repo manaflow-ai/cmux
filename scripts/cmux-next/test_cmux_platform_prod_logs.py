@@ -352,7 +352,7 @@ class GuardTests(unittest.TestCase):
         # handlers/vms.ts timedStart: startMs is the provider's start call, totalMs the handler's whole time.
         start = event({"event": "vm_start", "vmId": VM, "route": "start", "ok": True, "stateBefore": None,
                        "stateAfter": "running", "ownMs": 140, "gateMs": 0, "rateMs": 120, "ownReadMs": 31,
-                       "startMs": 412, "totalMs": 1630})
+                       "reattachMs": 9, "startMs": 412, "totalMs": 1630})
         resume = event({"event": "vm_start", "vmId": VM, "route": "hunter2", "ok": False, "stateBefore": "hunter2 " + VM,
                         "stateAfter": "paused", "readMs": 88, "startMs": 300, "totalMs": 420})
         path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_start"})
@@ -365,7 +365,8 @@ class GuardTests(unittest.TestCase):
         _, _, rows = upload.call_args.args
         logs_kept = sorted((r["log"] for r in rows), key=json.dumps)
         self.assertIn({"event": "vm_start", "ok": True, "route": "start", "stateAfter": "running", "ownMs": 140,
-                       "gateMs": 0, "rateMs": 120, "ownReadMs": 31, "startMs": 412, "totalMs": 1630}, logs_kept)
+                       "gateMs": 0, "rateMs": 120, "ownReadMs": 31, "reattachMs": 9, "startMs": 412,
+                       "totalMs": 1630}, logs_kept)
         self.assertIn({"event": "vm_start", "ok": False, "stateAfter": "paused", "readMs": 88, "startMs": 300,
                        "totalMs": 420}, logs_kept)
         text = json.dumps(rows) + out
@@ -657,6 +658,23 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(counts, {f"logs_dropped_{why}": 1})
                 self.assertNotIn("merger", json.dumps(row))
                 self.assertNotIn("hunter2", json.dumps(row))
+
+    def test_cloud_v2_wake_lines_keep_their_step_splits(self):
+        # cmux-platform#3676: cloud.v2.resume (control plane) and cloud.v2.owner_resume (carrier) split a slow wake.
+        row = logs.line(event({"msg": "cloud.v2.resume", "team": TEAM, "machine": VM, "outcome": "ok",
+                               "total_ms": 5100, "call_ms": 4800, "credits": True, "wait_ms": 120, "exec_ms": 90,
+                               "secret": "hunter2"}))
+        self.assertEqual(row["log"], {"msg": "cloud.v2.resume", "team": logs.base.tag(TEAM),
+                                      "machine": logs.base.tag(VM), "outcome": "ok", "total_ms": 5100,
+                                      "call_ms": 4800, "credits": True, "wait_ms": 120, "exec_ms": 90})
+        row = logs.line(event({"msg": "cloud.v2.owner_resume", "machine": VM, "outcome": "ok", "path": "start",
+                               "total_ms": 4700, "read_ms": 30, "join_ms": 5, "call_ms": 900, "wait_ms": 3000,
+                               "bind_ms": 400, "vm_api_ms": 700, "provider_ms": 2500}))
+        self.assertEqual(row["log"], {"msg": "cloud.v2.owner_resume", "machine": logs.base.tag(VM), "outcome": "ok",
+                                      "path": "start", "total_ms": 4700, "read_ms": 30, "join_ms": 5,
+                                      "call_ms": 900, "wait_ms": 3000, "bind_ms": 400, "vm_api_ms": 700,
+                                      "provider_ms": 2500})
+        self.assertNotIn("hunter2", json.dumps(row))
 
     def test_an_edge_dns_check_keeps_why_outcome_exit_and_ms(self):
         # cmux-platform#2242 CloudCore.checkEdgeDns: the 2026-11-26 21:46Z signed-out read dropped it as unlisted.
