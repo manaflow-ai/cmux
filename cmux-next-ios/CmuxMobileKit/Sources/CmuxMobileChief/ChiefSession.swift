@@ -719,7 +719,7 @@ public final class ChiefSession {
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
             message.senderID == identity.chiefID
-                ? (backend as? ChiefDaemonBackend)?.failureLog.failure(messageID: message.id) : nil
+                ? (backend as? any ChiefFailureSource)?.failureLog.failure(messageID: message.id) : nil
         }
         if failure != lastTurnFailure || (failure == nil ? nil : newest?.id) != lastTurnFailureID {
             lastTurnFailure = failure

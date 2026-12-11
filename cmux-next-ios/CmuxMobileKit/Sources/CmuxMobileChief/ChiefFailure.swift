@@ -265,6 +265,12 @@ public enum ChiefEngineProblem: Equatable, Sendable {
     }
 }
 
+/// A backend that knows which of Chief's messages ended in a failed turn (``ChiefTurnFailure``):
+/// the Mac's Chief, and the DEBUG mock Chief when a launch asks it to fail a reply.
+public protocol ChiefFailureSource: AnyObject {
+    var failureLog: ChiefFailureLog { get }
+}
+
 /// The failed turns of the Chief conversation by message id, each with the
 /// brain's raw error text: the conversation shows the plain sentence, and
 /// this keeps the detail for the diagnostics view and Try Again.
