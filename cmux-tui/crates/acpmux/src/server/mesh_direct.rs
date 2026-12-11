@@ -144,7 +144,7 @@ pub(crate) async fn run_from(
     if !switch_on(hub).await {
         return Err(refused(OFF, "direct sends are off on that machine (meshRelay.directSend)"));
     }
-    if hub.mesh_book_machine(from).is_none() {
+    if hub.mesh_book_machine_settled(from).await.is_none() {
         return Err(refused(UNLISTED, "that machine's hub book does not list the sending machine"));
     }
     let post = params
@@ -311,6 +311,6 @@ fn stubbed(hub: &Hub) -> Option<((String, String), FarStub)> {
         .map(|(_, machine, far)| (machine.clone(), far.clone()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_direct_tests.rs"]
 mod tests;

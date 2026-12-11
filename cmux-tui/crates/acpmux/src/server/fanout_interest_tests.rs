@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Which connections a hub event wakes (cmuxterm-hq#13493 item 3; Leo, 2026-11-18: "Why should
 //! non visible thing even affect the renderer thread anyways?"). Each connection's fan-out task
 //! read the hub's one broadcast and dropped what it did not need, so every record of every chat

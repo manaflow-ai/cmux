@@ -416,6 +416,7 @@ pub const RESERVED_IDS: &[&str] = &[
     "cursor",
     "hermes",
     "openclaw",
+    "kiro",
     "aider",
 ];
 
@@ -682,6 +683,6 @@ pub async fn refresh(home: &Path) -> Result<bool, String> {
     save(home, &body)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "registry_tests.rs"]
 mod tests;

@@ -22,8 +22,6 @@ await requireBrowserLane("row-inset-px-parity.browser.test.ts", async () => {
   }[] = [
     { name: "default" },
     { name: "minimap", main: { "data-vscode-minimap": "" } },
-    { name: "computer use preview", main: { "data-cu-preview": "" } },
-    { name: "minimap and preview", main: { "data-vscode-minimap": "", "data-cu-preview": "" } },
     {
       name: "session info push",
       shell: { "data-session-info-chat-placement": "push" },

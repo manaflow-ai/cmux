@@ -555,4 +555,26 @@ import Testing
         #expect(WebUpdater.CasReport.parse(output) == .init(treeBytes: 9, chunks: 3, reused: 2, ranges: 1, rangeBytes: 4, metaBytes: 5))
         #expect(WebUpdater.CasReport.parse(Data("error: no\n".utf8)) == nil)
     }
+
+    @Test func aRefusedPointerDoesNotPoisonTheETagAndFreezeUpdates() async throws {
+        let root = try WebUpdateStoreTests.scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (archive, pointer) = try await WebUpdateStoreTests.makeArchive(in: root)
+        let server = Server()
+        server.archive = archive
+        server.etag = "\"future-good-etag\""
+        // First check: attacker serves an unsigned/tampered body carrying the legitimate future ETag.
+        server.pointer = Data(#"{"schema":1,"payload":"e30=","signatures":[]}"#.utf8)
+        let store = WebUpdateStore(base: root.appending(path: "store", directoryHint: .isDirectory))
+        let updater = Self.updater(server, store: store)
+        await updater.check()
+        #expect(updater.lastRefusal == .unsigned)
+        #expect(updater.state.active == nil)
+        // Next check: origin serves the genuine signed update under that same ETag.
+        // If the refused check cached the attacker's ETag, the server would answer 304 and freeze updates.
+        server.pointer = try Self.pointerData(pointer)
+        await updater.check()
+        #expect(updater.state.active == pointer)
+        #expect(server.downloads == 1)
+    }
 }

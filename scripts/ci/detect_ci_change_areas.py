@@ -114,7 +114,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     # cache_restore_receipt.py stays out.
     "scripts/ci/actions_artifact_prune.py",
     "scripts/ci/build_graph_health.py",
-    "scripts/ci/cleanup-stale-runs.py",
     "scripts/ci/cmux_workload_profile.py",
     # The portable guard runner and its regression suite execute only in the
     # Linux guard jobs. They are CI control-plane inputs, not native product
@@ -122,7 +121,6 @@ CI_CONTROL_PLANE_ONLY = frozenset({
     "scripts/ci/run_ci_guards.py",
     "tests/test_ci_run_guards.py",
     "scripts/ci/notify-indexnow.py",
-    "scripts/ci/queue_janitor.py",
     "scripts/ci/r2-canary-cloudflare.py",
     "scripts/ci/r2_cache_census.py",
     "scripts/ci/r2_cache_prune.py",
@@ -208,6 +206,7 @@ def _without_slash_comments(text: str) -> str:
 _NON_RUNNING_FILES = frozenset({
     ".gitattributes",
     ".github/CODEOWNERS",
+    ".github/ci-infra.manifest", ".github/ci-infra.pin",  # #76297: the infra copy's digests and pin, never run
     ".github/ISSUE_TEMPLATE/bug_report.yml",
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/ISSUE_TEMPLATE/feature_request.yml",
@@ -228,19 +227,30 @@ _NON_RUNNING_FILES = frozenset({
     ".github/golden-inputs.json",
     ".github/hourly-full-tier.json",
     ".github/ios-review-gate-devices.json",
+    ".github/job-size-classes.json",
     ".github/labels.json",
     ".github/language-boundaries.toml",
+    # The nightly macOS VM matrix's pool by runner label (#73944): nightly_runner_preflight.py reads it.
+    ".github/macos-vm-pool.json",
     ".github/mobile-worker-prod-deploy/request",
     ".github/nightly-known-bad.json",
+    # The NIGHTLY's gate list (#71944): tests/test_nightly_next_gates.py reads it against
+    # request-nightly-next.sh's refusals; the scripts it names in prose run from elsewhere.
+    ".github/nightly-next-gates.toml",
+    # Every step that can stop a NEXT nightly publishing (a50157a006d): tests/test_nightly_publish_gates.py reads it.
+    ".github/nightly-publish-gates.json",
     ".github/nightly-step-coverage.json",
     ".github/piece-swap.json",
     ".github/post-merge-batch.json",
     ".github/post-merge-checks.json",
+    ".github/pr-slow-checks.json",
     ".github/release-thanks.json",
     ".github/review-fabric-policy.json",
+    ".github/runner-vocabulary.json",
     ".github/runners.json",
     ".github/rust-workspaces.toml",
     ".github/single-host-fallbacks.json",
+    ".github/sparse-checkout-default-path.json",
     ".github/standalone-files.json",
     ".github/swift-warning-budget.tsv",
     ".github/warm-sources.json",
@@ -277,6 +287,19 @@ def routed_workflows(root: Path) -> Optional[frozenset[str]]:
 LEAN_CHECKOUT_TABLE = ".github/checkout-lean.json"
 
 
+# Variables that point git at another repository, index or work tree. Every git call here names its
+# tree (`-C root`, or the job's checkout), so one of these left set by the caller only misroutes it:
+# a commit hook's relative GIT_INDEX_FILE=.git/index, leaked into an agent's shell from a test
+# fixture's commit, failed `sparse-checkout set` in a worktree whose .git is a file ("index file
+# open failed: Not a directory"), and every helper walk read "could not search" (2026-12-10).
+GIT_LOCATION_VARIABLES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"})
+
+
+def _git_env() -> dict[str, str]:
+    """os.environ without GIT_LOCATION_VARIABLES, for every git this router runs."""
+    return {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+
+
 @lru_cache(maxsize=None)
 def _tree_is_complete(root: str) -> bool:
     """True when the tree at `root` holds every file the helper walk searches.
@@ -290,7 +313,7 @@ def _tree_is_complete(root: str) -> bool:
     "could not search" and answers every area.
     """
     def git(*args: str, **options) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, **options)
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, env=_git_env(), **options)
 
     try:
         if git("config", "--bool", "core.sparseCheckout").stdout.strip() != "true":
@@ -336,10 +359,210 @@ class _helper_walk_scope:
         if not self._outer:
             _naming_cache = None
             _walk_deadline = None
+            _name_indexes.pop(None, None)
+            _scope_index_keys.clear()
 
 
 def _helper_walk_out_of_time() -> bool:
     return _walk_deadline is not None and time.monotonic() > _walk_deadline
+
+
+def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
+    """`git grep -I -l -F` for `tokens` over the tree, stopped at the walk's deadline.
+
+    The deadline was checked only between searches, so one search started just before it ran on:
+    with 31 other workers reading the tree, a search takes 50-100 s, and the walk answered at
+    300 s against a 150 s budget. None when the search fails or the deadline stops it, which the
+    walk reads as "could not search" and answers every area, as it did past the deadline before.
+    """
+    command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
+    for token in tokens:
+        command += ["-e", token]
+    timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
+    except subprocess.TimeoutExpired:
+        return None
+    return result if result.returncode in (0, 1) else None
+
+
+# A name index, built once per tree, answers every token of a walk from memory: one read of the tree,
+# split over the machine's cores, instead of one `git grep` per walk level. Each `git grep` reads all
+# ~81,500 tracked files (1.5 GB); alone that is 2-6 s, but under the 32-worker router suite one took
+# 50-100 s, and the routing test's ~17 of them sat at the 150 s budget (191-242 s, red in 2 of 3
+# runs, 2026-12-01). The index holds, per name that a tracked path is made of, the text files that
+# name it as a whole word; a token's files are those holding every name its path is made of, each then
+# checked as `git grep -F` plus the whole-name rule check it, so the answer is the same. A clean
+# worktree keeps its index for the process (the same HEAD tree, the same files); a dirty one for one
+# classification. A tree under NAME_INDEX_MIN_FILES, or a sparse one, greps as before.
+NAME_INDEX_MIN_FILES = 5000
+_NAME_BYTES = bytes(c if chr(c).isascii() and (chr(c).isalnum() or chr(c) in "_-") else 32 for c in range(256))
+
+
+@dataclass
+class _NameIndex:
+    paths: list[str]
+    names: frozenset[bytes]
+    files: dict[bytes, list[int]]
+
+
+# Keyed by (root, HEAD tree) for a clean worktree; None holds the current classification's dirty-tree indexes.
+_name_indexes: dict[object, dict[str, Optional[_NameIndex]]] = {}
+
+
+def _index_part(paths: list[str], first: int, step: int, names: frozenset[bytes], root: str) -> dict[bytes, list[int]]:
+    files: dict[bytes, list[int]] = {}
+    for number in range(first, len(paths), step):
+        try:
+            with open(os.path.join(root, paths[number]), "rb") as handle:
+                data = handle.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8000]:  # git grep -I's binary rule
+            continue
+        for name in names.intersection(data.translate(_NAME_BYTES).split()):
+            files.setdefault(name, []).append(number)
+    return files
+
+
+def _build_name_index(root: str) -> Optional[_NameIndex]:
+    """Every tracked regular file the worktree's `git grep` reads, indexed by the path names it holds.
+    None when the tree is small, a part fails or the walk's deadline passes: the walk greps instead.
+    The parts are plain forks, not multiprocessing children: the router test suite runs in daemonic
+    Pool workers, which multiprocessing forbids to have children."""
+    import pickle
+    import select
+
+    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True,
+                            env=_git_env())
+    if sparse.stdout.strip() == "true":
+        return None
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True, env=_git_env())
+    if listed.returncode != 0 or not hasattr(os, "fork"):
+        return None
+    paths = []
+    for entry in listed.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition(b"\t")
+        tag, mode = meta.split(b" ")[:2]
+        if tag == b"S":
+            # `git grep` reads a skip-worktree entry from its blob, which the index does not: a sparse
+            # tree (ci.yml's `changes` job, even widened) greps as before.
+            return None
+        if mode in (b"100644", b"100755"):  # links and submodules are not read, as by `git grep`
+            paths.append(path.decode("utf-8", errors="surrogateescape"))
+    if len(paths) < NAME_INDEX_MIN_FILES:
+        return None
+    names = frozenset("\n".join(paths).encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split())
+    step = max(1, min(16, os.cpu_count() or 1))
+    parts: dict[int, tuple[int, bytearray]] = {}
+    try:
+        for first in range(step):
+            read_end, write_end = os.pipe()
+            pid = os.fork()
+            if pid == 0:
+                code = 1
+                try:
+                    os.close(read_end)
+                    with os.fdopen(write_end, "wb") as out:
+                        pickle.dump(_index_part(paths, first, step, names, root), out, protocol=pickle.HIGHEST_PROTOCOL)
+                    code = 0
+                finally:
+                    os._exit(code)
+            os.close(write_end)
+            parts[read_end] = (pid, bytearray())
+        waiting = select.poll()
+        for end in parts:
+            waiting.register(end, select.POLLIN | select.POLLHUP)
+        open_ends = set(parts)
+        while open_ends:
+            left = None if _walk_deadline is None else _walk_deadline - time.monotonic()
+            if left is not None and left <= 0:
+                return None
+            ready = waiting.poll(None if left is None else max(1, int(left * 1000)))
+            if not ready:
+                return None
+            for end, _ in ready:
+                chunk = os.read(end, 1 << 20)
+                if chunk:
+                    parts[end][1].extend(chunk)
+                else:
+                    waiting.unregister(end)
+                    open_ends.discard(end)
+        files: dict[bytes, list[int]] = {}
+        for end, (pid, data) in parts.items():
+            _, status = os.waitpid(pid, 0)
+            parts[end] = (0, data)
+            if status != 0:
+                return None
+            for name, numbers in pickle.loads(bytes(data)).items():
+                files.setdefault(name, []).extend(numbers)
+        for numbers in files.values():
+            numbers.sort()
+        return _NameIndex(paths, names, files)
+    except (OSError, EOFError, ValueError, pickle.UnpicklingError):
+        return None
+    finally:
+        for end, (pid, _) in parts.items():
+            try:
+                os.close(end)
+            except OSError:
+                pass
+            if pid:
+                try:
+                    os.kill(pid, 9)
+                    os.waitpid(pid, 0)
+                except (OSError, ChildProcessError):
+                    pass
+
+
+_scope_index_keys: dict[str, object] = {}
+
+
+def _name_index(root: str) -> Optional[_NameIndex]:
+    """The tree's name index, inside a classification only. Whether the worktree is clean is read once
+    a classification: the tree does not change under one."""
+    if _naming_cache is None:
+        return None
+    if root not in _scope_index_keys:
+        try:
+            status = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                                    capture_output=True, text=True, env=_git_env())
+            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True,
+                                  env=_git_env())
+            clean = status.returncode == 0 and not status.stdout.strip() and tree.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            clean = False
+        _scope_index_keys[root] = (root, tree.stdout.strip()) if clean else None
+    held = _name_indexes.setdefault(_scope_index_keys[root], {})
+    if root not in held:
+        held[root] = _build_name_index(root)
+    return held[root]
+
+
+_NOT_INDEXED = object()
+
+
+def _indexed_naming(root: Path, token: str):
+    """The files naming `token`, from the tree's name index, or _NOT_INDEXED to search the tree."""
+    index = _name_index(str(root))
+    names = token.encode("utf-8", errors="surrogateescape").translate(_NAME_BYTES).split()
+    if index is None or not names or any(name not in index.names for name in names):
+        return _NOT_INDEXED
+    holders = sorted((index.files.get(name, []) for name in names), key=len)
+    candidates = set(holders[0]).intersection(*holders[1:])
+    needle = token.encode("utf-8", errors="surrogateescape")
+    whole_name = _whole_name(token)
+    named = []
+    for number in sorted(candidates):
+        try:
+            data = (root / index.paths[number]).read_bytes()
+        except OSError:
+            return None
+        if needle in data and whole_name.search(data.decode("utf-8", errors="replace")):
+            named.append(index.paths[number])
+    return named
 
 
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
@@ -357,17 +580,57 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     return named
 
 
+def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
+    """Fills the classification's cache for every token in `tokens` it lacks with one `git grep`.
+
+    One whole-tree `git grep` costs the same for one `-e` as for forty: it reads every tracked file
+    either way, and that read is the cost (3.4 s a token alone on a lane VM, 108 s with 31 others
+    running, 2026-11-30, which made the 32-worker test run pass the walk's budget). The batch's hits
+    map back to tokens by each file's bytes, as `git grep -F -e TOKEN` alone matches, then by the same
+    whole-name rule, so every token gets the answer _files_naming_uncached() would give. A failed
+    search or read fills nothing, and each token then searches alone, as before. Outside a
+    classification (no cache) it does nothing.
+    """
+    if _naming_cache is None:
+        return
+    todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
+    if len(todo) < 2 or not _tree_is_complete(str(root)) or _name_index(str(root)) is not None:
+        return
+    result = _grep_tree(root, todo)
+    if result is None:
+        return
+    hits: dict[str, list[str]] = {token: [] for token in todo}
+    for candidate in result.stdout.splitlines():
+        try:
+            data = (root / candidate).read_bytes()
+        except OSError:
+            return
+        matched = [token for token in todo if token.encode("utf-8") in data]
+        if not matched:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for token in matched:
+            if _whole_name(token).search(text):
+                hits[token].append(candidate)
+    for token in todo:
+        _naming_cache[(str(root), token)] = hits[token]
+
+
+def _whole_name(token: str) -> "re.Pattern[str]":
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+
+
 def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
-    result = subprocess.run(
-        # -I: a binary file (an image, an archive) names no helper.
-        ["git", "-C", str(root), "grep", "-I", "-l", "-F", "-e", token],
-        capture_output=True, text=True,
-    )
-    if result.returncode not in (0, 1):
+    indexed = _indexed_naming(root, token)
+    if indexed is not _NOT_INDEXED:
+        return indexed
+    # -I: a binary file (an image, an archive) names no helper.
+    result = _grep_tree(root, [token])
+    if result is None:
         return None
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    whole_name = _whole_name(token)
     named = []
     for candidate in result.stdout.splitlines():
         try:
@@ -386,7 +649,7 @@ def searchable_files(root: Path, pathspec: str) -> Optional[frozenset[str]]:
         return None
     result = subprocess.run(
         ["git", "-C", str(root), "grep", "-I", "-l", "-e", "", "--", pathspec],
-        capture_output=True, text=True,
+        capture_output=True, text=True, env=_git_env(),
     )
     if result.returncode not in (0, 1):
         return None
@@ -400,6 +663,44 @@ def _is_docs_table(path: str) -> bool:
     return path.startswith("docs/") and path.endswith((".toml", ".json", ".yml", ".yaml"))
 
 
+# Suffixes of a table a script reads. A file with one directly under .github/ (not workflows/, not actions/) is
+# data: GitHub runs nothing there but workflows and actions, and every such file the walk had placed by hand
+# (24 .json, 3 .toml, a .tsv, a .yaml in _NON_RUNNING_FILES) was one. Listing each by hand drifted: six landed
+# unlisted (ci-infra.manifest, ci-infra.pin, job-size-classes.json, pr-slow-checks.json, runner-vocabulary.json,
+# sparse-checkout-default-path.json), and the manifest, which lists every scripts/ci copy with its hash, made
+# those scripts every area (test_repository_helpers_route_by_where_they_run went red on the base, cmux#78682).
+_GITHUB_TABLE_SUFFIXES = (".json", ".toml", ".yml", ".yaml", ".tsv", ".pin", ".manifest")
+# Image files: never run, and git grep skips them, so they name nothing; placed so no .github file is unplaced.
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg")
+
+
+def _is_github_table(path: str) -> bool:
+    """A `.github/NAME.EXT` table (EXT in _GITHUB_TABLE_SUFFIXES) or an image anywhere under .github/ outside
+    workflows/ and actions/: data whatever it names, so the next one needs no _NON_RUNNING_FILES line."""
+    if not path.startswith(".github/") or path.startswith((".github/workflows/", ".github/actions/")):
+        return False
+    if path.endswith(_IMAGE_SUFFIXES):
+        return True
+    return path.count("/") == 1 and path.endswith(_GITHUB_TABLE_SUFFIXES)
+
+
+def _is_run_request_file(path: str) -> bool:
+    """A `.github/NAME/request` file: prose whose edit triggers a workflow by its `paths:` filter, never run. Each was
+    listed by hand; #70854's cloud-prod-test-sweep/request was not, and the helper walk test went red on the base."""
+    parts = path.split("/")
+    return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
+
+
+_STEP_FILE_RE = re.compile(r"ci/steps\.d/[A-Za-z0-9_-]+\.toml")
+
+
+def _is_step_file(path: str) -> bool:
+    """A `ci/steps.d/NAME.toml` step file, which scripts/ci/ci_steps.py merges into ci/steps.toml as step NAME.
+    The walk placed the table but not its files: #70776's acpmux-skew-matrix.toml names
+    scripts/ci/cmux-tui-test-target.sh, and every script that reaches it went to macOS and Release."""
+    return _STEP_FILE_RE.fullmatch(path) is not None
+
+
 def referrer_role(path: str) -> Optional[str]:
     """What ci_helper_areas() makes of a tracked file that names a helper, or
     None when it cannot place the file and so answers every area.
@@ -411,14 +712,19 @@ def referrer_role(path: str) -> Optional[str]:
     """
     if path.startswith(".github/workflows/"):
         return "workflow"
-    if path == "ci/steps.toml":
-        # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
-        # own `inputs`, outside ci.yml's call tree, so a dead end like that
-        # workflow. Its path lists named helpers and made them every area.
+    if path == "ci/steps.toml" or _is_step_file(path):
+        # The CI v2 step table (and its ci/steps.d/NAME.toml steps, scripts/ci/ci_steps.py ENTRIES): pr-pipeline.yml
+        # runs them by their own `inputs` outside ci.yml's call tree: a dead end. Its path lists made helpers every area.
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"
     if path in _NON_RUNNING_FILES:
+        return "data"
+    if path.startswith("ci/steps.d/") and path.endswith(".reads"):
+        # A step's generated input list (#75289: `inputs_from`, from the crate graph): paths and prose, never run. Its
+        # header names cmux-next-member-tests.sh, which made that script, and every helper it reaches, every area.
+        return "data"
+    if _is_run_request_file(path) or _is_github_table(path):
         return "data"
     if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
         # A captured workflow or a table a test reads, never run as CI
@@ -739,10 +1045,25 @@ _ROUTING_TABLES = frozenset({
     "scripts/ci/fast_tier_cargo_route.py",
     "scripts/ci/workflow_guard_groups.py",
 })
+# Python that names scripts only as the inputs and steps it judges, and runs none of them: it starts only
+# gh, git, lane-gh and cmux-ci. Its imports and the modules it loads by file (a `NAME.py` string) still
+# run them; any other string is prose. base_red_excuse.py's GUARD_WORKFLOWS says app-store-shelf-pr
+# "installs every App Store shelf listing at the head (app-store-shelf-check.sh)", and the walk from
+# every script that check runs (scripts/ci/cmux-tui-test-target.sh, the testbox mtimes helper) went on
+# through base_red_excuse's 82 namers and failed open.
+_RUNS_NO_SCRIPT_IT_NAMES = frozenset({
+    "scripts/ci/base_red_excuse.py",
+})
 # Files that list test paths without running them: the routing tables,
 # cmux-next.yml's path router, the guard wiring test's manual-lane list, and
 # base_red_excuse.py's guard-test input table with its test's fixtures (#30467).
 _TEST_PATH_LISTS = _ROUTING_TABLES | frozenset({
+    # The car guards' and affected tier's tables of tests per changed path: cmux-next-car-guards.yml and the
+    # feat-cmux-next workflows run what they list, none of them in ci.yml's call tree. Followed as scripts, they
+    # carried #74799's tests/test_cmux_next_fast_gates.py (which names feat-parity-check.sh) on to pr_router and
+    # every test it imports, and made scripts/blacksmith-testbox-source-mtimes.py every area.
+    "scripts/ci/affected-jobs.json",
+    "scripts/ci/focused-tests-extra.json",
     "scripts/ci/base_red_excuse.py",
     "scripts/ci/cmux_next_route.py",
     "tests/test_base_red_excuse.py",
@@ -795,21 +1116,68 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
-def _python_names(text: str, token: str, *, imports_only: bool = False) -> Optional[bool]:
+def _is_assertion(node: ast.AST) -> bool:
+    if isinstance(node, ast.Assert):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+    return name.startswith("assert") or name == "subTest"
+
+
+def _assertion_only_strings(tree: ast.AST) -> set[int]:
+    """The ids of string constants a test only checks: inside an `assert` or an
+    assert*() call, or in a `for` loop's literal whose variable the loop body
+    uses only in those (tests/test_cmux_next_checks_workflow.py asserts that
+    ci.yml lists tests/test_web_bundle_key_inputs.sh; it runs nothing)."""
+    checked: set[int] = set()
+
+    def strings_under(node: ast.AST) -> None:
+        for child in ast.walk(node):
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                checked.add(id(child))
+
+    for node in ast.walk(tree):
+        if _is_assertion(node):
+            strings_under(node)
+        elif (isinstance(node, ast.For) and isinstance(node.target, ast.Name)
+              and isinstance(node.iter, (ast.Tuple, ast.List, ast.Set))):
+            variable = node.target.id
+            inside_checks: set[int] = set()
+            for statement in node.body:
+                for child in ast.walk(statement):
+                    if _is_assertion(child):
+                        inside_checks.update(id(n) for n in ast.walk(child))
+            uses = [child for statement in node.body for child in ast.walk(statement)
+                    if isinstance(child, ast.Name) and child.id == variable]
+            if uses and all(id(use) in inside_checks for use in uses):
+                strings_under(node.iter)
+    return checked
+
+
+def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False,
+                  runs_only: bool = False) -> Optional[bool]:
     """Whether Python source imports `token` or names it in a string that is not
     a docstring (a path it runs), or None when it does not parse. A routing
-    table's strings are paths it classifies, so there only imports count."""
+    table's strings are paths it classifies, so there only imports count.
+    `modules_only`: only an import or a string naming `token.py` (a module it
+    loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES). `runs_only`: a string the
+    file only asserts on (_assertion_only_strings) is a path it checks, not runs."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return None
-    docstrings = set()
+    docstrings = _assertion_only_strings(tree) if runs_only else set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             body = getattr(node, "body", [])
             if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
                 docstrings.add(id(body[0].value))
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    whole_name = re.compile(
+        rf"(?<![A-Za-z0-9_-]){re.escape(token)}\.py(?![A-Za-z0-9_-])" if modules_only
+        else rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])"
+    )
     for node in ast.walk(tree):
         if isinstance(node, ast.Import) and any(alias.name.split(".")[-1] == token for alias in node.names):
             return True
@@ -831,7 +1199,7 @@ def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
         text = (root / runner).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return _python_names(text, test)
+    return _python_names(text, test, runs_only=True)
 
 
 def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
@@ -868,6 +1236,11 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
                 return False
             if _python_names(text, stem, imports_only=True) is False:
                 continue
+        # A shell script that names the test only in a comment (scripts/ci/
+        # feat-parity-check.sh: "Detector: tests/test_feat_parity_land_gates_
+        # base_tip.py") does not run it, as in the runner filter above.
+        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:
+            continue
         return False
     return True
 
@@ -969,6 +1342,10 @@ def ci_helper_areas(
     visited_tokens: set[str] = set()
     visited_files = {path}
     tokens = [Path(path).stem]
+    # Stems of tests/ helper modules (tests/real_git.py): Python imports them by
+    # stem, anything else runs them by file name, so a Rust test's own
+    # `fn real_git()` does not reach tests/real_git.py.
+    module_tokens: set[str] = set()
     referenced = False
     while tokens:
         token = tokens.pop()
@@ -977,6 +1354,8 @@ def ci_helper_areas(
         visited_tokens.add(token)
         if _helper_walk_out_of_time():
             return every_area(f"the helper walk passed its {_helper_walk_budget_s():g} s budget ({HELPER_WALK_BUDGET_ENV})")
+        # The tokens still waiting are searched with this one: one tree read, not one each.
+        _prefetch_naming(root, [token, *tokens])
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
@@ -993,6 +1372,13 @@ def ci_helper_areas(
                 selected = selected | areas
                 referenced = True
                 continue
+            if token in module_tokens and not referrer.endswith(".py"):
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                if not _names(text, f"{token}.py"):
+                    continue
             if referrer in visited_files:
                 continue
             visited_files.add(referrer)
@@ -1000,13 +1386,17 @@ def ci_helper_areas(
             role = referrer_role(referrer)
             if role in ("workflow", "documentation", "data"):
                 continue
+            if is_test_registry_path(referrer) and _registry_names(root, referrer, token) is False:
+                # Named only in an entry's `reason`: the lane runner runs paths, not prose.
+                continue
             if role in ("script", "action") or referrer.startswith(".github/actions/"):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
                 named = (
-                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES)
+                    _python_names(text, token, imports_only=referrer in _ROUTING_TABLES,
+                                  modules_only=referrer in _RUNS_NO_SCRIPT_IT_NAMES)
                     if referrer.endswith(".py") else None
                 )
                 if named is False or (named is None and not _names(text, token)):
@@ -1040,8 +1430,10 @@ def ci_helper_areas(
                     # tests/workflow_jobs.py) runs wherever those tests run:
                     # walk on through its importers, as for a script.
                     tokens.append(Path(referrer).stem)
+                    module_tokens.add(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
+                    _prefetch_naming(root, [referrer, *tokens])
                     runners = _files_naming(root, referrer)
                     if runners is None:
                         return every_area(f"could not search for {referrer}")
@@ -1212,6 +1604,30 @@ def _registry_lane_is_inert(root: Path, test: str) -> bool:
     return bool(lanes) and all(lane in _TEST_REGISTRY_INERT_LANES for lane in lanes)
 
 
+def _registry_names(root: Path, registry: str, token: str) -> Optional[bool]:
+    """Whether a test registry file (tests/test-execution.toml or a tests/test-execution.d fragment)
+    names `token` outside its `reason` prose, or None when it does not read as the registry.
+
+    The lane runner runs each entry's `path`; `reason` only explains the entry. #70776's walk from
+    scripts/blacksmith-testbox-source-mtimes.py reached base_red_excuse, which tests/test-execution.d/ci.toml
+    names only in a manual entry's reason, and the fragment, read as a test, made the script every area.
+    """
+    try:
+        import tomllib
+
+        document = tomllib.loads((root / registry).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ImportError, ValueError):
+        return None
+    entries = document.get("test")
+    if not set(document) <= {"version", "test"} or not isinstance(entries, list):
+        return None
+    if not all(isinstance(entry, dict) for entry in entries):
+        return None
+    if _names(document.get("version", "") if isinstance(document.get("version"), str) else "", token):
+        return True
+    return any(_names(json.dumps(value), token) for entry in entries for key, value in entry.items() if key != "reason")
+
+
 def is_unrouted_test(path: str, references: Optional[tuple[frozenset[str], frozenset[str]]]) -> bool:
     """A tests/ file no job of ci.yml's workflows names, and no macOS job reaches by a glob prefix.
 
@@ -1344,15 +1760,15 @@ def swift_package_test_selection(paths: Iterable[str]) -> tuple[str, ...]:
     candidates = [path for path in paths if is_swift_package_input(path)]
     if not candidates:
         return ()
-    select = _select_package_tests()
+    selector = _select_package_tests()
     packages = swift_package_test_packages()
-    if select is None or not packages:
+    if selector is None or not packages:
         # The lane's own list is unreadable. Keep the existing behaviour
         # (unrouted on pull requests, full suite on main) rather than guess.
         return ()
     try:
         root = Path(__file__).resolve().parents[2]
-        return tuple(select.select(root, list(packages), candidates))
+        return tuple(selector.select(root, list(packages), candidates))
     except (Exception, SystemExit) as error:
         print(f"Could not select package tests: {error}", file=sys.stderr)
         return ()
@@ -1563,6 +1979,7 @@ def _gitlink(root: Path, directory: str) -> bool:
         output = subprocess.check_output(
             ["git", "-C", str(root), "ls-files", "--stage", "--", directory],
             text=True,
+            env=_git_env(),
             stderr=subprocess.DEVNULL,
         )
     except (OSError, subprocess.CalledProcessError):
@@ -2007,6 +2424,13 @@ def _classify_paths(paths, *, ci_workflow_areas, macos_workflow_areas, test_regi
                     macos, web, agent_session_web, release_build, swift_package_candidates,
                     test_references, helper_root, macos_ios_packages) -> ChangeAreas:
     """classify_files()'s per-path loop, inside one helper-walk scope."""
+    paths = list(paths)
+    # Every script the walk may start from is searched in one tree read before the loop (cmux#62625's
+    # 110 scripts were 110 reads); a stem no walk asks for costs nothing more than that read.
+    _prefetch_naming(helper_root, [
+        Path(path).stem for path in map(normalize_path, paths)
+        if path and (is_walkable_script(path) or is_unowned_ci_helper(path))
+    ])
     for raw_path in paths:
         path = normalize_path(raw_path)
         if not path:
@@ -2180,7 +2604,7 @@ def emit_plan(line: str) -> None:
 
 
 def run_git(args: list[str]) -> str:
-    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT, env=_git_env()).strip()
 
 
 def changed_files(base_sha: str, head_sha: str) -> list[str]:

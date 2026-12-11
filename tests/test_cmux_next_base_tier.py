@@ -27,6 +27,13 @@ import urllib.request
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -1004,7 +1011,7 @@ class QuotaRetry(unittest.TestCase):
 
     def test_no_deadline_never_retries(self):
         api, slept, _ = self.client([self.spent(60), self.spent(60)], None)
-        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403$"):
+        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403( \(message=.*\))?$"):
             api.get("repos/o/r/pulls/1")
         self.assertEqual(api.post("repos/o/r/actions/runs/1/cancel", {}), 403)
         self.assertEqual(slept, [])

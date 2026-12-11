@@ -107,7 +107,9 @@ way, every step held on an `update-failed` in either ring. The inventory may cou
 
 `first-pct` is the fast-head rule: the channel moves on every merge, so a new commit starts at the share its
 predecessor reached (never under --first) when the predecessor's inventory shows machines on it and no
-`update-failed`, else at --first; the same commit keeps its own share. .github/workflows/cmux-machine-channel.yml
+`update-failed`, else at --first; the same commit keeps its own share. With the internal ring on, only the internal
+share inherits (and not from a one-ring file); the customer share of a new commit starts at --first
+(--internal-ring), so customers wait for each build's internal 100%. .github/workflows/cmux-machine-channel.yml
 asks it only when vars.CLOUD_MACHINE_FIRST_PCT is set (unset: no rollout field, every machine, as before), and
 .github/workflows/cloud-machine-rollout-step.yml runs `step` on a schedule behind the same variable.
 
@@ -180,6 +182,9 @@ MAC_LIVE_FROM_MAX = 400
 # The full Mac app build `cmux app try` installs in place (try_cmd, reload-build.yml publish-mac-app).
 MAC_APP_PURPOSE = "cmux-mac-app-build"
 MAC_APP_ZIP = "mac-app-release.zip"
+# A pull request head's DEV (Debug) try build, made for every push with no request (pr-try-publish.yml); `cmux app
+# try N` reads its mac-app-dev.json before mac-app.json. Same purpose and keys, configuration "debug".
+MAC_APP_DEV_ZIP = "mac-app-dev.zip"
 # The top-level key of the signed Screen Sharing helper (try_cmd/helper.rs KEY).
 MAC_LIVE_HELPER_KEY = "screen_sharing_helper"
 
@@ -319,20 +324,23 @@ def screen_sharing_helper(args):
 
 
 def mac_app(args):
-    """The Mac app build payload of --zip: reload-build's app.zip, published at the commit's own URL."""
+    """The Mac app build payload of --zip: reload-build's app.zip (or with --purpose mac-app-dev, a PR head's DEV try
+    build), published at the commit's own URL."""
+    dev = args.purpose == "mac-app-dev"
     if not (args.zip and args.url and args.run_id):
-        fail("--purpose mac-app needs --zip, --url and --run-id")
+        fail(f"--purpose {args.purpose} needs --zip, --url and --run-id")
     if (args.manifest or args.binaries_dir or args.live_from or args.screen_sharing_helper or args.machine_path
             or args.channel or args.cargo_version or args.min_sequence or args.tree_key):
-        fail("--purpose mac-app takes --commit, --zip, --url, --run-id and --out only")
+        fail(f"--purpose {args.purpose} takes --commit, --zip, --url, --run-id and --out only")
     if not re.fullmatch(r"[0-9]{1,20}", args.run_id):
         fail(f"bad run id {args.run_id!r}")
-    url = f"{FILES}/{args.commit}/{MAC_APP_ZIP}"
+    url = f"{FILES}/{args.commit}/{MAC_APP_DEV_ZIP if dev else MAC_APP_ZIP}"
     if args.url != url:
         fail(f"--url must be {url}")
     if not os.path.isfile(args.zip):
         fail(f"{args.zip} is not a file")
-    return {"schema": SCHEMA, "purpose": MAC_APP_PURPOSE, "commit": args.commit, "configuration": "release",
+    return {"schema": SCHEMA, "purpose": MAC_APP_PURPOSE, "commit": args.commit,
+            "configuration": "debug" if dev else "release",
             "arch": "arm64", "app": {"url": url, "sha256": sha256_file(args.zip), "size": os.path.getsize(args.zip)},
             "run_id": args.run_id}
 
@@ -340,12 +348,12 @@ def mac_app(args):
 def payload(args):
     if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
         fail(f"bad commit {args.commit!r}")
-    if args.purpose == "mac-app":
+    if args.purpose in ("mac-app", "mac-app-dev"):
         with open(args.out, "wb") as out:
             out.write(json.dumps(mac_app(args), sort_keys=True, separators=(",", ":")).encode())
         return
     if args.zip or args.url or args.run_id:
-        fail("--zip, --url and --run-id are for --purpose mac-app")
+        fail("--zip, --url and --run-id are for --purpose mac-app or mac-app-dev")
     if not (args.manifest or args.binaries_dir) or not args.committed_at or not args.download_dir:
         fail("payload needs --manifest or --binaries-dir, --committed-at and --download-dir")
     if args.purpose == "mac-live":
@@ -673,6 +681,12 @@ def first_pct(args):
                 counts = [ring["updated"], max(counts[1], any_ring_failed(inventory))]
             if current.get("commit") == args.commit:
                 pct, why = reached, "this build's own share"
+            elif args.ring == "customer" and args.internal_ring:
+                # Internal-first: customers take a build only after the internal ring reached 100% on it (step).
+                why = "with the internal ring, customers wait for each build's internal 100%"
+            elif args.ring == "internal" and internal_pct(current) is None:
+                # A one-ring file's share is no evidence for the internal ring: it starts at its first share.
+                why = f"{str(current.get('commit'))[:12]} has no internal ring"
             elif inventory.get("commit") != current.get("commit") or not counted:
                 why = f"no inventory of {str(current.get('commit'))[:12]}"
             elif counts[1]:
@@ -730,7 +744,7 @@ def main(argv):
         p.add_argument(name, required=True)
     for name in ("--committed-at", "--download-dir"):
         p.add_argument(name, help="every purpose but mac-app")
-    p.add_argument("--purpose", choices=("cloud-machine", "linux-release", "mac-live", "mac-app"), default="cloud-machine")
+    p.add_argument("--purpose", choices=("cloud-machine", "linux-release", "mac-live", "mac-app", "mac-app-dev"), default="cloud-machine")
     p.add_argument("--zip", help="--purpose mac-app: reload-build's app.zip")
     p.add_argument("--url", help="--purpose mac-app: where the zip is published")
     p.add_argument("--run-id", help="--purpose mac-app: the GitHub run that built it")
@@ -765,6 +779,8 @@ def main(argv):
     fp.add_argument("--current", help="the channel's current signed file; missing starts at --first")
     fp.add_argument("--inventory", help="the version inventory of the current file's commit")
     fp.add_argument("--min-updated", type=int, default=1)
+    fp.add_argument("--internal-ring", action="store_true",
+                    help="--ring customer with the internal ring on: a new build starts at --first, never inherited")
     fp.add_argument("--ring", choices=("customer", "internal"), default="customer",
                     help="the ring whose share to inherit (internal: rollout.rings.internal.pct)")
     a = sub.add_parser("alias", help="the release.json payload of a commit that shares a published tree")

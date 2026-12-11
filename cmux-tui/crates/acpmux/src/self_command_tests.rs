@@ -10,6 +10,7 @@ pub(crate) fn both() -> [SelfCommand; 2] {
     ]
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subcommands_follow_the_prefix() {
     let [standalone, tui] = both();
@@ -27,6 +28,7 @@ fn subcommands_follow_the_prefix() {
 
 /// This process's own binary runs from the open inode on Linux, with
 /// argv0 the path; another binary runs as given.
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn its_own_binary_runs_from_the_open_inode_on_linux() {
     let this = SelfCommand::current().expect("this binary");
@@ -42,6 +44,7 @@ fn its_own_binary_runs_from_the_open_inode_on_linux() {
     assert_eq!(standalone.program(), PathBuf::from("/opt/cmux/bin/acpmux"));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_replaced_file_reads_as_its_path() {
     let path = "/home/cmux/.cmux/bin/cmux-tui";

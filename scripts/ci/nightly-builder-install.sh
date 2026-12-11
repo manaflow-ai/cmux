@@ -2,7 +2,7 @@
 # Install or update the dedicated cmux-next nightly builder on one Mac mini.
 # Design: plans/cmux-next/nightly-builder-DESIGN.md.
 #
-#   scripts/ci/nightly-builder-install.sh cmux22
+#   scripts/ci/nightly-builder-install.sh HOST
 #
 # Run from a checkout on a machine with `gh` (repo admin) and SSH to the host.
 # Idempotent: re-running updates the scripts and LaunchAgents and keeps an
@@ -40,7 +40,7 @@ dir="$HOME/actions-runner-nightly-next"
 mkdir -p "$dir"
 cd "$dir"
 if [ ! -x bin/Runner.Listener ]; then
-  curl -fsSL -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o runner.tgz "https://github.com/actions/runner/releases/download/v${VERSION}/actions-runner-osx-arm64-${VERSION}.tar.gz"
   tar xzf runner.tgz && rm runner.tgz
 fi
 cat > job-started.sh <<EOF

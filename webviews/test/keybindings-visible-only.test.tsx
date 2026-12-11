@@ -9,7 +9,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { Binding, BindingListResult } from "../src/pages/keybindings/types";
 import { settleReact } from "./support/domTeardown";
-import { mountedRowRenders } from "./support/mountedRowRenders";
+import { importWithDom } from "./support/importWithDom";
+const { mountedRowRenders } = await importWithDom(() => import("./support/mountedRowRenders"));
 import { installVirtualSizes } from "./support/virtualSizes";
 
 const scope = globalThis as Record<string, unknown>;
@@ -69,15 +70,15 @@ afterAll(async () => {
 });
 
 const { createRoot } = await import("react-dom/client");
-const { KeybindingsPage } = await import("../src/pages/keybindings/KeybindingsPage");
-const { createStrings } = await import("../src/pages/shared/i18n");
+const { KeybindingsPage } = await importWithDom(() => import("../src/pages/keybindings/KeybindingsPage"));
+const { createStrings } = await importWithDom(() => import("../src/pages/shared/i18n"));
 const table = (await import("../src/pages/keybindings/generated/strings.json")).default as Record<
   string,
   Record<string, string>
 >;
-const { MockKeybindingsProvider } = await import("../src/pages/keybindings/mockProvider");
-const { KeybindingsStore } = await import("../src/pages/keybindings/store");
-const { KeybindingOps } = await import("../src/pages/keybindings/types");
+const { MockKeybindingsProvider } = await importWithDom(() => import("../src/pages/keybindings/mockProvider"));
+const { KeybindingsStore } = await importWithDom(() => import("../src/pages/keybindings/store"));
+const { KeybindingOps } = await importWithDom(() => import("../src/pages/keybindings/types"));
 
 /** `n` actions with a key each; every re-read sends all of them as new objects, as the app does. */
 class ManyActions extends MockKeybindingsProvider {

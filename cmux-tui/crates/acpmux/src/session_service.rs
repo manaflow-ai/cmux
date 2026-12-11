@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{ServiceRefusal, SessionGate};
 
@@ -127,7 +127,25 @@ fn owned_socket(path: &Path) -> bool {
         m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() }
     })
 }
-#[cfg(not(unix))]
+/// Windows: the daemon's AF_UNIX socket file (`cmux::local_socket`, uds_windows), not a link put
+/// in its place, owned by this process's token user, the same owner rule `cmux::local_socket`'s
+/// same-user connect applies when the circuit connects (`hub_carrier`). A socket file is itself a reparse point
+/// (`IO_REPARSE_TAG_AF_UNIX`), so the refusal is by tag: std's `is_symlink` is a symlink or
+/// junction tag, which is never followed here.
+#[cfg(windows)]
+fn owned_socket(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    if meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    let (Ok(me), Ok(owner)) =
+        (cmux::local_socket::win::current_identity(), cmux::local_socket::win::owner_of(path))
+    else {
+        return false;
+    };
+    cmux::local_socket::owner_allowed(&owner, &me.user_sid).is_ok()
+}
+#[cfg(not(any(unix, windows)))]
 fn owned_socket(_path: &Path) -> bool {
     false
 }
@@ -194,16 +212,13 @@ impl SessionGate for ConfiguredSessionGate {
         // machines): this machine's own read of the hub's book must list the dialer too.
         // A machine that just joined reaches here before the hub's next book does: wait for
         // the book a few seconds rather than refuse the dialer.
-        let listed = cmux_tui_util::retry::Patience::new("the hub book", BOOK_WAIT)
-            .quiet()
-            .spaced(std::time::Duration::from_millis(100), std::time::Duration::from_secs(1))
-            .run_async(|| (), {
-                let hub = &hub;
-                move || async move {
-                    hub.mesh_book_machine(from).ok_or(cmux_tui_util::retry::Attempt::Retry(()))
-                }
-            })
-            .await;
+        // A miss asks for a fresh read rather than waiting for the timed one, then waits for a
+        // dialer a read dropped a moment ago (`Hub::mesh_book_find_settled`).
+        let listed = hub
+            .mesh_book_find_settled(from, false, BOOK_WAIT)
+            .await
+            .map(|(_, host)| host)
+            .ok_or(());
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
@@ -213,11 +228,15 @@ impl SessionGate for ConfiguredSessionGate {
             ));
         };
         tokio::task::spawn_blocking(move || {
-            let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-            let account = crate::cli::cloud_join::machine_user_id();
+            let consent = crate::cloud_join::consent_status_for(&json!({}));
+            let account = crate::cloud_join::machine_user_id();
             let joined_elsewhere = crate::machine_record::joined_from_another_device();
             match decide(&consent, account.as_deref(), joined_elsewhere) {
                 Decision::Admit => {
+                    // Every admitted circuit is a way into this machine's terminals (New
+                    // Workspace, Screen Sharing's Open Terminal and Run Command): its record
+                    // names the machine that asked, here, under the `audit` target.
+                    tracing::info!(target: "audit", host = %host, "session circuit admitted");
                     let socket = std::env::var_os(crate::launch_credential::SESSION_SOCKET_ENV)
                         .filter(|s| !s.is_empty())
                         .map(PathBuf::from)
@@ -227,7 +246,7 @@ impl SessionGate for ConfiguredSessionGate {
                 Decision::Refuse { refusal, ask } => {
                     if ask {
                         // The app on this machine shows its one ask (`lastRefusal`).
-                        let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                        let _ = crate::cloud_join::record_consent_refusal_from(
                             SIGNED_IN_MACHINES,
                             Some(host.as_str()),
                         );
@@ -241,6 +260,6 @@ impl SessionGate for ConfiguredSessionGate {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_service_tests.rs"]
 mod tests;

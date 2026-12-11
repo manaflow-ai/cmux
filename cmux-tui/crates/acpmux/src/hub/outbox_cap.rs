@@ -70,6 +70,6 @@ impl Book {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_cap_tests.rs"]
 mod tests;

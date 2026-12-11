@@ -350,7 +350,9 @@ impl ToastCenter {
             self.entry(*s)
                 .is_some_and(|e| e.toast.id == toast.id && e.toast.tone() == ToastTone::Working)
         });
-        let replaced = stack.push(serial, &toast.id, toast.is_undo(), resolves);
+        let notice_kind = (!toast.has_real_action()).then(|| toast.kind().to_string());
+        let replaced =
+            stack.push(serial, &toast.id, toast.is_undo(), resolves, notice_kind.as_deref());
         self.set_stack(window, stack);
         let message = toast.message.clone();
         self.entries.push(CenterEntry {

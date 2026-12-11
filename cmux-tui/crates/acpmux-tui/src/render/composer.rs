@@ -192,15 +192,20 @@ fn draw_controls(f: &mut ratatui::Frame, area: Rect, app: &mut App, hover: Optio
             .and_then(|id| app.details.get(&id))
             .and_then(|d| d.get("configOptions").and_then(Value::as_array).cloned())
             .and_then(|opts| {
-                ["effort", "reasoning_effort", "thought_level", "thinking", "reasoning"]
-                    .iter()
-                    .find_map(|k| {
-                        opts.iter()
-                            .find(|o| o.get("id").and_then(Value::as_str) == Some(k))
-                            .and_then(|o| {
-                                o.get("currentValue").and_then(Value::as_str).map(str::to_owned)
-                            })
-                    })
+                [
+                    "effort",
+                    "reasoning_effort",
+                    "thought_level",
+                    "thinking_level",
+                    "thinking",
+                    "reasoning",
+                ]
+                .iter()
+                .find_map(|k| {
+                    opts.iter().find(|o| o.get("id").and_then(Value::as_str) == Some(k)).and_then(
+                        |o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned),
+                    )
+                })
             })
             .unwrap_or_default();
         (a, policy, model, thinking)

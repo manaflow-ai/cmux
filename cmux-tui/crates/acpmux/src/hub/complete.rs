@@ -43,6 +43,7 @@ impl ModelFallback {
 static RUNNING: std::sync::LazyLock<tokio::sync::Semaphore> =
     std::sync::LazyLock::new(|| tokio::sync::Semaphore::new(SLOTS));
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn surge_triage_never_uses_the_default_large_codex_model() {
     let configured = "gpt-6.2-astra".to_owned();
@@ -53,6 +54,7 @@ fn surge_triage_never_uses_the_default_large_codex_model() {
     assert!(ModelFallback::HarnessDefault.permits(Recipe::Codex, Some(&configured), None));
 }
 
+#[cfg(acpmux_tests_hub)]
 #[test]
 fn surge_triage_on_claude_takes_only_a_small_model() {
     let only = |id: &str, small_fast| {
@@ -208,7 +210,7 @@ impl Hub {
         reply
     }
 
-    /// One headless call for the daemon's own use (`prompt_coach.rs`): harness `name` (else the
+    /// One headless call for the daemon's own use (`inbox_reader.rs`, `person_hold.rs`): harness `name` (else the
     /// default harness) on its small model, the answer cut to about `max_tokens` tokens. The
     /// prompt is the daemon's, so `_acpmux/complete`'s prompt size limit does not apply.
     pub(super) async fn complete_own(

@@ -62,6 +62,6 @@ pub(crate) fn sweep(_dir: &Path) -> Swept {
     Swept::default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "ssh_master_sockets_tests.rs"]
 mod tests;

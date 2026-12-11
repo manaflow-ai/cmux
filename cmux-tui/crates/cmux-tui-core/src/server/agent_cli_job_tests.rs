@@ -2,6 +2,7 @@
 //! test surface runtime; actual updater execution/exit needs a native journey.
 
 use super::*;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[path = "agent_cli_intent_tests.rs"]
 mod intents;
@@ -40,7 +41,9 @@ impl Caller {
             &self.writer,
             &self.scheduler,
         ));
-        let until = Instant::now() + Duration::from_secs(5);
+        // A hang breaker only: the job makes a workspace and its terminal, which took over 5 s
+        // beside the rest of the crate's tests on a loaded host (`job did not answer`).
+        let until = Instant::now() + Duration::from_secs(30);
         loop {
             if let Some(line) = self.outbound.try_pop() {
                 let value: Value = serde_json::from_str(&line).unwrap();

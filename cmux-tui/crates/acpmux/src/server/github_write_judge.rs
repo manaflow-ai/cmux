@@ -155,6 +155,8 @@ pub(super) async fn check(
         .kill_on_drop(true);
     let failed = |why: String| {
         refused(
+            // retry-prompt-ok: a merge or a run cancel is a side effect; one no judge allowed is
+            // the caller's to send again, never this daemon's.
             "github.write.judge_failed",
             format!("this {} was not judged ({why}); nothing ran. Try again", kind.word()),
         )
@@ -175,6 +177,6 @@ pub(super) async fn check(
     Err(refused("github.write.judge_refused", why_of(&out.stdout, &out.stderr)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "github_write_judge_tests.rs"]
 mod tests;

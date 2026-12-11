@@ -56,7 +56,7 @@ pub(crate) async fn print_slot(
 ) -> Result<()> {
     let replies = slot_replies(client, id, count).await?;
     if json_out {
-        crate::cli::output::print_json(&json!({"sessionId": id, "replies": replies}));
+        crate::output::print_json(&json!({"sessionId": id, "replies": replies}));
         return Ok(());
     }
     for (i, r) in replies.iter().enumerate() {
@@ -274,6 +274,6 @@ fn is_mux(record: &Value, kind: &str) -> bool {
         && record.get("kind").and_then(Value::as_str) == Some(kind)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "last_reply_tests.rs"]
 mod tests;

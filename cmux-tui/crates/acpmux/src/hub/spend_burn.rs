@@ -367,6 +367,6 @@ pub(crate) fn forget(session: &str) {
     burns().remove(session);
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spend_burn_tests.rs"]
 mod tests;

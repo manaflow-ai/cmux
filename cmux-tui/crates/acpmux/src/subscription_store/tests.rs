@@ -127,6 +127,7 @@ impl Keychain for MemoryKeychain {
 }
 
 #[cfg(target_os = "macos")]
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_large_chatgpt_grant_is_stored_and_rotated_in_the_login_keychain() {
     use security_framework::os::macos::keychain::CreateOptions;
@@ -179,6 +180,7 @@ fn chatgpt_access_token(workspace: &str) -> String {
     format!("fixture.{payload}.fixture")
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn chatgpt_moves_a_restored_legacy_record_to_a_fresh_account_and_keeps_the_bare_item() {
     let home = tempfile::tempdir().unwrap();
@@ -213,6 +215,7 @@ fn chatgpt_moves_a_restored_legacy_record_to_a_fresh_account_and_keeps_the_bare_
     assert_eq!(keychain.read(&store.service(), id).unwrap(), Some(stored_bytes));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_restored_chatgpt_index_refuses_a_different_account_or_workspace() {
     let home = tempfile::tempdir().unwrap();
@@ -248,6 +251,7 @@ fn a_restored_chatgpt_index_refuses_a_different_account_or_workspace() {
     assert_eq!(store.read::<Value>(id), Err(Error::ReauthRequired));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn chatgpt_disconnect_keeps_its_index_when_the_active_item_refuses_deletion() {
     let home = tempfile::tempdir().unwrap();
@@ -274,6 +278,7 @@ fn chatgpt_disconnect_keeps_its_index_when_the_active_item_refuses_deletion() {
     assert!(store.read::<Value>(id).unwrap().is_none());
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_migration_retries_a_failed_keychain_write_and_reads_the_rotated_record() {
     use std::sync::atomic::Ordering;
@@ -313,6 +318,7 @@ fn subscription_migration_retries_a_failed_keychain_write_and_reads_the_rotated_
     assert!(keychain.read(&store.service(), id).unwrap().is_none());
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_read_distinguishes_another_build_from_a_locked_keychain() {
     let home = tempfile::tempdir().unwrap();
@@ -329,6 +335,7 @@ fn subscription_read_distinguishes_another_build_from_a_locked_keychain() {
     }
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_write_moves_a_refused_item_to_a_new_account() {
     let home = tempfile::tempdir().unwrap();
@@ -360,6 +367,7 @@ fn subscription_write_moves_a_refused_item_to_a_new_account() {
     }
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_migration_prefers_the_grant_with_the_later_expiry() {
     let home = tempfile::tempdir().unwrap();
@@ -382,6 +390,7 @@ fn subscription_migration_prefers_the_grant_with_the_later_expiry() {
     }
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_startup_migrates_every_provider_including_legacy_chatgpt_records() {
     let home = tempfile::tempdir().unwrap();
@@ -410,6 +419,7 @@ fn subscription_startup_migrates_every_provider_including_legacy_chatgpt_records
     }
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_startup_keeps_same_route_id_grants_separate_across_providers() {
     let home = tempfile::tempdir().unwrap();
@@ -434,6 +444,7 @@ fn subscription_startup_keeps_same_route_id_grants_separate_across_providers() {
     assert!(orphan.read::<Value>(id).is_ok_and(|record| record.as_ref() == Some(&kimi)));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn subscription_migration_ignores_a_different_providers_item_left_after_removal() {
     let home = tempfile::tempdir().unwrap();
@@ -461,6 +472,7 @@ fn subscription_migration_ignores_a_different_providers_item_left_after_removal(
     assert!(decode::<Value>(&original).is_ok_and(|record| record == grok));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_locked_keychain_is_probed_again_after_backoff() {
     use std::time::{Duration, Instant};
@@ -472,6 +484,7 @@ fn a_locked_keychain_is_probed_again_after_backoff() {
     assert!(probe.available(now + Duration::from_secs(3), || panic!("success is cached")));
 }
 
+#[cfg(acpmux_tests_rest)]
 #[test]
 fn a_legacy_chatgpt_record_stays_on_disk_when_the_keychain_refuses_the_move() {
     let home = tempfile::tempdir().unwrap();
@@ -491,4 +504,81 @@ fn a_legacy_chatgpt_record_stays_on_disk_when_the_keychain_refuses_the_move() {
     store.write(id, &record).unwrap();
     // The rotated refresh token is kept, in the owner-only file, until the Keychain takes it.
     assert_eq!(decode::<Value>(&std::fs::read(&path).unwrap()).unwrap(), record);
+}
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn same_chatgpt_account_accepts_older_index_without_workspace_key() {
+    let home = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::new();
+    let store = Store { home: home.path(), provider: "chatgpt", keychain: Some(&keychain) };
+    let id = "chatgpt";
+    let path = store.path(id).unwrap();
+    let personal = json!({
+        "client_id": "client",
+        "sub": "subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-personal"
+    });
+    store.write(id, &personal).unwrap();
+    let mut index: Value = decode(&std::fs::read(&path).unwrap()).unwrap();
+    index.as_object_mut().unwrap().remove("workspace");
+    write_file(&path, &index).unwrap();
+    assert_eq!(store.read::<Value>(id).unwrap(), Some(personal));
+}
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn grants_and_delete_grants_disconnect_best_effort_without_deleting_foreign_items() {
+    let home = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::new();
+    let store = Store { home: home.path(), provider: "chatgpt", keychain: Some(&keychain) };
+    let id = "chatgpt";
+    let service = store.service();
+    let path = store.path(id).unwrap();
+    let record = json!({
+        "client_id": "client",
+        "sub": "subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-token"
+    });
+    store.write(id, &record).unwrap();
+    let index: Value = decode(&std::fs::read(&path).unwrap()).unwrap();
+    let active = account(id, generation(&index).unwrap());
+
+    // A transient lock still blocks disconnect so the user can unlock and retry.
+    keychain.refuse(&service, &active, Error::KeychainLocked, false);
+    assert!(matches!(store.grants::<Value>(id), Err(Error::KeychainLocked)));
+
+    // Another build's Keychain ACL allows best-effort local disconnect of the index.
+    keychain.refusals.lock().unwrap().clear();
+    keychain.refuse(&service, &active, Error::KeychainOtherBuild, false);
+    let grants = store.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    store.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
+
+    // A mismatched ChatGPT identity in Keychain is left untouched while the broken index is removed.
+    keychain.refusals.lock().unwrap().clear();
+    let other = json!({
+        "client_id": "client",
+        "sub": "other-subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-other"
+    });
+    keychain.write(&service, id, &serde_json::to_vec(&other).unwrap()).unwrap();
+    store.write_index(id, &service, None, &record).unwrap();
+    let grants = store.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    store.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
+    assert!(keychain.read(&service, id).unwrap().is_some());
+
+    // Without a Keychain backend, an indexed file still disconnects cleanly locally.
+    let no_keychain = Store { home: home.path(), provider: "chatgpt", keychain: None };
+    store.write_index(id, &service, None, &record).unwrap();
+    let grants = no_keychain.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    no_keychain.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
 }

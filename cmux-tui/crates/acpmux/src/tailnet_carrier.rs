@@ -516,7 +516,12 @@ pub async fn serve_peers(
                 )
                 .await
                 {
-                    tracing::warn!("tailnet listener ended: {error:#}");
+                    // A listener that ended without a stop (one that can no longer receive,
+                    // `server/ws_listener_health.rs`) is bound again, address checks and all.
+                    tracing::warn!("tailnet listener ended: {error:#}; binding it again");
+                    tokio::time::sleep(wait).await;
+                    wait = next_bind_wait(wait);
+                    continue;
                 }
                 return;
             }
@@ -553,6 +558,6 @@ async fn bind_tailnet(
     Ok(tokio::net::TcpListener::bind(SocketAddr::new(ip, port)).await?)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tailnet_carrier_tests.rs"]
 mod tests;

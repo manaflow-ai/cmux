@@ -62,8 +62,8 @@ cmux_attach_tag_within_cloud_limit() {
 }
 
 # Tags that already name an app of their own, so no tagged dev build may take one: `default` is the stable
-# app instance (cmux-mobile-api refuses dev:default too); `dev` is cmux Dev (dev.cmux.mobile.dev,
-# cmux-next-ios/scripts/try.sh, whose fallback for an older commit builds in dev:dev); `demo` and `prod` are
+# app instance (cmux-mobile-api refuses dev:default too); `dev` is the untagged cmux Dev app (dev.cmux.mobile.dev,
+# the NIGHTLY attach's and live code's); `demo` and `prod` are
 # demo-build.sh's Demo and Production installs (dev.cmux.mobile.demo, dev.cmux.mobile.prod). A Mac tagged
 # one of them would take that app for its own tag's phone, and a hand-off would install over it.
 CMUX_ATTACH_RESERVED_TAGS="default dev demo prod"
@@ -98,7 +98,7 @@ cmux_attach_validate_dev_tag() {
       echo "error: --tag must not sanitize to 'default'; that tag is reserved for the stable app instance" >&2
       return 1 ;;
     dev)
-      echo "error: --tag dev is the cmux Dev app's (dev.cmux.mobile.dev, cmux-next-ios/scripts/try.sh); pick another tag" >&2
+      echo "error: --tag dev is the cmux Dev app's (dev.cmux.mobile.dev, the untagged app); pick another tag" >&2
       return 1 ;;
     demo|prod)
       echo "error: --tag $slug is demo-build.sh's $([[ $slug == demo ]] && echo Demo || echo Production) install (dev.cmux.mobile.$slug); pick another tag" >&2

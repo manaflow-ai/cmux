@@ -16,6 +16,12 @@ name: cmux-tui clippy base seed
 # skip a base red, and a base red lives about 1-3 h (router_socket 68 min, rings 2 h 23 min), so at 120 one was often
 # fixed before a verdict recorded it while ~580 s steps failed on it. ~36 more runs a day at ~6 min each (~220 min)
 # against ~1,000 lint min per base-red window.
+# 0 minutes (2026-12-01): a seed on each base push. The group keeps one run and one pending (the newest push), so
+# runs go back to back at the tip instead of waiting 30 min after each save: the six seeding runs of 2026-11-30
+# 22:02Z-12-01 04:19Z took 32-49 min and started 48-80 min apart, so a pull request's compile job restored a seed
+# 49-128 min behind its base, which another 7-14 cmux-tui crates had changed in (feat-cmux-next, 2026-11-30), each
+# one rechecked with everything above it. Back to back the lag is one run, 32-49 min, for ~400 more runner min a day
+# (one runner busy 24 h, against ~1,030 now). Leo: "de facto, im asking for 99% fewer minutes of ci time, period."
 
 on:
   push:
@@ -30,18 +36,26 @@ concurrency:
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-  SEED_INTERVAL_MINUTES: "30"
+  SEED_INTERVAL_MINUTES: "0"
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-clippy-seed
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   due:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: is a clippy base seed due
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       due: ${{ steps.due.outputs.due }}
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -53,6 +67,12 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Read the newest workspace delta and this push's changed paths
         id: due
         env:
@@ -65,7 +85,7 @@ jobs:
     name: seed the clippy target
     needs: due
     if: ${{ needs.due.outputs.due == 'true' }}
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     # 55: whole-workspace clippy (26 min) plus the selections (12 min) filled the old 40, and the cut fell on the
     # workspace delta save every run (06:20Z run 46360943894), so the next seed restored a stale delta and was slow again.
     timeout-minutes: 55
@@ -95,6 +115,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install Linux build dependencies
         run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
 

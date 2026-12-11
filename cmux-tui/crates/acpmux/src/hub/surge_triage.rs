@@ -41,6 +41,11 @@ pub(crate) const READ_KIND: &str = "inbox_read";
 /// How long a pass waits after its first call, so one pass takes a burst.
 pub(crate) const DEBOUNCE: Duration = Duration::from_secs(30);
 pub(crate) const PROVENANCE_KIND: &str = "surge_digest";
+
+/// Whether a prompt's provenance is a surge digest's: the daemon's own prompt, never the person's.
+pub(crate) fn is_digest(provenance: Option<&Value>) -> bool {
+    provenance.and_then(|p| p.get("kind")).and_then(Value::as_str) == Some(PROVENANCE_KIND)
+}
 /// How a pass ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PassEnd {
@@ -981,6 +986,6 @@ pub(crate) fn consensus_enabled() -> bool {
     consensus_enabled_with(doc.as_ref(), env.as_deref())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "surge_triage_tests.rs"]
 mod tests;

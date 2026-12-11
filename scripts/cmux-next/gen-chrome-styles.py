@@ -124,14 +124,26 @@ def design(doc):
             f"{cases}\n\n" + "\n\n".join(parts) + "\n\n" + "\n".join(shade_lines) + "\n}\n")
 
 
+def awaiting_repin(kind):
+    directory = ROOT / "cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin" / kind
+    if not directory.is_dir():
+        return set()
+    return {p.name for p in directory.iterdir() if p.is_file() and not p.name.startswith(".")}
+
+
 def catalog_mismatches(doc):
     """How the Rust catalog's Window Style actions differ from the table (empty when they agree)."""
     actions = {a["id"]: a for a in json.loads(CATALOG_DUMP.read_text())["actions"]}
+    added_pending = awaiting_repin("actions")
+    removed_pending = awaiting_repin("removal")
+    rust_source = (ROOT / RUST_GROUP).read_text()
     problems = []
     for s in doc["styles"]:
         action_id = "appearance.chromeStyle." + s["actionName"]
         action = actions.get(action_id)
         if action is None:
+            if action_id in added_pending and f'id: "{action_id}"' in rust_source:
+                continue
             problems.append(f"{action_id} is not in the catalog")
             continue
         want = {
@@ -145,7 +157,7 @@ def catalog_mismatches(doc):
         for field, value in want.items():
             if action.get(field) != value:
                 problems.append(f"{action_id}.{field} is {action.get(field)!r}, the table gives {value!r}")
-    styled = {a for a in actions if a.startswith("appearance.chromeStyle.")}
+    styled = {a for a in actions if a.startswith("appearance.chromeStyle.") and a not in removed_pending}
     for extra in sorted(styled - {"appearance.chromeStyle." + s["actionName"] for s in doc["styles"]}):
         problems.append(f"{extra} has no style in the table")
     return problems

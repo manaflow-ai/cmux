@@ -4,7 +4,6 @@ import { ChiefContactSheet, type ContactLayout } from "./ChiefContactSheet";
 import { MockChiefContact } from "../mockChiefContact";
 import { installCatalog, setLocale } from "../strings";
 import catalog from "../generated/strings.json";
-import mascot from "../../../agent-session/acpmux/mascots/ChiefMascotOrb.png";
 import type { ChiefContactStatus, LinkErrorCode } from "../chiefContact";
 
 export interface ContactGalleryProps {
@@ -25,7 +24,7 @@ export default function ChiefContactGallery({ state = "idle", layout, requestErr
     return mock;
   }, [state, requestError, sending]);
   return open ? (
-    <ChiefContactSheet service={client} mascot={mascot} layout={layout} onClose={() => setOpen(false)} />
+    <ChiefContactSheet service={client} layout={layout} onClose={() => setOpen(false)} />
   ) : (
     <button type="button" onClick={() => setOpen(true)}>
       Contact your Chief anywhere

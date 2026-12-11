@@ -395,7 +395,7 @@ fn start(home: &Path) -> Result<Running, &'static str> {
     let (node_ca, bundle) =
         write_trust(&dir, authority.pem(), &inherited).map_err(|_| "vault.egress_trust_files")?;
     let argv: Vec<String> = std::env::args().collect();
-    let daemon = crate::cli::is_daemon_run(&argv);
+    let daemon = crate::is_daemon_run(&argv);
     let listener = match handed(&dir) {
         Some(listener) => listener,
         None => bind_stable(&dir, daemon).map_err(|_| "vault.egress_bind")?,
@@ -694,6 +694,6 @@ pub(crate) fn policy_with(machine: Option<Secret>, entries: Vec<Given>) -> Polic
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "egress_tests.rs"]
 mod tests;

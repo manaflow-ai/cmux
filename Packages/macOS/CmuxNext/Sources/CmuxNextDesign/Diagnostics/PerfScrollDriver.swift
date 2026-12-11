@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextWakeups
 
 /// `perf.drive.scroll`: a MEASUREMENT DRIVER, not a feature. It scrolls whatever is under a point of the key window
@@ -6,7 +7,9 @@ import CmuxNextWakeups
 /// time, with no console session, CGEvent posting or Accessibility grant (goal chats-flat-at-any-length).
 ///
 /// Each display-link frame it builds one continuous (trackpad-style, pixel) scroll-wheel event of
-/// `px_per_s × frame time` and hands it to the window's `sendEvent`: in-process only, it never posts to the system
+/// `px_per_s × frame time` and sends it where the app gets a real one (`SyntheticInput.send`: the application's
+/// `sendEvent` and its local event monitors, then the window's), so the run it times does the work a person's scroll
+/// does, the work the app holds back while input is under way included. In-process only: it never posts to the system
 /// event stream, so nothing outside the app sees it. The run has a began phase, changed phases and an ended phase.
 /// Positive `px_per_s` is the wheel's positive direction (toward the top: older rows); negative goes toward the end.
 /// Behind the `perf.probes` gate, at most ``maximumSeconds``; `stop`, the gate's off or its TTL ends it.
@@ -23,6 +26,8 @@ public final class PerfScrollDriver {
     private var point: NSPoint = .zero
     private var sent = 0
     private var resolved = 0
+    /// Events handed to the hit-tested view because they could not be addressed to the window (`SyntheticInput.send`).
+    private var hitTestDeliveries = 0
     private var phaseBegan = false
     private var error: String?
 
@@ -45,7 +50,7 @@ public final class PerfScrollDriver {
 
     private func start(pxPerSecond: Double, seconds: Double, x: Double?, y: Double?) {
         finish()
-        (sent, resolved, error) = (0, 0, nil)
+        (sent, resolved, hitTestDeliveries, error) = (0, 0, 0, nil)
         guard pxPerSecond.isFinite, abs(pxPerSecond) <= Self.maximumSpeed, seconds > 0, seconds <= Self.maximumSeconds else {
             error = "px_per_s must be within ±\(Int(Self.maximumSpeed)) and seconds within (0, \(Int(Self.maximumSeconds))]"
             return
@@ -94,8 +99,22 @@ public final class PerfScrollDriver {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
         guard let scroll = NSEvent(cgEvent: event) else { error = "NSEvent(cgEvent:) returned nil"; return }
-        if scroll.window === window { resolved += 1 }
-        window.sendEvent(scroll)
+        // `NSEvent(cgEvent:)` leaves `window` nil for an event that never went through the window server, whatever
+        // the window fields say, so `locationInWindow` stays in screen coordinates and `sendEvent`'s hit test misses
+        // the chat (fleet run 8b32ae9ce908: ~900 events per leg, 0 in the window). `SyntheticInput.send` attaches
+        // the window (KVC finds no setter: fleet run fcecbd9398e8, 0 events attached through the `window` key) and
+        // sends the event through the application, as a real one comes.
+        if SyntheticInput.send(scroll, addressedTo: window) {
+            resolved += 1
+        } else if let content = window.contentView,
+                  let view = content.hitTest(content.superview?.convert(point, from: nil) ?? point) {
+            // The event could not be addressed on this macOS: hand it to the view under the point, as `sendEvent` would.
+            resolved += 1
+            hitTestDeliveries += 1
+            view.scrollWheel(with: scroll)
+        } else {
+            error = "the scroll event did not resolve to the target window"
+        }
         sent += 1
     }
 
@@ -105,6 +124,7 @@ public final class PerfScrollDriver {
             // Events NSEvent placed in the target window (hit-tested at the point); fewer than `events` means the
             // window's own hit test saw another location: the run is not trustworthy.
             "events_in_window": resolved,
+            "events_via_hit_test": hitTestDeliveries,
             "px_sent": steps.sent, "px_per_s": steps.pxPerSecond, "seconds": steps.seconds,
         ]
         if let error { report["error"] = error }

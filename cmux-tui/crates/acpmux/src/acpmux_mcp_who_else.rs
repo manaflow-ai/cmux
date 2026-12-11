@@ -38,8 +38,8 @@ const BRIEF_TIERS: [(usize, usize); 3] = [(3, 120), (1, 60), (0, 40)];
 
 /// The instruction the server gives with the tool.
 pub(super) const STEER: &str = "Before changing files another agent may be working on, or to \
-learn who owns an area, call who_else (files, topic, or nothing) instead of reading git log or \
-PR lists.";
+learn who owns an area, call who_else (files, topic, or nothing) instead of git log or PR \
+lists.";
 
 pub(super) fn tool() -> Value {
     json!({
@@ -218,6 +218,6 @@ characters of text. For all of it: detail: true.)",
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_who_else_tests.rs"]
 mod tests;

@@ -308,7 +308,7 @@ impl Hub {
             return;
         }
         self.save_meta(session);
-        self.append(
+        let rec = self.append(
             session,
             "mux",
             "status",
@@ -319,6 +319,7 @@ impl Hub {
                 "turns": turns,
             }),
         );
+        super::settled_view::note_seen_status(session, rec.seq);
     }
 }
 
@@ -359,6 +360,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "seen_tests.rs"]
 mod tests;

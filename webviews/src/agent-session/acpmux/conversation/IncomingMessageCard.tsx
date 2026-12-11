@@ -1,4 +1,4 @@
-// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the tool rows, never the person's bubble and never a card cut short (Leo, 2026-10-29: "why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT
+// Another agent's message to this chat (incomingMessage.ts): one quiet disclosure line among the tool rows, never the person's bubble and never a card cut short (Leo, 2026-10-29: "why did you guys ellipsis everything with no way to expand what
 // WAS SAID TO SEE" ... "LEARN FROM CLAUDE CODE").
 // The line is the shared DisclosureRow (subagents/DisclosureRow.tsx): sender's harness mark (small bot if none), sender's name, first line muted (messagePreview), chevron. A sub-session family's sender reads with its relation: "Parent · coordinator". A sender on another machine adds that machine, muted ("review-lane · studio-mac").
 // Opened, a panel holds the WHOLE message as Markdown (no sender name again; Leo, 2026-10-29), with PR, issue and file references linked, the original prompt (cmux's or Claude Code's envelope) behind Details, its images, and the reply editor. Opening/closing holds the line on its pixel (useAnchoredCollapse.ts, foldAnchor.ts). Open state lasts while the page does (incomingOpened.ts), so the virtualized transcript and the row estimator keep it; Find opens a message holding its match without the hold.
@@ -58,7 +58,7 @@ import { useSessionHover } from "../started/useSessionHover";
 import { resolveSessionRef, senderRef, sessionRefsResolve, whenIdle } from "./sessionRefs";
 import { AgentMessageRow } from "./AgentMessageRow";
 import { UnverifiedMark } from "./UnverifiedMark";
-import { senderHarness, senderAbout, senderLabel } from "./incomingMessageCardModel";
+import { senderHarness, senderAbout, senderLabel, senderMarkHarness } from "./incomingMessageCardModel";
 
 /// A family sender's label: relation before name ("Parent · coordinator").
 const RELATION_LABEL: Record<IncomingRelation, StringKey> = {
@@ -80,13 +80,15 @@ export function SenderMark({ message }: { message: IncomingMessage }) {
     message.sessionId,
   );
   const avatar = useAgentAvatar(sender.sessionId);
-  const harness = senderHarness(sender.harness, message.harness);
+  const named = senderHarness(sender.harness, message.harness);
+  // A harness with no mark draws its model's maker's logo before the neutral sparkle; an app persona's own mark still wins.
+  const harness = senderMarkHarness(named, sender.run?.model ?? message.model);
   const picture = message.chief ? chief?.src : avatar;
   // The icon the sender's chat set (acpmux `icon`) draws before its harness mark, as in its tab and list rows.
   if (!picture && !message.chief && !message.app && sender.icon)
     return <SessionMark icon={sender.icon} agent={harness} size={SENDER_LOGO_SIZE} />;
   // A sender naming its app ("Grok bot › Ada", u20190) wears that app's mark, else its monogram.
-  if (!picture && !message.chief && message.app && !hasAgentMark(harness)) {
+  if (!picture && !message.chief && message.app && !hasAgentMark(named)) {
     return hasAgentMark(message.app) ? (
       <AgentIdentity harness={message.app} size={SENDER_LOGO_SIZE} fallbackNode={<Bot size={16} />} />
     ) : (

@@ -111,31 +111,208 @@ fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
     last.and_then(turn_evidence)
 }
 
+impl Hub {
+    /// This host's broken harness sign-ins for its health's `signIn` (`placement::sign_in`):
+    /// each chat's newest turn that says something of its agent's own login, and each harness
+    /// check that read it signed out or expired. A failure on an API key is that key's, not the
+    /// host's login, and says nothing here; so does a check that reads it signed in.
+    pub(crate) fn sign_in_census(&self) -> Value {
+        use crate::placement::sign_in::{Evidence, Seen, census};
+        let mut evidence = Vec::new();
+        for s in self.session_handles() {
+            let seen = s.read_meta(|meta| {
+                let turn = session_evidence(meta)?;
+                if turn.credential.is_some_and(|c| c != Credential::Login) {
+                    return None;
+                }
+                let seen = match turn.state {
+                    State::Ready => Seen::Ready,
+                    State::SignedOut => Seen::SignedOut,
+                    State::Expired => Seen::Expired,
+                    State::Unknown => Seen::Changed,
+                    _ => return None,
+                };
+                Some(Evidence {
+                    harness: meta.harness.clone(),
+                    at: turn.at,
+                    seen,
+                    detail: turn.detail,
+                })
+            });
+            evidence.extend(seen);
+        }
+        for row in self.health.rows() {
+            let seen = match row.auth {
+                Auth::SignedOut => Seen::SignedOut,
+                Auth::Expired => Seen::Expired,
+                Auth::SignedIn | Auth::Unknown => continue,
+            };
+            let detail = row.auth_detail.unwrap_or_else(|| "its harness check".into());
+            evidence.push(Evidence { harness: row.id, at: row.checked_at, seen, detail });
+        }
+        census(evidence, now_ms())
+    }
+}
+
+const MAX_CLAUDE_CONFIG_BYTES: u64 = 512 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ClaudeConfigIdentity {
+    email: Option<String>,
+    account_uuid: Option<String>,
+}
+
+fn read_bounded_json(path: &Path, max_bytes: u64) -> Option<Value> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > max_bytes {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(len).ok()?);
+    file.take(max_bytes + 1).read_to_end(&mut buf).ok()?;
+    if (buf.len() as u64) > max_bytes {
+        return None;
+    }
+    serde_json::from_slice::<Value>(&buf).ok()
+}
+
+fn claude_oauth_identity(json: &Value) -> Option<ClaudeConfigIdentity> {
+    let obj = json.get("oauthAccount")?.as_object()?;
+    let email = obj
+        .get("emailAddress")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    let account_uuid = obj
+        .get("accountUuid")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    if email.is_none() && account_uuid.is_none() {
+        return None;
+    }
+    Some(ClaudeConfigIdentity { email, account_uuid })
+}
+
+fn claude_config_path(env: &BTreeMap<String, String>, home: Option<&Path>) -> Option<PathBuf> {
+    let home = home.filter(|p| !p.as_os_str().is_empty());
+    let effective = crate::login_env::effective_for(Some("claude"), env);
+    home.map(|dir| dir.join(".claude.json"))
+        .or_else(|| {
+            effective
+                .get("CLAUDE_CONFIG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(|dir| PathBuf::from(dir).join(".claude.json"))
+        })
+        .or_else(|| {
+            effective
+                .get("HOME")
+                .filter(|h| !h.is_empty())
+                .map(PathBuf::from)
+                .or_else(dirs::home_dir)
+                .map(|h| h.join(".claude.json"))
+        })
+}
+
 /// Terminal logins do not call agent_login/finish. A dedicated credential file written after
 /// the failed turn is evidence of a replacement, never evidence that the replacement works.
-/// Read metadata only; settings files and the keychain are deliberately not probed here.
+/// On macOS, Claude Code stores its OAuth token in the login Keychain and writes `oauthAccount`
+/// to `.claude.json` (never `.credentials.json`). Because Claude Code also rewrites `.claude.json`
+/// for routine UI/project metadata, `.claude.json` mtime clears `State::SignedOut` when a valid
+/// account appears, and clears `State::Expired` only when the `oauthAccount` identity actually
+/// changed from `previous_identity`.
 fn credential_file_changed(
     family: &str,
     env: &BTreeMap<String, String>,
     home: Option<&Path>,
     after: u64,
+    previous_state: State,
+    previous_identity: Option<&ClaudeConfigIdentity>,
 ) -> Option<u64> {
+    let mtime_after = |path: &Path| -> Option<u64> {
+        let modified = std::fs::metadata(path)
+            .ok()?
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis();
+        let modified = u64::try_from(modified).ok()?;
+        // A future timestamp is not evidence of a login since this turn.
+        (modified > after && modified <= now_ms()).then_some(modified)
+    };
     let file = match family {
         "claude" => ".credentials.json",
         "codex" => "auth.json",
         _ => return None,
     };
-    let home = home.map(PathBuf::from).or_else(|| account_home(family, env))?;
-    let modified = std::fs::metadata(home.join(file))
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_millis();
-    let modified = u64::try_from(modified).ok()?;
-    // A future timestamp is not evidence of a login since this turn.
-    (modified > after && modified <= now_ms()).then_some(modified)
+    let home = home.filter(|p| !p.as_os_str().is_empty());
+    let resolved_home = home.map(PathBuf::from).or_else(|| account_home(family, env));
+    let mut best = resolved_home.as_deref().and_then(|dir| mtime_after(&dir.join(file)));
+    if family == "claude"
+        && let Some(path) = claude_config_path(env, home)
+        && let Some(modified) = mtime_after(&path)
+        && let Some(json) = read_bounded_json(&path, MAX_CLAUDE_CONFIG_BYTES)
+    {
+        let identity = claude_oauth_identity(&json);
+        let has_api_key = json
+            .get("primaryApiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
+        let cleared = match previous_state {
+            State::SignedOut => identity.is_some() || has_api_key,
+            State::Expired => matches!(
+                (previous_identity, identity.as_ref()),
+                (Some(prev), Some(curr)) if curr != prev
+            ),
+            _ => false,
+        };
+        if cleared {
+            best = best.max(Some(modified));
+        }
+    }
+    best
+}
+
+fn credential_file_changed_tracked(
+    family: &str,
+    env: &BTreeMap<String, String>,
+    home: Option<&Path>,
+    after: u64,
+    previous_state: State,
+) -> Option<u64> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex as StdMutex, OnceLock};
+    static BASELINES: OnceLock<StdMutex<HashMap<PathBuf, (u64, ClaudeConfigIdentity)>>> =
+        OnceLock::new();
+
+    let mut previous_identity = None;
+    let config_path = (family == "claude" && previous_state == State::Expired)
+        .then(|| claude_config_path(env, home))
+        .flatten();
+    if let Some(path) = &config_path {
+        let mut cache =
+            BASELINES.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((cached_after, identity)) = cache.get(path)
+            && *cached_after == after
+        {
+            previous_identity = Some(identity.clone());
+        } else {
+            if cache.len() >= 64 {
+                cache.clear();
+            }
+            if let Some(json) = read_bounded_json(path, MAX_CLAUDE_CONFIG_BYTES)
+                && let Some(identity) = claude_oauth_identity(&json)
+            {
+                cache.insert(path.clone(), (after, identity));
+            }
+        }
+    }
+    credential_file_changed(family, env, home, after, previous_state, previous_identity.as_ref())
 }
 
 fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf> {
@@ -583,11 +760,18 @@ impl Hub {
             && matches!(previous.state, State::SignedOut | State::Expired)
         {
             let after = previous.at;
+            let previous_state = previous.state;
             let family = family.clone();
             let env = env.clone();
             let home = home.clone();
             let changed = tokio::task::spawn_blocking(move || {
-                credential_file_changed(&family, &env, home.as_deref(), after)
+                credential_file_changed_tracked(
+                    &family,
+                    &env,
+                    home.as_deref(),
+                    after,
+                    previous_state,
+                )
             })
             .await
             .unwrap_or(None);
@@ -641,7 +825,7 @@ impl Hub {
             .as_ref()
             .and_then(|(id, _)| self.resolve(id).ok())
             .map(|s| s.meta())
-            .or_else(|| meta.clone());
+            .or(meta.clone());
         let model = evidence_meta.as_ref().and_then(super::current_model);
         facts.provider = provider_of(model.as_deref(), &family);
         // A provider route does not use the CLI's own subscription login. Its probe/turn
@@ -841,6 +1025,6 @@ fn target_home(
     picked.and_then(|(r, _)| r.file.account_home.as_ref().map(PathBuf::from)).or(pinned)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_auth_tests.rs"]
 mod tests;

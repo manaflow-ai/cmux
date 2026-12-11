@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 mod app_asset_paths;
 
 /// What every production pane holds; a build missing one embeds nothing broken.
-const REQUIRED: [&str; 8] = [
+const REQUIRED: [&str; 9] = [
     "index.html",
     "pane.js",
     "pane.css",
@@ -18,6 +18,7 @@ const REQUIRED: [&str; 8] = [
     "highlight-worker.js",
     "image-worker.js",
     "chat-snapshot.js",
+    "nt-boot.js",
     "locales/loader.js",
 ];
 
@@ -90,6 +91,37 @@ fn pane_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
+/// The shards of the lib's own `#[cfg(test)]` modules, by top-level module: `hub`, `server`,
+/// `cli` and `rest`. One rustc compiled all of them with the lib (about 305k test lines on 650k)
+/// and peaked past a 16 GiB runner before codegen. `ACPMUX_TEST_SHARD=hub,cli` compiles only
+/// those shards' test modules, so each `cargo test -p acpmux --lib` holds the lib and one part;
+/// unset, every shard compiles, as before. Only acpmux rebuilds when it changes.
+fn test_shards() {
+    const SHARDS: [&str; 4] = ["hub", "server", "cli", "rest"];
+    println!("cargo:rerun-if-env-changed=ACPMUX_TEST_SHARD");
+    let chosen = std::env::var("ACPMUX_TEST_SHARD").ok().filter(|value| !value.trim().is_empty());
+    for shard in SHARDS {
+        println!("cargo::rustc-check-cfg=cfg(acpmux_tests_{shard})");
+    }
+    println!("cargo::rustc-check-cfg=cfg(acpmux_test_shard)");
+    let Some(chosen) = chosen else {
+        for shard in SHARDS {
+            println!("cargo:rustc-cfg=acpmux_tests_{shard}");
+        }
+        return;
+    };
+    println!("cargo:rustc-cfg=acpmux_test_shard");
+    for name in chosen.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+        assert!(
+            name == "none" || SHARDS.contains(&name),
+            "ACPMUX_TEST_SHARD names {name:?}; the shards are {SHARDS:?} (or none)"
+        );
+        if name != "none" {
+            println!("cargo:rustc-cfg=acpmux_tests_{name}");
+        }
+    }
+}
+
 /// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): a module for each
 /// `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by name, and `dispatch`,
 /// which runs the one whose `METHOD` is the request's method.
@@ -145,6 +177,7 @@ fn main() {
     if let Err(error) = browser_assets() {
         panic!("embedding the production browser pane: {error}");
     }
+    test_shards();
     if let Err(error) = methods_dispatch() {
         panic!("registering the request methods in src/server/methods: {error}");
     }

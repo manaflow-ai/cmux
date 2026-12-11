@@ -4,10 +4,6 @@
 # It lives here so the workflow stays under GitHub's 512,000-byte workflow file limit
 # (tests/test_ci_workflow_file_size.py).
 
-# Why: hosted#1860: test_base_red_excuse.py runs about 5 min (1218 tests); listed with its group at the
-# end it started a minute before the pool deadline and timed out, so it starts first.
-[base-red-classifier]
-python3 tests/test_base_red_excuse.py
 # Why: note-474
 [script-tests]
 # Why: 2026-11-24-checks-6.md
@@ -24,6 +20,11 @@ python3 scripts/cmux-next/tests/test_hot_apply.py --shard 3/4
 python3 scripts/cmux-next/tests/test_hot_apply.py --shard 4/4
 bash scripts/cmux-next/tests/pin-cmux-tui-run-check.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-probe.test.sh
+# Why: hosted#1860: test_base_red_excuse.py runs about 5 min (1218 tests); listed with its group at the
+# end it started a minute before the pool deadline and timed out, so it starts with the first
+# script-test group (they stay first: test_run_checks_concurrently.py; 2026-11-27-checks-timeout-20.md).
+[base-red-classifier]
+python3 tests/test_base_red_excuse.py
 [no-process-scan]
 python3 -I scripts/cmux-next/check-no-process-scan.py "$GITHUB_WORKSPACE"
 [state-roots]
@@ -55,6 +56,10 @@ python3 tests/test_check_pool_whole_baseline.py
 [package-dependency-lists]
 python3 scripts/cmux-next/check-package-dependency-lists.py
 python3 scripts/cmux-next/tests/test_check_package_dependency_lists.py
+# Why: 2026-12-05, #75012 and #74898 each added MobileHostSupervisor.SessionExposureError (a53b5c9 did not compile)
+[swift-duplicate-types]
+python3 -I scripts/cmux-next/check-swift-duplicate-types.py
+python3 -I scripts/cmux-next/tests/test_check_swift_duplicate_types.py
 [tier-routing]
 python3 tests/test_cmux_next_route.py
 python3 tests/test_cmux_next_base_tier.py
@@ -177,6 +182,8 @@ bash scripts/cmux-next/tests/request-tree-publish.test.sh
 bash scripts/cmux-next/tests/check-app-ffi-pin.test.sh
 bash scripts/cmux-next/tests/app-ffi-release-paths.test.sh
 bash scripts/cmux-next/tests/stamp-app-ffi-mtimes.test.sh
+# Why: a Rust FFI merge with no published CCmuxAppFFI release must not fail the nightly pin step.
+bash scripts/cmux-next/tests/nightly-app-ffi-tip-pin.test.sh
 bash scripts/cmux-next/tests/cargo-test-selected.test.sh
 bash scripts/cmux-next/tests/cargo-test-wine.test.sh
 bash scripts/cmux-next/tests/daemon-capabilities-fresh.test.sh
@@ -270,6 +277,8 @@ python3 -I scripts/cmux-next/tests/test_herdr_sync.py
 python3 -I scripts/cmux-next/tests/test_build_names.py
 # Why: note-507
 python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
+# Why: PR #73397: the look picks its flow from the PR's changed paths
+python3 -I scripts/cmux-next/tests/test_look_flow.py
 # Why: 2026-11-24-checks-26.md
 python3 -I scripts/cmux-next/tests/test_rj_rows.py
 # Why: 2026-11-24-checks-27.md

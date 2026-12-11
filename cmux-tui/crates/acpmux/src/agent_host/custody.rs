@@ -495,8 +495,7 @@ impl Custody {
         if let Some(fd) = &self.pidfd {
             return !pidfd_exited(fd);
         }
-        // SAFETY: signal 0 only checks existence.
-        let exists = unsafe { libc::kill(pid as i32, 0) } == 0;
+        let exists = cmux_process::pid::running(pid);
         exists && (self.harness_start.is_none() || start_time(pid) == self.harness_start)
     }
 }
@@ -609,6 +608,6 @@ pub(crate) fn inherited(
     Ok((stdin, stdout, stderr, Ring::from_fd(ring), pidfd))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "custody_ring_tests.rs"]
 mod ring_tests;

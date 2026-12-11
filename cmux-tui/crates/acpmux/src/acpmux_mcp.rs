@@ -34,8 +34,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::output::{PromptId, last_replies};
 use crate::client::Client;
+use crate::output::{PromptId, last_replies};
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -100,8 +100,12 @@ mod keep_warm;
 mod look;
 #[path = "acpmux_mcp_machine.rs"]
 mod machine;
+#[path = "acpmux_mcp_machine_preview.rs"]
+mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -116,13 +120,15 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
+/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
+pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
 pub(crate) fn tools() -> Value {
     let mut all = base_tools();
@@ -143,7 +149,10 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
         list.push(keep_warm::tool());
+        list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -239,7 +248,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
+            "description": "What this machine can do: identity (Cloud: size, idle pause), repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -440,9 +449,7 @@ fn served_with(
                 // of its own env from a harness's, and the mark from the harness profile's env
                 // too (`agent/command.rs`), so only the runner's server can.
                 let sub = crate::subagent_call::of_call(&crate::config::home(), &session, &params)
-                    .or_else(|| {
-                        crate::cli::sender::subagent_of_this_process().map(|s| s.to_value())
-                    });
+                    .or_else(|| crate::sender::subagent_of_this_process().map(|s| s.to_value()));
                 if bg::TOOLS.contains(&name) {
                     let mut args = args;
                     // Every bg call names its caller: a start runs as it, and a list or stop
@@ -457,6 +464,9 @@ fn served_with(
                 }
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
+                }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
                 }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;
@@ -497,7 +507,7 @@ fn served_with(
                     return start::call(&daemon, name, &args).await;
                 }
                 if name == "machine_info" {
-                    return machine_info(&daemon, &session).await;
+                    return machine_request::machine_info(&daemon, &session).await;
                 }
                 if control::TOOLS.contains(&name) {
                     return control::call(&daemon, &session, name, &args).await;
@@ -506,15 +516,6 @@ fn served_with(
             }
         },
     )
-}
-
-async fn machine_info(daemon: &Arc<Client>, session: &str) -> Value {
-    match daemon.request(method::MUX_MACHINE_INFO, json!({"sessionId": session})).await {
-        Ok(result) => {
-            ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()), result)
-        }
-        Err(error) => refusal(error),
-    }
 }
 
 fn ok(text: String, structured: Value) -> Value {
@@ -552,7 +553,9 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
         keep_warm::NAME => keep_warm::call(&args).await,
+        machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());
@@ -605,7 +608,7 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let params =
         json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
     let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
-    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+    let sent = crate::output::through_restart(daemon, deadline, |daemon, _resend| {
         let params = params.clone();
         async move { daemon.request(method::MUX_TEAM_SEND, params).await }
     })
@@ -1055,14 +1058,14 @@ pub(crate) async fn ls_via(
         }
     };
     let (mut all, far) =
-        match tokio::try_join!(local, async { Ok(crate::cli::ls_far::relay_rows().await) }) {
+        match tokio::try_join!(local, async { Ok(crate::ls_far::relay_rows().await) }) {
             Ok(rows) => rows,
             Err(e) => return refusal(e),
         };
     if !far.is_empty()
         && let Some(rows) = all.get_mut("sessions").and_then(Value::as_array_mut)
     {
-        crate::cli::send_relay::merge_rows(rows, far);
+        crate::send_relay::merge_rows(rows, far);
     }
     ls_result(&all, args)
 }
@@ -1140,9 +1143,9 @@ fn ls_result(all: &Value, args: &Value) -> Value {
 }
 
 // The proxy stands in front of the daemon on a unix socket.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;

@@ -331,6 +331,6 @@ async fn run_cli(
     run_bounded_telling(command, "acpmux", argv, stdin, wait, late).await
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_start_tests.rs"]
 mod tests;

@@ -38,12 +38,12 @@ pub(crate) fn copy_secs(wire: u64, rate: f64) -> f64 {
 /// when the probe could not run at all.
 pub(crate) fn probe_rate(ssh: &str) -> Option<f64> {
     let timed = |bytes: usize| -> Option<(f64, bool)> {
-        let argv = crate::cli::hosts::ssh_argv(ssh, "cat >/dev/null").ok()?;
+        let argv = crate::hosts::ssh_argv(ssh, "cat >/dev/null").ok()?;
         let mut cmd = cmux_process::Command::new("ssh");
         cmd.args(argv);
         let started = Instant::now();
         let ran =
-            crate::cli::owned_child::owned(&mut cmd, Some(noise(bytes)), PROBE_BOUND, "link probe");
+            crate::owned_child::owned(&mut cmd, Some(noise(bytes)), PROBE_BOUND, "link probe");
         let secs = started.elapsed().as_secs_f64();
         match ran {
             Ok(out) if out.status.success() => Some((secs, true)),
@@ -78,6 +78,6 @@ pub(crate) fn rate_text(rate: f64) -> String {
     if rate >= 1e6 { format!("{:.1} MB/s", rate / 1e6) } else { format!("{:.0} KB/s", rate / 1e3) }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_move_link_tests.rs"]
 mod tests;

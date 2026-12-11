@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 /// The works Shuffle turns through, in catalog order, listed by hand
 /// (`BackdropArt.dailyRotation`, BackdropArt+DailyRotation.swift:5).
-pub const ROTATION: [&str; 151] = [
+pub const ROTATION: [&str; 178] = [
     "david-death-of-marat",
     "velde-small-ship-storm",
     "bosch-ascent-blessed",
@@ -162,6 +162,33 @@ pub const ROTATION: [&str; 151] = [
     "dore-moses-tables",
     "dore-empyrean",
     "dore-raven",
+    "hokusai-red-fuji",
+    "hokusai-storm-below-fuji",
+    "hokusai-kajikazawa",
+    "hiroshige-sudden-shower",
+    "hiroshige-kanbara-snow",
+    "hiroshige-plum-garden",
+    "hiroshige-moon-pine",
+    "korin-irises",
+    "tohaku-pine-trees",
+    "jakuchu-mandarin-ducks",
+    "fan-kuan-travelers",
+    "guo-xi-early-spring",
+    "ma-yuan-clouds-green-sea",
+    "zhang-zeduan-qingming",
+    "wang-ximeng-thousand-li",
+    "jeong-seon-inwang",
+    "jeong-seon-geumgang",
+    "kim-hong-do-samgong",
+    "kuniyoshi-takiyasha",
+    "kuniyoshi-horyukaku",
+    "hiroshige-gotenyama",
+    "hiroshige-asukayama",
+    "hokusai-yoshino",
+    "sesshu-winter-landscape",
+    "ma-yuan-spring-path",
+    "kim-hong-do-chuseongbu",
+    "sin-yun-bok-moonlit-lovers",
 ];
 
 /// The rotation's works (every listed id is a catalog work).
@@ -327,13 +354,57 @@ struct At {
     zone: Zone,
 }
 
+/// How often macOS shuffles a desktop folder, as a [`Rotation`]: the `shuffleFrequency` picker id
+/// the wallpaper store's `EncodedOptionValues` hold (`shuffle_every_30_minutes`,
+/// `shuffle_every_hour`, `shuffle_every_5_seconds`, `shuffle_on_login`, ...), found among
+/// `options` (every string of the choice's options). Under a minute turns every minute; once a
+/// day, at login or on wake turns daily; a folder with no shuffle id still turns daily, so a
+/// folder never shows only its first picture. Swift `DesktopStoreChoice.shuffle`.
+pub fn desktop_shuffle<S: AsRef<str>>(options: &[S]) -> Rotation {
+    let Some(id) =
+        options.iter().map(|s| s.as_ref().to_ascii_lowercase()).find(|s| s.starts_with("shuffle_"))
+    else {
+        return Rotation::Daily;
+    };
+    let Some(every) = id.strip_prefix("shuffle_every_") else { return Rotation::Daily };
+    let (count, unit) = match every.split_once('_') {
+        Some((n, unit)) if n.bytes().all(|b| b.is_ascii_digit()) => {
+            (n.parse::<i64>().unwrap_or(1), unit)
+        }
+        _ => (1, every),
+    };
+    let unit = unit.trim_end_matches('s');
+    let minutes = match unit {
+        "second" => 1,
+        "minute" => count,
+        "hour" => count.saturating_mul(60),
+        _ => return Rotation::Daily,
+    };
+    match minutes {
+        60 => Rotation::Hourly,
+        15 => Rotation::QuarterHour,
+        m if m >= 1_440 => Rotation::Daily,
+        m => Rotation::Minutes(m.max(1)),
+    }
+}
+
 /// Runs the Shuffle ops: `dailyPick` (`{t, zone}`: the day's work, its index, the day number and
 /// the next day's start), `dailyRotation` (the ids), `dailyStride` (`{count}`),
 /// `rotationParse` (`{rotation}`, a string or a number of minutes: its raw value or null),
 /// `rotationPick` (`{rotation, t, zone, count?}`: the period, index of `count` pictures (the
-/// rotation's size by default), the shuffled work and the next turn).
+/// rotation's size by default), the shuffled work and the next turn), `desktopShuffle`
+/// (`{options}`: the macOS desktop folder's shuffle as a rotation's raw value, [`desktop_shuffle`]).
 pub fn call(name: &str, request: &Value) -> OpResult {
     match name {
+        "desktopShuffle" => {
+            #[derive(Deserialize)]
+            struct R {
+                #[serde(default)]
+                options: Vec<String>,
+            }
+            let r: R = parse(request)?;
+            reply(&desktop_shuffle(&r.options).raw())
+        }
         "dailyPick" => {
             let r: At = parse(request)?;
             reply(&json!({

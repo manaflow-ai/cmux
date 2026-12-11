@@ -10,9 +10,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::cli::orchestrate::expand_session_key;
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// Archive (`archived`) or unarchive each of `sessions` (names, ids, `host/name`).
@@ -77,6 +77,6 @@ pub(crate) fn render(rows: &[Value]) -> String {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "archive_tests.rs"]
 mod tests;

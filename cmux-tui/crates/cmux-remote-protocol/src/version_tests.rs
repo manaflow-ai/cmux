@@ -15,6 +15,26 @@ fn the_window_keeps_n_minus_1() {
 }
 
 #[test]
+fn frames_interoperate_only_when_each_side_decodes_the_others_newest() {
+    // Same build.
+    assert!(ProtocolRange::ours().frames_interoperate(ProtocolRange::ours()));
+    // A pre-range peer that names exactly our version.
+    assert!(ProtocolRange { min: 5, max: 5 }.frames_interoperate(ProtocolRange::exactly(5)));
+    // N+1 with floor N against N: N cannot decode N+1's frames, so no link yet, even though the
+    // ranges overlap (frames encode at max).
+    assert!(
+        !ProtocolRange { min: 5, max: 5 }.frames_interoperate(ProtocolRange { min: 5, max: 6 })
+    );
+    assert!(
+        !ProtocolRange { min: 5, max: 6 }.frames_interoperate(ProtocolRange { min: 5, max: 5 })
+    );
+    // Both decode 5..=6 but one encodes 6: still fine, each holds the other's max.
+    assert!(ProtocolRange { min: 5, max: 6 }.frames_interoperate(ProtocolRange { min: 6, max: 6 }));
+    // No overlap at all.
+    assert!(!ProtocolRange { min: 5, max: 5 }.frames_interoperate(ProtocolRange::exactly(4)));
+}
+
+#[test]
 fn an_older_peer_still_in_range_speaks_its_version() {
     let ours = ProtocolRange { min: 4, max: 6 };
     assert_eq!(ours.negotiate(ProtocolRange::exactly(5)), Ok(5));

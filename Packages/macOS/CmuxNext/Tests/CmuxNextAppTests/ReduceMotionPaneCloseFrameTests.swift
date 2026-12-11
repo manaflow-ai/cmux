@@ -81,6 +81,51 @@ struct ReduceMotionPaneCloseFrameTests {
         #expect(off.isEmpty, "\(off.count) committed frames showed a terminal not at its pane's size after a Reduce Motion close: \(off)")
     }
 
+    /// Review of 0851aa7d (finding 1): a key press's mark on a terminal's wanted frame (`frameOwnership.keyResize`) stays
+    /// after the press lands. A Reduce Motion close right after it draws the kept terminals' sizes ahead, render only,
+    /// and the mark the press left made such a size a key resize's: its grid went to the program in the close's turn,
+    /// before the close showed. p1 | p2 | p3, Reduce Motion: Ctrl-Shift-L on p2 (its divider with p3 moves right, p3
+    /// shrinks), the press shows and lands, then p2 closes as `PaneController.showPaneClose` does.
+    @Test func aReduceMotionCloseRightAfterAKeyResizeSendsNoGridBeforeItShows() async throws {
+        let screen = try await ThreePanes()
+        defer { screen.close() }
+        let presenter = TerminalFramePresenter.forWindow(screen.window)
+        let kept = [0, 2]
+        try #require(PaneResize.press("p2", .right, model: screen.model, view: screen.root), "Ctrl-Shift-L on p2 moved nothing")
+        await TerminalKeyResizeFrameTests.commit() // the key's turn, its presenter pass and its commit
+        for _ in 0..<4 { await Self.frame(screen) }
+        let landed = await Self.commits(screen, seconds: 2) { screen in
+            screen.sessions.allSatisfy { session in
+                let view = session.surfaceView, owner = view.frameOwnership
+                return owner.inFlight == nil && owner.ahead == nil && owner.pendingAhead == nil && !view.isGridReportPending
+                    && !presenter.isWaiting(view)
+            }
+        }
+        try #require(landed, "SETUP: the key press's sizes did not land, or a grid of theirs still waits")
+        let marked = kept.filter { screen.sessions[$0].surfaceView.frameOwnership.keyResize }
+        try #require(!marked.isEmpty, "SETUP: no kept terminal's frame carries the key press's mark")
+
+        let reports = TerminalSurfaceView.gridReports
+        try #require(screen.model.showPaneClose("p2") != nil, "the close of p2 was not shown")
+        screen.root.syncWithModel()
+        await TerminalKeyResizeFrameTests.commit() // the close's turn: its presenter pass, then its commit
+        _ = await Self.commits(screen, seconds: 1) { screen in
+            kept.allSatisfy { terminal in
+                let view = screen.sessions[terminal].surfaceView, state = view.hostFrame(present: false)
+                return view.frameOwnership.ahead == nil || state == GHOSTTY_HOST_FRAME_READY || state == GHOSTTY_HOST_FRAME_SHOWN
+            }
+        }
+        #expect(TerminalSurfaceView.gridReports == reports,
+                "a Reduce Motion close after a key press sent \(TerminalSurfaceView.gridReports - reports) grids before it showed (p\(marked.map { $0 + 1 }) marked by the press): a snap's grid goes at its landing")
+    }
+
+    /// One stepped frame: the tick, its layout pass and its commit.
+    static func frame(_ screen: ThreePanes) async {
+        _ = screen.root.advanceFrame(1.0 / 120)
+        screen.root.layoutSubtreeIfNeeded() // sync-layout: the stepped frame's own layout pass, as the frame tick runs it
+        await TerminalKeyResizeFrameTests.commit()
+    }
+
     static func text(_ size: CGSize) -> String { "\(size.width)x\(size.height)" }
 
     /// Commits until `done` holds (checked before each commit, at most `seconds`), with no frame tick between.

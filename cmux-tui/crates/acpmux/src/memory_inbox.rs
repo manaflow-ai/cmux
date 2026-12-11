@@ -27,6 +27,10 @@ pub const HEADING: &str = "## Learned in chats";
 const MAX_FILE: u64 = 512 * 1024;
 /// The most dismissed facts kept per folder.
 const MAX_DISMISSED: usize = 200;
+/// The most learned facts one wrap-up may offer.
+pub(crate) const WRAP_UP_MAX_LEARNED: usize = 3;
+/// The most characters kept from one learned fact.
+pub(crate) const WRAP_UP_MAX_FACT: usize = 200;
 
 /// The facts a wrap-up's arguments carry: trimmed, one line each, at most three.
 pub fn learned_facts(args: &Value) -> Vec<String> {
@@ -47,7 +51,7 @@ pub fn learned_facts(args: &Value) -> Vec<String> {
         .filter_map(Value::as_str)
         .map(clean_fact)
         .filter(|f| !f.is_empty())
-        .take(crate::acpmux_mcp::WRAP_UP_MAX_LEARNED)
+        .take(WRAP_UP_MAX_LEARNED)
         .collect()
 }
 
@@ -55,7 +59,7 @@ pub fn learned_facts(args: &Value) -> Vec<String> {
 fn clean_fact(fact: &str) -> String {
     let line = fact.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
     let line = line.trim_start_matches(['-', '*', '•']).trim();
-    line.chars().take(crate::acpmux_mcp::WRAP_UP_MAX_FACT).collect()
+    line.chars().take(WRAP_UP_MAX_FACT).collect()
 }
 
 /// What makes a turn one that taught something: a correction from the person, or a command that
@@ -412,6 +416,6 @@ pub fn take(session: &str) -> bool {
     SIGNALS.lock().unwrap_or_else(|e| e.into_inner()).remove(session).is_some_and(|s| s.taught())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "memory_inbox_tests.rs"]
 mod tests;

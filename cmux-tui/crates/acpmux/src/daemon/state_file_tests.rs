@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_rest)]
 //! Tests of `daemon.rs`: its state files and readiness line.
 use super::*;
 

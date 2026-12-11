@@ -103,6 +103,7 @@ struct Setup {
     /// off). The window server shows a commit about one refresh late, so key to screen halves at
     /// 120 Hz; the mode is this process's only and goes back when it exits.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     raise_refresh: bool,
 }
 

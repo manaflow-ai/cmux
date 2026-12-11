@@ -91,7 +91,7 @@ class ResolveTest(unittest.TestCase):
     def test_missing_inputs_fail_without_a_call(self) -> None:
         env = {k: v for k, v in os.environ.items() if k not in ("REPO", "PR", "SHA", "GH_TOKEN", "GITHUB_OUTPUT")}
         out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/ci/ios_fast_dispatch.py"), "resolve"],
-                             env=env, capture_output=True, text=True)
+                             env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 1)
         self.assertIn("::error", out.stdout)
 
@@ -157,6 +157,14 @@ class WorkflowTest(unittest.TestCase):
         mine_co = self.jobs["ios-fast-status"]["steps"][0]["with"]["sparse-checkout"].split()
         theirs_co = self.router["ios-fast-status"]["steps"][0]["with"]["sparse-checkout"].split()
         self.assertEqual(mine_co, theirs_co)
+
+    def test_a_failure_post_fails_its_row(self) -> None:
+        # cmux#65265: `ios fast verdict` FAILURE beside `ios fast verdict status` SUCCESS. The row mirrors a failure.
+        for jobs in (self.jobs, self.router):
+            run = next(s for s in jobs["ios-fast-status"]["steps"] if s.get("name") == "Post the verdict")["run"]
+            post = run.index('ios_fast_verdict.py status "$state" "$desc"')
+            self.assertIn('if [ "$state" = failure ]; then', run[post:])
+            self.assertIn("exit 1", run[post:])
 
     def test_a_resolved_head_always_gets_a_post(self) -> None:
         cond = gh_expr.condition(self.jobs["ios-fast-status"]["if"])

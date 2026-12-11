@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leo's checkout-429 order: a nightly makes 0 github.com git fetches.
 
-A job on an owned runner label (the cmux-gcp-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
+A job on an owned runner label (the cmux-need-xl and cmux-need-secret-nightly Linux runners and the glaeda Macs) has the host's cmux mirror.
 Each actions/checkout of this repo in such a job must come after a ./.github/actions/mirror-checkout step and be
 gated on that step's `served` output, so the checkout from github.com runs only as the fallback. The job must also
 bring the action from the mirror first and drop any borrowed .git at its end.
@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-LABEL = re.compile(r"cmux-gcp-nightly-(jit-)?x64|glaeda-")
+LABEL = re.compile(r"cmux-need-(?:secret-nightly|xl)|glaeda-")
 # Not converted yet: name each with its reason. An entry here is a known github.com fetch on an owned label.
 PENDING = {
     "cmux-next-ios-kit.yml": "iOS workflow, held by the iOS merge pause",
@@ -119,6 +119,13 @@ def main() -> int:
                 if (str(got.get("ref", "")) != str(want.get("ref", "")) or norm(got.get("path") or ".") != norm(want.get("path") or ".")
                         or norm(got.get("sparse")) != norm(want.get("sparse-checkout"))):
                     failures.append(f"{where}: step {k}'s mirror step serves other ref, path or sparse paths than the checkout")
+                # A fallback that fetches history (fetch-depth 0) means later steps run git; a sparse serve without
+                # keep-git leaves no .git (cmux-tui-tree-request.yml, job 142050009756: every request refused).
+                # Non-cone patterns (a glob or a "!" exclude) cannot take keep-git's cone sparse-checkout; skip them.
+                if (got.get("sparse") and str(want.get("fetch-depth", "1")) == "0"
+                        and not any(c in str(got.get("sparse")) for c in "*?[!")
+                        and str(got.get("keep-git", "")).lower() != "true"):
+                    failures.append(f"{where}: step {k} keeps git history but its sparse mirror step has no keep-git: true")
                 gated.add(k)
             if not any(s.get("name") == "Drop the mirror-borrowing git store" and "always()" in str(s.get("if", ""))
                        for s in steps) and (any(not (steps[k].get("with") or {}).get("sparse-checkout") for k in checkouts)

@@ -106,7 +106,8 @@ pub(super) async fn tick(
         Ok(body) => body,
         Err(why) => return BundleOutcome::NotRead(why),
     };
-    let bundle = match patch_bundle::verify(&body, keys, target, base, now) {
+    let ratchet = home.join("pq-ratchet.json");
+    let bundle = match patch_bundle::verify_at(&body, keys, target, base, now, Some(&ratchet)) {
         Ok(bundle) => bundle,
         Err(why) => return BundleOutcome::Refused(why),
     };
@@ -173,6 +174,6 @@ pub(crate) fn daemon_probe(
     status_gap(&status).map_or(Ok(()), Err)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_self_update_bundle_tests.rs"]
 mod tests;

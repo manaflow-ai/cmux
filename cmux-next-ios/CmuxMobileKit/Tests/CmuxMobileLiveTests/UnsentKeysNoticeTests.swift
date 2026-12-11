@@ -51,16 +51,14 @@ final class UnsentKeysClock {
 
         /// The link drops: the session is detached.
         func dropLink() async throws {
-            await channels.last?.close(code: "link_closed", reason: "outage")
-            try await UnsentKeysNoticeTests.waitUntil { !session.isAttached }
+            try await linkDrops(channels, under: session, reason: "outage")
             #expect(!session.isAttached)
         }
 
-        /// The Mac stays offline past the hold limit (the reconnect gave up), then the link is back.
+        /// The outage outlasts the hold limit, then the link is back.
         func reattachAfterTheHold() async throws {
-            session.setMacOffline(true)
             clock.now += DaemonTerminalSession.inputHoldLimit + 1
-            session.setMacOffline(false)
+            channels.restoreLink()
             session.reconnect()
             try await UnsentKeysNoticeTests.waitUntil { session.isAttached }
             #expect(session.isAttached)
@@ -80,9 +78,9 @@ final class UnsentKeysClock {
     static let deadline: Double = 30
 
     static func waitUntil(_ seconds: Double = deadline, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(seconds * 1000)))
-        while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline
+        var deadline = AwakeDeadline(.milliseconds(Int(seconds * 1000)))
+        while !condition(), deadline.hasTimeLeft() {
+            try await Task.sleep(for: .milliseconds(10)) // test: polls the screen until a deadline of awake time
         }
     }
 
@@ -101,9 +99,7 @@ final class UnsentKeysClock {
             if channels.last == nil {
                 try await Task.sleep(for: .seconds(2)) // test: a slow first attach
             }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+            return DaemonClient(channel: try await channels.open(on: link))
         }
         let clock = UnsentKeysClock()
         session.now = { clock.now }
@@ -180,10 +176,8 @@ final class UnsentKeysClock {
     }
 
     /// (b) Keys the person typed while the Mac was unreachable, dropped past
-    /// the hold: they never run, and nothing is said (Leo, 2026-11-23:
-    /// "remove the 'Keys typed while your Mac was unreachable were not sent.'
-    /// banner ... things just work").
-    @Test func keysTypedDuringAnOutageAreDroppedSilently() async throws {
+    /// the hold: the notice says so, and they never run.
+    @Test func keysTypedDuringAnOutageSayTheyWereNotSent() async throws {
         let rig = try await Self.makeRig()
         defer { rig.close() }
         try await rig.dropLink()
@@ -192,7 +186,8 @@ final class UnsentKeysClock {
         rig.screen.surface.perform([.text("ls")])
         try await rig.reattachAfterTheHold()
 
-        try await Task.sleep(for: .milliseconds(200)) // test: the drop's event reaches the screen
+        try await Self.waitUntil { rig.model.composerNotice != nil }
+        #expect(rig.model.composerNotice == TerminalConnectionState.inputNotSentNotice)
         #expect(rig.sent == sentBefore, "keys typed in the outage ran after it")
     }
 

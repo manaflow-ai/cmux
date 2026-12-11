@@ -190,11 +190,24 @@ async fn a_refused_ssh_login_is_not_redialed_in_a_loop_while_a_chat_asks() {
 /// while a chat asks, at least once per `Backoff::CAP`, where a refused login waits minutes. Not
 /// once a second: since #64248 a wanted peer that keeps failing backs off to
 /// `Backoff::WANTED_SLOW_CAP`, and past `WANTED_OUTAGE_FOR` asks no longer cut the wait (dozens
-/// of unreachable saved peers redialed each second held the daemon at 130-220% CPU).
+/// of unreachable saved peers redialed each second held the daemon at 130-220% CPU). The first
+/// `Backoff::WANTED_FAST_OUTAGE` of an outage still redials within a second (#69670: a network
+/// back after a minute is back on the next try), so the slow pace is counted past it.
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_peer_a_chat_asks_for_keeps_redialing_but_not_each_second() {
-    let dials = dials_while_asked(5, 10, false).await;
+    let attempts = asked_attempts(5, 10, test_dial::refuse_all).await;
     let least = (600 / Backoff::CAP.as_secs()) as usize;
+    let dials = attempts.len();
     assert!(dials >= least, "{dials} dials in 10 minutes while asked, under {least}");
-    assert!(dials < 90, "{dials} dials in 10 minutes while asked: about one a second");
+    let start = attempts[0].0;
+    let fast = Backoff::WANTED_FAST_OUTAGE;
+    let late = attempts.iter().filter(|a| a.0 - start > fast + TICK).count();
+    // Each wait past the young outage is drawn from the upper half of `WANTED_SLOW_CAP`.
+    let span = Duration::from_secs(600) - fast;
+    let most = (span.as_secs() / (Backoff::WANTED_SLOW_CAP.as_secs() / 2)) as usize + 1;
+    assert!(
+        late <= most,
+        "{late} dials in the {span:?} past the first {fast:?} of the outage while asked: \
+         about one a second ({dials} in all)"
+    );
 }

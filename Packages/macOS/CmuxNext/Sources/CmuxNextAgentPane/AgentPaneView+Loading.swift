@@ -77,8 +77,10 @@ public final class AgentPaneLoadingView: NSView {
     private var revealWaiters: [() -> Void] = []
     /// While it fades out over the page, clicks and scrolls go to the page.
     private var leaving = false
-    #if DEBUG || CMUX_BENCH_HOOKS
+    /// Whether it is fading out. Release reads it too: a new document during the fade gets the cover
+    /// (AgentPaneView+DocumentCover.swift).
     var isLeaving: Bool { leaving }
+    #if DEBUG || CMUX_BENCH_HOOKS
     /// Whether the give-up (``giveUpWhenSeenUnpainted(_:)``) is still armed.
     var awaitsGiveUp: Bool { onGiveUp != nil || waitsForDocument }
     /// Whether the mark's delay runs: a timer that will wake the main thread and put the mark in this view.
@@ -288,19 +290,19 @@ extension AgentPaneView {
     /// frame, and the pane stays clear above it. No effect once the page has painted.
     public var showsLoadingState: Bool {
         get { loadingView.superview != nil && !loadingView.isHidden }
-        set { if !model.hasPainted { loadingView.setShown(newValue) } }
+        set { if !model.hasPainted, !(model.newTab != nil && model.hasBootPainted) { loadingView.setShown(newValue) } }
     }
 
     /// Shows the loading state over a page that has not painted; the page's first frame ends it.
     func beginLoadingState(openKind: AgentPaneOpenTiming.Kind = .cold) {
-        guard !model.hasPainted else { return }
+        guard !model.hasPainted, !(model.newTab != nil && model.hasBootPainted) else { return }
         beginOpenTiming(kind: openKind)
         pageContent.alphaValue = 0
-        loadingView.frame = topBar.contentFrame(in: bounds)
+        loadingView.frame = AgentPaneTabRow.belowTabRowFrame(topBar.contentFrame(in: bounds), in: bounds, cover: tabRowCoverHeight, isFlipped: isFlipped)
         addSubview(loadingView, positioned: .above, relativeTo: nil)
         themeLoadingState(themeTokens)
         loadingView.showMarkLater()
-        model.whenPainted { [weak self] in self?.endLoadingState() }
+        model.whenBootShowsOrPainted { [weak self] in self?.endLoadingState() }
         loadingView.pageIsAlive = { [weak self] in self?.model.hasHandshake ?? false }
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.bind(view: self, page: page, surface: { [weak self] in self?.traceSurface ?? .gone },
@@ -312,7 +314,9 @@ extension AgentPaneView {
     /// The page shows and the loading state goes (``AgentPaneLoadingView/leave(over:fades:)``).
     func endLoadingState() {
         endOpenTiming()
-        ground.isHidden = false // a picture that stood in below (``standOverPicture()``) ends with the page's paint
+        // The ground paints again with the page, unless a picture of the chat still stands in below
+        // (``standOverPicture()``): it comes back when that picture goes (``pictureBelowWent()``).
+        if !ground.standsOverPicture { ground.isHidden = false }
         #if DEBUG || CMUX_BENCH_HOOKS
         // The handshake's painted answer ends the loading state in the same turn.
         ChatOpenTrace.shared.mark(.panePainted, view: self)
@@ -327,6 +331,8 @@ extension AgentPaneView {
         // render (rAF, then a task), so its frame is in by that turn. Keep the ordinary fade for
         // the watchdog, which has no drawn-frame report.
         let replacesSavedFrame = loadingView.isHidden && model.pageReportedPaint
+        // Over a picture of the chat, the picture comes up over the page first (``whenPageShowsOverPicture(_:)``).
+        if ground.standsOverPicture { ground.pageShowsNow() }
         loadingView.leave(over: pageContent,
                           fades: !replacesSavedFrame && Self.pageFades(hasNewTab: model.newTab != nil, isVisible: isOpaqueUpToItsWindow,
                                                                        fromKeptTail: model.paintedFromKeptTail,

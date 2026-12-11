@@ -10,7 +10,8 @@
 #     registry), the path the ios-kit step builds the kit in; its SourcePackages are the resolved SwiftPM checkouts,
 #     so a warm slot skips the package update (-skipPackageUpdates) and reads only Package.resolved's versions.
 #   - CmuxMobileLinkFFI.xcframework (gitignored): reused when its stamp names this tree's FFI key and the framework
-#     was not rewritten since; else scripts/ci/ios_link_ffi.sh (the build fleet's copy, or this Mac builds it).
+#     was not rewritten since; else scripts/ci/ios_link_ffi.sh --simulator-only (the build fleet's full copy, or this
+#     Mac builds the simulator slice alone: every test and build here is for the simulator).
 #   - xcodegen: the pinned release cmux-next-ios-sim.sh uses, checksum-verified, in the runner's tool cache.
 #
 #   PLAN='{"tests":["CmuxMobileShellTests"],"build":false,"app":false}' bash scripts/ci/ios_fast_verdict.sh
@@ -109,11 +110,11 @@ trap linux_stop EXIT
 linux_start
 
 # --- CmuxMobileLinkFFI.xcframework -------------------------------------------------------------------------------
-# The kit tests need an iOS 26 iPhone simulator. A Mac without one failed the kit at once, but the job still fetched
+# The kit tests need an iPhone simulator (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest). A Mac without one failed the kit at once, but the job still fetched
 # the FFI and built the app cold until its 40 min limit cancelled it, a cancel, not a red (jobs 141164860816,
 # 141182027021, 2026-11-29). With tests planned, the verdict fails here, in seconds, with the cause.
 if [[ -n "$tests" ]] && ! python3 -I scripts/ci/ios_sim_udid.py >/dev/null; then
-  echo "::error title=iOS fast verdict::no available iOS 26 iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
+  echo "::error title=iOS fast verdict::no available iPhone simulator on ${RUNNER_NAME:-this Mac}; the kit tests ($tests) cannot run here"
   exit 1
 fi
 
@@ -128,7 +129,9 @@ if [[ -n "$key" && -f "$xcf/Info.plist" && -f "$stamp" && "$(cat "$stamp")" == "
 else
   rm -f "$stamp"
   (cd cmux-next-ios/rust && rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal) || exit 1
-  bash scripts/ci/ios_link_ffi.sh 8 || exit 1
+  # The simulator slice is all this verdict runs: a Mac fallback skips the device slice and the host library build
+  # (run 46454351608 built all four in 22 min and hit the job limit before its tests finished).
+  bash scripts/ci/ios_link_ffi.sh 8 --simulator-only || exit 1
   # A Mac build rewrites the bindings, and they still typecheck when stale, so check them against the checked-in
   # copy here as ci/steps.toml's ios-kit steps do. Without this, a PR whose full ios job is skipped passes with stale
   # bindings and turns base red (cmux#62170: pane_filter_default checksum 6491 vs 37152, fixed by #64446).
@@ -142,7 +145,7 @@ fi
 phase "FFI ($ffi_how)" $((SECONDS - t))
 
 status=0
-# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-fast-verdict-seed.yml's warm
+# A hosted Mac has no slot: CMUX_IOS_FAST_DD_ROOT (pr-pipeline.yml, restored from ios-link-ffi-cache-seed.yml's seed's warm
 # DerivedData) holds the kit's (kit/) and the app's (app/) DerivedData; unset, both start empty under $tmp.
 dd_root="${CMUX_IOS_FAST_DD_ROOT:-}"
 if [[ -n "${CMUX_DERIVED_DATA_SLOT:-}" ]]; then
@@ -180,7 +183,7 @@ app_verdict() {
 
 # --- the kit: the changed targets' tests, or its test bundle built ------------------------------------------------
 kit() {
-  local t=$SECONDS status=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
+  local t=$SECONDS status=0 built=0 udid bundle test_exit=0 failed_file failed_ids rerun_only id
   udid="$(python3 -I scripts/ci/ios_sim_udid.py)" || return 1
   bundle="$tmp/ios-fast.xcresult"
   rm -rf "$bundle"
@@ -193,6 +196,7 @@ kit() {
     # build alone can pass 900 s, and a bound over build and tests killed a run that never started a test (cmux#59376,
     # run 46168068598: SWBBuildService still compiling at 900 s, "no test was in flight"). The job's ceiling bounds it.
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}" "${only[@]}") || status=1
+    (( status )) || built=1
     phase "kit build for testing ($tests)" $((SECONDS - t))
     # A bound on the test run only: a hung test (no Swift Testing time limit) used to hold the verdict to the
     # job's 40 min ceiling. The stall window below catches a hang; the total is a backstop above the longest healthy
@@ -248,7 +252,13 @@ if counts.get("Passed"):
     # 2026-11-29; NOW's false reds). Only a test failure: a hang or a timeout (the watchdog's 124, a signal's 128+)
     # stays red, and so do more than IOS_FAST_FLAKE_RERUN_MAX failed cases. A pass prints a warning naming each one,
     # so a flaky test stays visible; a second failure is the verdict.
-    mapfile -t failed_ids < "$failed_file"
+    # A read loop, not mapfile: the Macs run /bin/bash 3.2, which has no mapfile, and under set -u the array it never
+    # filled crashed the verdict after real failures ("mapfile: command not found", then "failed_ids: unbound
+    # variable", cmux#70817 run 46566464554), hiding which tests failed.
+    failed_ids=()
+    if [[ -s "$failed_file" ]]; then
+      while IFS= read -r id || [[ -n "$id" ]]; do [[ -n "$id" ]] && failed_ids+=("$id"); done < "$failed_file"
+    fi
     if (( test_exit > 0 && test_exit < 124 )) && (( ${#failed_ids[@]} >= 1 &&
       ${#failed_ids[@]} <= ${IOS_FAST_FLAKE_RERUN_MAX:-3} )); then
       rerun_only=()
@@ -267,6 +277,16 @@ if counts.get("Passed"):
         status=0
       fi
       phase "kit rerun of the failed cases" $((SECONDS - t))
+    fi
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the plan
+    # selects them: beside the other @MainActor suites their frames measured those suites' work too (T43). The same
+    # products; none selected is a pass with one line. A built kit only: a failed build ran no test.
+    if (( built )); then
+      t=$SECONDS
+      (cd cmux-next-ios/CmuxMobileKit && python3 -I "$GITHUB_WORKSPACE_ROOT/scripts/ci/ios_kit_measured_alone.py" run \
+        --result "$tmp/ios-fast-measured.xcresult" --timeout 600 --summary "$summary" "${only[@]}" -- \
+        xcodebuild test-without-building "${common[@]}") || status=1
+      phase "kit tests measured alone" $((SECONDS - t))
     fi
   else
     (cd cmux-next-ios/CmuxMobileKit && xcodebuild build-for-testing "${common[@]}") || status=1

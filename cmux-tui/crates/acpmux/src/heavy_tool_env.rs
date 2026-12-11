@@ -136,6 +136,6 @@ pub(crate) fn for_session(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "heavy_tool_env_tests.rs"]
 mod tests;

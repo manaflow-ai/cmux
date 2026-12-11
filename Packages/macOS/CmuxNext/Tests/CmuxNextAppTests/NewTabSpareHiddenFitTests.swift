@@ -13,7 +13,8 @@ import Testing
 /// (`fitSettle`); a key resize's spring outlasts that, so the fit (a hidden web page laid out at the new size,
 /// `PageOffscreenParking.fit`) ran in a motion frame: 3.6 ms of main thread in the p99 frames of the 4-terminal key resize
 /// (Time Profiler of job ed08902c). A spare that keeps its old size instead shows no cover on the next Cmd-T (review of
-/// #36266). Now the spare takes its pane's size in one background fit once the window's layout is still.
+/// #36266). Now the spare takes its pane's size in one background fit once the app rested (`AgentPaneParkedSpares`: the pool's
+/// quiet after the last layout change, with no input, open or layout motion under way).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"),
                   .closesItsWindows)
 struct NewTabSpareHiddenFitTests {
@@ -62,7 +63,7 @@ struct NewTabSpareHiddenFitTests {
             }
             #expect(sawMotion, "no frame of the springs was seen")
             #expect(sizesInMotion.isEmpty, "the hidden spare was laid out while the layout moved: \(start) -> \(sizesInMotion); \(steps)")
-            try await PasswordManagerRouteTests.until({ spare.frame.size == NewTabSparePool.newTabContentSize(in: pane) }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ spare.frame.size == NewTabSparePool.newTabContentSize(in: pane) }, within: .seconds(6),
                                                       report: { "after the landing the spare is \(spare.frame.size), its pane's content is \(NewTabSparePool.newTabContentSize(in: pane)); \(steps)" })
         }
     }
@@ -93,7 +94,7 @@ struct NewTabSpareHiddenFitTests {
             content.layoutSubtreeIfNeeded()
             let size = NewTabSparePool.newTabContentSize(in: pane)
             try #require(size != spare.frame.size, "the pane kept the spare's size (\(size)): nothing to follow")
-            try await PasswordManagerRouteTests.until({ spare.frame.size == size }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ spare.frame.size == size }, within: .seconds(6),
                                                       report: { "the spare is \(spare.frame.size), its pane's content is \(size)" })
             let openings = pool.openings.count
             if !used {
@@ -150,7 +151,7 @@ struct NewTabSpareHiddenFitTests {
                 note()
             }
             let final = NewTabSparePool.newTabContentSize(in: pane)
-            try await PasswordManagerRouteTests.until({ note(); return spare.frame.size == final }, within: .seconds(2),
+            try await PasswordManagerRouteTests.until({ note(); return spare.frame.size == final }, within: .seconds(6),
                                                       report: { "the spare is \(spare.frame.size), its pane's content is \(final)" })
             #expect(sizes.count == 2, "the hidden spare was laid out \(sizes.count - 1) times for one series of steps: \(sizes)")
         }
@@ -171,14 +172,38 @@ struct NewTabSpareHiddenFitTests {
             let queue = FrameBatchQueue(owner: "NewTabSpareHiddenFitTests.still", budgeted: .background, on: services.mainWork)
             var ranInMotion = false
             var ran = false
-            #expect(services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user)), "the press was refused")
-            try await PasswordManagerRouteTests.until({ layout.isInLayoutMotion }, within: .seconds(2), report: { "the press did not spring" })
-            layout.whenStill("NewTabSpareHiddenFitTests.still", on: queue) {
-                ran = true
-                ranInMotion = layout.isInLayoutMotion
+            // The spring's own start and landing, as the layout says them (`observeLayoutMotion`), never a clock. The
+            // work is asked in the turn the motion starts, so it is held by this spring whatever the Mac's load.
+            var sprang = false
+            var landed = false
+            var askedInMotion = false
+            let motion = layout.observeLayoutMotion { moving in
+                if moving, !sprang {
+                    sprang = true
+                    askedInMotion = layout.isInLayoutMotion
+                    layout.whenStill("NewTabSpareHiddenFitTests.still", on: queue) {
+                        ran = true
+                        ranInMotion = layout.isInLayoutMotion
+                    }
+                } else if !moving, sprang {
+                    landed = true
+                }
             }
-            try await PasswordManagerRouteTests.until({ !layout.isInLayoutMotion }, within: .seconds(3), report: { "the press never landed" })
-            try await PasswordManagerRouteTests.until({ ran }, within: .seconds(2), report: { "the held work never ran after the landing" })
+            defer { motion.cancel() }
+            // A key resize moves nothing until the daemon has made the split's pane (`LayoutHandleMap.sendsNow`: the pane
+            // the app shows first names nothing there), so one press in the split's own turn is refused quietly and no
+            // spring starts: this row was red by that, where the suite's first row, whose key comes seconds after its
+            // split, sprang. The key is pressed again while the layout is still, until one press springs.
+            // Upper limits only: each wait ends at the layout's own word.
+            try await PasswordManagerRouteTests.until({
+                if !sprang, !layout.isInLayoutMotion {
+                    services.registry.perform("resizePaneLeft", invocation: ActionInvocation(origin: .user))
+                }
+                return sprang
+            }, within: .seconds(30), report: { "no press sprang: the key was refused until the wait ended" })
+            try #require(askedInMotion, "fixture: the work was asked while the layout was still, so no spring held it")
+            try await PasswordManagerRouteTests.until({ landed }, within: .seconds(30), report: { "the press never landed" })
+            try await PasswordManagerRouteTests.until({ ran }, within: .seconds(30), report: { "the held work never ran after the landing" })
             #expect(!ranInMotion, "the held work ran while the layout moved")
         }
     }

@@ -1,0 +1,108 @@
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { LocalDriver } from "../../control/src/drivers/local.ts";
+import { driverHandler } from "../../control/src/drivers/remote.ts";
+import type { MachineDriver } from "../../control/src/drivers/types.ts";
+import { buildWeb, EDGE_DIR, WEB_OUT } from "./build-web.ts";
+
+// The local edge stack, used by `bun run dev`, the tests and the bench:
+//   - the Worker and its Durable Objects in the platform's local simulator (`wrangler dev`);
+//   - a driver host: the local machine driver (child processes) served over HTTP, because
+//     the simulated edge runtime cannot spawn processes itself.
+
+export type EdgeStackOpts = {
+  port?: number; // default: a free port
+  dataDir: string; // object storage, machine homes
+  vars?: Record<string, string>; // Worker vars (CLOUD_TS_POOL, CLOUD_TS_API_TOKEN, …)
+  machineEnv?: Record<string, string>; // extra env for every local machine
+  watch?: boolean; // reload the Worker when a source file changes
+  quiet?: boolean;
+  noDriver?: boolean; // no machine driver at all (benches that never start a machine)
+  webBuilt?: boolean; // skip the web build (already done by the caller)
+};
+
+/** What the driver host was asked for: how a test sees a machine's boot (its link token, its env) and who owns it. */
+export type DriverCall = { method: string; args: unknown[] };
+export type EdgeStack = { url: string; port: number; driver: MachineDriver; calls: DriverCall[]; stop(): Promise<void> };
+
+async function freePort(): Promise<number> {
+  const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") });
+  const port = s.port!;
+  await s.stop(true);
+  return port;
+}
+
+let webBuild: Promise<unknown> | null = null;
+
+export async function startEdge(o: EdgeStackOpts): Promise<EdgeStack> {
+  mkdirSync(o.dataDir, { recursive: true });
+  if (!o.webBuilt || !existsSync(WEB_OUT)) await (webBuild ??= buildWeb());
+
+  const local = new LocalDriver(join(o.dataDir, "machines"));
+  const driver: MachineDriver = !o.machineEnv
+    ? local
+    : Object.assign(Object.create(local) as LocalDriver, {
+        create: (a: Parameters<LocalDriver["create"]>[0]) => local.create({ ...a, boot: { ...a.boot, env: { ...o.machineEnv, ...a.boot.env } } }),
+        resume: (id: string, boot: Parameters<LocalDriver["resume"]>[1]) => local.resume(id, { ...boot, env: { ...o.machineEnv, ...boot.env } }),
+      });
+  const handle = driverHandler(driver);
+  const calls: DriverCall[] = [];
+  const driverHost = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 120,
+    fetch: async (req) => {
+      const args = await req.clone().json().catch(() => null);
+      if (Array.isArray(args) && calls.length < 10_000) calls.push({ method: new URL(req.url).pathname.split("/").pop()!, args });
+      return (await handle(req)) ?? new Response("not found", { status: 404 });
+    },
+  });
+
+  const port = o.port ?? (await freePort());
+  const vars: Record<string, string> = { ...(o.noDriver ? {} : { CLOUD_TS_DRIVER_URL: `http://127.0.0.1:${driverHost.port}/driver` }), ...o.vars };
+  const wrangler = join(dirname(Bun.resolveSync("wrangler/package.json", EDGE_DIR)), "bin/wrangler.js");
+  const args = [
+    wrangler,
+    "dev",
+    "--ip=127.0.0.1",
+    `--port=${port}`,
+    `--inspector-port=${await freePort()}`,
+    `--persist-to=${join(o.dataDir, "state")}`,
+    "--show-interactive-dev-session=false",
+    `--log-level=${o.quiet ? "error" : "log"}`,
+    ...(o.watch ? [] : ["--live-reload=false"]),
+    ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`]),
+  ];
+  const env: Record<string, string | undefined> = { ...process.env, BUN_OPTIONS: undefined, WRANGLER_SEND_METRICS: "false", CI: "1", NO_COLOR: "1" };
+  const proc = Bun.spawn([Bun.which("node") ?? process.execPath, ...args], {
+    cwd: EDGE_DIR,
+    env,
+    stdout: o.quiet ? "ignore" : "inherit",
+    stderr: "inherit",
+  });
+
+  const url = `http://127.0.0.1:${port}`;
+  let stopped: Promise<void> | null = null;
+  const stop = () => (stopped ??= halt());
+  const halt = async () => {
+    proc.kill("SIGTERM");
+    await Promise.race([proc.exited, Bun.sleep(3000)]);
+    if (proc.exitCode === null) proc.kill("SIGKILL");
+    local.shutdown();
+    await driverHost.stop(true);
+  };
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    if (proc.exitCode !== null) throw new Error(`wrangler dev exited with ${proc.exitCode}`);
+    const ok = await fetch(`${url}/v1/health`)
+      .then((r) => r.ok)
+      .catch(() => false);
+    if (ok) break;
+    if (Date.now() > deadline) {
+      await stop();
+      throw new Error("the edge stack did not come up in 90 s");
+    }
+    await Bun.sleep(50);
+  }
+  return { url, port, driver, calls, stop };
+}

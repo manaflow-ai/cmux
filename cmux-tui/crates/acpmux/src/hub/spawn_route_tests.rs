@@ -859,19 +859,33 @@ async fn an_old_grok_caller_cannot_read_the_new_binding() {
 }
 
 #[test]
-fn delivered_endpoints_must_name_a_public_https_host() {
-    // #69330 moved the destination guard into `LaunchEndpoint::checked`: a public HTTPS host
-    // is delivered; a loopback, private or plain-HTTP one is refused before any spawn.
-    let request = |base: &str| {
-        let payload = json!({
+fn delivered_endpoints_launch_only_to_a_public_https_destination() {
+    // #69330 moved the destination guard into `LaunchEndpoint::checked`, which `parse` (the only
+    // way to build a credential, so a recovered grant too) applies: a public HTTPS host is taken,
+    // a private, loopback or plain-HTTP one is refused before any launch.
+    let payload = |base_url: &str| {
+        json!({
             "env": {crate::byo_endpoint::OPENAI_KEY_ENV: "fixture-endpoint-key"},
-            "endpoint": {"kind": "openai", "baseUrl": base, "models": ["model"]},
-        });
-        crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+            "endpoint": {"kind": "openai", "baseUrl": base_url, "models": ["model"]},
+        })
     };
-    assert!(request("https://8.8.8.8/v1").is_ok());
-    for refused in ["https://127.0.0.1/v1", "https://10.0.0.1/v1", "http://8.8.8.8/v1"] {
-        assert!(request(refused).is_err(), "{refused} was delivered");
+    // A public IP passes without requiring DNS or network access.
+    let public = payload("https://8.8.8.8/v1");
+    assert!(
+        crate::agent_credentials::requested(Some(&json!({"credentials": public})))
+            .unwrap()
+            .is_some()
+    );
+    for base_url in
+        ["https://10.0.0.1/v1", "https://127.0.0.1/v1", "https://localhost/v1", "http://8.8.8.8/v1"]
+    {
+        let payload = payload(base_url);
+        let error = crate::agent_credentials::requested(Some(&json!({"credentials": payload})))
+            .err()
+            .unwrap_or_else(|| panic!("{base_url} was accepted"));
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
+        let error = AgentCredential::parse(&payload).err().unwrap();
+        assert_eq!(error.data.unwrap()["reason"], "credentials.invalid", "{base_url}");
     }
 }
 
@@ -977,4 +991,37 @@ printf '%s\n' "$grant"
             );
         }
     }
+}
+
+#[tokio::test]
+async fn set_chat_route_rejects_disabled_routes() {
+    let root = tempfile::tempdir().unwrap();
+    let (hub, _) = fixture_for(root.path(), "claude", "direct-subscription", "active-sub");
+    let (dir, state) = routes::places(&*hub.config.read().await);
+    let mut disabled_file: routes::RouteFile = serde_json::from_value(json!({
+        "kind": "direct-subscription",
+        "families": ["claude"],
+        "disabled": true,
+    }))
+    .unwrap();
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, false).unwrap();
+
+    let session = hub
+        .new_session(NewRequest { cwd: Some(root.path().to_owned()), ..NewRequest::default() })
+        .await
+        .unwrap();
+    let err = hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap_err();
+    assert_eq!(err.data.unwrap()["reason"], "route.invalid");
+    assert!(err.message.contains("turned off"), "{}", err.message);
+    assert!(routes::bindings(&state).chats.get(&session.id).is_none());
+
+    // Re-enabling the route allows binding the chat to it.
+    disabled_file.disabled = false;
+    routes::add(dir.as_deref(), "disabled-route", &disabled_file, true).unwrap();
+    hub.set_chat_route(&session, Some("disabled-route".into()), false).await.unwrap();
+    assert_eq!(
+        routes::bindings(&state).chats.get(&session.id).map(String::as_str),
+        Some("disabled-route")
+    );
+    hub.shutdown_all().await;
 }
