@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48740216322",
+  "recorded_at": "2026-12-11T08:06:05Z",
+  "reason": "cmux-tui 55ff3ff8678a changes the image's cmux-tui (pinned 3e62ec4d56d8)",
+  "dry_run": false,
+  "cmux_tui": "55ff3ff8678a7cb3bdc79f078b4160ef46b0502c",
+  "fixes": [
+    {
+      "sha": "3595d29c70ed91c8f7a15b8fbb57e124dfea274f",
+      "mergedAt": "2026-12-10T22:58:07-08:00",
+      "subject": "cmux NEXT: point docs, share and pricing links at cmux NEXT's pages (#80046)"
+    },
+    {
+      "sha": "a14c733616164205ca01d6b991e2785bf5a515f0",
+      "mergedAt": "2026-12-11T06:50:10Z",
+      "subject": "cloud_config FFI test: the credentials decision carries session (null) since #70871 (#71962)"
+    },
+    {
+      "sha": "f88854eb9a8fc6c2305c27b34be7e9b13ee87f66",
+      "mergedAt": "2026-12-11T06:36:10Z",
+      "subject": "acpmux: session restart --cwd keeps the named folder; info names where a moved copy runs (#80036)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T08:06:05Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
