@@ -347,14 +347,23 @@ jobs:
           sparse-checkout-cone-mode: false
           # The helper scripts and Cargo workspaces are the complete source set for this job. Keeping the
           # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
+          # The helper crates also compile in files outside their trees (include_str!, build.rs reads):
+          # tests/test_nightly_pr_build.py lists them and fails when one is not in this set.
           sparse-checkout: |
             /.cargo/
             /.github/actions/runner-cargo-home/
             /.github/actions/setup-cmux-tui-rust/
             /Native/DiffSidecar/
             /Native/OptChat/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
             /cmux-next-ios/rust/
             /cmux-tui/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /schemas/chief-profile/
+            /schemas/settings/
+            /schemas/theme/
+            /schemas/transcript-look/
             /scripts/
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
