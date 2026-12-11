@@ -6294,8 +6294,6 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts
-
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
@@ -8013,8 +8011,6 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/cmux-next/lib
-
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
 
       - *ci-infra-scripts
@@ -8751,7 +8747,6 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
-            /scripts/ci/
       - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication
@@ -8845,8 +8840,15 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
       - *ci-infra-scripts
+      # Run 48712495851 (2026-12-11): the tick ask and the dispatch ran on github.token alone, whose installation hour
+      # was spent (HTTP 403 five times over 450 s), so the loop stopped. They now go out on the CI pool first, with the
+      # bot App and github.token as spares (gh_budget_wait.sh moves a 403 to the next pool at once), as
+      # wake-nightly-next-tick's dispatch does. Head reads stay on git ls-remote (no API quota).
+      - *mint-dispatch-pools
+      - *mint-dispatch-spare
       - *wait-through-github-api-rate-l
       - name: Ask the push group for the newest head
+        env: *dispatch-pools
         run: bash scripts/ci/nightly-steps/retry-ask-push-group.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-retry-nightly-next-1.md
