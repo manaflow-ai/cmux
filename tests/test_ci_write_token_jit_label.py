@@ -14,7 +14,8 @@ label's own switch variable; `=1` puts the job back on the Blacksmith selector a
 
 Where the switch is written out (goal linux-pickers-gone: no Linux `runs-on` reads a variable), the job names one
 one-job JIT label as a literal right after the fork branches, as on main (cmux#58325): cmux-need-secret for a
-token or key, cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
+token or key (cmux-need-secret-repair for a heavy one, so the owned hosts never book its memory for the light
+cmux-need-secret jobs: cmux-next-base-autofix.yml's autofix, 22.4 GiB), cmux-need-gate-control for untrusted input, cmux-need-gate-queue for the queue-management jobs
 only. A literal is never a persistent-pool label.
 
 A pr-control or gate literal may follow the overflow switch (`vars.CI_OVERFLOW_LINUX || 'cmux-need-gate-control'`)
@@ -52,7 +53,7 @@ SWITCHES = {
 # A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
 # label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
 LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
-                          r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
+                          r"'(cmux-need-(?:secret-repair|secret|gate-control|gate-queue|gate))' }}")
 QUEUE_LABEL = "cmux-need-gate-queue"
 QUEUE_WORKFLOWS: frozenset[str] = frozenset()
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
