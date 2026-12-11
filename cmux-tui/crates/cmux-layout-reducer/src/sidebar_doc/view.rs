@@ -64,7 +64,8 @@ pub struct ViewRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub key: String,
-    /// `section` for a header, else the body kind (`workspace`, `group`, ...).
+    /// `section` for a header, `app_section` for a titleless provider-owned section,
+    /// else the body kind (`workspace`, `group`, ...).
     pub kind: String,
     pub section: SectionId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -324,17 +325,20 @@ pub fn view(doc: &Doc, request: &ViewRequest) -> Vec<Row> {
         let header = section.shows_title
             && (section.kind.machine().is_none() || machine_count > 1)
             && (context.needle.is_none() || !body.is_empty());
-        if header {
+        // App sections own their body outside the document. Keep a row at their
+        // document position even without a header, so projection retains the band.
+        let app_section = matches!(section.kind, SectionKind::App { .. }) && context.needle.is_none();
+        if header || app_section {
             rows.push(Row {
                 key: section.id.clone(),
-                kind: "section".into(),
+                kind: if header { "section" } else { "app_section" }.into(),
                 section: section.id.clone(),
                 parent: None,
                 depth: 0,
                 item: None,
                 dimmed: false,
                 reference: None,
-                collapsed: section_collapsed,
+                collapsed: header && section_collapsed,
                 archived: false,
             });
         }

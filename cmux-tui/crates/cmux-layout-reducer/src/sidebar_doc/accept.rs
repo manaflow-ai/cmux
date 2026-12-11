@@ -232,7 +232,7 @@ pub fn drag_begin(doc: &Doc, rows: &[Row], items: &[String]) -> BTreeMap<String,
             );
             continue;
         }
-        let (sides, into) = if row.kind == "section" {
+        let (sides, into) = if matches!(row.kind.as_str(), "section" | "app_section") {
             (Err(Refusal::InvalidTarget), can_place(doc, &dragged, &row.section, None, &mut trees))
         } else {
             let sides = beside(&dragged, row.parent.as_deref()).and_then(|()| {
