@@ -1080,32 +1080,6 @@ TS_TIMEOUT_S = 600
 # webviews' install and whole-tree check took up to 360 s beside other steps (ci/steps.toml webviews-typecheck) and
 # ci-web.yml gave its job 15 minutes; a stopped typecheck fails, so it gets that bound here.
 TS_TIMEOUTS = {"webviews": 900}
-# A workspace whose setup installs into another routed workspace's directory runs after it, never beside it: the two
-# `npm ci` runs in cmux-tui/bindings/typescript raced (ENOTEMPTY on node_modules/typescript/lib, no tsc), the merge
-# went red, the base ran bindings alone and was green, and the gate called it "the change breaks it" (cmux#80967
-# run 48875037042, 2026-12-11).
-TS_AFTER: dict[str, tuple[str, ...]] = {"cmux-tui-frontends-web": ("cmux-tui-bindings-ts",)}
-
-
-def ts_waves(names: list[str]) -> list[list[str]]:
-    """NAMES in waves: a name waits for the TS_AFTER names routed with it; each wave runs in parallel."""
-    left, done, waves = list(names), set(), []
-    while left:
-        wave = [n for n in left if all(d in done or d not in names for d in TS_AFTER.get(n, ()))] or left[:1]
-        waves.append(wave)
-        done.update(wave)
-        left = [n for n in left if n not in done]
-    return waves
-
-
-def ts_run_all(root: Path, names: list[str]) -> dict[str, tuple[int, str, float]]:
-    """ts_typecheck of every name in ROOT, up to 4 at once, wave after wave (ts_waves)."""
-    from concurrent.futures import ThreadPoolExecutor
-    out: dict[str, tuple[int, str, float]] = {}
-    for wave in ts_waves(names):
-        with ThreadPoolExecutor(max_workers=min(4, len(wave))) as pool:
-            out.update(zip(wave, pool.map(lambda n: ts_typecheck(root, n), wave)))
-    return out
 
 
 def ts_route(paths: list[str] | None) -> list[str]:
@@ -1171,6 +1145,7 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
 
 
 def ts_check(args: argparse.Namespace) -> int:
+    from concurrent.futures import ThreadPoolExecutor
     names = [n for n in (args.workspaces or "").split(",") if n]
     unknown = [n for n in names if n not in TS_WORKSPACES]
     if unknown:
@@ -1180,7 +1155,8 @@ def ts_check(args: argparse.Namespace) -> int:
         log("ts check: no workspace routed")
         return 0
     repo = args.repo.resolve()
-    merged = ts_run_all(repo, names)
+    with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
+        merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
     # A stopped typecheck (124) fails whatever the base says (ts_judge), so its base is not typechecked: the two runs
     # together would pass the step's bound.
     red = [n for n in names if merged[n][0] not in (0, 124)]
@@ -1191,7 +1167,8 @@ def ts_check(args: argparse.Namespace) -> int:
                               capture_output=True, text=True, check=False)
         if made.returncode == 0:
             try:
-                based = ts_run_all(worktree, red)
+                with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
+                    based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
             finally:
                 # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],
