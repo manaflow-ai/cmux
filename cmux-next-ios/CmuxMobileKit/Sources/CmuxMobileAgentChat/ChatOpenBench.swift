@@ -411,7 +411,7 @@ public final class ChatOpenBench: NSObject {
         out["spans"] = windowTrace.spans
         out["counts"] = windowTrace.counts
         out["perf"] = perf.mapValues(Self.round)
-        out["events"] = Array(events.prefix(40))
+        out["events"] = Array(events.prefix(40)) + events.dropFirst(40).filter { $0.contains(" chat.stale ") || $0.contains(" chat.backFirst ") }
         if !windowNotes.isEmpty { out["seq"] = windowNotes }
         if let raw = ChatFrameSampler.take(from: windowStart, to: windowEnd) {
             out["profile"] = ChatFrameSampler.inclusive(raw, top: 60)
@@ -427,7 +427,9 @@ public final class ChatOpenBench: NSObject {
 
     @objc private func perfEvent(_ note: Notification) {
         guard measuring, let name = note.userInfo?["name"] as? String, let detail = note.userInfo?["detail"] as? String else { return }
-        events.append("\(Int((CACurrentMediaTime() - windowStart) * 1000)) \(name) \(detail.prefix(90))")
+        // The stale watch's lines are read whole (what a frame was behind on).
+        let keep = name.hasPrefix("chat.stale") || name.hasPrefix("chat.back") ? 320 : 90
+        events.append("\(Int((CACurrentMediaTime() - windowStart) * 1000)) \(name) \(detail.prefix(keep))")
     }
 
     @objc private func keyboard(_ note: Notification) {

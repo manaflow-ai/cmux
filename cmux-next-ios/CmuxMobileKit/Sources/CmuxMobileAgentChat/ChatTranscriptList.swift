@@ -2536,6 +2536,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if !offScreenPending { ChatPerfSignal.count("chat.offScreenHeld") }
         offScreenPending = true
         #if DEBUG
+        if Self.watchesStaleFrames, awayFrom == nil {
+            awayFrom = (appliedRevision, appliedTurnCount, CACurrentMediaTime())
+            backAt = nil
+        }
         watchForStaleFrames()
         #endif
     }
@@ -2549,6 +2553,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// there drew live rows from before the store's newest change.
     private var staleWatch: CADisplayLink?
     private var appliedRevision = 0
+    /// What the list last built from, and when: a frame counted behind the store's revision says
+    /// whether the turns it draws differ from the store's (`rows differ`) or the revision moved for
+    /// something the list does not draw (`rows same`).
+    private var appliedTurnCount = 0
+    private var appliedLast: AgentTurn?
+    private var appliedAt: CFTimeInterval = 0
+    /// Set when the page goes off screen and a change comes that it does not take, until its first
+    /// frame back on screen (`chat.backFirst`: what that frame drew against what the store held).
+    private var awayFrom: (revision: Int, turns: Int, at: CFTimeInterval)?
+    private var backAt: CFTimeInterval?
     private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
     /// `CMUX_MOBILE_STALE_WATCH=all`: the watch also runs after every change of a page on screen, so a run
     /// of a build that never rests its list off screen (the control) is counted by the same rule.
@@ -2570,7 +2584,24 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     @objc private func staleFrame() {
         let behind = appliedRevision != store.revision
-        if !surface.pageOffScreen, !behind, !offScreenPending {
+        // The first frame back on screen of a page that was away while its chat changed: is it the
+        // chat as it is now (`behind 0`, its newest turn in the list), and what it took in at once.
+        if let away = awayFrom, !surface.pageOffScreen {
+            let now = CACurrentMediaTime()
+            let since = backAt ?? now
+            backAt = since
+            let drawn = listIsDrawnOnScreen
+            if drawn || now - since > 2 {
+                awayFrom = nil
+                backAt = nil
+                let turns = source.turns()
+                let newest = turns.last.map { shownTurns[$0.id] != nil } ?? true
+                ChatPerfSignal.count(drawn ? "chat.backFirst" : "chat.backNotDrawn")
+                if behind || !newest { ChatPerfSignal.count("chat.backFirstBehind") }
+                ChatPerfSignal.event("chat.backFirst", "behind \(store.revision &- appliedRevision) took \(appliedRevision &- away.revision) turnsThen \(away.turns) turnsNow \(turns.count) newestShown \(newest) lastSame \(turns.last == appliedLast) drawn \(drawn) awayMs \(Int((since - away.at) * 1000)) afterShownMs \(Int((now - since) * 1000))")
+            }
+        }
+        if !surface.pageOffScreen, !behind, !offScreenPending, awayFrom == nil {
             staleWatch?.invalidate()
             staleWatch = nil
             return
@@ -2584,7 +2615,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         DispatchQueue.main.async { [weak self] in
             guard let self, self.appliedRevision != self.store.revision, self.listIsDrawnOnScreen else { return }
             ChatPerfSignal.count("chat.staleFrames")
-            ChatPerfSignal.event("chat.stale", "behind \(self.store.revision &- self.appliedRevision) offScreen \(self.surface.pageOffScreen)")
+            // What the frame was behind on: the turns the list built from against the store's now.
+            let turns = self.source.turns()
+            let same = turns.count == self.appliedTurnCount && turns.last == self.appliedLast
+            if !same { ChatPerfSignal.count("chat.staleRows") }
+            func bytes(_ turn: AgentTurn?) -> Int { turn.flatMap { try? JSONEncoder().encode($0) }?.count ?? 0 }
+            let detail = same ? "rows same" : "rows differ turns \(self.appliedTurnCount)>\(turns.count) lastBytes \(bytes(self.appliedLast))>\(bytes(turns.last))"
+            ChatPerfSignal.event("chat.stale", "behind \(self.store.revision &- self.appliedRevision) offScreen \(self.surface.pageOffScreen) \(detail) pending \(self.offScreenPending) rests \(self.restsOffScreen) reloadDue \(self.observedAtChange != self.storeChanges.value) sinceReloadMs \(Int((CACurrentMediaTime() - self.appliedAt) * 1000)) env \(self.lookup.layouts.environment != nil)")
         }
     }
     #endif
@@ -2686,6 +2723,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         appliedRevision = store.revision
         #endif
         var turns = source.turns()
+        #if DEBUG
+        if Self.watchesStaleFrames {
+            appliedAt = CACurrentMediaTime()
+            appliedTurnCount = turns.count
+            appliedLast = turns.last
+        }
+        #endif
         // A seek's page or the chat's first page is about to open the list: its first turns go in
         // at once, so their cards are waited for first (briefly; the rows on screen stay).
         if steady != nil, loaded, seekLands || topJump != nil, !store.isSeeking, landHolds(turns) { return }
