@@ -1796,6 +1796,19 @@ function Columns({
   }, [parked]);
   const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
   const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
+  // A chat whose CLI keeps one login on this Mac (acpmux's `addsAccounts` false: Antigravity, Gemini CLI,
+  // Grok, Cursor, OpenCode) has no second account to add or pick: another account is that CLI's own
+  // sign-in run again, which replaces its login (`agy acp --login` while signed in starts a new Google
+  // sign-in). Leo 2026-12-08: "apparently lawrence wasn't able to switch accounts with the antigravity
+  // thing?"; 2026-12-11: "we NEED to merge the antigravity fixes asap and the account fixes asap".
+  const switchLogin =
+    onChatTab && owner && accounts.list?.addsAccounts === false && !signedOut && accountLogIn
+      ? () => {
+          const id = owner.id;
+          returnToModels();
+          void accountLogIn(id);
+        }
+      : undefined;
   const returnToModels = () => {
     setAccountView("closed");
     setAddPending(false);
@@ -2146,6 +2159,11 @@ function Columns({
                   </DrivenRow>
                 );
               })}
+              {switchLogin && (
+                <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={switchLogin}>
+                  <span className="acpmux-cols-name">{t("picker.signInAnother")}</span>
+                </DrivenRow>
+              )}
               {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {t("picker.accountSwitchFailed")}

@@ -2817,7 +2817,11 @@ test("an Antigravity chat's card signs in with another account through agy's own
     accounts: { accounts: [], family: "antigravity", addsAccounts: false },
   });
   await openCard();
-  const rows = [...accountCard()!.querySelectorAll<HTMLElement>("[role=button]")];
+  const rows = [
+    ...document
+      .querySelector<HTMLElement>("[data-testid=picker-accounts-panel]")!
+      .querySelectorAll<HTMLElement>("[role=button]"),
+  ];
   const another = rows.find((node) => node.textContent === "Sign in with another account…")!;
   expect(another).toBeTruthy();
   expect(rows.some((node) => node.textContent === "Add account…")).toBe(true);
@@ -2833,5 +2837,7 @@ test("a chat whose family takes second accounts (Claude) offers no re-sign-in ro
     accounts: { accounts: [], family: "claude", addsAccounts: true },
   });
   await openCard();
-  expect(accountCard()!.textContent).not.toContain("Sign in with another account…");
+  expect(document.querySelector<HTMLElement>("[data-testid=picker-accounts-panel]")!.textContent).not.toContain(
+    "Sign in with another account…",
+  );
 });
