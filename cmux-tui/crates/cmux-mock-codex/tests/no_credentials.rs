@@ -42,9 +42,31 @@ fn no_network_or_process_code() {
         for banned in
             ["std::net", "TcpStream", "UdpSocket", "UnixStream", "process::Command", "Command::new"]
         {
+            // The shared server's Unix socket (`app-server --listen unix://PATH`) is opened in
+            // listen.rs and nowhere else; the test below holds that file to listening.
+            if name == "listen.rs" && banned == "UnixStream" {
+                continue;
+            }
             assert!(!text.contains(banned), "{name} uses {banned}");
         }
     }
+}
+
+/// The one socket the mock has is a Unix socket it listens on, at a path it is given: it never
+/// connects to one, and no other source file names a socket type.
+#[test]
+fn the_only_socket_is_a_unix_socket_it_listens_on() {
+    for (name, text) in sources() {
+        for banned in ["connect(", "UnixDatagram", "SocketAddr", "ToSocketAddrs"] {
+            assert!(!text.contains(banned), "{name} uses {banned}");
+        }
+        if name != "listen.rs" {
+            assert!(!text.contains("UnixListener"), "{name} opens a socket");
+        }
+    }
+    let listen =
+        sources().into_iter().find(|(n, _)| n == "listen.rs").map(|(_, t)| t).unwrap_or_default();
+    assert_eq!(listen.matches("UnixListener::bind(").count(), 1, "one listener");
 }
 
 #[test]

@@ -25,10 +25,6 @@ import type { RetryModel } from "./retryModelSections";
 import type { QueuedMessageActionsValue } from "./QueuedMessageCard";
 
 export type TurnActions = {
-  /// Rewind to before this turn (MessageActions.tsx RewindButton): `ready` is the prompt row ids whose
-  /// turn has a Cloud checkpoint taken before it; `before` restores it, settling with the seconds taken.
-  /// Absent for non-Cloud chats or hosts without rewind (App.tsx `cloudTurnRewind`).
-  rewind?: { ready: ReadonlySet<string>; before(rowId: string): Promise<{ seconds: number }> };
   /// Fork through the turn whose summary event is `throughSeq`; absent when acpmux serves no forks.
   fork?: (throughSeq: number) => void;
   /// The latest completed turn (`latestForkSeq`), the only fork target unless `forkAny`.

@@ -94,8 +94,11 @@ function applyPatch(row: CloudEnvironment, patch: EnvironmentPatch): CloudEnviro
   return {
     ...row,
     ...(patch.name !== undefined ? { name: patch.name } : {}),
+    ...(patch.repo !== undefined ? { repo: patch.repo } : {}),
+    ...(patch.ref !== undefined ? { ref: patch.ref } : {}),
     ...(patch.setup_script !== undefined ? { setup_script: patch.setup_script } : {}),
     ...(patch.env_vars !== undefined ? { env_vars: patch.env_vars } : {}),
+    ...(patch.files !== undefined ? { files: patch.files } : {}),
     ...(patch.network !== undefined ? { network: patch.network } : {}),
     secrets: [...kept.filter((secret) => !written.some((write) => write.name === secret.name)), ...written],
     updated_at: stamp,

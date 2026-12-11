@@ -132,6 +132,8 @@ final class ShellModel {
     var workspacePage = 0
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
+    /// The tab bar's badges, at most one change a second (``TabBadges``).
+    @ObservationIgnored let tabBadges: TabBadges
     /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
     @ObservationIgnored let navigator = ShellNavigator()
 
@@ -169,6 +171,19 @@ final class ShellModel {
     let reviewDemo: Bool
     /// The team an email invite is being written for (live mode).
     var invitingTeam: Team? { didSet { updateTerminalsCovered() } }
+    /// The Mac's folder trust question for a start it refused, up as an alert
+    /// (ShellModel+FolderTrust.swift). One dropped or replaced unanswered is Not Now.
+    var folderTrust: PendingFolderTrust? {
+        didSet {
+            if let oldValue, oldValue !== folderTrust { oldValue.answer(.notNow) }
+            updateTerminalsCovered()
+        }
+    }
+    /// Questions waiting for the one up to be answered.
+    @ObservationIgnored var folderTrustQueue: [PendingFolderTrust] = []
+    /// Bumped when the question up moves on to its next step (a home folder's Use Home Folder, then
+    /// its trust question), so its window shows that step in a fresh alert.
+    var folderTrustStep = 0
     var isFetchingInvite = false
     var shareURL: ShareItem? { didSet { updateTerminalsCovered() } }
     /// A machine invite's sheet is up (RootView's `.sheet(item: $machineInvite)`).
@@ -190,7 +205,7 @@ final class ShellModel {
     /// it: it shows this terminal's sizes, and the phone's own claim is one of them.
     private func updateTerminalsCovered() {
         terminalTabs.shellCovered = shareURL != nil || invitingTeam != nil || editingTeam != nil
-            || cloudChats != nil || machineInviteShown
+            || cloudChats != nil || machineInviteShown || folderTrust != nil
     }
 
     struct CloudChatsPresentation: Identifiable {
@@ -226,6 +241,7 @@ final class ShellModel {
         self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
+        tabBadges = TabBadges(store: store)
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
         ChiefSources.shared.stackProjectID = auth.stackProjectID
@@ -285,6 +301,12 @@ final class ShellModel {
                 + task.files.map { AgentAttachment(kind: .file, name: $0.name, data: $0.data) }
             chat.send(prompt: task.prompt, attachments: attachments)
         } }
+        // `-cmux-mobile-mock-trust-pending`: the Mac's acpmux has no folder trusted yet, so an agent
+        // chat's start asks the folder trust question (FolderTrustUITests).
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-pending") { mock.refusesUntrustedFolders = true }
+        // `-cmux-mobile-mock-trust-home`: and every agent start goes to the Mac's home folder, which
+        // asks to start there first.
+        if CommandLine.arguments.contains("-cmux-mobile-mock-trust-home") { mock.startsInHomeFolder = true }
         // `-cmux-mobile-task-catalog empty|failed|slow`: New Task's agent list states, for its captures.
         if let mode = UserDefaults.standard.string(forKey: "cmux-mobile-task-catalog").flatMap(MockWorkspaceCreationBackend.CatalogMode.init) {
             mock.catalogMode = mode
@@ -362,9 +384,14 @@ final class ShellModel {
         #if DEBUG
         // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
         // captures and memory checks with thousands of drafts; at most a window of them in memory).
-        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+        // `CMUX_MOBILE_MOCK_TASK_DRAFTS=NAME`: sample data's drafts on disk too, in a folder of their
+        // own (a UI test relaunches the app while a task waits on its folder trust question).
+        let draftEnvironment = ProcessInfo.processInfo.environment
+        let sampleDrafts: URL? = draftEnvironment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
             .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
-            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
+        let mockDrafts: URL? = draftEnvironment["CMUX_MOBILE_MOCK_TASK_DRAFTS"].flatMap { Self.taskDraftsFolder(account: "mock-\($0)") }
+        let accountDrafts: URL? = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
+        let draftsFolder = sampleDrafts ?? mockDrafts ?? accountDrafts
         #else
         let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
         #endif
@@ -419,16 +446,24 @@ final class ShellModel {
         creator.onFailure = { [weak self] placeholder, message in
             self?.workspaceCreationFailed(placeholder, message: message)
         }
+        creator.askTrust = { [weak self] ask in
+            await self?.askFolderTrust(ask) ?? .notAsked
+        }
         creator.onTaskNotDelivered = { [weak self] workspace, task, failure in
             self?.taskNotDelivered(workspace, task: task, failure: failure)
         }
         creator.onManageFailure = { [weak self] _, what, message in
-            self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
         }
+        // The compose button's + takes its tap with no Mac to make a workspace on, and says why.
+        creator.onNewWorkspaceUnavailable = { [weak self] reason in
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: reason)
+            theme.haptics.error()
+        }
         creator.onGroupFailure = { [weak self] _, what, message in
-            self?.toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: what)
+            self?.toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: what)
             theme.haptics.error()
             shellLog.error("\(what, privacy: .public): \(message, privacy: .public)")
         }
@@ -509,7 +544,7 @@ final class ShellModel {
     private func createAgentChat(on mac: MacDevice, prompt: String?) {
         guard creator.options(on: mac.id).agents.contains(""),
               let workspace = creator.create(start: .agent(""), directory: creator.recentDirectories(on: mac.id).first, macID: mac.id) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "\(mac.name) can't start an agent chat from here")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "\(mac.name) can't start an agent chat from here")
             return
         }
         AgentSessionDirectory.shared.newChatDraft = prompt.map {
@@ -522,7 +557,7 @@ final class ShellModel {
     /// terminal tab (as a tap on the workspace row with that tab does).
     func openTerminal(_ item: FeedItem) {
         guard let workspace = store.workspace(id: item.workspaceID) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That workspace is no longer open")
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That workspace is no longer open")
             return
         }
         store.markSeen(workspace.id)
@@ -753,7 +788,7 @@ final class ShellModel {
         let retry = notice.offersRetry ? CmuxMobileToast.Action(String(localized: "Retry")) { [weak self] in
             self?.retryWorkspaceCreation(placeholder.id)
         } : nil
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: notice.title, detail: notice.detail, action: retry)
+        toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: notice.title, detail: notice.detail, action: retry)
         theme.haptics.error()
         shellLog.error("new workspace on \(mac, privacy: .public) refused: \(message, privacy: .public)")
     }
@@ -762,7 +797,7 @@ final class ShellModel {
     /// Mac answers with the workspace a first try made), its row back and opened.
     private func retryWorkspaceCreation(_ placeholderID: String) {
         guard let placeholder = creator.retry(placeholderID) else {
-            toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: WorkspaceCreationNotice.retryUnavailable)
+            toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: WorkspaceCreationNotice.retryUnavailable)
             return
         }
         show(workspace: placeholder)
@@ -791,7 +826,7 @@ final class ShellModel {
             // The agent's answer to the task (its turn may have run): said as its words, not a refusal.
             text = "\(agent) reported a problem with your task: \(reason)"
         }
-        toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: text)
+        toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: text)
         theme.haptics.error()
         shellLog.error("task not delivered to \(workspace.id, privacy: .public): \(failure.reason, privacy: .public)")
     }
@@ -906,9 +941,18 @@ final class ShellModel {
     /// `layout` is the layout the Workspaces tab picks its container from (`WorkspacesScreen`),
     /// read in the same update, so the container and the bar change together. ``workspacesSplit``
     /// follows the layout an update later.
+    ///
+    /// A finger on the bar keeps it (``tabBarPressed``) until it lifts and the bar settles.
     func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
-        tab == .settings || depth(of: tab, split: layout == .wide) == 0
+        tabBarPressed || tab == .settings || depth(of: tab, split: layout == .wide) == 0
     }
+
+    /// A finger is down on the root tab bar, or lifted under ``TabBarHold/settleTime`` ago
+    /// (``TabBarHold/holds``), so the bar stays. iOS 26 draws a pressed tab item larger,
+    /// and hiding the bar under the press left the selected item drawn 1.16x its size, clipped by
+    /// its pill, once the bar came back, until another tab was picked (Aziz, 2026-12-06:
+    /// Workspaces, after a page opened while his finger was on the bar).
+    var tabBarPressed = false
 
     /// A workspace page in the phone layout's stack came on screen (UIKit's appearance,
     /// ``StackPageAppearance``): once it is the top page, the stack has settled after a fold.
@@ -936,11 +980,11 @@ final class ShellModel {
         workspacesPath = path
     }
 
-    /// The drawer pan only opens from a tab root (stack depth 1), and never over Chief's
-    /// conversation: a rightward drag there replies to a message and a leftward one shows the
-    /// send times, as in Messages, so Chief's drawer opens from its Teams button only.
+    /// The drawer pan only opens from a tab root (stack depth 1), Chief's conversation included: there
+    /// a rightward drag on a message still replies to it and a leftward one shows the send times, as
+    /// in Messages, and a swipe from the left edge or from empty space opens Teams (``TeamDrawerSwipe``).
     private func updateInteractiveOpen() {
-        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0 && tab != .chief
+        sidebar.allowsInteractiveOpen = depth(of: tab, split: workspacesSplit) == 0
     }
 
     /// A team switch (a tap or a follow): screens that show the old team's Macs close (an
@@ -986,18 +1030,33 @@ final class ShellModel {
         }
         #endif
         if store.isOffline { return .offline }
-        // Pairing (verify/phone-approvals.md): the Mac asks the user the first time.
-        switch live?.pairingState {
-        case .waiting(let mac)?: return .waitingForPairing(on: mac, identity: live?.focusedMacID)
-        case .waitingAfterNewKeys(let mac)?: return .waitingForPairingAfterNewKeys(on: mac, identity: live?.focusedMacID)
-        case .denied(let mac)?: return .failed("\(mac) did not allow this iPhone", identity: live?.focusedMacID)
-        case .failed(let reason)?: return .failed("Pairing failed: \(reason)", identity: live?.focusedMacID)
-        default: return live?.banner
+        var pairing = live?.pairingState
+        #if DEBUG
+        if let demoPairing { pairing = demoPairing }
+        #endif
+        return Self.pairingBanner(pairing, identity: live?.focusedMacID) ?? live?.banner
+    }
+
+    /// The banner a pairing state says, or nil (idle, paired: the link's own banner shows).
+    /// Pairing (verify/phone-approvals.md): "Approve this iPhone" only while the Mac asks its person
+    /// about this phone (``LinkPairing/asksPerson(_:)``); a Mac that only holds the phone while it
+    /// decides by itself says nothing here.
+    nonisolated static func pairingBanner(_ state: LinkPairing.State?, identity: String?) -> ConnectionBannerState? {
+        switch state {
+        case .waiting(let mac)?: .waitingForPairing(on: mac, identity: identity)
+        case .waitingAfterNewKeys(let mac)?: .waitingForPairingAfterNewKeys(on: mac, identity: identity)
+        case .denied(let mac)?: .failed("\(mac) did not allow this iPhone", identity: identity)
+        case .failed(let reason)?: .failed("Pairing failed: \(reason)", identity: identity)
+        // Held: the Mac decides by itself; the link's own loading state shows.
+        case .idle?, .held?, .paired?, nil: nil
         }
     }
 
     #if DEBUG
     static var bannerDemo: String? { UserDefaults.standard.string(forKey: "cmux-mobile-banner-demo") }
+    /// DEBUG scenes only (`-cmux-mobile-demo pairing-*`): the pairing state a rehearsed `auth` left,
+    /// in place of the live link's.
+    var demoPairing: LinkPairing.State?
     #endif
 
     /// The banner has a button: live mode, or the DEBUG signed-out demo (its Sign in
@@ -1030,7 +1089,7 @@ final class ShellModel {
             do {
                 try await live.saveAppearance(appearance, teamID: team.id)
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Saved on this iPhone only")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Saved on this iPhone only")
             }
         }
     }
@@ -1047,7 +1106,7 @@ final class ShellModel {
                 toast = CmuxMobileToast(symbol: "envelope", text: "Invitation sent to \(address)")
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't send the invitation")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't send the invitation")
                 theme.haptics.error()
             }
         }
@@ -1062,7 +1121,7 @@ final class ShellModel {
         openChiefCallSettings()
     }
 
-    /// Send Message… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
+    /// Mention in Chief… on a workspace or a tab (the Mac's `home.messageAbout`): the Chief of the
     /// workspace's Mac opens with the link to it in its message box and the keyboard up, as the
     /// Mac's Home message box gets the link chip. Chief follows the focused Mac, so that Mac
     /// becomes the focus first. No sheet (I37, Aziz 2026-12-03: the Message Chief sheet goes).
@@ -1109,9 +1168,9 @@ final class ShellModel {
                 let url = try await auth.inviteLink(teamID: team.id)
                 shareURL = ShareItem(url: url)
             } catch CmuxMobileAuthModel.InviteError.serviceUnavailable {
-                toast = CmuxMobileToast(symbol: "link", text: "Invite links need the cmux service")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Invite links need the cmux service")
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't create an invite link")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create an invite link")
                 theme.haptics.error()
             }
         }
@@ -1133,13 +1192,13 @@ final class ShellModel {
                 theme.haptics.success()
                 switchTeam(to: team.id)
             } catch ServiceTeamCreation.Failure.unavailable {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Your account can't create teams")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Your account can't create teams")
                 theme.haptics.error()
             } catch ServiceTeamCreation.Failure.invalidName {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Team names are 1 to 120 characters")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Team names are 1 to 120 characters")
                 theme.haptics.error()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "Couldn't create the team")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "Couldn't create the team")
                 theme.haptics.error()
             }
         }
@@ -1152,7 +1211,7 @@ final class ShellModel {
                 toast = CmuxMobileToast(symbol: "checkmark", text: "Joined the team")
                 theme.haptics.success()
             } catch {
-                toast = CmuxMobileToast(symbol: "exclamationmark.circle", text: "That invite link didn't work")
+                toast = CmuxMobileToast(symbol: ToastSymbol.warning, text: "That invite link didn't work")
                 theme.haptics.error()
             }
         }

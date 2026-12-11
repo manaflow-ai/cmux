@@ -220,6 +220,8 @@ public struct AgentChatDriveControl: Sendable {
         case .missing: throw ControlError(code: "not_found", message: Text.noTab)
         case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
         case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
+        case .notLoadedStamped(let log):
+            throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
         case .page(let page): view = page
         }
         // A frozen page runs no script, and any call would thaw it first: driving must not wake it.

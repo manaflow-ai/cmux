@@ -19,7 +19,11 @@ set -euo pipefail
 [ "$NIGHTLY_NEXT_R2_PREFIX" = nightly-next/stable/ ] || { echo "refusing prefix $NIGHTLY_NEXT_R2_PREFIX" >&2; exit 1; }
 [ -s "stable-signed/$STABLE_APPCAST" ] || { echo "no signed Sparkle item" >&2; exit 1; }
 
-python3 -I scripts/ci/publish-nightly-next-r2.py upload --file "stable-signed/$DMG_NAME"
+python3 -I scripts/ci/publish-nightly-next-r2.py signature \
+  --feed "stable-signed/$STABLE_APPCAST" --name "$DMG_NAME" \
+  --archive "stable-signed/$DMG_NAME" --out "stable-signed/$DMG_NAME.signature.json"
+python3 -I scripts/ci/publish-nightly-next-r2.py upload \
+  --file "stable-signed/$DMG_NAME" --file "stable-signed/$DMG_NAME.signature.json"
 
 work="$(mktemp -d)"
 python3 -I - "$NIGHTLY_NEXT_R2_PREFIX$STABLE_APPCAST" "$work/live.xml" "$work/live.sha256" <<'PY'
