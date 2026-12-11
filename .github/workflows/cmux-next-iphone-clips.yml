@@ -223,6 +223,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/pr_media_gate.py
@@ -246,8 +248,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v img2webp >/dev/null || ! command -v ffmpeg >/dev/null; then
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends webp ffmpeg >/dev/null
+            bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends webp ffmpeg >/dev/null
           fi
 
       - name: Publish the clips

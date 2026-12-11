@@ -940,9 +940,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config $EXTRA_APT >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config $EXTRA_APT: already installed"
           else
-            sudo apt-get update
             # shellcheck disable=SC2086 # a space-separated package list
-            sudo apt-get install -y clang libclang-dev pkg-config $EXTRA_APT
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config $EXTRA_APT
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

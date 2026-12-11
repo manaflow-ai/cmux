@@ -281,6 +281,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/actions/pr-media-publish
+            scripts/ci/apt-retry.sh
+            scripts/ci/timeout.sh
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
             scripts/ci/pr_media_gate.py

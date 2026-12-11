@@ -143,8 +143,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig
@@ -469,8 +468,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig
@@ -700,8 +698,7 @@ jobs:
           if dpkg -s valgrind >/dev/null 2>&1; then
             echo "valgrind: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y valgrind
+            bash scripts/ci/apt-retry.sh -y valgrind
           fi
 
       - name: Install zig
@@ -1329,8 +1326,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig
@@ -1467,8 +1463,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config bubblewrap >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config bubblewrap: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config bubblewrap
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config bubblewrap
           fi
           # The runner image grants bwrap userns via its scoped AppArmor profile.
           bwrap --unshare-all --ro-bind / / true
@@ -2177,8 +2172,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Install zig

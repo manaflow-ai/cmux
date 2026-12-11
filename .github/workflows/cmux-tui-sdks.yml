@@ -821,8 +821,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1108,8 +1107,7 @@ jobs:
           command -v clang++ >/dev/null 2>&1 || missing+=(clang)
           command -v cmake >/dev/null 2>&1 || missing+=(cmake)
           if [ "${#missing[@]}" -gt 0 ]; then
-            sudo apt-get update
-            sudo apt-get install -y "${missing[@]}"
+            bash scripts/ci/apt-retry.sh -y "${missing[@]}"
           fi
           clang++ --version
           cmake --version
@@ -1370,8 +1368,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config cmake >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config cmake: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config cmake
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config cmake
           fi
 
       - name: Set up Python
@@ -1680,8 +1677,7 @@ jobs:
             if dpkg -s bubblewrap >/dev/null 2>&1; then
               echo "bubblewrap: already installed"
             else
-              sudo apt-get update
-              sudo apt-get install -y bubblewrap
+              bash scripts/ci/apt-retry.sh -y bubblewrap
             fi
           fi
           # Only when the host still restricts them: an owned elastic runner host already

@@ -72,8 +72,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config xvfb iproute2 ethtool >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config xvfb iproute2 ethtool: already installed"
           else
-            "$as_root" apt-get update -q
-            "$as_root" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
+            bash scripts/ci/apt-retry.sh -y -q clang libclang-dev pkg-config xvfb iproute2 ethtool
           fi
 
       - name: Set up pinned Rust

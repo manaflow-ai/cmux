@@ -55,8 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v zsh >/dev/null 2>&1 || ! command -v fish >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y zsh fish
+            bash scripts/ci/apt-retry.sh -y zsh fish
           fi
           zsh --version
           fish --version
