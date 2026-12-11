@@ -555,6 +555,8 @@ Places sidebar sections in a chosen order within their part of the sidebar.
 
 The default is an empty list (`[]`), which keeps the normal order. List section ids in the order you want them to appear. The built-in pinned and workspace sections use `sec_pinned` and `sec_workspaces`. Set the value with a JSON array, for example `cmux settings set sidebar.sections.order '["sec_pinned", "sec_workspaces"]'`.
 
+Read any of these values back with `cmux settings get <key>` after changing them, for example `cmux settings get sidebar.sections.order`.
+
 ## `workspaces.autoName`
 
 Whether a workspace you have not named takes its name from its front tab (the selected tab of its most recently focused pane).
