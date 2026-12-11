@@ -66,7 +66,7 @@ jobs:
     with:
       name: cmux-next-ios-gestures
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   gestures-fleet:
     name: Gesture conflicts on a fleet simulator
@@ -106,6 +106,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/ios_sim_run.py
             scripts/ios-live/
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
