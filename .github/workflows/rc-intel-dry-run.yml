@@ -112,6 +112,10 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: write
+          # Moving the ref across commits that change .github/workflows needs the workflows permission. Without it
+          # GitHub refused every git push: "Unable to determine if workflow can be created or updated due to timeout;
+          # `workflows` scope may be required." (runs 48715017552 and 48716950939, 2026-12-11).
+          permission-workflows: write
       - name: Move rc-dry/intel-check to the commit (no push run)
         id: move
         env:
