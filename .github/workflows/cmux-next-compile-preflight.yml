@@ -145,19 +145,15 @@ jobs:
       # The caller is independent of the general tier/carry route: unknown diffs and possible web inputs still
       # reach this live-base check. never-web-check verifies that the ignored paths exclude every bundle input.
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      # The live-base helper detaches the root checkout below. Keep the artifact outside the checkout until that
+      # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
+      - name: Stage ci-stable scripts/ci outside checkout for live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: ${{ runner.temp }}/ci-infra-overlay
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
       # answer the touched step below reads from web-source is this tree's. Asking it here skips a second checkout of
       # the same commit on a head that reaches no web bundle: 11-18 s of a 32-61 s no-op run (jobs 140780388922,
@@ -167,7 +163,7 @@ jobs:
         if: github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web
         run: |
           if git rev-parse -q --verify HEAD^2 >/dev/null; then
-            python3 -I scripts/ci/compile_preflight.py web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
+            python3 -I "$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py" web-touched . HEAD^1 HEAD >> "$GITHUB_OUTPUT"
           fi
 
       # Keep the current transport/manifest code at the workspace root when building an older base.
@@ -206,17 +202,11 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: web-source/scripts/ci
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -231,19 +221,22 @@ jobs:
           GIT_AUTH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -I scripts/ci/compile_preflight.py merge-live-base . "$BASE_REF" "$PR_NUMBER"
+        run: |
+          preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"
+          if [ ! -f "$preflight" ]; then
+            preflight="$(git rev-parse --show-toplevel)/$(printf 'scripts/%s/compile_preflight.py' ci)"
+          fi
+          python3 -I "$preflight" merge-live-base . "$BASE_REF" "$PR_NUMBER"
 
+      # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
-      - name: Make the laid scripts/ci runnable (RFD 0284)
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: chmod -R +x "scripts/ci" 2>/dev/null || true
+          path: scripts/ci
+
       - name: Does this change reach a web bundle
         id: touched
         env:
