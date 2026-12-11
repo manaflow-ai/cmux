@@ -108,7 +108,7 @@ on:
         default: true
         type: boolean
       on_fleet:
-        description: "Run the sweep on cmux-fleet-linux-x64 instead of its one-job repair VM (the watchdog's recovery dispatch)"
+        description: "Run the sweep on cmux-linux instead of its one-job repair VM (the watchdog's recovery dispatch)"
         required: false
         default: false
         type: boolean
@@ -154,7 +154,7 @@ jobs:
     name: Sweep wasted macOS demand
     if: ${{ !(github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].base.ref == 'feat-cmux-next') }}
     # The repair path must not wait on a pool it judges: this sweep judges the owned labels
-    # (glaeda-*, cmux-fleet-linux-x64; starved_labels.py) and moves the Blacksmith pools
+    # (glaeda-*, cmux-linux; starved_labels.py) and moves the Blacksmith pools
     # (runner_pools.py), and on 2026-11-20 one sweep waited 77 minutes to start.
     # So it runs on the CI repair workflows' one-job JIT label (cmux-need-secret-repair:
     # an ephemeral VM per job, so the App key leaves with it), which the janitor does not
@@ -164,7 +164,7 @@ jobs:
     # on 2026-11-20 the hosted pool served none of our jobs for 15 hours (Leo, 2026-11-21:
     # "the ci must flow"). No Blacksmith label (tests/test_ci_self_hosted_guard.sh
     # check_queue_janitor_runs_off_the_pools_it_judges).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-fleet-linux-x64' || 'cmux-need-secret-repair' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || inputs.on_fleet && 'cmux-linux' || 'cmux-need-secret-repair' }}
     # A sweep that lists the whole queue took up to 13 minutes on 2026-10-30; a timed-out
     # job skips the upload below, so this leaves room for the longest one seen.
     timeout-minutes: 30
