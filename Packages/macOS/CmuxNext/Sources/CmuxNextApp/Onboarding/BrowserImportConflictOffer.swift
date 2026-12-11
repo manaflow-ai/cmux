@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextOnboarding
 
 /// Import from Browser never overwrites a saved password either (cx-dwg.8):
 /// when its run found sign-ins saved with another password, a toast offers

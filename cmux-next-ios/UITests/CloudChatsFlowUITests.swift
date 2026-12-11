@@ -1,13 +1,20 @@
 import XCTest
 
 /// "Open a running Cloud chat from iPhone", walked on the real screens with
-/// the app's mock data (CMUX_MOBILE_MOCK_AUTH, no live Mac link): Home's
-/// Cloud chats button, the sheet's first state, its recovery action, and the
+/// the app's mock data (CMUX_MOBILE_MOCK_AUTH, no live Mac link): the old Home's
+/// Cloud chats button (Home became the Chief tab, 2026-12-06; this walk comes back with Cloud), the sheet's first state, its recovery action, and the
 /// Cloud machine's connect states as `-cmux-mobile-recovery-gallery cloud`
 /// draws them. Each step prints one `ERGO` line (kind, what is on screen,
 /// whether it names a reason and an ETA, seconds since the tap) for the
 /// ergonomics count; the fleet step records the screen as it runs.
 final class CloudChatsFlowUITests: XCTestCase {
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03: "also remove everything cloud related
+    /// on iOS. we will reimplement it at a much later time."): the Chief tab has no Cloud chats button. Kept for when Cloud comes back;
+    /// `NoCloudUITests` checks the app as it ships.
+    override func setUpWithError() throws {
+        throw XCTSkip("Cloud is removed from the iPhone app (CloudGate)")
+    }
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -40,11 +47,10 @@ final class CloudChatsFlowUITests: XCTestCase {
     func testCloudChatsFromHomeWithoutAMacLink() throws {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
         shot(app, "01-home")
 

@@ -4,7 +4,7 @@ import Foundation
 import Testing
 
 /// The Mac app's own Feed requests on the phone (manaflow-ai/cmux#33818): each open request
-/// the Mac's host serves (`needs-you`) is a pinned Needs you row that opens its PR, and one the
+/// the Mac's host serves (`needs-you`) is a Needs you row at its time that opens its PR, and one the
 /// Mac no longer lists (answered, cancelled, the hold came off) leaves the Feed and its push.
 @MainActor
 @Suite struct MacNeedsYouFeedTests {
@@ -18,12 +18,13 @@ import Testing
                  workspaceTitle: "cmux", markdown: "done", quote: nil, createdAt: Date(timeIntervalSince1970: 1_800_000_000))
     }
 
-    @Test func anOpenRequestIsAPinnedRowThatOpensItsLink() throws {
+    @Test func anOpenRequestIsANeedsYouRowThatOpensItsLink() throws {
         let store = FeedStore(items: [Self.turn()])
         let feed = MacNeedsYouFeed(store: store)
         feed.apply(Self.message(Self.held), macID: "mac-1")
         let id = MacNeedsYouFeed.itemID(macID: "mac-1", request: "fi_held")
-        #expect(store.visibleItems.map(\.id) == [id, "turn"])
+        // The request is older than the turn: below it, in time order.
+        #expect(store.visibleItems.map(\.id) == ["turn", id])
         #expect(store.needsYouIDs == [id])
         let item = try #require(store.item(id: id))
         #expect(item.kind == .needsInput)
@@ -32,6 +33,20 @@ import Testing
         #expect(item.link == URL(string: "https://github.com/acme/app/pull/30817"))
         #expect(item.markdown == "**Spaces switcher**\n\n[acme/app\\#30817](<https://github.com/acme/app/pull/30817>)")
         #expect(!item.opensTerminal)
+    }
+
+    /// A request read when the phone connects is usually older than the Feed's newest events: it
+    /// takes its place in time like any event, not the top of the Feed (Aziz, 2026-11-29: no pins).
+    @Test func anOpenRequestTakesItsPlaceInTime() {
+        func turn(_ id: String, at seconds: TimeInterval) -> FeedItem {
+            FeedItem(id: id, kind: .finished, workspaceID: "w1", tabID: id, agentName: "Claude", harness: "claude",
+                     workspaceTitle: "cmux", markdown: "done", quote: nil, createdAt: Date(timeIntervalSince1970: seconds))
+        }
+        let store = FeedStore(items: [turn("turn-new", at: 1_700_000_100), turn("turn-old", at: 1_699_999_900)])
+        MacNeedsYouFeed(store: store).apply(Self.message(Self.held), macID: "mac-1")
+        let id = MacNeedsYouFeed.itemID(macID: "mac-1", request: "fi_held")
+        #expect(store.visibleItems.map(\.id) == ["turn-new", id, "turn-old"])
+        #expect(store.needsYouIDs == [id])
     }
 
     @Test func aRequestTheMacNoLongerListsLeavesTheFeed() {

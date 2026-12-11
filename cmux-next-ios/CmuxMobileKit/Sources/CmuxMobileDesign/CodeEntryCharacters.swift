@@ -26,9 +26,10 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     ///
     /// Characters outside the set (spaces, dashes, non-ASCII letters) drop out
     /// before letters are uppercased, so `ß` never turns into `SS`. When the text
-    /// holds more accepted characters than fit (a pasted "Your code is FWT88N"),
-    /// the last whitespace-separated word with exactly `length` accepted
-    /// characters wins; otherwise the text is cut to `length`.
+    /// holds more accepted characters than fit (a pasted "Your code is FWT88N.
+    /// If you didn't ask for it, ignore this email."), the code is the word that
+    /// fits (``codeWord(in:length:)``); with none, the text is cut to `length`
+    /// (a seventh key on a full code).
     /// - Parameters:
     ///   - raw: The field text after an edit, paste or autofill.
     ///   - length: The number of boxes.
@@ -36,11 +37,43 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     public func normalized(_ raw: String, length: Int) -> String {
         let all = accepted(raw)
         guard all.count > length else { return all }
-        let words = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-        if let word = words.reversed().map({ accepted(String($0)) }).first(where: { $0.count == length }) {
-            return word
-        }
-        return String(all.prefix(length))
+        return codeWord(in: raw, length: length) ?? String(all.prefix(length))
+    }
+
+    /// The code in a longer text: of the whitespace-separated words with exactly
+    /// `length` accepted characters, the last one with no lowercase letter (the
+    /// email writes its code in capitals), else the last with a digit
+    /// ("fwt-88n"), else the last of any kind. "ignore" and "10:30pm" fit six
+    /// boxes too, so a code in capitals wins over both.
+    private func codeWord(in raw: String, length: Int) -> String? {
+        let fitting = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .reversed()
+            .filter { accepted(String($0)).count == length }
+        let word = fitting.first(where: { !Self.hasLowercase($0) })
+            ?? fitting.first(where: Self.hasDigit)
+            ?? fitting.first
+        return word.map { accepted(String($0)) }
+    }
+
+    /// The code after a paste (the edit menu's Paste, the Paste button,
+    /// Command-V) into boxes that hold `current`.
+    ///
+    /// A paste that holds a whole code (a copied "Your code is FWT88N")
+    /// replaces what is in the boxes: it is the code from the email, not more
+    /// characters after the ones typed. A part of a code goes after them. A
+    /// longer text with no word that fits (a copied link) leaves the boxes as
+    /// they are, rather than filling them with its first characters and
+    /// verifying those.
+    /// - Parameters:
+    ///   - pasted: The pasteboard's text.
+    ///   - current: The normalized code in the boxes.
+    ///   - length: The number of boxes.
+    /// - Returns: The normalized code, at most `length` characters.
+    public func pasted(_ pasted: String, into current: String, length: Int) -> String {
+        let code = accepted(pasted)
+        if code.count > length { return codeWord(in: pasted, length: length) ?? current }
+        if code.count == length { return code }
+        return normalized(current + code, length: length)
     }
 
     /// Whether the set has letters, so the field needs a keyboard with letters.
@@ -51,6 +84,14 @@ public enum CodeEntryCharacters: Sendable, Equatable {
     /// for letters and digits.
     public var keyboard: UIKeyboardType { hasLetters ? .asciiCapable : .numberPad }
     #endif
+
+    private static func hasLowercase(_ word: Substring) -> Bool {
+        word.unicodeScalars.contains { (97...122).contains($0.value) }
+    }
+
+    private static func hasDigit(_ word: Substring) -> Bool {
+        word.unicodeScalars.contains { (48...57).contains($0.value) }
+    }
 
     private func accepted(_ raw: String) -> String {
         var result = String.UnicodeScalarView()

@@ -19,7 +19,7 @@ export interface SelectOption {
   value: string;
   label: ReactNode;
   disabled?: boolean;
-  shortcut?: ReactNode;
+  shortcut?: string;
 }
 
 /** Props for a select backed by the shared Menu primitive. */
@@ -39,6 +39,8 @@ export interface SelectProps {
   /** The trigger edge the menu lines up with: `end` for a trigger whose right edge stays put as its
    * value changes width (a right-aligned value), so a closing menu never slides. */
   align?: "start" | "end";
+  /** Anchor the checked option directly over the trigger (Linear / macOS pop-up button style). */
+  itemAligned?: boolean;
   /** Declarative native rows. Supplying this routes the open select to WebPopupHost. */
   native?: { model: NativePopupDescription; onDismiss?(): void };
 }
@@ -57,6 +59,7 @@ export function Select({
   popupClassName,
   closeOnPick,
   align,
+  itemAligned,
   native,
 }: SelectProps) {
   const selected = options.find((option) => option.value === value);
@@ -109,7 +112,12 @@ export function Select({
           </span>
           <span className="ui-select-chevron" aria-hidden="true" />
         </MenuButton>
-        <MenuPopup className={cx("ui-select-popup", popupClassName)} matchTrigger {...(align ? { align } : {})}>
+        <MenuPopup
+          className={cx("ui-select-popup", popupClassName)}
+          matchTrigger
+          itemAligned={itemAligned}
+          {...(align ? { align } : {})}
+        >
           <MenuRadioGroup value={value} onValueChange={onChange}>
             {options.map((option) => (
               <MenuRadioItem

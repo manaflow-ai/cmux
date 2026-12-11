@@ -302,6 +302,26 @@ import Testing
         #expect(!notifications.hasHighlight(local), "a remote re-mark revived the local ring")
     }
 
+    /// Dismiss Highlight acts on the right-clicked workspace only, so the menu of several selected rows has none, also
+    /// when the right-clicked row rings: that menu's More is the one-row menu's (#67066), which lists the row.
+    @Test func aSelectionMenuOffersNoDismissHighlight() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let (local, _) = try Self.markedWorkspace(in: services.daemon.store, name: "local", reason: "Local", markedUnread: true)
+        AppActions.bind(services)
+        #expect(services.notifications.hasHighlight(local))
+        func offers(_ ids: [String]) throws -> Bool {
+            let menu = try #require(SidebarContextMenus.menu(for: .workspaces(ids.map { CmuxNextSidebar.WorkspaceID($0) }),
+                                                             model: SidebarModel(), services: services, scope: ThemeScope(level: .room),
+                                                             workspaceMachineID: MachineRegistry.localID))
+            func items(_ menu: NSMenu) -> [NSMenuItem] { menu.items + menu.items.compactMap(\.submenu).flatMap(items) }
+            return items(menu).contains { ActionRegistry.menuRun(of: $0)?.id == "notifications.dismissHighlight" }
+        }
+        let one = try offers([local.id]), several = try offers([local.id, "ws-other"])
+        #expect(one, "a ringing row's menu has no Dismiss Highlight")
+        #expect(!several, "the menu of several rows offers Dismiss Highlight, which acts on one")
+    }
+
     /// A tab on this Mac and one on an SSH machine with the same id (a forked machine keeps its
     /// tab ids): going into the remote one hides only its ring, and Dismiss Highlight on one
     /// workspace leaves the other's.
@@ -333,9 +353,6 @@ import Testing
         #expect(localTab.markedUnread, "a click on the remote tab read this Mac's tab that shares its id")
         #expect(notifications.attentionMarks(for: localWorkspace).count == 1, "a click on the remote tab hid this Mac's ring")
         remoteTab.applyState(SessionStateMirror.TabRecord(attention: Self.attention("Log in again", at: 2_000)), progress: nil)
-        notifications.dismissHighlight(localWorkspace)
-        #expect(notifications.attentionMarks(for: localWorkspace).isEmpty, "Dismiss Highlight left the ring")
-        #expect(notifications.attentionMarks(for: remoteWorkspace).count == 1, "Dismiss Highlight here hid the remote ring")
 
         // A strip click is delayed until mouse-up. A titlebar tracking loop can consume that
         // mouse-up, so it reaches the service in screen coordinates with no window. The click
@@ -382,6 +399,13 @@ import Testing
         #expect(notifications.attentionMarks(for: remoteWorkspace).isEmpty, "workspace replacement lost the pressed remote tab")
         #expect(localTab.attentionRingHiddenThrough != localTab.attentionGeneration, "workspace replacement redirected the press into the local tab")
         #expect(localTab.markedUnread)
+
+        // Dismiss Highlight on this Mac's workspace leaves the remote ring. It reads this Mac's manual mark too
+        // (5a54e86a27e, #42231), so it runs last: the strip checks above need the local mark still set.
+        remoteTab.applyState(SessionStateMirror.TabRecord(attention: Self.attention("Log in again", at: 5_000)), progress: nil)
+        notifications.dismissHighlight(localWorkspace)
+        #expect(notifications.attentionMarks(for: localWorkspace).isEmpty, "Dismiss Highlight left the ring")
+        #expect(notifications.attentionMarks(for: remoteWorkspace).count == 1, "Dismiss Highlight here hid the remote ring")
 
         // Mark Tab Unread is a palette/CLI action and is intentionally omitted from the compact
         // pointer menu. The click and owner-request checks above cover the menu's visible ring

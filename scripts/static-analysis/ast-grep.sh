@@ -48,7 +48,7 @@ install_ast_grep() {
 AST_GREP="$(install_ast_grep)" || { echo "ast-grep.sh: install failed" >&2; exit 3; }
 
 cfg=scripts/static-analysis/ast-grep/sgconfig.yml
-read -r -a paths <<<"${AST_GREP_PATHS:-.}"
+read -r -a paths < <(printf '%s\n' "${AST_GREP_PATHS:-.}")
 raw="$OUT_DIR/ast-grep.jsonl"
 "$AST_GREP" scan -c "$cfg" --json=stream --include-metadata "${paths[@]}" >"$raw" 2>"$OUT_DIR/ast-grep.log"
 rc=$?

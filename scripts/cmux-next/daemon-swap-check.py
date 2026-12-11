@@ -100,6 +100,17 @@ TARGET = "x86_64-unknown-linux-musl"
 # ---------------------------------------------------------------- utilities
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def now() -> float:
     return time.monotonic()
 
@@ -319,8 +330,11 @@ def stop(proc: subprocess.Popen) -> float:
         out = Path(SAMPLE_STOP["dir"]) / f"stop-sample-{proc.pid}.txt"
         sampler = subprocess.Popen(["/usr/bin/sample", str(proc.pid), str(SAMPLE_STOP["secs"]), "1",
                                     "-mayDie", "-file", str(out)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(0.3)  # sample attaches before the signal
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # sample attaches before the signal: it prints "Sampling process PID ..." once it samples (best effort).
+        ready, _, _ = (_readable([sampler.stdout], 10), [], [])
+        if not ready or not sampler.stdout.readline().startswith(b"Sampling"):
+            safe_print(f"daemon-swap-check: sample of pid {proc.pid} did not say it started within 10 s", file=sys.stderr)
     start = now()
     proc.send_signal(signal.SIGTERM)
     try:
@@ -334,6 +348,7 @@ def stop(proc: subprocess.Popen) -> float:
             sampler.wait(timeout=SAMPLE_STOP["secs"] + 30)
         except subprocess.TimeoutExpired:
             sampler.kill()
+        sampler.stdout.close()
     return took
 
 
@@ -351,8 +366,8 @@ HOST_SIBLING = "cmux-tui-host"
 
 def build_identity(binary: Path, cli: bool) -> str:
     """The build identity the binary prints itself: `cmux-tui --version --json`
-    (build_identity; offline, it reaches no daemon or app), else the last word
-    of `--version` (`cmux-tui-host <identity>`). "?" when it prints neither."""
+    (build_identity; offline, it reaches no daemon or app), or the identity in
+    the text version from cmux-tui-host or acpmux."""
     if cli:
         try:
             out = subprocess.run([str(binary), "--version", "--json"], capture_output=True, text=True,
@@ -363,9 +378,14 @@ def build_identity(binary: Path, cli: bool) -> str:
         except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
             pass
     try:
-        words = version(binary).split()
+        line = version(binary)
     except (OSError, subprocess.SubprocessError):
         return "?"
+    # Standalone acpmux reports "acpmux <version> (<identity> <date>)".
+    if line.startswith("acpmux "):
+        stamp = re.fullmatch(r"acpmux \S+ \((\S+) \d{4}-\d{2}-\d{2}\)", line)
+        return stamp[1] if stamp else "?"
+    words = line.split()
     return words[-1] if len(words) >= 2 else "?"
 
 
@@ -1040,14 +1060,18 @@ def one_swap(daemon: Daemon, builds: list[Path], step: int, terms: list[dict], s
     for typist in typists:
         typist.start()
     if typists:
-        time.sleep(0.3)
+        # Each typist is typing before the stop: the cat's lines reach its file, the shell's keys are acked.
+        wait_until("typists typing before the stop", now() + 15, lambda: all(
+            any(k > t.base for k in list(t.arrived)) if t.kind == "cat"
+            else any(v == "acked" for v in list(t.status.values()))
+            for t in typists))
 
     t0 = now()
     marks = {"stop": time.time()}
     load_at_stop = load_average()
     if scenarios.control:
         # The same steps with no swap: the daemon keeps running for about as long as a swap takes.
-        time.sleep(CONTROL_PAUSE_SECS)
+        time.sleep(CONTROL_PAUSE_SECS)  # sleep-ok: the control run's stand-in for the swap's length, by design
         stop_secs = 0.0
         alive_after_stop = True
     else:
@@ -1134,7 +1158,7 @@ def one_swap(daemon: Daemon, builds: list[Path], step: int, terms: list[dict], s
                         daemon_startup=startup_laps(daemon.root, daemon.proc.pid if daemon.proc else None))
     reported: dict = {}
     if typists:
-        time.sleep(0.5)  # keep typing into the adopted terminals a little longer
+        time.sleep(0.5)  # sleep-ok: the typists' extra typing window into the adopted terminals (input, not a wait)
     for typist in typists:
         # The cat typist passes or fails the swap; the shell typist is a reported count.
         into = extras if typist.kind == "cat" else reported

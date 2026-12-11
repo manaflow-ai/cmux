@@ -124,7 +124,8 @@ test("a started chat's name has the head's line, its question the line under it"
     band.querySelector(".acpmux-hat-questions__question[data-asker] > .acpmux-hat-questions__words")?.textContent,
   ).toContain("cosmic-gray");
   // The head's order: the mark, the name, the pager, then the ×, which is always laid out.
-  const order = [...head.children].map((child) => child.className.split(" ")[0]);
+  // The mark is the needs-you icon, an <svg>: its class is read as the attribute, not `className`.
+  const order = [...head.children].map((child) => (child.getAttribute("class") ?? "").split(" ")[0]);
   expect(order.at(-1)).toBe("ui-button");
   expect(order.at(-2)).toBe("acpmux-hat-questions__pager");
 });

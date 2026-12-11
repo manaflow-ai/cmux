@@ -1,5 +1,6 @@
 import CmuxMobileTransport
 import Foundation
+import Observation
 import Testing
 @testable import CmuxMobileBrowserStream
 
@@ -7,14 +8,60 @@ import Testing
 /// new tabs (`rb.open_tab`), context menus and `<select>` (`rb.menu.*`), JavaScript
 /// dialogs (`rb.dialog.*`), and Hard Reload. Each test drives a model through the
 /// messages a Mac's browser host sends and reads what the phone sends back.
-@MainActor @Suite struct PageEventsTests {
+@MainActor @Suite(.timeLimit(.minutes(2))) struct PageEventsTests {
     func settle() async { for _ in 0..<40 { await Task.yield() } }
 
-    /// Gives the main actor back until `condition` holds: the host's messages reach the model
-    /// through a main-actor task each, so how many turns that takes depends on what else the
-    /// process runs, not on this test. Bounded by turns, not time.
-    func until(_ condition: () -> Bool) async {
-        for _ in 0..<100_000 where !condition() { await Task.yield() }
+    /// Waits, without spinning, until `condition` holds: it reads the model's observed state
+    /// and wakes when that state changes. The host's messages reach the model through a
+    /// main-actor task each, so when that happens depends on what else the process runs, not on
+    /// this test. (A loop of yields here kept the main actor busy for every other test.)
+    /// `condition` must read at least one tracked property that changes: `contextMenu` and
+    /// other `@ObservationIgnored` state never wake it. The wait ends when the test is cancelled
+    /// (its time limit), so a condition that never holds fails the `#expect` after it.
+    func until(_ condition: @escaping @MainActor () -> Bool) async {
+        while !condition(), !Task.isCancelled {
+            let wake = Wake()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { (changed: CheckedContinuation<Void, Never>) in
+                    wake.set(changed)
+                    // The continuation's body runs at once, on the caller's actor: the main actor.
+                    let holds = MainActor.assumeIsolated {
+                        withObservationTracking { condition() } onChange: { wake.fire() }
+                    }
+                    if holds { wake.fire() }
+                }
+            } onCancel: {
+                wake.fire()
+            }
+        }
+    }
+
+    /// Resumes the wait once: on the first observed change, a condition that already held, or
+    /// cancellation, whichever comes first (a fire before the continuation is set resumes it
+    /// as soon as it is).
+    final class Wake: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var fired = false
+
+        func set(_ continuation: CheckedContinuation<Void, Never>) {
+            let resumeNow = lock.withLock { () -> Bool in
+                if fired { return true }
+                self.continuation = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+
+        func fire() {
+            let pending = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                guard !fired else { return nil }
+                fired = true
+                defer { continuation = nil }
+                return continuation
+            }
+            pending?.resume()
+        }
     }
 
     /// A long press whose wait for the page's menu does not end during the test (a day): the
@@ -132,9 +179,10 @@ import Testing
         // `&` mnemonics are dropped (`&&` is `&`). Page rows stay, and so do the rows that open
         // a web page in a tab (Open Link in New Tab and Window, Search for): the host hands their
         // tab to the phone as `rb.open_tab` (the ids it sent on the real link, 2026-10-29). View
-        // Page Source is left out: a phone may not open its view-source: tab.
+        // Page Source stays too (T45, Aziz: "Everything should be allowed by default."): its
+        // view-source: tab opens beside the page like any other.
         let rows = open.menu.phoneItems
-        #expect(rows.map(\.label) == ["Back", "Reload", "", "Open Link in New Tab",
+        #expect(rows.map(\.label) == ["Back", "Reload", "", "View Page Source", "", "Open Link in New Tab",
                                       "Open Link in New Window", "", "Search for \u{201C}R&D\u{201D}", "", "Spelling"])
         #expect(rows.last?.items.map(\.label) == ["Check Spelling While Typing"])
         #expect(RemoteBrowserMenuItem.withoutMnemonic("&Search for \u{201C}R&&D\u{201D}") == "Search for \u{201C}R&D\u{201D}")
@@ -303,7 +351,8 @@ import Testing
     /// The page crashed or its session closed (`rb.state` crashed / closed, `rb.closed`): the
     /// open dialog, `<select>` and context menu go with it, unanswered, as the Mac's viewer
     /// closes them (cmux-remote-browser `Client::session`). A live or paused page keeps them.
-    @Test(arguments: [#"{"t":"rb.state","state":"crashed"}"#, #"{"t":"rb.state","state":"closed"}"#,
+    @Test(.timeLimit(.minutes(1)),
+          arguments: [#"{"t":"rb.state","state":"crashed"}"#, #"{"t":"rb.state","state":"closed"}"#,
                       #"{"t":"rb.closed","reason":"viewer_closed"}"#])
     func aPageThatCrashedOrClosedTakesItsDialogAndMenusWithIt(_ end: String) async throws {
         let (model, stream, sink) = try await model()
@@ -353,7 +402,7 @@ import Testing
         model.requestContextMenu(x: 40, y: 80) { _ in }
         await host(sink, Self.linkMenu)
         let rows = try #require(model.contextMenu).menu.phoneItems
-        #expect(rows.contains { $0.id == 50100 } && !rows.contains { $0.id == 35002 })
+        #expect(rows.contains { $0.id == 50100 } && rows.contains { $0.id == 35002 })
         model.choose(.command(50100), in: 3)
         #expect((sent(stream, "rb.menu.result").last?["choice"] as? [String: Any])?["id"] as? Int == 50100)
         await host(sink, #"{"t":"rb.open_tab","request":1,"url":"https://example.com/linked","disposition":"background_tab","user_gesture":true}"#)

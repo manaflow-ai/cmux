@@ -139,6 +139,16 @@ public final class WindowRegistryStore {
         return windows
     }
 
+    /// The rows a window shows for a selection repair: `visible` (the members its room shows), then `keeping` when it is
+    /// one of `members` that the room leaves out. Only `keeping` can come twice, so it alone is looked for, once in each
+    /// list (counted in `closeWork`). Every member was compared with every one before it here, on each repair:
+    /// 1,999,000 compares for a window of 2,000 workspaces, at each close's press and in each membership reconcile.
+    public func rows(_ visible: [String], of members: [String], keeping: String?) -> [String] {
+        guard let keeping else { return visible }
+        closeWork.memberCompares += members.count + visible.count
+        return members.contains(keeping) && !visible.contains(keeping) ? visible + [keeping] : visible
+    }
+
     /// The ones of `ids` (a window's parked workspaces) that window `id` does not list, for its `showWorkspace` (one
     /// run, counted in `closeWork`): one lookup of the owner index for each, never a set of the window's whole list
     /// (826 ids per workspace switch and per close in a large session). Its own list is searched only for an id

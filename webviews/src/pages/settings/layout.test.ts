@@ -135,11 +135,41 @@ test("only page.css imports the page's sheets", () => {
     ),
   );
   const importers: string[] = [];
+  // An import is a statement or `@import` that starts its line, or a dynamic `import(`; a string
+  // that only quotes one (glassControls.test.tsx checks page.css's `@import` order) is not.
+  const importOf = /(?:^[ \t]*@?import[ \t]*|\bimport[ \t]*\([ \t]*)["'](\.[^"']+\.css)["']/gm;
   for (const file of new Glob("**/*.{ts,tsx,css}").scanSync(src)) {
+    // A test reads the sheets as text (glassControls.test.tsx checks page.css's @import order, #54090);
+    // it never loads them into the page.
+    if (/\.test\.tsx?$/.test(file)) continue;
     const path = join(src, file);
-    for (const [, spec] of readFileSync(path, "utf8").matchAll(/(?:import\s*\(?|@import)\s*["'](\.[^"']+\.css)["']/g)) {
+    for (const [, spec] of readFileSync(path, "utf8").matchAll(importOf)) {
       if (sheets.has(resolve(dirname(path), spec!))) importers.push(relative(src, path));
     }
   }
   expect([...new Set(importers)]).toEqual(["pages/settings/page.css"]);
+});
+
+// First-run findings N7 (2026-11-27): Agents > Saved Prompts, a key and value list, drew its name
+// field, text field and Add beside the title in a control column capped at 60% that cannot shrink,
+// so in a narrow pane the line ran off the card's left edge. A key and value list is a body under
+// its title, as wide as the row, and its fields shrink to fit.
+test("a key and value list sits under its title and its fields shrink to fit", () => {
+  const main = '.row[data-kind="string_map"] > .row-main';
+  expect(computed(main, "flex-direction", 380)).toBe("column");
+  expect(computed(main, "align-items", 380)).toBe("stretch");
+  expect(computed('.row[data-kind="string_map"] .row-control', "max-width", 380)).toBe("100%");
+  expect(computed(".string-map", "width", 380)).toBe("100%");
+  expect(computed(".string-map-item", "display", 380)).toBe("flex");
+  expect(computed(".string-map-item > .field", "min-width", 380)).toBe("0");
+  expect(computed(".string-map-item > [data-map-new-value]", "min-width", 380)).toBe("0");
+});
+
+// The narrow refined look gives every row label a 10rem flex basis (a readable label column beside a wide editor).
+// In a key and value row the label sits over its fields, so that basis is a height: 160 px of empty space between
+// "Saved Prompts" and its fields in the VM after-shot (Nov 28). The refined narrow block puts it back to auto there.
+test("a key and value list's title keeps its own height in a narrow refined pane", () => {
+  const label = '.settings .rows .row[data-kind="string_map"] > .row-main > .row-label';
+  expect(refined(".settings .rows .row-label", "flex-basis", 380)).toBe("10rem");
+  expect(refined(label, "flex-basis", 380)).toBe("auto");
 });

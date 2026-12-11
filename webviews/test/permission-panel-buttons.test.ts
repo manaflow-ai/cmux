@@ -2,7 +2,8 @@
 // (cx-d73v2), an edit's card grew past the permission panel's height cap, and the panel showed
 // its top: the title and the diff, with Allow once, Allow for this chat and Deny scrolled out of
 // sight below the composer. The answers are the point of the card: they stay in the panel's view
-// however long the request is, and the request scrolls above them.
+// however long the request is, and the request scrolls above them (Unified C2: in the card's 204px
+// diff well).
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -92,7 +93,7 @@ await requireBrowserLane("permission-panel-buttons.test.ts", async () => {
     await page
       .waitForFunction(
         () =>
-          [".acpmux-permission-panel", ".acpmux-ask"].some((selector) => {
+          [".acpmux-permission-panel", ".acpmux-ask-well-scroll"].some((selector) => {
             const node = document.querySelector(selector);
             return node !== null && node.scrollHeight > node.clientHeight + 1;
           }),
@@ -104,12 +105,12 @@ await requireBrowserLane("permission-panel-buttons.test.ts", async () => {
       const panel = document.querySelector(".acpmux-permission-panel")!.getBoundingClientRect();
       return {
         // The request does not fit the panel: something has to scroll.
-        tall: [".acpmux-permission-panel", ".acpmux-ask"].some((selector) => {
+        tall: [".acpmux-permission-panel", ".acpmux-ask-well-scroll"].some((selector) => {
           const node = document.querySelector(selector)!;
           return node.scrollHeight > node.clientHeight + 1;
         }),
         // Each answer, wholly inside the panel's view.
-        answers: [...document.querySelectorAll<HTMLElement>(".acpmux-ask-action")].map((button) => {
+        answers: [...document.querySelectorAll<HTMLElement>("button[data-decision]")].map((button) => {
           const box = button.getBoundingClientRect();
           return { text: button.textContent, inView: box.top >= panel.top && box.bottom <= panel.bottom };
         }),

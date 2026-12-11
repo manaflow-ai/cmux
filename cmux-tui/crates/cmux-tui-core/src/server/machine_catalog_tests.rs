@@ -25,7 +25,7 @@ impl Publisher {
     fn new(mux: &Arc<Mux>, transport: ClientTransport, verified: bool) -> Self {
         let outbound = Arc::new(BoundedOutbound::default());
         let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-        let client = mux.control_clients.register(transport, writer.clone());
+        let client = mux.control_clients().register(transport, writer.clone());
         origin_gate::set_role_for_test(mux, client, "main");
         origin_gate::set_peer_key_for_test(mux, client, "token:100.1");
         origin_gate::set_verified_app_for_test(mux, client, verified);
@@ -146,7 +146,7 @@ fn cmux_next_machine_catalog_is_exclusive_and_expires_on_disconnect() {
     let second = Publisher::new(&mux, ClientTransport::Unix, true);
     assert_eq!(first.send(&mux, 1, json!([remote()]))["ok"], true);
     assert_eq!(second.send(&mux, 1, json!([]))["error_code"], "machine_catalog.taken");
-    assert!(mux.control_clients.remove(first.client).is_some());
+    assert!(mux.control_clients().remove(first.client).is_some());
     assert_eq!(
         dispatch(&mux, ResourceOperation::MachineList, None).unwrap().as_array().unwrap().len(),
         1
@@ -258,4 +258,21 @@ fn cmux_next_machine_catalog_owner_metadata_withdraws_with_verified_app_authorit
         1
     );
     assert_eq!(publisher.send(&mux, 2, json!([]))["error_code"], "machine_catalog.not_trusted");
+}
+
+/// A session list row names its journal head (`session-journal.md`, "Session
+/// list rows"), so a viewer can tell a row that ran ahead of its body.
+#[test]
+fn session_list_rows_carry_the_journal_head_sequence() {
+    let mux = mux();
+    let head_of = |row: &Value| row["extra"]["journal_head_sequence"].as_str().unwrap().to_owned();
+    let listed = dispatch(&mux, ResourceOperation::SessionList, Some("current")).unwrap();
+    assert_eq!(head_of(&listed[0]), mux.session_journal_head().unwrap().to_string());
+    let before = mux.session_journal_head().unwrap();
+    mux.new_workspace(None, None).unwrap();
+    let after = mux.session_journal_head().unwrap();
+    assert!(after > before, "a new workspace appends journal records");
+    let listed = dispatch(&mux, ResourceOperation::SessionList, Some("current")).unwrap();
+    assert_eq!(head_of(&listed[0]), after.to_string());
+    mux.shutdown();
 }

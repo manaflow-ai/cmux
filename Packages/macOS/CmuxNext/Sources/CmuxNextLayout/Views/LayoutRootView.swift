@@ -42,10 +42,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// ``isInLayoutMotion`` at the last report: its end is reported even when no rect changed.
     var reportedLayoutMotion = false
     let driver = DisplayLinkDriver()
-    private var observationTask: Task<Void, Never>?
-    private var eventMonitor: Any?
+    private var observationTask: OwnedTask?
+    private let eventMonitorBox = LayoutEventMonitorBox()
     /// Key-window observers of the current window (`observeKeyWindow()`).
-    var keyWindowObservers: [any NSObjectProtocol] = []
+    var keyWindowObservers: [MainActorObservation] = []
     private var lastSnapshot: Snapshot?
     /// The last reveal request applied; a newer one waits until its pane is in a screen's layout.
     private var appliedReveal: ColumnCenterRequest?
@@ -108,6 +108,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// layout takes no link drops. Links dragged out of a Home chat track the mouse themselves and
     /// use ``updateTabDrag(_:locationInWindow:removing:edgeDwell:)`` instead.
     public var linkDropHandler: ((_ url: URL, _ target: DropTarget, _ perform: Bool) -> Bool)?
+    /// What the current AppKit drag carries, read once per drag (`draggingSequenceNumber`): its
+    /// pasteboard never changes mid-drag, and AppKit waits for every `draggingUpdated`, so the
+    /// pasteboard server is asked once, not on every move of a Finder drag over the window.
+    /// `answers`: the App's yes or no per target in this drag.
+    var appKitDrag: LayoutAppKitDrag?
     /// Overlay sync observers by id (`observeOverlaySync`).
     var overlaySyncObservers: [Int: () -> Void] = [:]
     var nextOverlaySyncObserver = 0
@@ -127,12 +132,16 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     public internal(set) var panesMovedInLastOverlaySync: Set<PaneID> = []
     /// Whether a layout motion runs now (``observeLayoutMotion(_:)``).
     public private(set) var isLayoutInMotion = false
+    /// What started the springs of the last sync that started any (`split`, `close`, `zoom`, `reflow`): the resize step
+    /// log names a spring's gesture by it (`LayoutRootView+AvoiderBatch`).
+    var springCause = "reflow"
     /// Layout motion observers by id (`observeLayoutMotion`).
     var layoutMotionObservers: [Int: (Bool) -> Void] = [:]
     /// Work waiting for the layout to be still (``whenStill(_:on:_:)``), by key, with the queue it runs on.
     var stillWork: [String: (queue: FrameBatchQueue, work: @MainActor () -> Void)] = [:]
-    /// Work waiting for its changes to settle (``whenSettled(_:after:on:_:)``), by key, with its timer.
-    var settlingWork: [String: (timer: DemandTimer, queue: FrameBatchQueue, work: @MainActor () -> Void)] = [:]
+    /// Work waiting for its changes to settle (``whenSettled(_:after:on:_:)``), by key, with its timer, its delay and
+    /// whether the timer runs (a request during a layout motion arms it when the motion lands).
+    var settlingWork: [String: SettlingWork] = [:]
 
     /// A split or a pane close is springing on some screen: the panes it resizes change size every
     /// frame, and their terminals keep their grids (the PTY resizes once, at rest) until it lands
@@ -154,6 +163,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         get { context.dividerMenu }
         set { context.dividerMenu = newValue }
     }
+    /// Times each divider drag's first frame (``TransitionFrameLog``); nil times nothing.
+    public var frameTiming: TransitionFrameLog? {
+        get { context.frameTiming }
+        set { context.frameTiming = newValue }
+    }
     /// Whether a split or a pane close holds the terminals' grids now (``onTerminalGridHold``).
     public var holdsTerminalGrids: Bool { !context.gridHoldScreens.isEmpty }
 
@@ -170,6 +184,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         var revealRequest: ColumnCenterRequest?
         var centerMode: CenterFocusedColumn
         var attention: [PaneID: AttentionMark]
+        /// ``LayoutModel/holdsAttentionUntilShown``: the rings take ``LayoutModel/attentionWhileHeld`` (a ring the switch read
+        /// stays, so it blinks out when the hold ends, in a frame that shows it) but draw nothing yet (cmux#46908, cmux#56125).
+        var holdsAttention: Bool
         var scrollbar: StripScrollbarMode
         var rowOps: Bool
         var canvases: [ScreenID: CanvasScreen]
@@ -222,15 +239,10 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         fatalError("init(coder:) is not supported")
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // Off-main release still tears down event monitor and display link on the main actor.
     nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            observationTask?.cancel()
-            if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
-            for token in keyWindowObservers { NotificationCenter.default.removeObserver(token) }
-            driver.detach()
-        }
+        let box = eventMonitorBox, driver = driver
+        MainDelivery().run { box.clear(); driver.detach() }
     }
 
     override public var isFlipped: Bool { true }
@@ -313,7 +325,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
                 guard let self else { return }
                 if snapshot != self.lastSnapshot { self.sync(snapshot) }
             }
-        }
+        }.owned()
     }
 
     /// Mirrors the model now instead of on the observation's next turn.
@@ -368,6 +380,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     /// ``sync(_:)``'s body (`LayoutRootView+AvoiderBatch`).
     func syncBatched(_ snapshot: Snapshot) {
         let previous = lastSnapshot
+        var snapshot = snapshot
         lastSnapshot = snapshot
         // A newly earned ring, or the ring moving to another pane by key, measures pointer travel from
         // zero (``handlePointerTravel(_:)``).
@@ -380,7 +393,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         let animated = chromeAnimated && context.animatesPaneLayout
         var needsFrames = false
 
-        if previous?.screens != snapshot.screens { context.livePanes = Set(snapshot.screens.flatMap(\.panes)) }
+        if previous?.screens != snapshot.screens { ZoomedPaneEviction.syncLivePanes(snapshot.screens, in: context) }
         // Only a screen whose inputs changed reconciles (I7): a divider drag
         // frame rewrites one screen, and the others (shown or hidden) keep
         // their frames, chrome and scroll.
@@ -465,6 +478,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
                 if view.update(layout: screen.layout, zoomed: screen.zoomed, canvas: canvas,
                                animated: (animated || reflows) && staysShown, snapWaitsForFrame: isLive && driver.isAttached) {
                     needsFrames = true
+                    springCause = screen.springCause(from: old)
                 }
                 // The focus ring of a split's new pane appears with the pane; the focus flash still
                 // runs, so the pane after a close or a link's new pane shows where focus went.
@@ -543,6 +557,11 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         updateVisibility()
         overlayIsStale = true
+        // A layout just shown draws its rings from the frame that shows its content, not over the one before (cmux#46908).
+        // Released after the chrome took its rings above: a blink starts in the same transaction that shows it.
+        if snapshot.holdsAttention || previous?.holdsAttention == true {
+            for host in context.hosts.values { host.chrome.holdsAttention = snapshot.holdsAttention }
+        }
         flushOverlaySync()
         // Pane padding or corners changed: pages drawn as child windows
         // re-read their clip shape (their frames may not have moved).
@@ -592,7 +611,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
         }
         // Reduce Motion (or the no-animation switch) turned on mid-flight: the final layout now, no more frames but a drag's.
         if context.reduceMotion {
-            // A key press's snap that waits for its terminals' programs needs the next tick (RESIZE P0 20).
+            // A snap awaiting a commit surface needs the next tick (at most `commitBound` ticks).
             let snapWaits = landMotion(waitsForContent: true)
             return dragging || snapWaits
         }
@@ -673,12 +692,15 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     public static var paneChromeUpdates: UInt64 = 0
 
     override public func layout() {
-        super.layout()
+        ResizeStepTimes.live("root_super_layout", in: window) { super.layout() } // a resize step's phases (ResizeStepTimes)
         Self.layoutPasses &+= 1
-        fitScreensToBounds()
+        // A window edge drag runs in AppKit's tracking loop, which the app's event monitor does not see:
+        // each live-resize pass notes the drag, so low background work waits until it ends.
+        if window?.inLiveResize == true { Interactivity.note(.drag) }
+        ResizeStepTimes.live("root_fit_screens", in: window) { fitScreensToBounds() }
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
-        flushOverlaySync()
+        ResizeStepTimes.live("root_overlay_sync", in: window) { flushOverlaySync() }
         planeHost?.planeDidLayout(overlayPlane)
     }
 
@@ -725,10 +747,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     private func setLive(_ live: Bool) {
         guard live != isLive else { return }
         isLive = live
-        if let eventMonitor {
-            NSEvent.removeMonitor(eventMonitor)
-            self.eventMonitor = nil
-        }
+        eventMonitorBox.clear()
         driver.detach()
         if !live {
             for view in screenViews.values {
@@ -756,9 +775,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
             driver.attach(to: self)
             if !deferredScreens.isEmpty { mountDeferredScreensWhenIdle() }
             if screenViews.values.contains(where: { $0.hasMotion || $0.activeDrag?.waiting == true }) { driver.start() }
-            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .mouseMoved]) { [weak self] event in
+            eventMonitorBox.replace(with: NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify, .leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .mouseMoved]) { [weak self] event in
                 self?.handleMonitored(event) ?? event
-            }
+            })
         }
         updateVisibility()
         // The layout changes it saw while parked: one overlay sync now.
@@ -775,7 +794,7 @@ extension LayoutRootView.Snapshot {
         self.init(screens: model.screens, activeScreen: model.activeScreenID, focused: model.focusedPane,
                   focusRingEarned: model.focusRingEarned, dimsInactive: model.dimsInactivePanes,
                   style: model.style, gestureActive: model.isGestureActive, centerRequest: model.centerRequest,
-                  revealRequest: model.revealRequest, centerMode: model.centerFocusedColumn, attention: model.attention,
+                  revealRequest: model.revealRequest, centerMode: model.centerFocusedColumn, attention: model.holdsAttentionUntilShown ? model.attentionWhileHeld : model.attention, holdsAttention: model.holdsAttentionUntilShown,
                   scrollbar: model.stripScrollbar, rowOps: model.acceptsRowOps, canvases: model.canvases)
     }
 }

@@ -9,16 +9,18 @@ import CmuxNextCompat
 
 /// Owns the Accounts screen's model and its `AccountsServices`: detection
 /// over the login-shell environment, the cmux Keychain item for pasted
-/// keys, and the CodeRouter control plane as the signed-in cmux user.
-/// Settings > Accounts, the onboarding step, the palette and the CLI all
-/// act through this one model (plans/cmux-next/coderouter.md).
+/// keys, and the signed-in cmux user. Settings > Accounts, the onboarding
+/// step, the palette and the CLI all act through this one model.
 @MainActor
 final class AccountsService: AccountsServices {
     unowned let services: AppServices
     private(set) lazy var model = AccountsModel(services: self)
     private(set) lazy var github = GitHubConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    /// The Chief's Gmail and Google Calendar connections (cmux issue 34263), on the same sign-in and owner API.
+    private(set) lazy var chiefConnections = ChiefConnections.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     private(set) lazy var agentKeys = TeamAgentKeys.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
     private(set) lazy var modelsPolicy = TeamModelsPolicy.live(auth: services.cloud.auth, ownerAPI: services.cloud.configuration.ownerAPIBaseURL(), preview: services.environment.showcase || fixtureHome != nil)
+    let cloudClaudeApproval = SettingsModels.CloudClaudeApproval()
     /// `models.spreadUsage` mirrored into acpmux for the app's life (SettingsModels.mirrorSpread).
     private var spreadMirror: Task<Void, Never>?
     let keys: any ProviderKeyStoring
@@ -52,7 +54,8 @@ final class AccountsService: AccountsServices {
         capture = services.environment.authCaptureFixture ? ProviderCaptureFixture() : nil // the flag is DEBUG-only
         fixtureHome = capture?.home ?? environment[Self.fixtureHomeKey].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
         let bundleID = services.environment.launch.bundleID
-        let storeID = fixtureHome == nil ? bundleID : "\(bundleID ?? "cmux").fixture"
+        let ownID = NextSupport.currentRunSegment.map { "\(bundleID ?? "cmux").\($0)" } ?? bundleID
+        let storeID = fixtureHome == nil ? ownID : "\(bundleID ?? "cmux").fixture"
         keys = capture?.keys() ?? KeychainProviderKeyStore(service: KeychainProviderKeyStore.service(bundleID: storeID), loginKeychain: services.loginKeychain)
         labels = AccountLabelerStore(provider: capture?.labelSalt ?? KeychainAccountLabelSalt(service: KeychainAccountLabelSalt.service(bundleID: storeID), loginKeychain: services.loginKeychain))
         activation = MainActorObservation(NSApplication.didBecomeActiveNotification) { [weak self] in
@@ -96,6 +99,9 @@ final class AccountsService: AccountsServices {
                                 labeler: { await labels.labeler() })
     }
 
+    /// cmux.com's billing routes' client (``CodeRouterClient/billing(_:account:labeler:)``), on the web origin.
+    var billingClient: CodeRouterClient? { let labels = labels; return .billing(services.cloud.configuration, account: services.cloud.auth) { await labels.labeler() } }
+
     // MARK: AccountsServices
 
     func detect() async -> [ProviderDetection] {
@@ -105,7 +111,7 @@ final class AccountsService: AccountsServices {
         return await Task.detached { await ProviderDetector(environment: environment).detectAll() }.value
     }
 
-    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth) }
+    var cmuxAccount: CmuxAccountState { showcaseMock?.cmuxAccount ?? CmuxAccountState(services.cloud.auth, backend: services.cloud.configuration.runtimeSelection?.developerBackendLabel, signInBackend: services.cloud.configuration.signInBackendLine) }
 
     func runCmuxAccount(_ action: CmuxAccountAction) {
         if let showcaseMock { showcaseMock.runCmuxAccount(action); model.refresh(); return }
@@ -115,29 +121,6 @@ final class AccountsService: AccountsServices {
     var activeTeam: ActiveTeam? { showcaseMock != nil ? showcaseMock?.activeTeam : services.cloud.isSignedIn ? services.cloud.auth.activeTeam : nil }
 
     var teamBackend: (any AccountsTeamBackend)? { showcaseMock.map { $0 as any AccountsTeamBackend } ?? services.cloud.auth }
-
-    func linkedAccounts() async throws -> [LinkedAccount] {
-        if let showcaseMock { return try await showcaseMock.linkedAccounts() }
-        guard let client else { throw CodeRouterError.notSignedIn }
-        return try await client.linkedAccounts()
-    }
-
-    func connect(_ provider: AIProvider, pasted: String?) async throws {
-        if let showcaseMock { try await showcaseMock.connect(provider, pasted: pasted); return }
-        guard let client else { throw CodeRouterError.notSignedIn }
-        let resolver = CredentialResolver(environment: await detectionEnvironment(), keys: keys)
-        // File and Keychain reads stay off the main actor.
-        let credential = try await Task.detached { try resolver.credential(for: provider, pasted: pasted) }.value
-        try await client.add(credential)
-        logger.info("connected \(provider.rawValue, privacy: .public) to CodeRouter")
-    }
-
-    func remove(_ account: LinkedAccount) async throws {
-        if let showcaseMock { try await showcaseMock.remove(account); return }
-        guard let client else { throw CodeRouterError.notSignedIn }
-        try await client.remove(account)
-        logger.info("removed a \(account.provider.rawValue, privacy: .public) account from CodeRouter")
-    }
 
     @discardableResult
     func reauthenticate(_ provider: AIProvider, plan: ReauthPlan) async -> Bool {
@@ -150,8 +133,6 @@ final class AccountsService: AccountsServices {
         case .none: return false
         }
     }
-
-    func runClaudeSetupToken() async { if let showcaseMock { showcaseMock.runClaudeSetupToken() } else { await runInTerminal("claude setup-token") } }
 
     func openConsole(_ url: URL) async {
         if let showcaseMock { showcaseMock.openConsole(url); return }
@@ -188,8 +169,3 @@ final class AccountsService: AccountsServices {
 
 /// Settings > Accounts drives the same Cloud sign-in as every other entry point.
 extension CloudAuth: CmuxAccountSource {}
-
-/// Fixture mode: no Keychain item exists.
-private struct NoKeychain: KeychainProbing {
-    func hasGenericPassword(service: String) -> Bool { false }
-}

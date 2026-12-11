@@ -11,7 +11,7 @@
 // Colors start from the theme and move only as far as a contrast target needs: a token keeps its
 // OKLCH hue and chroma and changes lightness (color.ts). By default the accent is neutral: the
 // theme foreground's lightness without hue (the no-blue rule). `appearance.accent` can give it the
-// theme's own hue instead (APP_ACCENTS): a palette slot, never a hard-coded hue.
+// theme's own hue instead (APP_ACCENTS): a palette color; a named hue only checks which one reads as it.
 import {
   BLACK,
   WHITE,
@@ -124,7 +124,8 @@ export const APP_THEME_CONTRACT: ReadonlyArray<ContrastPair> = [
 
 /** Where the accent comes from (`appearance.accent`): `neutral` (the default) is the foreground
  * without hue; `theme` is the palette's signature hue (magenta, else blue, else cyan, else
- * neutral when the palette has no color); a color name is that ANSI slot. */
+ * neutral when the palette has no color); a color name is that hue in the theme's colors
+ * (namedAccent): its ANSI slot when that reads as the hue, never a slot a theme gave another hue. */
 export const APP_ACCENTS = ["neutral", "theme", "red", "green", "yellow", "blue", "magenta", "cyan"] as const;
 export type AppAccent = (typeof APP_ACCENTS)[number];
 
@@ -140,6 +141,28 @@ const ACCENT_SLOTS: Readonly<Record<Exclude<AppAccent, "neutral" | "theme">, num
 
 /** A slot reads as a hue (not a gray) at this OKLCH chroma or more. */
 const HUED_CHROMA = 0.05;
+
+/** The OKLCH hue (degrees) of each named accent: that sRGB primary or secondary's. */
+const ACCENT_HUES: Readonly<Record<keyof typeof ACCENT_SLOTS, number>> = {
+  red: 29,
+  green: 142,
+  yellow: 110,
+  blue: 264,
+  magenta: 328,
+  cyan: 195,
+};
+
+/** A color reads as a named hue within this many degrees of it. */
+const ACCENT_HUE_TOLERANCE = 45;
+
+/** The chromatic ANSI slots (1-6 and their bright variants), searched in this order. */
+const HUED_SLOTS = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14];
+
+/** Degrees between two hues, 0...180. */
+function hueDistance(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
 
 export type AppTheme = {
   isDark: boolean;
@@ -165,6 +188,8 @@ const GHOSTTY_DEFAULT_PALETTE = [
   "#70c0b1",
   "#eaeaea",
 ];
+
+const GHOSTTY_DEFAULT_RGB: ReadonlyArray<RGB> = GHOSTTY_DEFAULT_PALETTE.map((hex) => parseHex(hex)!);
 
 type Constraint = { on: RGB; min: number };
 
@@ -235,6 +260,35 @@ export function themeAccentSlot(palette: ReadonlyArray<RGB>): number | null {
   return null;
 }
 
+/** How far `color` is from `hue` in degrees, or null for a gray (no hue to compare). */
+function distanceToHue(color: RGB, hue: number): number | null {
+  const lch = toOklch(color);
+  return lch.c >= HUED_CHROMA ? hueDistance(lch.h, hue) : null;
+}
+
+/** A named accent's starting color: its ANSI slot (the more colorful variant) when that reads as
+ * the hue; else the theme's own color nearest the hue (Vesper's "cyan" slot is pink, its bright
+ * green a mint cyan); else Ghostty's default for the name. Many themes give a slot another hue
+ * (Rose Pine, Vesper: cyan is rose), so the slot alone drew a red accent for a person who picked
+ * Cyan (https://github.com/manaflow-ai/cmux/issues/66144). */
+export function namedAccent(name: keyof typeof ACCENT_SLOTS, palette: ReadonlyArray<RGB>): RGB {
+  const slot = ACCENT_SLOTS[name];
+  const hue = ACCENT_HUES[name];
+  const own = colorful(palette, slot, slot + 8);
+  const ownDistance = distanceToHue(own, hue);
+  if (ownDistance !== null && ownDistance <= ACCENT_HUE_TOLERANCE) return own;
+  let nearest: RGB | null = null;
+  let nearestDistance = Infinity;
+  for (const index of HUED_SLOTS) {
+    const distance = distanceToHue(palette[index]!, hue);
+    if (distance !== null && distance <= ACCENT_HUE_TOLERANCE && distance < nearestDistance) {
+      nearest = palette[index]!;
+      nearestDistance = distance;
+    }
+  }
+  return nearest ?? colorful(GHOSTTY_DEFAULT_RGB, slot, slot + 8);
+}
+
 /** The 16 ANSI colors of `colors`, with Ghostty's defaults for missing slots. */
 export function resolvedPalette(colors: TerminalColors): RGB[] {
   return GHOSTTY_DEFAULT_PALETTE.map((fallback, index) => rgbOf(colors.palette[index], fallback));
@@ -244,7 +298,7 @@ export function resolvedPalette(colors: TerminalColors): RGB[] {
 function accentSeed(accent: AppAccent, fg: RGB, palette: ReadonlyArray<RGB>, own: RGB | null): RGB {
   if (own) return own;
   if (accent === "neutral") return neutral(fg);
-  if (accent !== "theme") return colorful(palette, ACCENT_SLOTS[accent], ACCENT_SLOTS[accent] + 8);
+  if (accent !== "theme") return namedAccent(accent, palette);
   const slot = themeAccentSlot(palette);
   return slot === null ? neutral(fg) : palette[slot]!;
 }

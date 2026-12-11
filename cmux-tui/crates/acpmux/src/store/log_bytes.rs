@@ -82,7 +82,7 @@ pub struct LogMarks {
 struct Listing {
     log: String,
     stamp: u64,
-    segments: Vec<(u32, PathBuf)>,
+    segments: SegmentList,
 }
 
 impl LogMarks {
@@ -145,7 +145,14 @@ impl LogFilter<'_> {
 
     fn keeps(&self, line: &[u8]) -> bool {
         self.kinds.is_none_or(|kinds| {
-            record_kind(line).is_some_and(|kind| kinds.iter().any(|k| k.as_bytes() == kind))
+            record_kind(line).map_or_else(
+                || {
+                    super::log_line::parse_record(line)
+                        .ok()
+                        .is_some_and(|record| kinds.iter().any(|kind| kind == &record.kind))
+                },
+                |kind| kinds.iter().any(|k| k.as_bytes() == kind),
+            )
         })
     }
 }
@@ -174,14 +181,14 @@ pub struct LogPart {
 /// A segment file opened for a read, with the bytes taken from it counted.
 struct Segment {
     index: u32,
-    file: File,
+    file: super::cold_segments::SegmentFile,
     id: u64,
     read: u64,
 }
 
 impl Segment {
     fn open(index: u32, path: &Path) -> Result<Self> {
-        let file = crate::config::private_state_file(path)?;
+        let file = super::cold_segments::open_segment(path)?;
         let id = file_id(&file.metadata()?);
         Ok(Self { index, file, id, read: 0 })
     }
@@ -220,10 +227,15 @@ fn file_id(_meta: &std::fs::Metadata) -> u64 {
     0
 }
 
-/// A log line's seq, read from its first bytes; None for a blank line or one whose seq does not
-/// read (no read gives such a line).
+/// A log line's seq, read from its canonical prefix or by parsing an older layout; None for a
+/// blank line or one whose seq does not read (no read gives such a line).
 pub fn line_seq(line: &[u8]) -> Option<u64> {
-    if line.iter().all(u8::is_ascii_whitespace) { None } else { record_seq(line) }
+    if line.iter().all(u8::is_ascii_whitespace) {
+        None
+    } else {
+        record_seq(line)
+            .or_else(|| super::log_line::parse_record(line).ok().map(|record| record.seq))
+    }
 }
 
 impl LocalStore {
@@ -429,10 +441,15 @@ impl LocalStore {
         }
         drop(carry);
         let mut position =
-            listing.segments.iter().position(|(i, _)| *i == segment.index).unwrap_or(0);
+            listing.segments.binary_search_by_key(&segment.index, |(i, _)| *i).unwrap_or(0);
         // Listed again at most once a read, at the end of a full last segment.
         let mut relisted = false;
         let mut last: Option<u64> = None;
+        // The read mark advances over every readable line, including lines the filter drops. A
+        // filtered chunk can otherwise return its input `from` and make a scanner stop while the
+        // mark has already moved past skipped payloads. `LogChunk::next` remains the place after
+        // the last emitted line for consumers that use it as an output receipt.
+        let mut read_last: Option<u64> = None;
         // The first kept line: its segment, offset and segment file.
         let mut first: Option<(u32, u64, u64)> = None;
         // Whole kept lines are `out[..kept]`; bytes read after them and not yet split wait in
@@ -449,8 +466,7 @@ impl LocalStore {
                 // A line larger than a chunk: the buffer doubles, never past what is left of
                 // the segment, so a line of n chunks costs O(n) copying and not O(n²).
                 (0, waiting) if waiting >= CHUNK_BYTES => {
-                    let left =
-                        segment.file.metadata()?.len().saturating_sub(offset + waiting as u64);
+                    let left = segment.file.len()?.saturating_sub(offset + waiting as u64);
                     waiting.min(usize::try_from(left).unwrap_or(usize::MAX)).max(1)
                 }
                 (kept, waiting) => CHUNK_BYTES.saturating_sub(kept + waiting),
@@ -487,6 +503,9 @@ impl LocalStore {
                     chunk.at_end = false;
                     tail = at..start + n;
                     break 'read;
+                }
+                if let Some(seq) = seq {
+                    read_last = Some(seq);
                 }
                 if keep {
                     first.get_or_insert((segment.index, offset, segment.id));
@@ -534,8 +553,7 @@ impl LocalStore {
                 listing.segments = self.segments(id)?;
                 position = listing
                     .segments
-                    .iter()
-                    .position(|(i, _)| *i == segment.index)
+                    .binary_search_by_key(&segment.index, |(i, _)| *i)
                     .unwrap_or(listing.segments.len());
             }
             let Some((index, path)) = listing.segments.get(position + 1) else {
@@ -555,9 +573,11 @@ impl LocalStore {
             out.shrink_to(kept);
         }
         chunk.read += segment.read;
-        if let Some(last) = last {
+        if let Some(last) = last.as_ref() {
             chunk.next = last.saturating_add(1);
         }
+        let scan_next =
+            read_last.or(last).map(|seq| seq.saturating_add(1)).unwrap_or(from).max(from);
         let mark = |seq: u64, index: u32, offset: u64, file: u64| LogMark {
             log: id.to_owned(),
             seq,
@@ -566,7 +586,7 @@ impl LocalStore {
             file,
             stamp,
         };
-        marks.end = Some(mark(chunk.next, segment.index, offset, segment.id));
+        marks.end = Some(mark(scan_next, segment.index, offset, segment.id));
         if let (Some((index, offset, file)), Some(seq)) = (first, record_seq(out)) {
             marks.found = Some(mark(seq, index, offset, file));
         }
@@ -595,7 +615,7 @@ impl LocalStore {
             .filter(|m| m.log == id && m.stamp == stamp && m.seq <= from)
             .max_by_key(|m| m.seq);
         if let Some(mark) = usable
-            && let Some(position) = segments.iter().position(|(i, _)| *i == mark.segment)
+            && let Ok(position) = segments.binary_search_by_key(&mark.segment, |(i, _)| *i)
             && let Some((index, path)) = segments.get(position)
         {
             let segment = Segment::open(*index, path)?;
@@ -659,9 +679,10 @@ impl LocalStore {
 fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
     segment.file.seek(SeekFrom::Start(start))?;
     let found = {
-        let mut reader = BufReader::with_capacity(64 * 1024, &segment.file);
+        let mut reader = BufReader::with_capacity(64 * 1024, &mut segment.file);
         let mut offset = start;
         let mut head = Vec::with_capacity(HEAD);
+        let mut slow = None;
         let mut length = 0u64;
         loop {
             let buffer = reader.fill_buf()?;
@@ -671,16 +692,39 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
             }
             let newline = buffer.iter().position(|b| *b == b'\n');
             let upto = newline.map_or(buffer.len(), |at| at + 1);
+            let head_before = head.len();
+            let had_slow = slow.is_some();
             if head.len() < HEAD {
                 let room = HEAD - head.len();
                 head.extend_from_slice(buffer.get(..upto.min(room)).unwrap_or_default());
-                // A line whose first bytes name a seq at or past `from`: it is the one, whole
-                // or not yet whole, as a read from its start decides.
-                if (head.len() == HEAD || newline.is_some())
-                    && line_seq(&head).is_some_and(|seq| seq >= from)
-                {
-                    break offset;
+                if head.len() == HEAD && record_seq(&head).is_none() {
+                    slow = Some(head.clone());
                 }
+            }
+            if let Some(slow) = slow.as_mut() {
+                let start = if had_slow {
+                    0
+                } else {
+                    let already = head_before.min(upto);
+                    let copied =
+                        (HEAD.saturating_sub(head_before)).min(upto.saturating_sub(already));
+                    already.saturating_add(copied)
+                };
+                slow.extend_from_slice(buffer.get(start..upto).unwrap_or_default());
+            }
+            // A line whose first bytes name a seq at or past `from`: it is the one, whole
+            // or not yet whole, as a read from its start decides. Noncanonical lines are
+            // parsed only after their complete bytes are available.
+            if record_seq(&head).is_some_and(|seq| seq >= from) {
+                break offset;
+            }
+            let seq = if newline.is_some() {
+                slow.as_deref().and_then(line_seq).or_else(|| line_seq(&head))
+            } else {
+                None
+            };
+            if seq.is_some_and(|seq| seq >= from) {
+                break offset;
             }
             length += upto as u64;
             reader.consume(upto);
@@ -688,6 +732,7 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
                 offset += length;
                 length = 0;
                 head.clear();
+                slow = None;
             }
         }
     };
@@ -696,6 +741,6 @@ fn scan_to(segment: &mut Segment, start: u64, from: u64) -> Result<u64> {
     Ok(found)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "log_bytes_tests.rs"]
 pub(super) mod tests;

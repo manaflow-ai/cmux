@@ -13,6 +13,11 @@ terminal's original process group. Use `password` or `cmuxOnly` when untrusted
 code may run inside a cmux terminal. `allowAll` also grants
 access to other local macOS users and is unsafe on a shared Mac.
 
+cmux-next reads the same `automation.socketControlMode` value and also accepts
+the older spellings `disabled` (off) and `restricted` (cmuxOnly). A value it
+does not recognize is named in the log, with the mode that is in effect, instead
+of being silently replaced by the default (`automation`).
+
 ## Ghostty config live reload
 
 cmux reads terminal settings from the Ghostty config: `~/.config/ghostty/config` and
@@ -200,7 +205,7 @@ Whether workspaces show their tabs as a vertical list beside their panes, as in 
 - `tabs.verticalTabs`: `false` (default) keeps the horizontal tab bar. `true` shows vertical tabs in every workspace. This is **Use Vertical Tabs for All Workspaces**.
 - `tabs.verticalTabsExpandOnHover`: `true` (default) widens a list collapsed to icons to show the titles while the pointer is over it.
 
-One workspace can turn vertical tabs on or off for itself: right-click the empty part of its tab bar or tab list and choose **Turn On Vertical Tabs** or **Turn Off Vertical Tabs**. That workspace's own choice wins over `tabs.verticalTabs`. Changing **Use Vertical Tabs for All Workspaces** clears every workspace's own choice.
+To change it without Settings, right-click the empty part of a tab bar or tab list and choose **Turn On Vertical Tabs** or **Turn Off Vertical Tabs**. The row sets `tabs.verticalTabs`, so every workspace follows.
 
 The same menu has **New Tab**, **Reopen Closed Tab**, **Bookmark All Tabs**, **Move All Tabs to a New Workspace**, **Collapse Tabs** (icons only, for every workspace), **Auto-Expand Tabs on Hover** and **Task Manager**.
 
@@ -260,7 +265,7 @@ Option-click on the + (a tab of the selected tab's kind) goes to the same place.
 
 ## `tabs.newTabTemplate`
 
-The layout of the New Tab page. On every template but `minimal`, the template dots under the page switch it in place and save the choice here.
+The layout of the New Tab page. On `classic`, the template dots under the page switch it in place and save the choice here.
 
 ```json
 {
@@ -269,19 +274,16 @@ The layout of the New Tab page. On every template but `minimal`, the template do
 ```
 
 - `minimal` (the default): the composer, with its folder and machine, and nothing else.
-- `cards`: one rounded field with the Search and Ask switch (Tab switches), the project and agent chips under it, and three recent chats as tall cards.
-- `default`: one field with agent rows, recent chats as cards, and Tools.
-- `composer`: one large prompt field, with nothing else.
-- `threads`: the field and the recent chats as a list.
-- `console`: a monospace field with a `>` prompt and the recent chats as lines.
 - `classic`: the Terminal, Browser and Agent switch.
-- `terminal`: the `cards` screen. New Tab never opens a terminal by itself; pick one on the page or use New Terminal Tab.
+- `terminal`: the `minimal` page. New Tab never opens a terminal by itself; pick one on the page or use New Terminal Tab.
 
-Cmd-T and the + button always open the New Tab page. Change the template in **Settings > General > Tabs** or with `cmux settings set tabs.newTabTemplate console`.
+Cmd-T and the + button always open the New Tab page. Change the template in **Settings > General > Tabs** or with `cmux settings set tabs.newTabTemplate classic`.
+
+The Cards, Default, Threads and Console pages no longer ship as templates: each is now a New Tab page you build and edit yourself with [`tabs.newTabApp`](#tabsnewtabapp). Start from its folder in `skills/cmux-customization/templates/` (`newtab-cards`, `newtab-calm`, `newtab-threads`, `newtab-console`): copy it to `~/.config/cmux/customize`, then run `cmux settings set tabs.newTabApp local/customize`. A config that still names `cards`, `default`, `threads`, `console` or the older `composer` shows `minimal`.
 
 ## `tabs.newTabApp`
 
-An extension that draws the whole New Tab page, by its app id. The extension implements
+An extension that draws over the New Tab composer, by its app id. The extension implements
 `cmux.newtab/1` (see `cmux-tui/crates/cmux-extension-sdk/README.md`). Unset (the default), cmux
 draws its own page, as above.
 
@@ -361,7 +363,7 @@ Enable routine hibernation from the command palette (`⌘⇧P` -> Enable Agent H
 
 ## `navigation.history.scope`
 
-What a Go Back / Go Forward step is (the toolbar arrows, Ctrl-- and Ctrl-Shift--, the palette, `cmux history back` / `forward`).
+What a Go Back / Go Forward step is (the toolbar arrows, Option-Cmd-, and Option-Cmd-., Ctrl-- and Ctrl-Shift--, the palette, `cmux history back` / `forward`).
 
 ```json
 {
@@ -374,7 +376,7 @@ What a Go Back / Go Forward step is (the toolbar arrows, Ctrl-- and Ctrl-Shift--
 - `workspaces` (default): a step is a workspace or a top page (Home, the App Store). Focus changes inside a workspace are not steps; going back to a workspace returns to the tab and pane it last had focused.
 - `everything`: every tab, pane and page focus is a step, as in earlier builds.
 
-A web page's own Back and Forward (⌘[ and ⌘] in a browser tab) stay the page's history. Change it in **Settings > General > History** or with `cmux settings set navigation.history.scope everything`.
+A web page's own Back and Forward (⌘[ and ⌘] in a browser tab) stay the page's history. Anywhere else ⌘[ and ⌘] do nothing: Go Back and Go Forward are ⌥⌘, and ⌥⌘. (⌥⌘[ and ⌥⌘] are Previous / Next Space). Change it in **Settings > General > History** or with `cmux settings set navigation.history.scope everything`.
 
 ## `layout.newPanePlacement` and `layout.tileBrowsers`
 
@@ -406,6 +408,18 @@ Off by default: hovering or scrolling over a pane leaves keyboard focus where yo
 - `true`: the pointer entering a pane, the first scroll of a gesture, or a mouse-wheel notch focuses the pane under the pointer.
 
 With it on, focus still stays where it is for momentum (the coast after a flick that started in another pane), for a scroll that moves columns or rows, while a mouse button is held, within a second of typing, and over a window that is not active. A pointer that stays inside one pane does not undo a keyboard move to another pane. Change it in **Settings > General > Columns**, with **Focus Follows Mouse** in the command palette (Cmd+Shift+P), or with `cmux settings set layout.focusFollowsMouse true`. It replaces `layout.focusPaneOnScroll`, which was on by default.
+
+## `layout.fadeInactivePanes`
+
+Off by default. Turn it on to fade every pane except the one you are working in: when focus moves to another pane, the pane you left fades under a light veil of the pane color, and the pane you moved to fades back to full strength. With one pane on screen nothing fades.
+
+```json
+{
+  "layout": { "fadeInactivePanes": true }
+}
+```
+
+The fade's strength is the theme's inactive-pane dim (Debug Settings: `panes.inactiveDimming`); a Ghostty `unfocused-split-opacity` you set still wins. Change it in **Settings > General > Scrolling and Focus**, with **Fade Inactive Panes** in the command palette (Cmd+Shift+P), or with `cmux settings set layout.fadeInactivePanes true`.
 
 ## `layout.scrollAreas`
 
@@ -484,6 +498,64 @@ Whether the sidebar groups workspaces by computer.
 - `true`: a section per computer, each under a header you can collapse.
 
 Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupByComputer true`.
+
+## `sidebar.groupBy`
+
+How the sidebar groups workspaces in the Projects list.
+
+```json
+{
+  "sidebar": { "groupBy": "none" }
+}
+```
+
+- `"none"` (default): keeps workspaces in their existing sidebar order.
+- `"folder"`: places loose workspaces under a header for each front tab's working folder, in first-seen order. Set `sidebar.folderlessUngrouped` to `true` to put workspaces without a folder at the end without a `No Folder` header.
+- `"recents"`: puts the first five top-level groups under `Projects`, then places loose workspaces under `Recents` in newest-activity-first order. Use the `Show N more` row to reveal additional groups.
+
+Grouping disables drag reordering while it is on. Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.groupBy folder`.
+
+## `sidebar.density`
+
+Controls how much detail each workspace row shows and how much vertical space it uses.
+
+```json
+{
+  "sidebar": { "density": "compact" }
+}
+```
+
+- `"compact"` (default): the shortest rows with the minimum status detail.
+- `"comfortable"`: gives rows more room while keeping the standard status details.
+- `"expanded"`: shows status, age, pull request and computer details under each workspace name.
+
+Change it in **Settings > General > Sidebar** or with `cmux settings set sidebar.density comfortable`.
+
+## `sidebar.sections.hidden`
+
+Hides sidebar sections by their section id.
+
+```json
+{
+  "sidebar": { "sections": { "hidden": ["sec_pinned"] } }
+}
+```
+
+The default is an empty list (`[]`). The section containing the selected workspace stays visible so the current workspace remains reachable. Set the value with a JSON array, for example `cmux settings set sidebar.sections.hidden '["sec_pinned"]'`.
+
+## `sidebar.sections.order`
+
+Places sidebar sections in a chosen order within their part of the sidebar.
+
+```json
+{
+  "sidebar": { "sections": { "order": ["sec_pinned", "sec_workspaces"] } }
+}
+```
+
+The default is an empty list (`[]`), which keeps the normal order. List section ids in the order you want them to appear. The built-in pinned and workspace sections use `sec_pinned` and `sec_workspaces`. Set the value with a JSON array, for example `cmux settings set sidebar.sections.order '["sec_pinned", "sec_workspaces"]'`.
+
+Read any of these values back with `cmux settings get <key>` after changing them, for example `cmux settings get sidebar.sections.order`.
 
 ## `workspaces.autoName`
 
@@ -695,19 +767,35 @@ The panel can also open while another app is in front. This system-wide key is o
 
 Turn it on in Settings > General > Start Agent from Any App. Its key is a separate row, Start Agent from Any App (default Ctrl+Option+Cmd+Space), rebound from Settings > Keyboard Shortcuts or with `shortcuts.bindings["palette.startAgentFromAnyApp"]`. When another app (or another cmux global key) already holds the key, the Keyboard Shortcuts row shows a warning and the key works only inside cmux.
 
-## Background mode and `app.hideDockIconWithoutWindows`
+## Capture Screenshot to Chat and `app.captureScreenshotGlobalHotKey`
 
-When you close the last cmux window, cmux keeps running, and so do your terminals and agents. By default it then leaves the Dock and the app switcher (Cmd-Tab). The cmux menu bar item (`app.showMenuBarIcon`, below) stays as the way back; with that item off, a smaller menu bar item shows instead, with Show cmux, New Window, Settings and Quit. Opening any window brings the Dock icon back: the menu bar item, opening cmux again from Finder or Spotlight, a notification, a link, or the `cmux` CLI. To keep the Dock icon while no window is open:
+Capture Screenshot to Chat (command palette, Ctrl+Option+Cmd+S) runs the system's region picker. The screenshot goes into the focused agent chat's composer as an unsent draft, or into a new agent chat when none is focused. cmux then comes forward with the composer focused. Escape in the picker takes nothing. The picker is macOS's own, so the first capture may ask for the Screen Recording permission.
+
+To use the same key while another app is in front, turn on Settings > General > Capture Screenshot to Chat from Any App. It is off by default, because it takes the key from every other app:
 
 ```json
 {
   "app": {
-    "hideDockIconWithoutWindows": false
+    "captureScreenshotGlobalHotKey": true
   }
 }
 ```
 
-Or turn off Settings > General > Hide Dock Icon When No Windows Are Open.
+Rebind it from Settings > Keyboard Shortcuts or with `shortcuts.bindings["palette.captureScreenshotToChat"]`. Scripts can start the same picker with `cmux app call chat.capture.toChat '{}'`, which answers `{"session", "path", "bytes"}` once a person picks a region; `cmux app call chat.composer.get '{}'` reads back what the composer holds. A script cannot name the region itself: the call refuses one, because a picture of the screen needs a person's pick.
+
+## Background mode and `app.hideDockIconWithoutWindows`
+
+When you close the last cmux window, cmux keeps running, and so do your terminals and agents. By default its Dock icon stays, so a click on it opens a window again. To have cmux leave the Dock and the app switcher (Cmd-Tab) while no window is open, turn it on:
+
+```json
+{
+  "app": {
+    "hideDockIconWithoutWindows": true
+  }
+}
+```
+
+Or turn on Settings > General > Hide Dock Icon When No Windows Are Open. The cmux menu bar item (`app.showMenuBarIcon`, below) then stays as the way back; with that item off, a smaller menu bar item shows instead, with Show cmux, New Window, Settings and Quit. Opening any window brings the Dock icon back: the menu bar item, opening cmux again from Finder or Spotlight, a notification, a link, or the `cmux` CLI.
 
 ## The menu bar item and `app.showMenuBarIcon`
 
@@ -715,8 +803,8 @@ cmux puts a monochrome cmux icon in the macOS menu bar. Its menu, top to bottom:
 
 - Your cmux account: your name, email and team (the team row opens the team picker), or Sign In to cmux… when you are signed out.
 - Agents working: N, and Needs input: N (it jumps to the newest unread), when agents run or wait.
-- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Message the Chief, Start Agent…
-- Send Feedback, cmux Documentation…, Troubleshooting and Support.
+- Open cmux (shows the Show/Hide All Windows key when `app.globalHotKey` is on), New Workspace, Go to Home, Start Agent…
+- Send Feedback, cmux Documentation, Troubleshooting and Support.
 - Join the cmux Discord, Follow @cmux on X, cmux on GitHub, What's New in cmux.
 - About cmux, Check for Updates… (Restart to Update instead when an update is downloaded; cmux restarts only when you choose it), Settings….
 - Reveal Logs in Finder (this build's error journal folder) and Copy Logs (the build, macOS version and the problems of the last 3 days, redacted, as text to paste into a bug report).
@@ -734,9 +822,29 @@ The Help menu and the command palette have the same Troubleshooting, Discord, X,
 
 Or turn off Settings > General > Show Menu Bar Icon. With the icon off and no cmux window open, background mode still shows its own menu bar item, so there is always a way back to cmux. A build started by an agent (`CMUX_NEXT_NO_ACTIVATE=1`) shows no menu bar item.
 
-## Message the Chief from any app
+## The Chief's + menu and `home.clipboardHistory`
 
-Message the Chief (command palette) shows the floating Chief pet with its reply box open. With the pet off, it shows the pet for that message only and hides it again when the box closes; `home.chiefPetEnabled` stays off. Its system-wide key is a separate Keyboard Shortcuts row, Message the Chief from Any App (default Ctrl+Option+Cmd+C), rebound with `shortcuts.bindings["home.messageChiefFromAnyApp"]`. It works from any app, cmux included, while the Chief pet is on (`home.chiefPetEnabled`, Settings > Home > Show Chief Pet or View > Show Chief Pet). With the pet off, cmux leaves the key to other apps; use Message the Chief in the command palette. When another app already holds the key, the Keyboard Shortcuts row shows a warning and the key works only inside cmux.
+The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
+
+The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files and text over 256 KB. Images of any size are kept; the oldest entries go first when the history passes its total size, but the newest one always stays. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
+
+```json
+{ "home": { "clipboardHistory": false } }
+```
+
+When it's off, cmux doesn't read your clipboard for the menu, and the Clipboard section is gone. The Chief's composer has no @-mentions, slash commands or plan mode yet, so its + menu doesn't show those rows from the agent chat's + menu.
+
+## The Chief's + menu and `home.clipboardHistory`
+
+The + button beside the Chief's message box opens a menu. Attach Files or Images… opens the file picker (files only; to send a folder, attach its files or a ZIP of it). Below it, the Clipboard section lists text and images from your clipboard, newest first: what was on it each time you opened the menu, plus, when cmux may read the clipboard without asking (below), what you copied in other apps before switching back to cmux. Click a text row to type it at the caret, or an image row to attach the image as if you had pasted it.
+
+The history is on by default. It stays in memory on this Mac: it's never written to disk or sent anywhere, and it's gone when cmux quits. cmux reads the clipboard for it only when you open the + menu and, if macOS's clipboard privacy lets cmux read without asking (Always Allow, or a macOS before 15.4), when cmux becomes the active app. It never reads on a timer, so something you copy and replace while you're in another app doesn't show. When the history has nothing to list, the + button opens the file picker directly. It skips anything a password manager or clipboard-aware app marks as concealed, transient or auto-generated (the [nspasteboard.org](http://nspasteboard.org) types), and it skips copied files, text over 256 KB and images over 10 MB. Turn it off in Settings > Privacy and Security > Clipboard History in the + Menu, or:
+
+```json
+{ "home": { "clipboardHistory": false } }
+```
+
+When it's off, cmux doesn't read your clipboard for the menu, and the Clipboard section is gone. The Chief's composer has no @-mentions, slash commands or plan mode yet, so its + menu doesn't show those rows from the agent chat's + menu.
 
 ## `palette.scopes.<scope>.prefix`
 
@@ -871,7 +979,7 @@ Default: `false`. Manual renames (sidebar, command palette, CLI, or `/rename`) a
 
 ## `automation.agentAutoResume`
 
-Sends `continue` to a cmux-launched agent whose turn ended on a retryable upstream error, such as the model being at capacity, an overloaded API, or a lost connection. Retries back off between attempts. When the error says when capacity returns, as Subrouter's `retry after <N>s` does once every pooled account is exhausted, the resume waits at least until then plus 30 seconds to 3 minutes, so machines sharing one pool do not all resume at once. The sidebar's **Auto-resumed ×N** marker clears once the agent finishes a turn on its own. A turn that ended waiting on a human (a question, a permission prompt, or a normal finish) is never resumed.
+Sends `continue` to a cmux-launched agent whose turn ended on a retryable upstream error, such as the model being at capacity, an overloaded API, or a lost connection. Retries back off between attempts. When the error says when capacity returns, as the account gateway's `retry after <N>s` does once every pooled account is exhausted, the resume waits at least until then plus 30 seconds to 3 minutes, so machines sharing one pool do not all resume at once. The sidebar's **Auto-resumed ×N** marker clears once the agent finishes a turn on its own. A turn that ended waiting on a human (a question, a permission prompt, or a normal finish) is never resumed.
 
 ```json
 {
@@ -945,8 +1053,9 @@ cmux also posts a notification when a workspace's status first reaches done, and
 
 ## `mcp.enabled` and agent sessions
 
-Agent sessions that cmux starts through acpmux get the `cmux-cua` Computer Use MCP server
-and, for Claude Code, the skills `cmux:cmux-browser` and `cmux:cmux-cua`. With
+Agent sessions that cmux starts through acpmux get the cmux Computer Use MCP server
+(`cmux-computer-use`, [docs/computer-use/README.md](computer-use/README.md)) and, for Claude
+Code, the skills `cmux:cmux-browser` and `cmux:cmux-cua`. With
 `"mcp": {"enabled": true}` they also get the `cmux` MCP server with the browser REPL tools.
 To turn all of these off, set the environment variable `ACPMUX_AGENT_TOOLS=0` for the acpmux
 daemon (or in one acpmux profile's `env`). A Claude profile that passes
@@ -989,8 +1098,9 @@ Behavior notes:
 
 ## `agents.remoteChains.claudeKeychainLogin`
 
-A remote chain is an agent session that a paired device or a peer starts on this Mac. Its
-Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
+A remote chain is an agent session that a paired device or a peer starts on this Mac. The owner's
+approved phone with Full access on starts no remote chain: its chats run as the app's do. A remote
+chain's Claude Code runs in the remote chain sandbox, which cannot open the macOS keychain. When this
 setting is `true`, acpmux reads this Mac's Claude login (the keychain item
 `Claude Code-credentials`) for each remote chain spawn and gives its access token to that Claude
 Code by env. The default is `false`: a remote party never causes a keychain read. Then a remote
@@ -1037,7 +1147,7 @@ server (`optchat-chief agent-memory mcp`) with `memory_search`, `memory_get` and
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `false` | Register the server for the agent sessions cmux starts, and let the Agent Memory app's search use the index. Only `true` turns it on; a settings file that cannot be read keeps it off. |
-| `owner` | unset | The route of the machine that owns the index (`ssh://HOST` uses your ssh config; any `cmux remote` route works). Unset: this machine owns it. |
+| `owner` | unset | The route of the machine that owns the index (`ssh://HOST` uses your ssh config; any `cmux remote` route works). Unset: this machine owns it, and a chat that moves from here to another of your machines takes the route back with it (this machine's `remoteDaemon` through the hub carrier, `--via-machine`), so its memory still searches this index. |
 | `ownerArgs` | `[]` | Extra `cmux remote rpc` options for that route, such as `--daemon FINGERPRINT` or `--ssh-arg ARG`. |
 | `ownerCommand` | unset | The owner's `optchat-chief`, as argv, when it is not in a cmux app bundle, on its `PATH` or in `~/.local/bin`. |
 | `remember` | `true` | Whether agents may save notes. `false` hides `memory_remember`. |
@@ -1092,7 +1202,7 @@ shows the same keys.
     "omnibar": {
       "remoteSuggestions": true,
       "inlineAutocomplete": true,
-      "maxRows": 8,
+      "maxRows": 6,
       "calculator": true,
       "showFullURLs": false,
       "glass": "off",
@@ -1122,7 +1232,7 @@ shows the same keys.
 - `omnibar.inlineAutocomplete`: complete the typed text to a site's address in the field
   when the text is the start of the host and you typed that address before or visited it
   at least 4 times. Default: `true`.
-- `omnibar.maxRows`: suggestion rows shown, `3` to `15`. Default: `8`.
+- `omnibar.maxRows`: suggestion rows shown, `3` to `15`. Default: `6`.
 - `omnibar.showFullURLs`: show the whole address, with `https://` and `www.`, when you are not
   editing it (Chrome's "Always Show Full URLs"; the address bar's right-click menu toggles it).
   Default: `false`.

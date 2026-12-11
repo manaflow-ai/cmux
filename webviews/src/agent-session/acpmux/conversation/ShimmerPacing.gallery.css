@@ -1,25 +1,51 @@
-.shimmer-pacing {
-  box-sizing: border-box;
-  min-height: 100%;
-  padding: 24px;
-  color: var(--cv-text);
-  font-family: var(--cv-font, var(--font-ui));
+/* Gallery-only cadence and easing candidates for the Thinking shimmer. */
+.cv-shimmer-pacing {
+  height: auto;
+  padding: var(--ds-space-4) var(--ds-space-5);
 }
-/* The stage stacks its lines in flow; the transcript places each one itself. */
-.shimmer-pacing .acpmux-row {
-  position: relative;
-  left: auto;
-  right: auto;
-  min-height: 0;
-  padding-bottom: 12px;
+.cv-shimmer-pacing__lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ds-space-3);
 }
-/* Curves kept to compare against the shipped ease-in-out. */
-.shimmer-pacing[data-look="linear"] {
-  --cv-shimmer-sweep-ease: steps(48, end);
+.cv-shimmer-pacing[data-pace="word-band"] { --pace-band: 5.5em; }
+.cv-shimmer-pacing[data-pace="mid-band"] { --pace-band: 4em; }
+.cv-shimmer-pacing[data-pace="letter-band"] { --pace-band: 3em; }
+.cv-shimmer-pacing[data-look="linear"] { --cv-shimmer-sweep-ease: linear; }
+.cv-shimmer-pacing[data-look="strong"] { --cv-shimmer-sweep-ease: cubic-bezier(0.65, 0, 0.35, 1); }
+.cv-shimmer-pacing[data-look="settle"] { --cv-shimmer-sweep-ease: cubic-bezier(0.16, 1, 0.3, 1); }
+
+@keyframes cmux-pace-shimmer-band {
+  from { transform: translateX(calc(-1 * var(--pace-band))); }
+  to { transform: translateX(100%); }
 }
-.shimmer-pacing[data-look="strong"] {
-  --cv-shimmer-sweep-ease: cubic-bezier(0.65, 0, 0.35, 1);
+@keyframes cmux-pace-shimmer-lit {
+  from { transform: translateX(var(--pace-band)); }
+  to { transform: translateX(-100%); }
 }
-.shimmer-pacing[data-look="settle"] {
-  --cv-shimmer-sweep-ease: cubic-bezier(0.16, 1, 0.3, 1);
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-status-indicators="static"]) .cv-shimmer-pacing:not([data-pace="current"]) .cv-shimmer__band {
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 50%, transparent);
+    -webkit-mask-size: var(--pace-band) 100%;
+    mask-size: var(--pace-band) 100%;
+    -webkit-mask-position: 0 0;
+    mask-position: 0 0;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    transform: translateX(calc(-1 * var(--pace-band)));
+  }
+  :root:not([data-status-indicators="static"]) .cv-shimmer-pacing:not([data-pace="current"]) .cv-shimmer__lit {
+    transform: translateX(var(--pace-band));
+  }
+  :root:not([data-status-indicators="static"]) .cv-shimmer-pacing:not([data-pace="current"]) .cv-shimmer__band.is-shimmer-active {
+    animation: cmux-pace-shimmer-band var(--cv-shimmer-sweep-duration) var(--cv-shimmer-sweep-ease, var(--cmux-ease-sweep)) 1;
+  }
+  :root:not([data-status-indicators="static"]) .cv-shimmer-pacing:not([data-pace="current"]) .cv-shimmer__band.is-shimmer-active > .cv-shimmer__lit {
+    animation: cmux-pace-shimmer-lit var(--cv-shimmer-sweep-duration) var(--cv-shimmer-sweep-ease, var(--cmux-ease-sweep)) 1;
+  }
+  :root:not([data-status-indicators="static"]) .cv-shimmer-pacing[data-pace="letter-band"] .cv-thinking.is-shimmer {
+    color: color-mix(in srgb, var(--cv-text-dim) 75%, transparent);
+  }
 }

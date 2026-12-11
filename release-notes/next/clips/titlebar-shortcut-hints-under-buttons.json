@@ -1,0 +1,12 @@
+{
+  "caption": "Hold ⌘: each top-left button shows its key in a small pill right under it.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "Hold ⌘", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "cmd", "force": true}}, "wait": 1.5, "clip": true},
+    {"title": "Let go", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "release", "force": true}}, "wait": 1, "clip": true},
+    {"title": "Hold ⌘ again", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "cmd", "force": true}}, "wait": 1.5, "clip": true},
+    {"title": "End", "rpc": {"method": "debug.shortcut_hints", "params": {"modifier": "release", "force": true}}, "wait": 0.3}
+  ],
+  "crop": [0, 0, 0.32, 0.1]
+}

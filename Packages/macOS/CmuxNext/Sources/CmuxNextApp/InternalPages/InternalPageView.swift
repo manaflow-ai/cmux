@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextPages
@@ -26,14 +27,12 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     let topBar: NSView?
     /// The edge `topBar` sits on (`browser.toolbarPosition`); the pane sets it.
     var toolbarPosition: ToolbarPosition = .top {
-        didSet {
-            guard toolbarPosition != oldValue else { return }
-            barEdge.activate(toolbarPosition)
-            needsLayout = true
-        }
+        didSet { if toolbarPosition != oldValue { barEdge.activate(toolbarPosition); (topBar as? MarkdownOmnibarBar)?.toolbar.sitsAtTop = toolbarPosition == .top; needsLayout = true } }
     }
     /// The constraints that put `topBar` above or below the content; one set is active.
     private let barEdge = ToolbarEdgeConstraints()
+    /// The page across the view, or outside the window while a paint hold has it drawn unseen (`PanePaintHoldPagePlacing`).
+    private(set) lazy var pagePlacement = PageUnseenPlacement(content, in: self)
 
     init(key: String, page: InternalPageID, content: NSView, topBar: NSView? = nil) {
         self.key = key
@@ -41,7 +40,7 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
         self.content = content
         self.topBar = topBar
         super.init(frame: .zero)
-        content.translatesAutoresizingMaskIntoConstraints = false
+        content.translatesAutoresizingMaskIntoConstraints = false; content.autoresizingMask = [] // pinned below. A page from the spare pool carries its parking's mask: with it AppKit grew the page by the pane's size when this view, still out of a window, got its frame, and the page laid out for twice the pane's width first (Settings' detail column far to the right for a frame)
         addSubview(content)
         if let topBar {
             topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -67,15 +66,12 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
                 content.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
         }
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        _ = pagePlacement
         setAccessibilityIdentifier("cmux.page.\(page.rawValue)")
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    override func layout() { PageWebView.clipChromiumFrame(of: content, in: self); super.layout() } // Chrome's frame line, clipped
+    override func layout() { pagePlacement.layOutByEngine(); PageWebView.clipChromiumFrame(of: content, in: self); super.layout() } // a page out of sight for a hold that fell back to WebKit is back in place; Chrome's frame line, clipped
 
     /// The view that takes the keyboard when the tab is focused: a native
     /// page's primary input (the docked Home's message box), a React page's
@@ -91,8 +87,8 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
 
     /// Times the page came on screen (unparked, into a window) or changed theme: its hover picture's staleness (``PageTabPictures``).
     private(set) var shownGeneration = 0
-    override func viewDidUnhide() { super.viewDidUnhide(); shownGeneration += 1 }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { shownGeneration += 1 } }
+    override func viewDidUnhide() { super.viewDidUnhide(); shownGeneration += 1; (content as? PageWebView)?.drawn.cameOnScreen(in: self) }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window != nil { shownGeneration += 1; (content as? PageWebView)?.drawn.cameOnScreen(in: self) } }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); shownGeneration += 1 }
 
     /// Runs Go Back (true) or Go Forward (false): the mouse side buttons and a
@@ -112,10 +108,13 @@ final class InternalPageView: TitleRowHostView, PaneKeyResizeHeld {
     }
 }
 
+/// The bar's field for the pane's tab row (``OmnibarPlacement/compact``): the Markdown omnibar's, as a browser tab's.
+extension InternalPageView { var tabRowField: (any PaneTabRowFieldHosting)? { (topBar as? MarkdownOmnibarBar)?.toolbar } }
 extension InternalPageView: ToolbarEdgeHosting { var showsToolbarRow: Bool { topBar.map { !$0.isHidden } ?? false } }
+extension InternalPageView { var meetsTabStrip: Bool { get { (topBar as? MarkdownOmnibarBar)?.toolbar.meetsTabStrip ?? false } set { (topBar as? MarkdownOmnibarBar)?.toolbar.meetsTabStrip = newValue } } }
 
 /// A two-finger swipe over the page (PageSwipeForwarder) runs `navigate` too.
-extension InternalPageView: PageHistoryHosting {}
+extension InternalPageView: PageHistoryHosting, DrawnWebParkable { var drawnWebPage: PageWebView? { PageWebView.shown(in: content) } } // a swipe runs `navigate`; waits drawn off screen on a tab switch
 extension InternalPageView: ChiefPanelContent { var chiefIsAnswering: Bool { (content as? any ChiefPanelContent)?.chiefIsAnswering == true }; var chiefShowsThrough: Bool { get { (content as? any ChiefPanelContent)?.chiefShowsThrough == true } set { (content as? any ChiefPanelContent)?.chiefShowsThrough = newValue } }; var chiefHeaderHeight: CGFloat { (content as? any ChiefPanelContent)?.chiefHeaderHeight ?? 0 } }
 /// Its hover-card picture (``PageTabPictures``): a React page's, nothing for a native page.
 extension InternalPageView: PagePictureSubject { var pictureKey: String { key }; var pictureLook: String { effectiveAppearance.name.rawValue }; var isOnScreen: Bool { window != nil && !isHiddenOrHasHiddenAncestor }; func picture(maxPixelWidth: CGFloat) async -> CGImage? {

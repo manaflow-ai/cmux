@@ -19,12 +19,23 @@
         public let new: Item
     }
 
-    private struct Watch {
+    /// A class, so a look-up copies a reference: as a struct, each look-up and write-back copied its generic `Item`
+    /// through value witnesses (this generic class is not specialized for its callers), twice per model on each
+    /// pass over a session-sized list: 167 ms on the main thread in Leo's NIGHTLY a4a8e83.
+    private final class Watch {
         weak var model: Model?
         var item: Item
         let task: Task<Void, Never>
         /// The item's index in the items handed out last.
         var position: Int
+        init(model: Model, item: Item, task: Task<Void, Never>, position: Int) {
+            self.model = model
+            self.item = item
+            self.task = task
+            self.position = position
+        }
+        // Generic by context: an isolated deinit crashes the Release inliner (as ObservedItems' own, below).
+        nonisolated deinit {}
     }
     private var watches: [String: Watch] = [:]
     /// True while each id of the models listed last has one place in the list. False while 2 listed models have
@@ -76,17 +87,13 @@
         let items = models.compactMap { model -> Item? in
             let key = id(model)
             listed.insert(key)
-            guard var watch = watches[key], watch.model === model else {
+            guard let watch = watches[key], watch.model === model else {
                 guard let first = start(model, key: key, position: position) else { return nil }
                 position += 1
                 return first
             }
-            let fresh = refresh ? item(model) : nil
-            if fresh != nil || watch.position != position {
-                if let fresh { watch.item = fresh }
-                watch.position = position
-                watches[key] = watch
-            }
+            if refresh, let fresh = item(model) { watch.item = fresh }
+            if watch.position != position { watch.position = position }
             position += 1
             return watch.item
         }
@@ -115,10 +122,9 @@
         let task = Task { [weak self] in
             for await next in later {
                 guard let self, let value = next.value else { return }
-                guard var watch = self.watches[key], !self.same(watch.item, value) else { continue }
+                guard let watch = self.watches[key], !self.same(watch.item, value) else { continue }
                 let old = watch.item
                 watch.item = value
-                self.watches[key] = watch
                 self.changed(Change(position: watch.position, old: old, new: value))
             }
         }

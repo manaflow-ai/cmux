@@ -135,7 +135,10 @@ struct PaneBrowserTabOpener {
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
                                                    activate: !background && !beside, after: after)
                     }
-                    if let child { pageRequests.adopt(child, surface: surface) }
+                    // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
+                    // opened in the background only until it lands) shows where it lands, as any shown tab.
+                    let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
@@ -210,18 +213,19 @@ extension PaneBrowserTabOpener {
 
     /// The split and the tab's stand-in show now, with the chain's even sizing (as PaneHandlers.split),
     /// and one `new-frontend-browser-tab {pane, split}` makes the tab in the daemon's new pane, which
-    /// takes the focus once it is there (Leo 2026-11-03).
+    /// takes the focus with its stand-in in the click's turn, and again on the daemon's tab once it is there (Leo 2026-11-03).
     private func openInSplit(_ split: BrowserTabSplitRequest, choice: BrowserEngineChoice, address: String, focusesAddressBar: Bool, // perf-hot: 10ms new-tab (the split shows in the click's turn)
                              profile: String?, notice: String?) {
         let controller = controller, cache = controller.services.cache, browserTabs = cache.browserTabs, model = controller.pane, machine = controller.daemon.machineID
-        let intent = split.keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion)
+        let intent = split.keepsFocus ? nil : controller.workspace?.beginFocusIntent(), command = BrowserTabSplitCommand(pane: model.handle, direction: split.direction, url: address, insertion: split.insertion, engine: controller.daemon.isLocal ? choice.engine.rawValue : nil, profile: browserTabs.resolveProfile(model, profile)) // with an engine its stand-in's page starts now, as openStandIn's
         let layout = controller.isPinnedDockPane ? nil : controller.workspace?.layoutModel // beside Home's dock it is a column: no even sizing
         let send = BenchSpans.measure("split.intend") { // an agent's split marks its new pane's pages agent-driven until the reply names its tab
-            command.intendNow(on: controller.daemon, layout: layout, shown: controller.layoutPaneID, minted: split.agentDriven ? { @MainActor in cache.markAgentDriven(pane: $0, machine: machine) } : nil,
-                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil)
+            command.intendNow(on: controller.daemon, layout: layout, shown: controller.layoutPaneID, handOver: { standIn, made in if !(made.flatMap { controller.daemon.store.tab(surface: $0) }.map { cache.moveBrowser(standIn, to: $0) || cache.existingBrowser($0.id) != nil } ?? false) { cache.release(standIn) } }, minted: split.agentDriven ? { @MainActor in cache.markAgentDriven(pane: $0, machine: machine) } : nil,
+                              settled: split.agentDriven ? { @MainActor in cache.settleAgentDriven(pane: $0, machine: machine, surface: $1) } : nil, shownStandIn: split.keepsFocus ? nil : { @MainActor in controller.workspace?.expectFocus(on: $0, target: focusesAddressBar ? .addressBar : .content, generation: intent) }) // focus in the click's turn, as openStandIn's
         }
         BenchSpans.measure("split.layout") { controller.workspace?.applyCurrent() } // the split draws in the click's frame
-        controller.services.registry.trackOrRefuse(Task { // a key press nobody awaits still shows a refused open
+        let content = controller.workspace, previous = content?.pendingCreate
+        let work: ActionWork = Task { _ = await previous?.value
             do {
                 let made = try await send { try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice, split: $0) }
                 if let made, !split.keepsFocus { controller.workspace?.expectFocus(on: made, target: focusesAddressBar ? .addressBar : .content, generation: intent) }
@@ -231,7 +235,7 @@ extension PaneBrowserTabOpener {
                 split.finished(nil)
                 return ActionWorkFailure("new-frontend-browser-tab", error) // typed: a timeout stays a timeout
             }
-        })
+        }; content?.pendingCreate = work; controller.services.registry.trackOrRefuse(work)
     }
 }
 
@@ -263,7 +267,9 @@ extension PaneBrowserTabOpener {
             command.intendNow(on: controller.daemon) { try await cache.browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice) }
         }
         let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, typesIntoTab: false)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
         controller.selectWhenReported(surface: pending.surface)
+        CATransaction.commit()
         if focusesAddressBar { controller.workspace?.expectFocus(on: pending.surface, target: .addressBar, generation: intent) } // not after the reply, a round trip later
         services.registry.track(Task {
             var landed = false
@@ -273,8 +279,8 @@ extension PaneBrowserTabOpener {
                     if let tab = controller.daemon.store.tab(surface: surface) { _ = cache.moveBrowser(pending.tab, to: tab) }
                 }
                 let selected = (controller.successor ?? controller).stripModel.selectedID?.rawValue // after Cmd-N's hand-over, the daemon pane's
+                controller.workspace?.expectFocus(on: surface, target: focusesAddressBar ? .addressBar : .content, generation: intent) // before the show: the tab shows with its omnibar focused, never its page for a step
                 if selected == nil || selected == pending.tab || (controller.successor ?? controller).pendingSelect.surface == pending.surface { controller.selectWhenReported(surface: surface) }
-                controller.workspace?.expectFocus(on: surface, target: focusesAddressBar ? .addressBar : .content, generation: intent)
                 landed = true
                 then?(surface)
                 return nil

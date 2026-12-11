@@ -80,8 +80,18 @@ import Testing
     }
 
     @Test func aGroupLinkOpensItsWorkspaceOrTheList() {
-        #expect(resolve("cmux://group/grp_abcdefghij0123456789/workspace/\(ws)") == .workspace(id: "w1", tabID: nil))
-        #expect(resolve("https://cloud-api.cmux.dev/g/grp_abcdefghij0123456789") == .workspaces)
+        // Cloud groups are Cloud's (CloudGate): with Cloud on, as it was.
+        CloudGate.$enabled.withValue(true) {
+            #expect(resolve("cmux://group/grp_abcdefghij0123456789/workspace/\(ws)") == .workspace(id: "w1", tabID: nil))
+            #expect(resolve("https://cloud-api.cmux.dev/g/grp_abcdefghij0123456789") == .workspaces)
+        }
+    }
+
+    /// No Cloud on the iPhone for now (CloudGate, Aziz 2026-12-03): a cloud group link opens nothing.
+    @Test func aGroupLinkOpensNothingWhileCloudIsRemoved() {
+        #expect(!CloudGate.enabled)
+        #expect(resolve("cmux://group/grp_abcdefghij0123456789/workspace/\(ws)") == nil)
+        #expect(resolve("https://cloud-api.cmux.dev/g/grp_abcdefghij0123456789") == nil)
     }
 
     @Test func aLinkToSomethingThePhoneDoesNotListFindsNothing() {

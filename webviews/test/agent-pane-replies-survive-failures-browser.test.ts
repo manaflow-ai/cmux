@@ -4,7 +4,7 @@
 // on its reply after tool calls, a subagent and another agent's message mid-turn; a turn a notice opened;
 // a turn the API refused (429) or failed (529, its error streamed as text); a turn whose stream dropped
 // mid-reply; and the turns after all of those (Leo, 2026-11-15, ask-65b54490d2: "i feel like the gui
-// recovery for when api errors or whatever happen is pretty s**t it just stops rendering messages";
+// recovery for when api errors or whatever happen is pretty bad it just stops rendering messages";
 // ask-ef59fa0eb0: "w*f is happening here?", every turn an empty "Worked for Ns"). Runs the real pane in
 // Chromium and WebKit (the app's engine) against a stand-in acpmux that streams the records live.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -443,14 +443,21 @@ await requireBrowserLane("agent-pane-replies-survive-failures-browser.test.ts", 
               `${text} copy row\n${report}`,
             ).toBe(true);
           }
-          // What streamed before the API refused shows; the failures say why, with a Retry.
+          // What streamed before the API refused shows, and so does the 529 the harness streamed as its
+          // message. A failed turn's card says why with a Retry while it is the chat's last (`wayOn`, read
+          // as each failure lands); once a
+          // later turn completes it no longer draws (#48464: a stale "ran into a problem" card clears
+          // once the chat goes on).
           expect(has(FINAL.partial), report).toBe(true);
-          for (const code of ["429", "529"]) {
-            const failure = rows.find((row) => row.text.includes(`API Error: ${code}`));
-            expect(failure, `${code}\n${report}`).toBeDefined();
-          }
+          expect(has(ERROR_529), report).toBe(true);
+          expect(
+            rows.some((row) => row.id === "summary-t-429" && row.text.includes("API Error: 429")),
+            report,
+          ).toBe(false);
           console.log(`way on: ${wayOn.join("\n")}`);
           for (const line of wayOn) expect(WAY_ON.test(line.split("]")[0]!), line).toBe(true);
+          // The 429's card says why in words (the raw error is behind Copy error).
+          expect(wayOn.find((line) => line.startsWith("t-429:")) ?? "", wayOn.join("\n")).toMatch(/rate limited/i);
           expect(errors, errors.join("\n")).toEqual([]);
         } finally {
           await p.close();
