@@ -2,9 +2,8 @@
 //! CLI that took minutes where the app's New Cloud Chat took 32 s: "creating a machine in gui is not that
 //! slow? i think? so what's happening?").
 //!
-//! Every entry point ends in the app's one create (`CloudService.createMachine`), which sends
-//! `cloud.machine.create` with the args [`crate::create_flow::create_params`] builds. What differed was how
-//! the op reached the Cloud API:
+//! The surviving Cloud start contract sends `cloud.machine.create` with the args
+//! [`crate::create_flow::create_params`] builds. What differed was how the op reached the Cloud API:
 //!
 //! - the composer's Send went **direct**: one call as the signed-in person, which the server runs at once;
 //! - `cmux chat --on vm:new`, `cmux cloud start-chat`, `cmux cloud start-session`, `cmux cloud new-machine`,
@@ -13,15 +12,15 @@
 //!   and then asks again with the same key until the held create answers.
 //!
 //! The relay's hold protects nothing when the app answers it by itself: a start that shows the person no
-//! question (their own gesture, or a start they let agents and the CLI make without asking,
-//! `cloud.agentsStartWithoutAsking`) is approved with the same session the direct call uses, for the same
+//! question (their own gesture, or a start they delegated without an ask) is approved with the same
+//! session the direct call uses, for the same
 //! op and args. So the rule is the same for every entry point: a create that asks the person nothing goes
 //! direct, and one that must ask them first stays on the relay, whose hold is that question's server side.
 //! Nothing here reads which entry point asked.
 
 use serde::{Deserialize, Serialize};
 
-/// How a create's idempotency key reaches the Cloud API (the app's `CloudCreateRoute`).
+/// How a create's idempotency key reaches the Cloud API.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Route {
@@ -31,14 +30,14 @@ pub enum Route {
     Relay,
 }
 
-/// Who started a create, as the app's `createMachine` knows it.
+/// Who started a create, as the create boundary reports it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Starter {
     /// It runs as the person: their own gesture in the app, or a start they delegated
     /// (`moves::wait::starts_as_person`).
     pub started_by_person: bool,
-    /// The person's policy asks them first about a create they did not start (`agentCreatePolicy`).
+    /// The person's policy asks them first about a create they did not start.
     pub policy_asks_first: bool,
     /// The caller can take the direct route: false for a ledger that keeps no route, and after the direct
     /// route refused this start once.
