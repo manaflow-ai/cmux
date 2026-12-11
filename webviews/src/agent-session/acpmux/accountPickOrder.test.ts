@@ -219,3 +219,85 @@ test("same session stays ordered across different family keys", async () => {
   await Promise.all([first.result, second.result]);
   expect(calls).toEqual(["A", "B"]);
 });
+
+test("retarget waits for its destination account while unrelated families proceed", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  let route = "old";
+  let sent = 0;
+  order.enqueue("f:codex", async () => {
+    await gate.promise;
+    route = "new";
+    return true;
+  });
+  const fork = order.afterPending("s:claude", async () => {
+    sent++;
+    return route;
+  }, refused, "f:codex");
+  await order.enqueue("f:other", async () => true).result;
+  const before = sent;
+  gate.release(true);
+  expect(await fork).toBe("new");
+  expect(before).toBe(0);
+  expect(sent).toBe(1);
+});
+
+test("a new source pick during the destination wait is included", async () => {
+  const order = new AccountPickOrder();
+  const destination = deferred();
+  const source = deferred();
+  let sent = 0;
+  order.enqueue("f:codex", () => destination.promise);
+  const fork = order.afterPending("s:claude", async () => ++sent, refused, "f:codex");
+  const newer = order.enqueue("s:claude", () => source.promise);
+  destination.release(true);
+  await order.settled("f:codex");
+  const before = sent;
+  source.release(true);
+  await newer.result;
+  expect(await fork).toBe(1);
+  expect(before).toBe(0);
+});
+
+test("a destination refusal settled during a source wait still blocks the fork", async () => {
+  const order = new AccountPickOrder();
+  const source = deferred();
+  let sent = 0;
+  order.enqueue("s:claude", () => source.promise);
+  const fork = order.afterPending("s:claude", async () => ++sent, refused, "f:codex");
+  const assertion = expect(fork).rejects.toThrow("account refused");
+  await order.enqueue("f:codex", async () => false).result;
+  source.release(true);
+  await assertion;
+  expect(sent).toBe(0);
+  expect(await order.afterPending("s:claude", async () => ++sent, refused, "f:codex")).toBe(1);
+});
+
+test("a superseded destination refusal recovers while the source is pending", async () => {
+  const order = new AccountPickOrder();
+  const source = deferred();
+  const destination = deferred();
+  order.enqueue("s:claude", () => source.promise);
+  order.enqueue("f:codex", () => destination.promise);
+  const fork = order.afterPending("s:claude", async () => "forked", refused, "f:codex");
+  const newer = order.enqueue("f:codex", async () => true);
+  destination.release(false);
+  await newer.result;
+  source.release(true);
+  expect(await fork).toBe("forked");
+});
+
+test("destination success cannot mask a source refusal", async () => {
+  const order = new AccountPickOrder();
+  const source = deferred();
+  const destination = deferred();
+  let sent = 0;
+  order.enqueue("s:claude", () => source.promise);
+  order.enqueue("f:codex", () => destination.promise);
+  const fork = order.afterPending("s:claude", async () => ++sent, refused, "f:codex");
+  const assertion = expect(fork).rejects.toThrow("account refused");
+  source.release(false);
+  destination.release(true);
+  await assertion;
+  expect(sent).toBe(0);
+});

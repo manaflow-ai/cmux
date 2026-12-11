@@ -16914,6 +16914,7 @@ export class AcpmuxDirectClient {
   private requestFork(
     params: Record<string, unknown> & { sessionId: string },
     mayContinue?: () => boolean,
+    destinationFamily?: string,
   ): Promise<any> {
     const socket = this.socket;
     const canSend = () => this.socket === socket && (mayContinue?.() ?? true);
@@ -16924,6 +16925,7 @@ export class AcpmuxDirectClient {
         return this.request(FORK_OP, params, undefined, canSend);
       },
       () => new Error(translate("picker.accountSwitchFailed")),
+      destinationFamily ? `f:${destinationFamily}` : undefined,
     );
   }
 
@@ -17047,7 +17049,7 @@ export class AcpmuxDirectClient {
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
   /// another chat meanwhile (fork taken back), so the composer keeps the message.
-  async forkTo(target: { harness: string; model?: string }): Promise<string> {
+  async forkTo(target: { harness: string; model?: string; accountFamily?: string }): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: composer's promise only; never shown.
     if (!this.canFork || !sessionId) throw new Error("chat cannot fork");
@@ -17070,7 +17072,7 @@ export class AcpmuxDirectClient {
         ...(target.model ? { model: target.model } : {}),
         ...this.forkRequestId(),
         cancelToken,
-      }, () => !this.forkCancelled && generation === this.selectionGeneration);
+      }, () => !this.forkCancelled && generation === this.selectionGeneration, target.accountFamily);
       if (this.forkCancelled) {
         if (result?.sessionId) this.takeBackFork(String(result.sessionId));
         // l10n-allow: composer's promise only; never shown.

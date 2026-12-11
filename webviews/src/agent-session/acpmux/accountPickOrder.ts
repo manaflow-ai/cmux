@@ -38,20 +38,36 @@ export class AccountPickOrder {
     return pick;
   }
 
-  /// A fork requested during a pick waits for its outcome (and any newer pending pick
-  /// of the same chat). A refused pick cannot silently fork on the old account.
-  /// An already settled failure does not block a later, deliberate fork.
-  async afterPending<T>(scope: string, run: () => Promise<T>, refused: () => Error): Promise<T> {
-    let pick = this.latest.get(scope);
-    if (!pick?.pending) return run();
+  /// A fork waits for pending account choices on its source and, for a retarget,
+  /// the destination family. Recheck both keys after every wait; a newer pick may
+  /// already have settled while the other key was pending.
+  /// A refusal predating this fork does not block a later, deliberate action.
+  async afterPending<T>(
+    scope: string,
+    run: () => Promise<T>,
+    refused: () => Error,
+    destinationScope?: string,
+  ): Promise<T> {
+    const scopes = destinationScope && destinationScope !== scope ? [scope, destinationScope] : [scope];
+    const observed = new Map(scopes.map((key) => [key, this.latest.get(key)] as const));
+    const waiting = new Map<string, AccountPick>();
+    for (const [key, pick] of observed) {
+      if (pick?.pending) waiting.set(key, pick);
+    }
+    if (!waiting.size) return run();
     for (;;) {
-      const accepted = await pick.result.catch(() => false);
-      const latest = this.latest.get(scope);
-      if (latest && latest !== pick) {
-        pick = latest;
-        continue;
+      const accepted = await Promise.all([...waiting.values()].map((pick) => pick.result.catch(() => false)));
+      let changed = false;
+      for (const key of scopes) {
+        const latest = this.latest.get(key);
+        if (latest && latest !== observed.get(key)) {
+          observed.set(key, latest);
+          waiting.set(key, latest);
+          changed = true;
+        }
       }
-      if (!accepted) throw refused();
+      if (changed) continue;
+      if (accepted.some((ok) => !ok)) throw refused();
       return run();
     }
   }
