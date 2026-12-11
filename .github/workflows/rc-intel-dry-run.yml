@@ -83,38 +83,6 @@ jobs:
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
-      - name: Move rc-dry/intel-check to the commit (no push run)
-        id: move
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA_INPUT: ${{ inputs.sha }}
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
-          set -euo pipefail
-          sha="${SHA_INPUT:-$(gh api "repos/$GITHUB_REPOSITORY/commits/feat-cmux-next" -q .sha)}"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
-          # grep without -q reads all of base64's output: -q exits at the first match, base64 then dies on a broken
-          # pipe, and pipefail read that as a refusal (run 48573095375).
-          knows() { # ref path text: the file at ref carries text
-            gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content | base64 -d | grep -F "$3" >/dev/null
-          }
-          for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
-            if ! knows "$ref" scripts/ci/nightly-steps/decide.cjs "startsWith('rc-dry/')"; then
-              echo "::error title=RC dry run refused::decide.cjs at $ref does not know rc-dry/, so the ref would not build as the RC. Nothing moved or dispatched."
-              exit 1
-            fi
-          done
-          if ! knows "$sha" .github/workflows/nightly.yml "rc_dry_run != 'true'" \
-              || ! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "refs/heads/rc-dry/"; then
-            echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha predates rc-dry/. Nothing moved or dispatched."
-            exit 1
-          fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
-          else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # The job token shares the repository's hourly pool with every workflow; spent, the dispatch 403s. The cmux
       # bot App's token has its own hour; the job token stays the fallback. Detector: scripts/ci/cron_dispatch_token_lint.py.
       - name: Mint the cmux bot App token
@@ -128,6 +96,71 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
+      # The move reads and writes on the cmux bot App first (its own hour), not github.token: runs 48671750537,
+      # 48697922073, 48698495849 and 48700243436 (2026-12-10/11) failed here when the repository's shared job-token
+      # hour was spent, and POST git/refs answered 5xx twice before that. The tip comes from git ls-remote (no API
+      # hour). The ref write is retried with backoff; after each failure the ref is read back, since a 5xx can still
+      # have created it. github.token writes first (a ref it writes starts no push run); the App's contents-write token
+      # is the fallback (its write may start a push run on rc-dry/intel-check, which the dispatch below coalesces with).
+      - name: Mint the cmux bot App token for the ref move
+        id: cmux-bot-move-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+      - name: Move rc-dry/intel-check to the commit (no push run)
+        id: move
+        env:
+          JOB_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.cmux-bot-move-token.outputs.token }}
+          SHA_INPUT: ${{ inputs.sha }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          set -euo pipefail
+          read_token="${APP_TOKEN:-$JOB_TOKEN}"
+          sha="${SHA_INPUT:-$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/feat-cmux-next | awk 'NR==1{print $1}')}"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
+          # grep without -q reads all of base64's output: -q exits at the first match, base64 then dies on a broken
+          # pipe, and pipefail read that as a refusal (run 48573095375).
+          knows() { # ref path text: the file at ref carries text
+            GH_TOKEN="$read_token" gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content | base64 -d | grep -F "$3" >/dev/null
+          }
+          for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
+            if ! knows "$ref" scripts/ci/nightly-steps/decide.cjs "startsWith('rc-dry/')"; then
+              echo "::error title=RC dry run refused::decide.cjs at $ref does not know rc-dry/, so the ref would not build as the RC. Nothing moved or dispatched."
+              exit 1
+            fi
+          done
+          if ! knows "$sha" .github/workflows/nightly.yml "rc_dry_run != 'true'" \
+              || ! knows "$sha" .github/workflows/cmux-tui-artifacts.yml "refs/heads/rc-dry/"; then
+            echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha predates rc-dry/. Nothing moved or dispatched."
+            exit 1
+          fi
+          at() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | awk 'NR==1{print $1}'; }
+          move() { # token: one PATCH or POST, with the API wait bounded so the next token gets its turn
+            local cur; cur="$(at)"
+            if [[ -n "$cur" ]]; then
+              GH_BUDGET_WAIT_MAX_SECONDS=120 GH_TOKEN="$1" gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
+            else
+              GH_BUDGET_WAIT_MAX_SECONDS=120 GH_TOKEN="$1" gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
+            fi
+          }
+          moved=false
+          for try in 1 2 3 4; do
+            for token in "$JOB_TOKEN" "$APP_TOKEN"; do
+              [[ -n "$token" ]] || continue
+              if move "$token" || [[ "$(at)" == "$sha" ]]; then moved=true; break 2; fi
+            done
+            echo "::notice::moving $BRANCH to ${sha:0:12} failed on every token (try $try of 4); waiting $((try * 15))s"
+            sleep $((try * 15))
+            [[ "$(at)" == "$sha" ]] && { moved=true; break; }
+          done
+          [[ "$moved" == true ]] || { echo "::error title=RC dry run ref move failed::could not move $BRANCH to $sha after 4 tries on both tokens"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Read the cmux-bot budget before the dispatch
         id: app-spend
         continue-on-error: true
