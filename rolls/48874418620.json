@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48874418620",
+  "recorded_at": "2026-12-11T21:10:10Z",
+  "reason": "cmux-tui 01a8bbeaf634 changes the image's cmux-tui (pinned d31195f25cf5)",
+  "dry_run": false,
+  "cmux_tui": "01a8bbeaf63416d90e8e337766f9d5609fad572b",
+  "fixes": [
+    {
+      "sha": "555687bc0b358e377a4ad8fd93af0d18c26e9cb1",
+      "mergedAt": "2026-12-11T12:28:27-08:00",
+      "subject": "cmux-tui: take-over keeps each sent connection open until the new owner has it (#79319)"
+    },
+    {
+      "sha": "05e87d9d92c18177e0cd9b52b059860a117dbbbc",
+      "mergedAt": "2026-12-11T20:17:20Z",
+      "subject": "fix(acpmux): drop the help examples #75754 listed a second time (base red) (#80847)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T21:10:10Z",
+    "snapshot_id": "sh-e8ec8203d0fd4ff09d41154da1eafaba",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48874418620): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fb685de702425d241688ec166708bb9c3868d0cb",
+    "image": "cloud-native-auto-01a8bbea-48874418620-1",
+    "revision": "ci-48874418620-1",
+    "at": "2026-12-11T21:10:10Z"
+  },
+  "rolled_back": false
+}
