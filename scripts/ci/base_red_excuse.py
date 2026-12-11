@@ -495,21 +495,38 @@ def run_now(repo: str, run: int) -> dict | None:
                      if glaeda_log is not None and hasattr(glaeda_log, "cached_run") else None)
     if isinstance(kept, dict) and time.time() - float(kept.get("at") or 0) <= GLAEDA_RUN_FRESH_SECONDS:
         return kept
-    return None
+    return host_seen_run(repo, run)
 
 
-def note_live_runs(repo: str, found) -> None:
-    """Remember every full run record in FOUND (a run, a list of runs, or pages of one), read live just now."""
+def note_live_runs(repo: str, found, seen_live: bool = True) -> None:
+    """Remember every full run record in FOUND (a run, a list of runs, or pages of one), read live just now. SEEN_LIVE
+    False (a kept base window served again) takes them for this judgement only: the host's seen time is a live read's."""
     pages, live = found if isinstance(found, list) else [found], live_runs()
     for page in pages:
         runs = page.get("workflow_runs") if isinstance(page, dict) and "workflow_runs" in page else [page]
         for run in runs or []:
             if isinstance(run, dict) and isinstance(run.get("id"), int) and isinstance(run.get("workflow_id"), int):
                 live[(repo, run["id"])] = run
-                route = f"repos/{repo}/actions/runs/{run['id']}"
-                # A list names up to 100 runs: each is written once, and again only when re-run since.
-                if completed_state(run) not in (None, completed_state(settled_get(route))):
-                    settled_put(route, run)
+                if seen_live:
+                    note_seen_run(f"repos/{repo}/actions/runs/{run['id']}", run)
+
+
+def note_seen_run(route: str, run: dict) -> None:
+    """Keep RUN, read live just now, for every judge on the host (host_seen_run). A list names up to 100 runs: a
+    completed one is written once, again only when re-run since, and else its file's time alone is moved to now. A run
+    seen queued or running whose kept record is completed (a re-run started) is written as it is now, so no judge
+    takes the old attempt as its state."""
+    state, kept = completed_state(run), settled_get(route)
+    if state is None:
+        if completed_state(kept) is not None:
+            settled_put(route, run)
+    elif state != completed_state(kept):
+        settled_put(route, run)
+    elif (path := settled_file(route)) is not None:
+        try:
+            os.utime(path)
+        except OSError:
+            pass
 
 
 def settled_answer(route: str):
@@ -665,7 +682,7 @@ def base_window_answer(route: str):
     if not fresh:
         return NOT_KEPT
     found = copy.deepcopy(kept["found"])
-    note_live_runs(BASE_WINDOW_ROUTE.fullmatch(route)["repo"], found)
+    note_live_runs(BASE_WINDOW_ROUTE.fullmatch(route)["repo"], found, seen_live=False)
     return found
 
 
@@ -680,10 +697,108 @@ BASE_WINDOW_COUNTS: Counter = Counter()  # this process's hits and misses, for a
 
 
 def count_base_window(route: str, tip: str, hit: bool) -> None:
-    """Count one lookup of the kept base windows: in BASE_WINDOW_COUNTS, in GH_QUOTA_STATE's base-window.jsonl (hits
-    and misses), and for a hit as an uncharged `via: kept` line in its calls.jsonl, the log every GitHub tally reads,
-    so the read a hit replaced is counted beside the reads that went out (caller and parent as the shim names them)."""
+    """Count one lookup of the kept base windows (BASE_WINDOW_COUNTS, and count_kept's logs as kind base-window)."""
     BASE_WINDOW_COUNTS["hit" if hit else "miss"] += 1
+    count_kept("base-window", route, hit, tip=tip)
+
+
+# A completed run's jobs and a commit's final statuses, shared by every judge on the host (2026-12-10,
+# forge-gh-calls-per-pr-90). On one land host (2 h to 18:00Z) base_red_excuse.py read 2,093 run job lists, 1,331 of
+# them a run another judge had read, and 1,217 combined commit statuses of 117 commits, 1,100 of them again.
+# Jobs: a completed run's job list was already kept (settled_answer), but served only when this judgement knew the run
+# is still completed at that attempt (run_now): a run it read live, or one cmux-gh read within
+# GLAEDA_RUN_FRESH_SECONDS. A run in another judge's list (a PR's run, a base run read by a judge of another PR) had
+# neither, so 379 reads were of completed runs whose list was never kept and more of ones kept but not served. So
+# every live read of a run record is kept on the host with its time (note_seen_run), and run_now takes one seen
+# within RUN_SEEN_SECONDS, the same bound cmux-gh's has. A run seen queued or running again (a re-run) replaces its
+# completed record at once, and a queued or running run's jobs are never kept (settle), as before.
+# Statuses: `commits/SHA/status` lists the newest status of every context. Once every one is final (FINAL_STATUSES)
+# and the list is whole, it is kept on the host under (repo, sha) and served for STATUS_KEEP_SECONDS: a final status is
+# replaced only by a re-run of its check, which posts pending first, and a late new context waits at most that long.
+# One with none at all is kept for STATUS_NONE_KEEP_SECONDS only (a commit its checks have not reached yet gets its
+# first status later; 2 of the 5 base commits read most on one land host had none), and one with any pending is read
+# live. Each lookup of either is
+# counted on the gh-quota log (count_kept). BASE_RED_EXCUSE_SHARED_READS=off reads both live.
+# Detector: cmux/tests/test_base_red_excuse_shared_reads.py (cmux-infra).
+SHARED_READS_ENV = "BASE_RED_EXCUSE_SHARED_READS"
+RUN_SEEN_SECONDS = GLAEDA_RUN_FRESH_SECONDS
+STATUS_KEEP_SECONDS = 3600
+STATUS_NONE_KEEP_SECONDS = 600
+FINAL_STATUSES = frozenset({"success", "failure", "error"})
+COMMIT_STATUS = re.compile(rf"{_SETTLED_REPO}/commits/(?P<sha>[0-9a-f]{{40}})/status\?per_page=\d+")
+
+
+def shared_reads_on() -> bool:
+    return os.environ.get(SHARED_READS_ENV) != "off"
+
+
+def host_seen_run(repo: str, run: int) -> dict | None:
+    """RUN's record when a judge on this host read it live, completed, within RUN_SEEN_SECONDS (note_seen_run), else
+    None."""
+    if not shared_reads_on():
+        return None
+    route = f"repos/{repo}/actions/runs/{run}"
+    path = settled_file(route)
+    if path is None:
+        return None
+    try:
+        age = time.time() - path.stat().st_mtime
+    except OSError:
+        return None
+    if not 0 <= age <= RUN_SEEN_SECONDS:
+        return None
+    kept = settled_get(route)
+    return kept if completed_state(kept) is not None else None
+
+
+def statuses_keep_seconds(found) -> int:
+    """How long FOUND (a combined status, or its pages) may be served again: STATUS_KEEP_SECONDS when it names every
+    status of the commit and each is final, STATUS_NONE_KEEP_SECONDS when it names none, else 0 (any pending, or not
+    whole)."""
+    pages = found if isinstance(found, list) else [found]
+    if not pages or not all(isinstance(page, dict) and isinstance(page.get("statuses"), list) for page in pages):
+        return 0
+    statuses = [status for page in pages for status in page["statuses"]]
+    if pages[0].get("total_count") != len(statuses):
+        return 0
+    if not statuses:
+        return STATUS_NONE_KEEP_SECONDS
+    final = all(isinstance(status, dict) and status.get("state") in FINAL_STATUSES for status in statuses)
+    return STATUS_KEEP_SECONDS if final else 0
+
+
+def commit_status_state(route: str, paginate: bool) -> tuple | None:
+    if not shared_reads_on() or COMMIT_STATUS.fullmatch(route) is None:
+        return None
+    return ("commit status", "pages" if paginate else "page")
+
+
+def commit_status_answer(route: str, paginate: bool):
+    """ROUTE's kept statuses when kept within statuses_keep_seconds of them, else NOT_KEPT; counted."""
+    state = commit_status_state(route, paginate)
+    if state is None:
+        return NOT_KEPT
+    kept = settled_get(route, state)
+    fresh = (isinstance(kept, dict) and isinstance(kept.get("at"), (int, float))
+             and 0 <= time.time() - kept["at"] <= statuses_keep_seconds(kept.get("found")))
+    count_kept("commit-status", route, fresh)
+    return copy.deepcopy(kept["found"]) if fresh else NOT_KEPT
+
+
+def keep_commit_status(route: str, found, paginate: bool) -> None:
+    state = commit_status_state(route, paginate)
+    if state is not None and statuses_keep_seconds(found):
+        settled_put(route, {"at": time.time(), "found": found}, state)
+
+
+KEPT_COUNTS: Counter = Counter()  # this process's (kind, "hit"|"miss"), for a test or a caller's summary
+
+
+def count_kept(kind: str, route: str, hit: bool, **extra) -> None:
+    """Count one lookup of a host-kept answer of KIND: in KEPT_COUNTS, in GH_QUOTA_STATE's kept.jsonl (hits and
+    misses), and for a hit as an uncharged `via: kept` line in its calls.jsonl, the log every GitHub tally reads, so the
+    read a hit replaced is counted beside the reads that went out (caller and parent as the shim names them)."""
+    KEPT_COUNTS[(kind, "hit" if hit else "miss")] += 1
     try:
         state = Path(os.environ.get("GH_QUOTA_STATE") or home_dir() / ".local" / "state" / "gh-quota")
     except NoHome:
@@ -693,16 +808,15 @@ def count_base_window(route: str, tip: str, hit: bool) -> None:
     at = round(time.time(), 3)
     caller = os.environ.get("GH_QUOTA_CALLER") or "unnamed"
     path = route.split("?", 1)[0]
-    rows = [("base-window.jsonl", {"at": at, "kind": "base-window", "hit": hit, "route": route, "tip": tip,
-                                   "caller": caller})]
+    rows = [("kept.jsonl", {"at": at, "kind": kind, "hit": hit, "route": route, "caller": caller, **extra})]
     if hit:
         rows.append(("calls.jsonl", {"at": at, "caller": caller, "parent": " ".join(sys.argv)[:400],
                                      "call": f"api {path}", "method": "GET", "ok": True, "ms": 0, "charged": False,
-                                     "via": "kept", "kept": "base-window", "bucket": "none"}))
+                                     "via": "kept", "kept": kind, "bucket": "none"}))
     for name, row in rows:
         try:
             # One short line, appended in one write: whole even beside the shim's own appends.
-            fd = os.open(state / name, os.O_WRONLY | os.O_APPEND)
+            fd = os.open(state / name, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o664)
             try:
                 os.write(fd, (json.dumps(row) + "\n").encode())
             finally:
@@ -898,12 +1012,17 @@ class GitHub(_evidence.GitHub):
         """ROUTE's answer: kept on this host when it is settled (settled_answer, base_window_answer), else read live
         and kept when it can no longer change (settle)."""
         kept = settled_answer(route)
+        if SETTLED_RUN_JOBS.fullmatch(route) is not None:
+            count_kept("run-jobs", route, kept is not NOT_KEPT)
         if kept is NOT_KEPT and not paginate:
             kept = base_window_answer(route)
+        if kept is NOT_KEPT:
+            kept = commit_status_answer(route, paginate)
         if kept is not NOT_KEPT:
             return kept
         found = self.live_json(route, paginate=paginate, per_page=per_page)
         settle(route, found)
+        keep_commit_status(route, found, paginate)
         return found
 
     def live_json(self, route: str, *, paginate: bool = False, per_page: int = 100):
@@ -3068,7 +3187,44 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
             k = scope[n][1]
             step = str(view.steps[k].get("name") or "")  # step-name: classify
             found.add((step, normalise_error(line)))
-    return found
+    return found | step_last_lines(view, found)
+
+
+# STEP_LAST_LINE (2026-12-10, cmux-infra#4625 at bd2b31ba): a shell step that fails by `exit 1` after printing its own
+# reason, with no `error:` or `##[error]` of its own, named nothing to compare, so the head was refused BARE_WHY ("its
+# failed steps' own lines name no failing test or error line") while the base failed the same step the same way.
+# cmux-infra's `tests` job: `release/vendor.sh --check` printed "vendor: vendor/leo-workspace (tree T) is not
+# leo-workspace@S minus tools/ (tree U): a hand edit or a partial refresh; run ..." and then the runner's "##[error]
+# Process completed with exit code 1." on head run 48638156854 and on main run 48643891260 alike. 4 cmux-infra PRs hit
+# it in the 24 h to 21:00Z (#4625, #4658, #4685, #4721). Such a step's last printed line before the runner's exit
+# line is its error line, shas, trees and numbers masked as every error line is; only when its section has no error
+# line of its own. Detector: cmux/tests/test_base_red_excuse_step_last_line.py.
+PROCESS_EXIT = re.compile(r"##\[error\]Process completed with exit code [1-9]")
+SHORT_AT_SHA = re.compile(r"@[0-9a-f]{7,40}\b")  # a `repo@abbrev` commit (vendor.sh's), masked like a full sha
+RUNNER_LINE = re.compile(r"^(?:##\[|::|\x1b\[36;1m|\[36;1m|\s*$)")
+
+
+def step_last_lines(view: FailedView, found: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """(step name, its last printed line masked) for each FAILED section of VIEW (each section of a base's view) that
+    ends in the runner's non-zero exit line and whose step has no error line in FOUND (STEP_LAST_LINE)."""
+    named = {step for step, _ in found}
+    said: set[tuple[str, str]] = set()
+    for k, status, lines in view.sections:
+        if not view.base and status != FAILED:
+            continue
+        step = str(view.steps[k].get("name") or "") if k < len(view.steps) else ""
+        if not step or step in named:
+            continue
+        clean = list(lines_of("\n".join(lines)))
+        exits = [n for n, line in enumerate(clean) if PROCESS_EXIT.search(line)]
+        if not exits:
+            continue
+        for line in reversed(clean[:exits[-1]]):
+            if RUNNER_LINE.match(line) or WARNING.search(line) or BENIGN.match(line):
+                continue
+            said.add((step, normalise_error(SHORT_AT_SHA.sub("@<sha>", line))))
+            break
+    return said
 
 
 # A log step_owners cannot place (a composite action's inner `Run` lines, a silent step, a header that is not its
@@ -6337,6 +6493,18 @@ def cancelled_tier_without_verdict(suites: SuiteChecks, runs: list[dict], index:
 # Keyed by run, attempt and updated_at: a re-run changes both, so a kept list is the one GitHub would serve.
 JOBS_CACHE_ENV = "BASE_RED_EXCUSE_JOBS_CACHE"  # a directory, or "off"
 JOBS_CACHE_SECONDS = 6 * 3600
+# A run still going keeps its job list too, but briefly (2026-12-10, cmux#78989 and cmux#79854: "base-run search stopped
+# at its read cap with runs unread", retried every CUT_RETRY_S for 16+ min). Only a completed run's list was kept, so on
+# a busy base whose newest runs were still going each retry read the same first CALL_JOB_READS lists live again and
+# never got past them. The key holds the run's attempt and updated_at, so a run that moved is a new key; the list of a
+# run that has not moved is what GitHub would serve. It outlives CUT_RETRY_S, so the retry goes on past it.
+# Detector: cmux/tests/test_base_red_excuse_running_jobs_kept.py
+RUNNING_JOBS_KEEP_SECONDS = 900
+
+
+def jobs_keep_seconds(run: dict) -> int:
+    """How long RUN's kept job list is served: JOBS_CACHE_SECONDS once completed, RUNNING_JOBS_KEEP_SECONDS before."""
+    return JOBS_CACHE_SECONDS if run.get("status") == "completed" else RUNNING_JOBS_KEEP_SECONDS
 
 
 # The jobs cache's size bound, beside each directory's age bound (JOBS_CACHE_SECONDS for kept job lists,
@@ -6403,7 +6571,7 @@ def base_run_jobs(repo: str, run: dict, github) -> list[dict]:
     if kept is not None:
         return kept
     where, key = jobs_cache(), None
-    if (where is not None and run.get("status") == "completed" and isinstance(run.get("run_attempt"), int)
+    if (where is not None and isinstance(run.get("run_attempt"), int)
             and re.fullmatch(r"[0-9TZ:.+-]{10,40}", str(run.get("updated_at") or ""))):
         stamp = re.sub(r"[^0-9]", "", run["updated_at"])
         key = where / f"{repo.replace('/', '--')}-{int(run['id'])}-{run['run_attempt']}-{stamp}.json"
@@ -7223,14 +7391,14 @@ def budget_spent(job_reads: dict) -> int:
 def kept_run_jobs(repo: str, run: dict) -> list[dict] | None:
     """RUN's kept job list (base_run_jobs' disk cache, or the settled store) when it has one, else None: no read."""
     where = jobs_cache()
-    if (where is not None and run.get("status") == "completed" and isinstance(run.get("run_attempt"), int)
+    if (where is not None and isinstance(run.get("run_attempt"), int)
             and re.fullmatch(r"[0-9TZ:.+-]{10,40}", str(run.get("updated_at") or ""))):
         stamp = re.sub(r"[^0-9]", "", run["updated_at"])
         key = where / f"{repo.replace('/', '--')}-{int(run['id'])}-{run['run_attempt']}-{stamp}.json"
         try:
             kept = json.loads(key.read_text())
             if (isinstance(kept, list) and all(isinstance(job, dict) and job.get("run_id") == run["id"] for job in kept)
-                    and time.time() - key.stat().st_mtime < JOBS_CACHE_SECONDS):
+                    and time.time() - key.stat().st_mtime < jobs_keep_seconds(run)):
                 return kept
         except (OSError, ValueError):
             pass
