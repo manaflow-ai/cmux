@@ -2,6 +2,7 @@
 /// Quit, which quits the app and keeps every session running (Leo 2026-11-15: "we should just have the one quit and
 /// it's the same quit when i right click the icon in the dock and it quits while keeping the background services
 /// alive. just less to think about"), and no quit asks first.
+/// The removed "Quit cmux?" alert, Leo 2026-11-05 is removed, so it reads as the default.
 extension SettingsController {
     /// The retired quit keys' paths in cmux.json.
     public nonisolated static let retiredQuitPaths: [[String]] = [["app", "quitBehavior"], ["app", "confirmQuit"]]
