@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48837938049",
+  "recorded_at": "2026-12-11T18:26:00Z",
+  "reason": "cmux-tui 19dd756fee08 changes the image's cmux-tui (pinned ffefce5259ef)",
+  "dry_run": false,
+  "cmux_tui": "19dd756fee08754da47b52669fa4e78b0c19414a",
+  "fixes": [
+    {
+      "sha": "19dd756fee08754da47b52669fa4e78b0c19414a",
+      "mergedAt": "2026-12-11T16:55:07Z",
+      "subject": "acpmux: the daemon always writes daemon.log, also after an update's take-over start (#45350)"
+    },
+    {
+      "sha": "2ec042279b756f5436d1e858831007ac914b5d1c",
+      "mergedAt": "2026-12-11T16:46:50Z",
+      "subject": "Layout commands cost the workspaces they touch, not the session (#45007) (#45158)"
+    },
+    {
+      "sha": "cc4ec51d888d6ef8f56a694dea3beb1bc72228ee",
+      "mergedAt": "2026-12-11T16:29:01Z",
+      "subject": "acpmux outbox: a change made on the runtime waits for its write without holding a runtime thread (#47463)"
+    },
+    {
+      "sha": "75689dd6b9106f7ef8a4b4246c13237eadce854d",
+      "mergedAt": "2026-12-11T16:22:43Z",
+      "subject": "acpmux: peers test passes NotWaiting to set_status (lib tests compile again) (#80657)"
+    },
+    {
+      "sha": "166a50be15d7c83cdf36371f41d6336bc9471685",
+      "mergedAt": "2026-12-11T16:20:14Z",
+      "subject": "cmux-tui npm: publish 0644/0755 modes whatever the builder's umask (#80681)"
+    },
+    {
+      "sha": "ef692d210d5cd7b6c8b70682984f1ce8b857103e",
+      "mergedAt": "2026-12-11T16:19:49Z",
+      "subject": "acpmux: collapse old init repeats and compress past a failing segment (#78622)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T18:26:00Z",
+    "snapshot_id": "sh-4838126b162a4a3694936bc4f2d901c4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48837938049): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "08237c45bd2b4f33a78d339ff382f118587d1003",
+    "image": "cloud-native-auto-19dd756f-48837938049-1",
+    "revision": "ci-48837938049-1",
+    "at": "2026-12-11T18:26:00Z"
+  },
+  "rolled_back": false
+}
