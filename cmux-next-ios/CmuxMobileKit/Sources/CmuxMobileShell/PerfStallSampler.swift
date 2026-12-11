@@ -91,27 +91,79 @@ final class PerfStallSampler: Sendable {
         var cpuMs: Double
         var parts: [Part]
         var roots: [Part] = []
+        /// When the hold ended (seconds since 1970), and the stacks taken of it. A hold with none
+        /// (`notRunning`) is one the main thread never took the signal in: it was not running.
+        var endedAt: Double = 0
+        var stacks = 0
     }
+
+    /// The cause of a hold no stack was taken of: the main thread took no signal for as long as
+    /// it was held, so it ran nothing of its own (a wait in the kernel that no signal ends, or no
+    /// core to run on). `start`'s reader never gets such a hold (as before); `listen`'s do, so a
+    /// hold that was all waiting has a record.
+    static let notRunning = "not running: the main thread took no signal (a kernel wait, or no core)"
+
+    typealias Report = @MainActor @Sendable (Hold) -> Void
 
     private struct State {
         var generation = 0
         var running = false
-        var report: (@MainActor @Sendable (Hold) -> Void)?
+        var report: Report?
+        /// Others that read each hold beside `report` (the dashboard's uplink), by `listen`'s token.
+        var listeners: [Int: Report] = [:]
+        var nextListener = 0
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Starts (once per stop), from the main thread. `report` gets each hold.
     @MainActor
-    func start(report: @escaping @MainActor @Sendable (Hold) -> Void) {
+    func start(report: @escaping Report) {
         let generation: Int? = state.withLock { state in
-            guard !state.running else { return nil }
-            state.running = true
-            state.generation += 1
+            guard state.report == nil else { return nil }
             state.report = report
-            return state.generation
+            return Self.wake(&state)
         }
-        guard let generation else { return }
+        if let generation { run(generation) }
+    }
+
+    func stop() {
+        state.withLock { state in
+            state.report = nil
+            if state.listeners.isEmpty { state.running = false }
+        }
+    }
+
+    /// Another reader of each hold, beside `start`'s (the monitor's or the bench log's): the
+    /// watcher runs while either wants it. From the main thread; `unlisten` with the token ends it.
+    @MainActor
+    func listen(_ report: @escaping Report) -> Int {
+        let (token, generation): (Int, Int?) = state.withLock { state in
+            state.nextListener += 1
+            state.listeners[state.nextListener] = report
+            return (state.nextListener, Self.wake(&state))
+        }
+        if let generation { run(generation) }
+        return token
+    }
+
+    func unlisten(_ token: Int) {
+        state.withLock { state in
+            state.listeners[token] = nil
+            if state.listeners.isEmpty, state.report == nil { state.running = false }
+        }
+    }
+
+    /// Marks the watcher wanted. The generation of the thread to start, or nil when one runs.
+    private static func wake(_ state: inout State) -> Int? {
+        guard !state.running else { return nil }
+        state.running = true
+        state.generation += 1
+        return state.generation
+    }
+
+    @MainActor
+    private func run(_ generation: Int) {
         if Self.mainThread == nil {
             Self.mainThread = pthread_self()
             Self.mainPort = pthread_mach_thread_np(pthread_self())
@@ -130,13 +182,6 @@ final class PerfStallSampler: Sendable {
         thread.name = "cmux.perf-stall-sampler"
         thread.qualityOfService = .userInteractive
         thread.start()
-    }
-
-    func stop() {
-        state.withLock { state in
-            state.running = false
-            state.report = nil
-        }
     }
 
     private func watch(_ generation: Int) {
@@ -164,8 +209,9 @@ final class PerfStallSampler: Sendable {
                 if !addresses.isEmpty { stacks.append(addresses) }
             }
             let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
-            if ms >= Self.bar * 1000, ms < Self.ceiling, !stacks.isEmpty {
+            if ms >= Self.bar * 1000, ms < Self.ceiling {
                 let cpuMs = max(0, PerfReader.threadSeconds(Self.mainPort) - cpuBefore) * 1000
+                let endedAt = Date().timeIntervalSince1970
                 if known.count > 50_000 { known = [:] }
                 var began: [(line: String, cause: String)] = []
                 let described = stacks.map { stack -> (line: String, cause: String) in
@@ -178,9 +224,29 @@ final class PerfStallSampler: Sendable {
                     began.append(("", Self.root(frames)))
                     return (Self.line(frames), Self.cause(frames))
                 }
-                let hold = Hold(ms: ms, cpuMs: min(cpuMs, ms), parts: Self.parts(described, ms: ms), roots: Self.parts(began, ms: ms))
-                let report = state.withLock { $0.generation == generation ? $0.report : nil }
-                if let report { Task { @MainActor in report(hold) } }
+                var hold = Hold(ms: ms, cpuMs: min(cpuMs, ms), parts: Self.parts(described, ms: ms), roots: Self.parts(began, ms: ms),
+                                endedAt: endedAt, stacks: stacks.count)
+                if stacks.isEmpty {
+                    hold.parts = [Part(cause: Self.notRunning, ms: ms, stack: "no stack")]
+                    hold.roots = [Part(cause: Self.notRunning, ms: ms, stack: "")]
+                }
+                // The monitor and the bench log get the holds that have a stack, as before; the listeners get every hold.
+                let named = !stacks.isEmpty
+                let reports: [Report] = state.withLock { state in
+                    var all: [Report] = []
+                    guard state.generation == generation else { return all }
+                    if named, let report = state.report { all.append(report) }
+                    for token in state.listeners.keys.sorted() {
+                        if let listener = state.listeners[token] { all.append(listener) }
+                    }
+                    return all
+                }
+                if !reports.isEmpty {
+                    let held = hold
+                    Task { @MainActor in
+                        for report in reports { report(held) }
+                    }
+                }
             }
             usleep(Self.gap)
         }

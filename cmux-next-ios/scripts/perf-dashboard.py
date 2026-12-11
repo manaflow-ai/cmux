@@ -11,6 +11,8 @@ library only (3.9 or later), no network access of its own.
     GET  /                  the dashboard
     GET  /phone             a page to open on the iPhone: links that set the app's switches to this Mac
     POST /ingest            {"v":1,"device":{...},"samples":[...]} from the app
+                            (a sample's "ledger", "holds", "causes", "roots", "stalls" and "screen" are
+                            kept in the JSONL file; the page charts the rest)
     GET  /samples?since=N   samples with seq > N, as JSON (the page polls it once a second)
     GET  /export.json       the session in memory
     GET  /export.csv        the same, one row per sample
@@ -57,6 +59,12 @@ GROUPS = {
 }
 SCALARS = ("t", "dt", "thermal", "battery")
 FLAGS = ("active", "lowPower", "charging")
+# What the main thread did between frames and each time it was held (PerfFrameLedger, PerfStallSampler).
+# These are kept as the app sent them, within the bounds below. The page does not chart them: they
+# are read from the JSONL files.
+NUMBER_GROUPS = ("ledger", "holds")
+SCREEN = re.compile(r"^[a-z]{1,16}$")
+CAUSE, STACK = 160, 1400
 
 
 def number(value):
@@ -65,6 +73,38 @@ def number(value):
     if value != value or value in (float("inf"), float("-inf")):
         return None
     return value
+
+
+def clean_parts(raw, limit, with_stack=False, with_count=False):
+    """A hold's causes: [{"c": a function's name, "ms": its share}], each with its stack or count when asked."""
+    kept = []
+    for part in raw[:limit] if isinstance(raw, list) else []:
+        if not isinstance(part, dict) or not isinstance(part.get("c"), str) or number(part.get("ms")) is None:
+            continue
+        item = {"c": part["c"][:CAUSE], "ms": part["ms"]}
+        if with_stack and isinstance(part.get("stack"), str):
+            item["stack"] = part["stack"][:STACK]
+        if with_count and number(part.get("n")) is not None:
+            item["n"] = part["n"]
+        kept.append(item)
+    return kept
+
+
+def clean_stalls(raw):
+    """The second's longest holds of the main thread, each with what it was running."""
+    kept = []
+    for stall in raw[:8] if isinstance(raw, list) else []:
+        if not isinstance(stall, dict) or number(stall.get("ms")) is None:
+            continue
+        item = {key: stall[key] for key in ("t", "ms", "cpuMs", "stacks") if number(stall.get(key)) is not None}
+        if isinstance(stall.get("tracking"), bool):
+            item["tracking"] = stall["tracking"]
+        if isinstance(stall.get("screen"), str) and SCREEN.match(stall["screen"]):
+            item["screen"] = stall["screen"]
+        item["parts"] = clean_parts(stall.get("parts"), 4, with_stack=True)
+        item["roots"] = clean_parts(stall.get("roots"), 4)
+        kept.append(item)
+    return kept
 
 
 def clean_sample(raw):
@@ -82,7 +122,7 @@ def clean_sample(raw):
     for group, keys in GROUPS.items():
         source = raw.get(group) if isinstance(raw.get(group), dict) else {}
         out[group] = {k: number(source.get(k)) or 0 for k in keys}
-    for group in ("gauges", "counts"):
+    for group in ("gauges", "counts") + NUMBER_GROUPS:
         source = raw.get(group)
         if isinstance(source, dict):
             named = {}
@@ -91,6 +131,12 @@ def clean_sample(raw):
                     named[name] = value
             if named:
                 out[group] = named
+    if isinstance(raw.get("screen"), str) and SCREEN.match(raw["screen"]):
+        out["screen"] = raw["screen"]
+    for key, parts in (("causes", clean_parts(raw.get("causes"), 12, with_count=True)), ("roots", clean_parts(raw.get("roots"), 6)),
+                       ("stalls", clean_stalls(raw.get("stalls")))):
+        if parts:
+            out[key] = parts
     events = raw.get("events")
     if isinstance(events, list):
         kept = []

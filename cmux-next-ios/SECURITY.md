@@ -2029,6 +2029,13 @@ bound to loopback, so its bounds are written here.
   read. There is no authentication beyond the above: anyone on the same private network can read
   the numbers and start the bench while the monitor is on. That is the reason it is off by default
   and absent from Release, TestFlight and App Store builds.
+- **The sampler that posts (`perf.dashboard`, off by default, DEBUG and Demo builds only).** It
+  listens on nothing: once a second it posts to the collector the person named in
+  `perf.dashboard.host` (through the egress gate). A post carries numbers, the names of the
+  app's own counters, the build's label, one of four fixed words for the list on screen (`chat`,
+  `workspaces`, `chief`, `other`) and, for each time the main thread was held 12 ms or more, the
+  same function names as above (code symbols and places in system libraries, never an argument
+  or a value). No workspace, title, chat, path, account or token.
 
 ## Notification replies: the mailbox, sealed pushes and terminal input (`feat-cmux-next-ios-push-fallback`)
 
