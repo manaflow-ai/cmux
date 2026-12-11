@@ -481,6 +481,7 @@ class CloudChatProofTests(unittest.TestCase):
         for status, output_id, data, receipt_id, exit_code, auth, passed in (
             ("running", browser, "Example Domain\n", browser, 0, {}, True),
             ("running", browser, "Example Domain\n", browser, 1, {}, False),
+            ("done", browser, "Example Domain\n", browser, 1, {}, False),
             ("running", browser, "Example Domain\n", browser, None, {}, False),
             ("running", browser, "Example Domain\n", other, 0, {}, False),
             ("running", other, "Example Domain\n", browser, 0, {}, False),
