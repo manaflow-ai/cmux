@@ -148,10 +148,8 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// "Settled (N)" row at the end of its list until its next turn, question or failure (the rule is Rust's,
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
-    /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
-    /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
-    /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person
-    /// (a permission or a question) and one the person opened (selected); the parent chat lists them all.
+    /// Agent-started sessions are hidden by default except when selected or waiting for you.
+    /// Enable sidebar.showAgentSessions to nest them under their parent. The parent chat lists them either way.
     public var showAgentSessions = false
     /// `sidebar.showColors`: the sidebar draws workspace and group colors. Off draws none (a
     /// workspace's swatch goes, its symbol or emoji stays; a group draws as one with no color)
