@@ -106,6 +106,15 @@ if sudo -n /usr/bin/true 2>/dev/null; then
   uid="$(id -u)" user="$(id -un)"
   try "launchctl asuser $uid, absolute /tmp path" "$tmp/probe-asuser-$n.keychain" \
     sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" security create-keychain -p probe "$tmp/probe-asuser-$n.keychain"
+  if [ -f "$real_test" ] && [ -n "${CMUX_SIGNING_KEYCHAIN_REAL_TEST:-}" ]; then
+    out="$(cd "$repo" && sudo -n /bin/launchctl asuser "$uid" sudo -n -u "$user" /usr/bin/env HOME="$HOME" PATH="$PATH" CMUX_SIGNING_KEYCHAIN_REAL_TEST=1 /bin/bash "$real_test" 2>&1)"; rc=$?
+    echo "--- real import test, launchctl asuser $uid: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+  fi
+  echo "--- launchctl print user/$uid/com.apple.trustd.agent: $(sudo -n /bin/launchctl print "user/$uid/com.apple.trustd.agent" 2>&1 | grep -E 'state|pid =|domain' | head -n 4 | tr '\n' ' ')"
+  echo "--- launchctl print gui/$uid: $(sudo -n /bin/launchctl print "gui/$uid" 2>&1 | head -n 2 | tr '\n' ' ')"
+  echo "--- unified log, codesign/trustd/securityd, last 3 min:"
+  sudo -n /usr/bin/log show --last 3m --style compact --predicate 'process == "codesign" OR process == "trustd" OR process == "securityd"' 2>&1 \
+    | grep -iE 'trust|identity|keychain|error|fail' | grep -v '^Timestamp' | tail -n 40 | cut -c1-260 | sed 's/^/    /'
   if [ -n "$label" ]; then
     pid="$(sudo -n /bin/launchctl print "system/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     echo "system/$label pid: ${pid:-none}"
