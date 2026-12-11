@@ -82,7 +82,7 @@ REMAINING: dict[str, int] = {
     "helm-chart.yml": 1,
     # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-mac-fleet: the
     # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
-    "cmux-next.yml": 3,
+    "cmux-next.yml": 2,
     # perf-cron: CMUX_NEXT_PERF_CRON_LINUX_RUNNER picks the bench VM, which needs its host to itself (owned-pool-unfit).
     "cmux-next-perf-budgets.yml": 1,
     # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
