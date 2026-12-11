@@ -59,7 +59,7 @@ extension AppOnboardingServices {
     }
 
     /// One migration run. Runs never overlap: a second one waits for the first. `progress`
-    /// hears the share of the plan's classic workspaces handled (opened or left), 0...1.
+    /// hears the share of the plan's workspaces and Docks handled (opened or left), 0...1.
     func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                         confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                         progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
@@ -126,6 +126,9 @@ extension AppOnboardingServices {
             return outcome
         }
 
+        let activity = owner.classicImportActivity
+        if probe.available, !probe.alreadyImported, probe.decision?.skips != true { activity.stage = .preparing }
+        defer { activity.stage = nil }
         let reply: ClassicImportReply
         var settingsError: (any Error)?
         do {
@@ -144,7 +147,10 @@ extension AppOnboardingServices {
         }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
             firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
-            observed: settingsError == nil ? probe.observed : nil, progress: progress)
+            observed: settingsError == nil ? probe.observed : nil, progress: { fraction in
+                activity.stage = .restoring(fraction)
+                progress?(fraction)
+            })
         if let settingsError { throw settingsError }
         return restored
     }
@@ -181,6 +187,7 @@ extension AppOnboardingServices {
             return outcome
         }
 
+        owner.classicImportActivity.stage = .preparing
         // The daemon backs up the classic files this run read before anything changes here.
         try await client.record(.begin(source: source, backups: reply.backups, cloudVMKeys: plan.cloudVMKeys, appVersion: appVersion))
 
@@ -259,7 +266,10 @@ extension AppOnboardingServices {
             }
             try await makeClassicWorkspace(saved, window: index, run: run)
         }
-        if let dock = run.plan.windows[index].dock { try await makeClassicDock(dock, window: index, run: run) }
+        if let dock = run.plan.windows[index].dock {
+            try await makeClassicDock(dock, window: index, run: run)
+            run.handled()
+        }
         return waiting
     }
 
@@ -299,7 +309,7 @@ extension AppOnboardingServices {
         await applyClassicIdentity(saved, to: made, groups: run.groups)
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made))
         run.outcome.opened.append(made)
-        // Park background workspaces during automatic runs, Stage 4 onboarding, and large manual imports so PTYs never exhaust.
+        // Keep macOS PTY use bounded during automatic and large manual imports.
         if run.parksBackgroundTerminals, saved.key != window.selectedKey { await parkClassicTerminals(of: made, saved: saved) }
         if index == 0 { run.openedInFirstWindow = true }
         if index == 0, saved.key == window.selectedKey { run.reveal = made }
@@ -339,36 +349,6 @@ extension AppOnboardingServices {
         watch.cancel()
         bound.cancel()
         return done || ready()
-    }
-
-    /// Makes the plan's new groups (reusing ones an earlier run made) and
-    /// returns cmux-next group ids by classic group id. Needs the daemon's
-    /// state resources; on an older daemon workspaces come over loose.
-    private func makeClassicGroups(_ groups: [ClassicMigrationPlan.Group], client: ClassicImportClient) async -> [String: WorkspaceGroupID] {
-        var made: [String: WorkspaceGroupID] = [:]
-        let local = services.machines.local
-        guard let connection = local.connection, local.store.servesStateResources else { return [:] }
-        for group in groups {
-            if let existing = group.existing {
-                made[group.classic.id] = WorkspaceGroupID(rawValue: existing)
-                continue
-            }
-            do {
-                let name = SidebarGroup.named(group.classic.name)
-                let id = try await connection.state.createWorkspaceGroup(name: name, room: nil, color: group.classic.color).id
-                try await client.record(.group(classic: group.classic.id, next: id))
-                made[group.classic.id] = WorkspaceGroupID(rawValue: id)
-                let icon = local.supports(DaemonCapability.workspaceGroupIcon.rawValue) ? group.classic.icon : nil
-                let pinned: Bool? = local.supports(DaemonCapability.workspaceGroupPin.rawValue) && group.classic.pinned ? true : nil
-                if group.classic.collapsed || icon != nil || pinned != nil {
-                    try await connection.state.updateWorkspaceGroup(id, collapsed: group.classic.collapsed ? true : nil,
-                                                                    icon: icon.map { .set($0) } ?? .unchanged, pinned: pinned)
-                }
-            } catch {
-                services.daemon.logger.error("classic group not made: \(String(describing: error), privacy: .public)")
-            }
-        }
-        return made
     }
 
     /// The workspace's classic color, pin and group, on its new cmux-next workspace.

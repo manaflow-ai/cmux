@@ -1,6 +1,5 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -27,9 +26,9 @@ extension AppOnboardingServices {
 
     /// Opens one classic workspace here: a local or SSH workspace with its
     /// splits, terminal tabs in their folders, browser tabs on their pages,
-    /// agent sessions as chats resuming them, and a local terminal's
-    /// scrollback printed above its first prompt. Commands that were running
-    /// do not restart. A Cloud VM workspace, an SSH workspace whose host does
+    /// and a local terminal's scrollback printed above its first prompt.
+    /// Recognized local agent sessions resume in their original terminals.
+    /// Other commands do not restart. A Cloud VM workspace, an SSH workspace whose host does
     /// not connect, SSH terminals' scrollback and tabs nothing here shows stay
     /// in classic; `summary` names each.
     ///
@@ -74,16 +73,17 @@ extension AppOnboardingServices {
             // That slot goes through the personal placement queue once the daemon lists the workspace.
             let listed = FirstOutcome<Void>()
             spawn.onListed = { _, _ in listed.resolve(()) }
-            // The workspace's first terminal is the first tab's.
-            if case .terminal(_, let replay?)? = node.tabs.first { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            // The builder reuses the first terminal, so spawn it in that tab's own folder.
+            if case .terminal(let cwd, let replay)? = node.tabs.first {
+                spawn.cwd = cwd ?? spawn.cwd
+                if let replay { spawn.env = [WorkspaceBlueprintBuilder.replayKey: replay] }
+            }
             let id = try await windows.createWorkspace(spawn, on: daemon, into: target, frame: frame)
             await created(id)
             guard let connection = daemon.connection else { throw ClassicImportFailure.noDaemon }
             try await restoreClassicLayout(node, workspaceID: id, browsers: browsers, daemon: daemon, connection: connection)
-            let placed = try await restoreClassicTitles(layout, workspaceID: id, daemon: daemon, connection: connection)
-            // Adopted chats run in this Mac's acpmux, which has only this
-            // Mac's sessions: an SSH workspace's agent stays a terminal.
-            if daemon.isLocal { await openClassicChats(placed, on: daemon, connection: connection) }
+            try await finishClassicTabs(layout, workspaceID: id, daemon: daemon, connection: connection,
+                                        resumeAgents: saved.remote == nil && daemon.isLocal)
             // The run sets the workspace's classic group next. A slot placement still queued would land after
             // that, take the workspace out of the group again and delete the group it emptied (#26153).
             await Self.placementLanded(listed, queue: services.personalPlacements, doc: services.sidebarDoc)
@@ -203,12 +203,10 @@ extension AppOnboardingServices {
     private func blueprintNode(_ layout: ClassicSessionLayout, replays: Bool) -> WorkspaceBlueprint.Node {
         switch layout {
         case .pane(let pane):
-            // An agent's terminal holds its place until its chat opens, and
-            // replays nothing: its chat has the session's own history.
             return .pane(pane.tabs.map { tab in
                 tab.url.map { .browser(url: $0, engine: nil) }
-                    ?? .terminal(cwd: tab.agent?.workingDirectory ?? tab.workingDirectory,
-                                 replay: replays && tab.agent == nil ? replayFile(tab.scrollback) : nil)
+                    ?? .terminal(cwd: tab.workingDirectory ?? tab.agent?.workingDirectory,
+                                 replay: replays ? replayFile(tab.scrollback) : nil)
             })
         case .split(let orientation, let ratio, let first, let second):
             return .split(
@@ -245,48 +243,24 @@ extension AppOnboardingServices {
         return file
     }
 
-    /// Names each tab as classic did and returns where each one landed (read from the store, never the whole tree).
-    private func restoreClassicTitles(_ layout: ClassicSessionLayout, workspaceID: String, daemon: DaemonService,
-                                      connection: DaemonConnection) async throws -> [ClassicPlacedTab] {
-        guard let screen = try await daemon.shape(of: WorkspaceKey(rawValue: workspaceID), after: connection)?.screens.first else { return [] }
-        var placed: [ClassicPlacedTab] = []
+    /// Names each tab as classic did and resumes supported local agent sessions in their own terminals.
+    private func finishClassicTabs(_ layout: ClassicSessionLayout, workspaceID: String, daemon: DaemonService,
+                                   connection: DaemonConnection, resumeAgents: Bool) async throws {
+        let key = WorkspaceKey(rawValue: workspaceID)
+        guard let screen = try await daemon.shape(of: key, after: connection)?.screens.first else { return }
+        var placed: [SurfaceID] = []
         for paneID in screen.layout.paneIDs {
             guard let pane = screen.panes.first(where: { $0.handle == paneID }) else { continue }
-            placed += pane.surfaces.enumerated().map { ClassicPlacedTab(pane: paneID, index: $0.offset, surface: $0.element) }
+            placed += pane.surfaces
         }
-        for (index, tab) in layout.tabs.enumerated() where index < placed.count {
-            placed[index].tab = tab
-            guard let title = tab.title, !title.isEmpty else { continue }
-            // A page whose tab takes no name keeps the page's title.
-            if tab.url != nil { try? await connection.renameTab(placed[index].surface, to: title) }
-            else { try await daemon.renameTab(placed[index].surface, to: title, in: WorkspaceKey(rawValue: workspaceID), on: connection) }
-        }
-        return placed
-    }
-
-    /// Replaces each agent's terminal with a chat resuming its session
-    /// (acpmux adopt), at the terminal's place in its pane. The terminal
-    /// stays when a tab already resumes that session, when acpmux would not
-    /// adopt it (its Open Chat plan), or when the chat does not open.
-    private func openClassicChats(_ placed: [ClassicPlacedTab], on daemon: DaemonService, connection: DaemonConnection) async {
-        for slot in placed {
-            guard let tab = slot.tab, let agent = tab.agent else { continue }
-            let adopt = AgentPaneAdopt(harness: agent.harness, agentSessionId: agent.sessionID)
-            let cwd = agent.workingDirectory ?? tab.workingDirectory
-            do {
-                guard services.agentTabs.tab(resuming: adopt) == nil,
-                      case .adopt? = try await classicChatPlan(adopt, cwd: cwd)?.action else { continue }
-                let pending = try services.agentTabs.open(
-                    in: slot.pane, of: daemon,
-                    seed: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd, adopt: adopt)),
-                    adopt: adopt)
-                guard let created = try await pending.result?.value else { continue }
-                try await connection.moveTab(created.surface, to: slot.pane, index: slot.index)
-                try await connection.closeTab(slot.surface)
-            } catch {
-                services.daemon.logger.error("classic agent session did not open: \(String(describing: error), privacy: .public)")
+        for (tab, surface) in zip(layout.tabs, placed) {
+            if let title = tab.title, !title.isEmpty {
+                // A page whose tab takes no name keeps the page's title.
+                if tab.url != nil { try? await connection.renameTab(surface, to: title) }
+                else { try await daemon.renameTab(surface, to: title, in: key, on: connection) }
             }
         }
+        if resumeAgents { await ClassicAgentResume.restore(layout.tabs, to: placed, on: daemon, connection: connection) }
     }
 }
 
@@ -323,22 +297,6 @@ extension AppOnboardingServices {
         run.outcome.opened.append(made)
         if run.parksBackgroundTerminals { await parkClassicTerminals(of: made, saved: saved) }
     }
-
-    /// What this Mac's acpmux would do with `adopt` (Open Chat's plan); nil
-    /// when acpmux is not available.
-    fileprivate func classicChatPlan(_ adopt: AgentPaneAdopt, cwd: String?) async throws -> AcpmuxChatOpenPlan? {
-        if let seam = owner.classicChatPlan { return try await seam(adopt, cwd) }
-        guard let environment = QuitAgents.environment(services) else { return nil }
-        return try await environment.chatOpenPlan(key: "\(adopt.harness):\(adopt.agentSessionId)", cwd: cwd)
-    }
-}
-
-/// A classic tab and the daemon tab made for it.
-private struct ClassicPlacedTab {
-    var pane: CmuxNextDaemon.PaneID
-    var index: Int
-    var surface: SurfaceID
-    var tab: ClassicSessionTab?
 }
 
 private enum ClassicImportFailure: Error {

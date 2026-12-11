@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextDaemonService
 import CmuxNextNowPlaying
+import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -19,7 +20,7 @@ extension SidebarBridge {
         let priority = SidebarPriorityFeed(services: services).start(container.sidebarView, approvals: SidebarApprovals(environment: QuitAgents.environment(services)))
         let updateButton = SidebarCardFeed.followAvailableUpdate(container.sidebarView, updater: services.updater)
         let document: @MainActor @Sendable () -> SidebarDocStore? = { [weak services] in services?.sidebarDoc.store }
-        cardsObservation = SidebarCardFeed.start(model: model, updater: services.updater, window: state, document: document, registry: services.registry, settings: services.settings, asks: services.machineAsks, restoring: { [weak services] in services?.daemon.recovery.restoringCardText }, additionalTopItems: { [weak self] in self?.machineSections.topItems() ?? [] })
+        cardsObservation = SidebarCardFeed.start(model: model, updater: services.updater, window: state, document: document, registry: services.registry, settings: services.settings, asks: services.machineAsks, restoring: { [weak services] in services?.daemon.recovery.restoringCardText }, classicImport: services.onboarding.classicImportActivity, additionalTopItems: { [weak self] in self?.machineSections.topItems() ?? [] })
             .cancelling(nowPlaying).cancelling(priority).cancelling(updateButton)
     }
 }
@@ -32,6 +33,7 @@ extension SidebarBridge {
 @MainActor
 enum SidebarCardFeed {
     static let updateCardID = "update"
+    static let classicImportCardID = "classic-import"
     /// Tip notices are `tip:<tip id>`; their one button is `try`, their x's menu `UpdaterService.tipMenu`.
     static let tipPrefix = "tip:"
     static let tryActionID = "try"
@@ -44,24 +46,37 @@ enum SidebarCardFeed {
     /// `document`): one task, so the bridge cancels both together. `registry` gives the tip card its action's shortcut.
     static func start(model: SidebarModel, updater: UpdaterService, window: WindowState?,
                       document: @escaping @MainActor @Sendable () -> SidebarDocStore?, registry: ActionRegistry? = nil,
-                      settings: SettingsController? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil, additionalTopItems: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] }) -> Task<Void, Never> {
-        let cards = start(model: model, updater: updater, registry: registry, asks: asks, restoring: restoring)
+                      settings: SettingsController? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil,
+                      classicImport: ClassicImportActivity? = nil, additionalTopItems: @escaping @MainActor @Sendable () -> [SidebarTransientItem] = { [] }) -> Task<Void, Never> {
+        let cards = start(model: model, updater: updater, registry: registry, asks: asks, restoring: restoring, classicImport: classicImport)
         guard window != nil else { return cards }
         let whatsNew = model.followTopItems(document: document, additional: additionalTopItems)
         return Task { await withTaskCancellationHandler { await cards.value } onCancel: { cards.cancel(); whatsNew.cancel() } }
     }
 
-    static func start(model: SidebarModel, updater: UpdaterService, registry: ActionRegistry? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil) -> Task<Void, Never> {
+    static func start(model: SidebarModel, updater: UpdaterService, registry: ActionRegistry? = nil, asks: SidebarAsks? = nil,
+                      restoring: (@MainActor @Sendable () -> String?)? = nil, classicImport: ClassicImportActivity? = nil) -> Task<Void, Never> {
         model.updatedCard = updatedCard(updater) // before the window's first frame (relaunch layout shifts)
         return Task {
             for await (card, updated, notice) in ObservationStream({ () -> (SidebarUpdateCard?, SidebarUpdatedCard?, SidebarNoticeCard?) in
-                (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry))
+                let notice = asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) }
+                    ?? classicImport?.stage.map { classicImportCard($0) } ?? noticeCard(updater, registry: registry)
+                return (updateCard(updater), updatedCard(updater), notice)
             }) {
                 if model.updateCard != card { model.updateCard = card }
                 if model.updatedCard != updated { model.updatedCard = updated }
                 if model.noticeCard != notice { model.noticeCard = notice }
             }
         }
+    }
+
+    private static func classicImportCard(_ stage: ClassicImportActivity.Stage) -> SidebarNoticeCard {
+        let fraction: Double? = switch stage {
+        case .preparing: nil
+        case .restoring(let fraction): fraction
+        }
+        return .status(id: classicImportCardID, title: ClassicImportStrings.importing, detail: nil,
+                       fraction: fraction, working: true, dismissLabel: UpdaterService.cardDismissLabel)
     }
 
     /// The sidebar footer's quiet Update Available button (``UpdaterService/availableButton``) on `view`

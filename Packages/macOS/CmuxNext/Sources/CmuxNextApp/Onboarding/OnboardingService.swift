@@ -18,6 +18,7 @@ import CmuxNextImportCards
 import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSettings
+import Observation
 import os
 
 /// Owns the tool window (Import from Browser, Computer Use setup), the
@@ -64,11 +65,9 @@ final class OnboardingService {
     /// the daemon for that destination. Nil connects through `SSHService`
     /// (tests stand in a daemon).
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
-    /// What acpmux would do with a classic agent session (`_acpmux/chat_open`):
-    /// only `adopt` opens a chat. Nil asks this Mac's acpmux (tests answer).
-    var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
+    let classicImportActivity = ClassicImportActivity()
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
     var classicMigrationAtLaunch: Bool?
     /// Answers the migration preview; nil presents the native cmux dialog.

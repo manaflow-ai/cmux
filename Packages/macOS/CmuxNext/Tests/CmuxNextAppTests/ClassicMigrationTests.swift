@@ -1,10 +1,11 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextCompat
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
+import CmuxNextLayout
 import CmuxNextOnboarding
 import CmuxNextTestSupport
 import Foundation
@@ -96,7 +97,6 @@ struct ClassicMigrationTests {
             return answer
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
-        services.onboarding.classicChatPlan = { _, _ in nil }
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
                              endpointProvider: launcher.endpointProvider)
@@ -296,10 +296,31 @@ struct ClassicMigrationTests {
     /// the migration ledger opens nothing twice and the card says "Done" (a run that opens no
     /// workspace reads "Done", not "Imported 0 sessions": ImportCardDeck.doneStatus, #53730).
     @Test func theClassicCardImportsAsAJobAndASecondRunOpensNothing() async throws {
-        let mac = try Mac()
+        let mac = try Mac { session in
+            guard var windows = session["windows"] as? [[String: Any]], !windows.isEmpty else { return }
+            windows[0]["dock"] = [
+                "panels": [["id": "dock-browser", "type": "browser", "browser": ["urlString": "https://cmux.com/docs"]]]
+            ]
+            session["windows"] = windows
+        }
         let runs = CardRuns()
         let tree = try await launch(mac, answer: .unanswered) { services in
             services.onboarding.classicMigrationConfirmation = { _ in .accepted }
+            let activity = services.onboarding.classicImportActivity
+            let sidebar = try #require(services.windows.controllers.first?.sidebar.model)
+            let importSettings = services.onboarding.importClassicSettings
+            services.onboarding.importClassicSettings = {
+                if runs.opened.isEmpty {
+                    try #require(activity.stage == .preparing)
+                    for await card in ObservationStream({ sidebar.noticeCard }) where card?.id == SidebarCardFeed.classicImportCardID {
+                        #expect(card?.progress == .indeterminate && card?.dismissLabel == nil)
+                        break
+                    }
+                } else {
+                    #expect(activity.stage == nil, "an already imported save must not show a progress card")
+                }
+                try await importSettings?()
+            }
             let defaults = try #require(UserDefaults(testSuiteName: "cn-migrate-cards-\(UUID().uuidString)"))
             let center = ImportSuggestionsCenter(defaults: defaults, ledgerURL: mac.root.appendingPathComponent("import-jobs.json"))
             center.scanThisMac = { _ in [ImportFinding(id: "cmux.classic", kind: .cmuxClassic, name: "cmux Classic", count: 3)] }
@@ -308,6 +329,7 @@ struct ClassicMigrationTests {
             host.importClassic = { report in
                 let opened = try await shared { fraction in
                     runs.progress.append(fraction)
+                    #expect(activity.stage == .restoring(fraction))
                     report(fraction)
                 }
                 runs.opened.append(opened)
@@ -318,14 +340,31 @@ struct ClassicMigrationTests {
             for _ in 0..<2 {
                 try center.perform("cmux.classic", .start)
                 await center.settled("cmux.classic")
+                #expect(activity.stage == nil, "the sidebar import card outlived its run")
                 runs.statuses.append(center.list().cards.first { $0.id == "cmux.classic" }?.status)
             }
+            // The automatic fallback after an accepted card import must not ask again.
+            let fallback = try await AppOnboardingServices(owner: services.onboarding).migrateClassic(.automatic) { _ in
+                Issue.record("an already completed card import prompted again")
+                return .unanswered
+            }
+            #expect(fallback.decision?.reason == "unchanged" && activity.stage == nil)
+            for await isShowing in ObservationStream({ sidebar.noticeCard?.id == SidebarCardFeed.classicImportCardID }) where !isShowing { break }
+            let ledger = try mac.readLedger()
+            let dock = try #require(ledger.workspaces.first { $0.key.hasPrefix("dock:") }?.value)
+            #expect(dock.stage == "done")
+            let workspace = try #require(dock.nextWorkspace)
+            let restoredDock = try #require(services.windows.states.values
+                .compactMap { $0.docks.dock(at: .right) }
+                .first { $0.workspace == workspace })
+            #expect(restoredDock.hidden, "the Classic Dock should restore on the right, initially closed")
         }
         let first = try #require(runs.opened.first ?? nil)
-        #expect(first >= 3 && runs.opened.count == 2 && runs.opened.last == 0, "\(runs.opened)")
+        #expect(first >= 4 && runs.opened.count == 2 && runs.opened.last == 0, "\(runs.opened)")
         #expect(runs.statuses == ["Imported \(first) sessions", "Done"], "\(runs.statuses)")
-        // Progress moved up as each workspace was handled, to the whole run.
-        #expect(runs.progress.count >= first && runs.progress == runs.progress.sorted() && runs.progress.last == 1, "\(runs.progress)")
+        // Progress advances once for each workspace and the Dock; 100% is reached only at the end.
+        #expect(runs.progress.count == first && runs.progress == runs.progress.sorted() && runs.progress.last == 1, "\(runs.progress)")
+        #expect(runs.progress.dropLast().allSatisfy { $0 < 1 })
         let classic = tree.names.filter(Self.classicNames.contains).sorted()
         #expect(classic == Self.classicNames.sorted(), "\(tree.names)")
     }

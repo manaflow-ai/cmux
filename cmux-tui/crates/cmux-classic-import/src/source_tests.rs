@@ -237,7 +237,8 @@ fn classic_runs_while_its_sentinel_is_there_and_it_saved_lately() {
     )
     .unwrap();
     assert!(probe.is_running(&source, 100_000.0));
-    // A dead pid is a classic that crashed.
+    // Sparkle can relaunch NEXT seconds after Classic's final save. A dead PID
+    // must win over recency so the upgrade can read that fresh save.
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
@@ -246,6 +247,7 @@ fn classic_runs_while_its_sentinel_is_there_and_it_saved_lately() {
         format!("pid={dead}"),
     )
     .unwrap();
+    assert!(!probe.is_running(&source, 1010.0));
     assert!(!probe.is_running(&source, 100_000.0));
     assert_eq!(RunningProbe::sentinel_pid("pid=55424\n"), Some(55424));
     assert_eq!(RunningProbe::sentinel_pid("pid=1"), None);

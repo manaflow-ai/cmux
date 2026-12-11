@@ -248,9 +248,8 @@ impl Finder {
 /// after classic's quit save, and that save migrates. A sentinel whose pid is
 /// alive is a classic that runs, however long ago it last saved: it saves only
 /// when its session changes, so an idle classic can go minutes without one. A
-/// sentinel without a live pid counts only with a save newer than
-/// [`RunningProbe::QUIET_SECONDS`]; an older one is a classic that crashed. No
-/// process scan.
+/// sentinel with a dead pid is stale, even immediately after a quit save.
+/// Only legacy sentinels without a pid use the save's age. No process scan.
 #[derive(Debug, Clone)]
 pub struct RunningProbe {
     /// Classic's state folder, holding `lifecycle/`.
@@ -258,7 +257,7 @@ pub struct RunningProbe {
 }
 
 impl RunningProbe {
-    /// How long after its last save a classic that left its sentinel still counts as running.
+    /// How long a recent save counts as running when its sentinel lacks a pid.
     pub const QUIET_SECONDS: f64 = 90.0;
 
     /// Classic's state folder: `$XDG_STATE_HOME/cmux` when set, else `<home>/.local/state/cmux`.
@@ -283,13 +282,15 @@ impl RunningProbe {
     }
 
     /// Whether the classic that wrote `source` is running at `now` (seconds
-    /// since 1970), by its launch sentinel: its pid alive, or a recent save.
+    /// since 1970), by its sentinel's pid or, for a legacy sentinel, a recent save.
     pub fn is_running(&self, source: &Source, now: f64) -> bool {
         let Ok(sentinel) = std::fs::read_to_string(self.sentinel(&source.bundle_id)) else {
             return false;
         };
-        Self::sentinel_pid(&sentinel).is_some_and(Self::is_alive)
-            || now - source.modified_at < Self::QUIET_SECONDS
+        match Self::sentinel_pid(&sentinel) {
+            Some(pid) => Self::is_alive(pid),
+            None => now - source.modified_at < Self::QUIET_SECONDS,
+        }
     }
 
     /// The `pid=<n>` line of a sentinel.

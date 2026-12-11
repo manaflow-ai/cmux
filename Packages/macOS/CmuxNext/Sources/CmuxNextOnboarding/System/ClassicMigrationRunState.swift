@@ -85,8 +85,8 @@ public final class ClassicMigrationRunState {
     public var outcome: ClassicMigrationOutcome
     /// Who started the run.
     public let mode: ClassicImportMode
-    /// Whether non-selected workspaces park their terminals right after creation (automatic runs,
-    /// Stage 4 onboarding runs, and large manual imports > 8 workspaces) so macOS PTYs never exhaust.
+    /// Whether background workspaces park their terminals right after creation (automatic runs
+    /// and manual imports of more than eight workspaces) to keep macOS PTY use bounded.
     public let parksBackgroundTerminals: Bool
     public let plan: ClassicMigrationPlan
     /// cmux-next group ids by classic group id.
@@ -99,8 +99,9 @@ public final class ClassicMigrationRunState {
     public var lastError: (any Error)?
     public var reveal: String?
     public var openedInFirstWindow = false
-    /// Hears the share of the plan's workspaces handled so far.
+    /// Hears the share of the plan's workspaces and Docks handled so far.
     public let progress: (@MainActor (Double) -> Void)?
+    private let totalCount: Int
     private var handledCount = 0
 
     public init(client: ClassicImportClient, outcome: ClassicMigrationOutcome, mode: ClassicImportMode, plan: ClassicMigrationPlan,
@@ -116,12 +117,13 @@ public final class ClassicMigrationRunState {
         self.hosts = hosts
         self.targets = targets
         self.progress = progress
+        self.totalCount = plan.windows.reduce(0) { $0 + $1.workspaces.count + ($1.dock == nil ? 0 : 1) }
     }
 
-    /// One more of the plan's workspaces was handled: opened, left in classic or failed.
+    /// One more workspace or Dock was handled: opened, left in classic or failed.
     public func handled() {
         handledCount += 1
-        progress?(Double(handledCount) / Double(max(plan.workspaces.count, 1)))
+        progress?(Double(handledCount) / Double(max(totalCount, 1)))
     }
 }
 
