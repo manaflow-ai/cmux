@@ -225,6 +225,8 @@ type MarkedRow = {
   githubConnect?: unknown;
   /// What the live line says the turn does (model.ts `liveState`).
   liveState?: string;
+  /// A footer the turn that just ended keeps at the live line's slot (conversation/turnEndKeep.ts).
+  turnEndKept?: true;
 };
 export function rowMark(row: MarkedRow): number {
   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
@@ -242,11 +244,12 @@ export function rowMark(row: MarkedRow): number {
   if (row.kind === "working" || row.kind === "thinking" || (row.kind === "worked" && row.turnPhase === "running"))
     return MARK_INDICATOR;
   if (row.kind === "turnSummary")
-    // Inverse of turns.ts isEmptyFooter, inline to stay import-free.
+    // Inverse of turns.ts isEmptyFooter, inline to stay import-free (a kept footer, turnEndKeep.ts,
+    // is never empty).
     return row.status !== "failed" &&
       row.status !== "error" &&
       !row.githubConnect &&
-      ((row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
+      (row.turnEndKept === true || (row.text?.length ?? 0) > 0 || (row.turnCopy?.length ?? 0) > 0)
       ? MARK_FOOTER_ROW
       : MARK_FOOTER;
   return MARK_OTHER;

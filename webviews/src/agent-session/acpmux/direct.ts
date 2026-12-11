@@ -394,6 +394,7 @@ import {
   queuedInbox,
   recordImages,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   DELIVERY_RANK,
   deliveryHop,
@@ -474,6 +475,7 @@ export {
   queuedMessage,
   queuedInbox,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   deliveryHop,
   mergeQueue,
@@ -7690,9 +7692,12 @@ export class AcpmuxDirectClient {
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
+      // acpmux leaves `capacityWait` out of a row without a wait: its absence ends the wait (the
+      // continuation's model answered), never the old wait kept until the turn ends.
       this.summary = {
         ...this.summary,
         ...session,
+        capacityWait: session.capacityWait,
         composerStatus: readComposerStatus(session.composerStatus),
         loopEpisode: session.loopEpisode ?? null,
       };
@@ -13049,7 +13054,7 @@ export class AcpmuxDirectClient {
         attachedImages(attachments),
         undefined,
         undefined,
-        inline?.parts,
+        queuedInlineParts(shown, inline?.parts),
       );
       this.queue = [...this.queue.filter((each) => each.id !== promptId), entry];
       this.aheadDrawn.set(promptId, entry);
@@ -13338,7 +13343,16 @@ export class AcpmuxDirectClient {
     if (waits) {
       this.queue = [
         ...this.queue.filter((entry) => entry.id !== promptId),
-        queuedEntry(promptId, text, false, true, attachedImages(attachments), undefined, undefined, inline?.parts),
+        queuedEntry(
+          promptId,
+          text,
+          false,
+          true,
+          attachedImages(attachments),
+          undefined,
+          undefined,
+          queuedInlineParts(attachments, inline?.parts),
+        ),
       ];
       // Queued Retry drops its bubble.
       this.rows.delete(rowId);
@@ -14893,9 +14907,9 @@ export class AcpmuxDirectClient {
     }
   }
   /// Routes (`_acpmux/route/list`) with `sessionId`'s active one, for the composer's Account menu.
-  /// Each says whether it `serves` the session's harness family.
-  async routes(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/route/list", { sessionId });
+  /// Each says whether it `serves` the session's harness family; omitting `sessionId` reads global/family bindings.
+  async routes(sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
@@ -14908,8 +14922,9 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
-  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
-  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
+  /// the family binding when `routeId` is null.
+  async setFamilyRoute(family: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs

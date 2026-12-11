@@ -40,6 +40,22 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:  # JOB_END_EPOCH: a rate-limit wait never sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a one-file copy without the sibling: no deadline known, the wait budget alone bounds it
+    job_deadline = None
+try:  # names GitHub's reason when watch-primary's read of this run's jobs is refused
+    import github_refusal  # noqa: E402
+except ImportError:  # a one-file copy without the sibling: the raw error text is the reason
+    github_refusal = None
+
+
+def _refusal_reason(error: BaseException) -> str:
+    if github_refusal is None:
+        return str(error) or type(error).__name__
+    return github_refusal.gh_reason(str(error)) or github_refusal.describe(error)
+
 STATUS_CONTEXT = "nightly-golden/compile"
 GOLDEN_REF = "refs/golden/compile"
 LABEL = "nightly-fail-fast"
@@ -173,6 +189,9 @@ def gh_call(*args: str, stdin: str | None = None, wait_s: int | None = None) -> 
         if nap >= deadline - time.monotonic():
             print(f"nightly_golden: rate limited for {nap}s; retry would exceed the {budget}s wait budget",
                   file=sys.stderr)
+            return False
+        # A wait past the job's deadline (JOB_END_EPOCH) is a cancel mid-sleep: give up now, naming the reset.
+        if job_deadline is not None and not job_deadline.fits(nap, f"nightly_golden: gh api {args[0]}"):
             return False
         print(f"nightly_golden: rate limited; trying again in {nap}s", file=sys.stderr)
         time.sleep(nap)
@@ -409,10 +428,16 @@ def move_golden(repo: str, sha: str) -> bool:
 
 
 def watch_primary(repo: str, run_id: str, attempt: str) -> int:
-    """0 when the primary job of this run failed on a compile error (its annotation says so)."""
+    """0 when the primary job of this run failed on a compile error (its annotation says so).
+
+    The primary (nightly-next-one) is a sibling still running, so neither needs nor an artifact carries its state: this
+    is a REST read of this run's jobs. A refused read is "not failed" (the hedge goes on compiling), and the log names
+    GitHub's reason (scripts/ci/github_refusal.py) so a spent installation bucket is told from a real 404 or 5xx.
+    """
     try:
         jobs = gh_json(f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")["jobs"]
-    except Exception:  # noqa: BLE001
+    except Exception as error:  # noqa: BLE001
+        print(f"nightly_golden: watch-primary: jobs read refused: {_refusal_reason(error)}", file=sys.stderr)
         return 1
     for job in jobs:
         failed = any(s.get("conclusion") == "failure" and s.get("name") == "Build nightly app (Release)"

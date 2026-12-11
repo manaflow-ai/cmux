@@ -1087,6 +1087,16 @@ export function npmGlobalProblems(lock: InputsLock, observed: Map<string, string
 export function withFingerprint(lockText: string, observed: BaseObservation, recordedAt: string): string {
   const raw = JSON.parse(lockText) as { base: { fingerprint: Record<string, unknown> } };
   raw.base.fingerprint = { kernelRelease: observed.kernelRelease, dpkgListSha256: observed.dpkgListSha256, dpkgPackageCount: observed.dpkgPackageCount, recordedAt };
+  // Only the fingerprint block changes, so the lock keeps its hand formatting and a relock's diff is those four
+  // lines. Re-serializing the whole file (#77702's compact arrays) made a 145 KB diff, past Linux's 128 KiB
+  // argument limit when relock-pr.sh passed it to gh as --body. A block this cannot place exactly falls back.
+  const want = JSON.stringify(raw);
+  for (const m of lockText.matchAll(/"fingerprint"(\s*):(\s*)\{[^{}]*\}/g)) {
+    const indent = /([ \t]*)[^\n]*$/.exec(lockText.slice(0, m.index))![1];
+    const block = JSON.stringify(raw.base.fingerprint, null, 2).replace(/\n/g, `\n${indent}`);
+    const text = `${lockText.slice(0, m.index)}"fingerprint"${m[1]}:${m[2]}${block}${lockText.slice(m.index + m[0].length)}`;
+    if (JSON.stringify(JSON.parse(text)) === want) return text.endsWith("\n") ? text : `${text}\n`;
+  }
   return `${JSON.stringify(raw, null, 2)}\n`;
 }
 

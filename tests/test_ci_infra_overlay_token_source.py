@@ -3,8 +3,9 @@
 Nightly runs 48299850338..48313146431 (2026-12-09): on the self-hosted Macs a step before the overlay exports
 GIT_CONFIG_KEY_n=http.https://github.com/.extraheader (empty, then the job's GITHUB_TOKEN) through GITHUB_ENV.
 git reads those after -c, so the overlay sent the job token and cmux-infra answered "repository not found".
-This fails if (a) the overlay step does not export GIT_CONFIG_COUNT=0 before its first git call, or (b) its
-"not found" does not say whose token cmux-infra saw.
+The overlay now reads public ci-infra/stable with no token, and an expired job header still fails a public read.
+This fails if (a) the overlay step does not export GIT_CONFIG_COUNT=0 before its first git call, or (b) a
+network git call keeps a header.
 """
 from __future__ import annotations
 
@@ -28,21 +29,20 @@ class OverlayTokenSource(unittest.TestCase):
 
     def test_git_config_env_is_cleared_before_the_first_git_call(self) -> None:
         step = overlay_step()
-        reset = step.index("export GIT_CONFIG_COUNT=0")
+        reset = re.search(r"export [^\n]*GIT_CONFIG_COUNT=0", step).start()
         firsts = [i for i in (step.find(" ls-remote "), step.find("git init"), step.find("g() {")) if i >= 0]
         self.assertTrue(firsts)
         self.assertLess(reset, min(firsts))
 
-    def test_overlay_git_calls_send_the_infra_header(self) -> None:
+    def test_overlay_network_calls_send_no_header(self) -> None:
         step = overlay_step()
-        calls = [l for l in step.splitlines() if "ls-remote" in l or "g() {" in l]
+        calls = [l for l in step.splitlines()
+                 if not l.lstrip().startswith("#")
+                 and ("g() {" in l or re.search(r"\bgit\s+-C\b.*\bfetch\b", l))]
         self.assertGreaterEqual(len(calls), 2)
         for line in calls:
-            self.assertIn('-c "http.extraheader=$auth"', line)
-
-    def test_a_not_found_names_the_job_token(self) -> None:
-        self.assertIn("::error::cmux-infra answered not found: the token cmux-infra saw is the job's own token",
-                      overlay_step())
+            self.assertIn("-c http.extraheader= ", line)
+        self.assertNotIn("$auth", step)
 
 
 if __name__ == "__main__":

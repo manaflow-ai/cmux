@@ -560,11 +560,8 @@ impl Hub {
         let rules = RefusedRules {
             control,
             trust_gate,
-            from: run
-                .provenance
-                .as_ref()
-                .filter(|p| super::subsession_guard::is_family(Some(p)))
-                .and_then(|p| p["from"].as_str()),
+            from: super::subsession_guard::family_from(run.provenance.as_ref()),
+            device: run.full_access_device.as_deref().filter(|_| control == Control::Local),
             slash: super::auto_resume::resent_command(&refused_prompt_text),
             goes_on: !crate::prompt_provenance::is_trigger(run.provenance.as_ref())
                 && !super::idle::cache_compact::is_own(run.provenance.as_ref())
@@ -822,7 +819,7 @@ impl Hub {
         session.compacting.store(false, Ordering::SeqCst);
         // Its control, mobile origin and trust gate go with it: a restart that finds its turn
         // never started queues it again as it came (`unstarted_prompt.rs`).
-        let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate});
+        let msg = json!({"text": text, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "cloudMobile": run.cloud_mobile, "trustGate": run.trust_gate, "phoneAsApp": self.phone_record(control, run.full_access_device.as_deref())});
         let msg = crate::prompt_provenance::marked(msg, provenance.as_ref());
         self.append_prompt(session, msg, &blocks, display_parts.as_ref());
         if trigger {
@@ -1081,7 +1078,7 @@ impl Hub {
                 session,
                 "mux",
                 "turn_started",
-                json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": device.as_deref().filter(|_| control == Control::Web)}),
+                json!({"prompt": short_text(&text, 200), "promptLine": if line == shown.0 { std::mem::take(&mut shown.1) } else { super::auto_resume::shown_line(&line) }, "client": client, "promptId": prompt_id, "turnId": turn_id, "control": control.as_str(), "trustGate": trust_gate, "persons": persons, "trigger": trigger, "cloudMobile": run.cloud_mobile, "device": self.recorded_device(control, device.as_deref())}),
             )
             .seq;
         crate::gauges::prompt_leg(|l| &l.to_turn_started);
@@ -1133,10 +1130,10 @@ impl Hub {
             }
         };
         // The floor fired, or a sender's Full access ended, since the dispatch check: the
-        // prompt is not sent (`remote_floor.rs` `floor_before_prompt`).
-        if let Some(reason) = self.floor_before_prompt(session, control, device.as_deref()) {
-            let e = RpcError::new(-32000, "the remote floor cancelled this turn before its prompt")
-                .with_data(json!({"reason": reason}));
+        // prompt is not sent (`remote_floor.rs` `floor_refusal`).
+        if let Some(e) =
+            self.floor_refusal(session, control, device.as_deref(), &prompt_id, &turn_id)
+        {
             self.refuse_started_turn(session, &prompt_id, &turn_id, &e, joined, &rules);
             self.forum_turn_end(session, &told, false);
             if resumed {
@@ -1181,7 +1178,7 @@ impl Hub {
             super::prompt_sender::run_params(&agent_sid, json!(wire), &run, provenance.as_ref())
         };
         crate::gauges::prompt_leg(|l| &l.to_agent);
-        let mut result = super::steer_end::agent_prompt_hook(
+        let hook = super::steer_end::agent_prompt_hook(
             session,
             &child,
             params,
@@ -1214,8 +1211,9 @@ impl Hub {
                 self.codex_goal_after_prompt(session, &child, &agent_sid);
                 self.title_after_prompt(session)
             },
-        )
-        .await;
+        );
+        // Not written if its sender's Full access ended since the check; after it, the sweep's.
+        let mut result = self.unless_phone_ended(control, device.as_deref(), hook).await;
         if lifted {
             child.person_turn(false).await;
         }
@@ -1369,7 +1367,11 @@ impl Hub {
                             // agent between the two, which found none to cancel (`cancel.rs`).
                             // A prompt that cannot be put into blocks is the turn's error, so
                             // `finish_turn` settles the turn rather than leaving it running.
-                            let wire = agent_blocks(self, session, &blocks).await;
+                            // Nor one whose sender's Full access ended since its check.
+                            let wire = agent_blocks(self, session, &blocks).await.and_then(|w| {
+                                self.phone_as_app_ended(control, device.as_deref())
+                                    .map_or(Ok(w), Err)
+                            });
                             let stopped = session.cancels.load(Ordering::SeqCst) != cancels
                                 || session.stops.load(Ordering::SeqCst) != stops;
                             let fence = family_gate
@@ -1498,14 +1500,11 @@ impl Hub {
         let cut = match (&result, detached) {
             (Err(e), false) if carried.is_none() && goes_on => Some(super::auto_resume::CutTurn {
                 // A family message's continuation speaks for its sender (`is_family`).
-                from: run
-                    .provenance
-                    .as_ref()
-                    .filter(|p| super::subsession_guard::is_family(Some(p)))
-                    .and_then(|p| p["from"].as_str()),
+                from: super::subsession_guard::family_from(run.provenance.as_ref()),
                 prompt_id: &prompt_id,
                 turn_id: &turn_id,
                 control,
+                device: device.as_deref().filter(|_| control == Control::Local),
                 trust_gate,
                 error: super::turn_errors::continuation_error(agent_error.as_deref(), &e.message),
                 not_before: super::auto_resume::reset_hint::error_reset_at(

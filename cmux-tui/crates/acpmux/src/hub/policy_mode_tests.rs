@@ -87,7 +87,7 @@ fn gemini_permission_modes_keep_local_policy_and_explicit_launch_choices() {
 
 #[tokio::test]
 async fn gemini_permission_modes_settle_and_switch_through_the_harness() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"gemini": {
             "argv": ["python3", fake], "family": "gemini",

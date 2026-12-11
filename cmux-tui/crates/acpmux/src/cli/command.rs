@@ -697,7 +697,7 @@ pub enum Command {
     },
     /// List sessions on every host: by default only live, named lanes, one short line each;
     /// `--json` with no filter is every session's full record.
-    #[command(aliases = aliases::LS, after_help = crate::cli::ls_table::HELP)]
+    #[command(aliases = aliases::LS, after_help = crate::ls_table::HELP)]
     Ls(crate::cli::run::LsArgs),
     /// Archive chats: off the chat lists until unarchived; `ls --archived` lists them. One
     /// archived already keeps its archive.
@@ -1330,7 +1330,7 @@ pub enum Command {
     #[command(hide = true)]
     DaemonService {
         #[command(subcommand)]
-        action: crate::cli::daemon_service::ServiceAction,
+        action: crate::daemon_service::ServiceAction,
     },
     /// App sign-out: clear peer tails without starting an agent or daemon.
     #[command(hide = true, name = "__clear-peer-snapshots")]

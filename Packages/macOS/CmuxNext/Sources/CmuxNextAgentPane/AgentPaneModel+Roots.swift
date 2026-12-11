@@ -12,9 +12,10 @@ extension AgentPaneModel {
         // switching harness or reading files in a spare-adopted or cross-worktree chat passes.
         // Canonicalize first so APFS case variants (`~/library`), `..`, and symlinks cannot bypass
         // `isSensitiveHomeFolder` or `isHomeOrAbove`.
+        // The canonical form was read off the main thread when the daemon named the folder
+        // (``AcpmuxPaneSessions/canonicalFolder(of:)``, https://github.com/manaflow-ai/cmux/issues/79960).
         if let id = sessionId, transport.sessions.contains(id),
-           let folder = transport.sessions.folder(of: id),
-           let canonical = AcpmuxPathPolicy.canonical(folder),
+           let canonical = transport.sessions.canonicalFolder(of: id),
            !isHomeOrAbove(canonical),
            !AgentPaneTransport.isSensitiveHomeFolder(canonical, home: transport.homeFolder),
            !roots.contains(canonical) {
@@ -212,7 +213,7 @@ extension AgentPaneModel {
     /// Whether `path` is the user's home folder (``AgentPaneTransport/homeFolder``) or above it,
     /// canonicalizing `homeFolder` so APFS case mismatches or symlinked home paths cannot bypass it.
     func isHomeOrAbove(_ path: String) -> Bool {
-        let canonicalHome = transport.homeFolder.flatMap(AcpmuxPathPolicy.canonical)
+        let canonicalHome = transport.homeFolder.flatMap(AcpmuxPathPolicy.stableCanonical)
         if let canonicalHome, AgentHome.isHomeOrAbove(path, home: canonicalHome) { return true }
         return AgentHome.isHomeOrAbove(path, home: transport.homeFolder)
     }
@@ -234,7 +235,7 @@ nonisolated struct AgentPanePrimaryRoot: Equatable, Sendable {
     func resolve() -> String? {
         if answered { return candidates.first }
         let agentHome = agentHome ?? AgentHome.standard
-        let canonicalHome = home.flatMap(AcpmuxPathPolicy.canonical)
+        let canonicalHome = home.flatMap(AcpmuxPathPolicy.stableCanonical)
         return candidates.first { candidate in
             if let canonicalHome, AgentHome.isHomeOrAbove(candidate, home: canonicalHome) { return false }
             return !AgentHome.isHomeOrAbove(candidate, home: home) && agentHome?.contains(candidate) != true

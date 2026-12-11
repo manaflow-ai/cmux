@@ -291,11 +291,15 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     # A fetch that stalls (under 1 KB/s for 60 s) aborts, and none runs past FETCH_DEADLINE_S, so a stuck link fails
     # this step with its cause instead of holding the job until its timeout cancels it with no reason given.
     cmd += ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"]
-    try:
-        return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=FETCH_DEADLINE_S)
-    except subprocess.TimeoutExpired:
-        print(f"::error::git fetch ran past its {FETCH_DEADLINE_S} s deadline: {' '.join(args)}", file=sys.stderr)
-        raise SystemExit(1)
+    # A busy runner gets one retry at twice the limit before the step fails (tests/test_ci_timeout_handlers.py).
+    for deadline in (FETCH_DEADLINE_S, 2 * FETCH_DEADLINE_S):
+        try:
+            return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=deadline)
+        except subprocess.TimeoutExpired:
+            print(f"::warning::git fetch ran past its {deadline} s deadline: {' '.join(args)}", file=sys.stderr)
+    print(f"::error::git fetch ran past {FETCH_DEADLINE_S} s and then {2 * FETCH_DEADLINE_S} s: {' '.join(args)}",
+          file=sys.stderr)
+    raise SystemExit(1)
 
 
 def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
@@ -312,20 +316,49 @@ def cmd_merge_live_base(root: Path, base_ref: str, pr: str) -> int:
     if tip == old_base:
         print(f"merge-live-base: the merge commit's base {tip[:12]} is the live tip", file=sys.stderr)
         return 0
-    git_run(root, "checkout", "-q", "--detach", tip)
-    merged = None
-    for depth in DEPTHS:
-        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+refs/pull/{pr}/head:refs/remotes/pull/{pr}/head")
-        merged = git_run(root, "-c", "user.name=cmux-ci", "-c", "user.email=ci@cmux.invalid", "merge", "--no-ff",
-                         "--no-edit", "-m", f"Merge {head_sha} into {tip}", head_sha, check=False)
-        if merged.returncode == 0 or "unrelated histories" not in (merged.stderr + merged.stdout):
-            break
+    # The job laid ci-stable's scripts/ci over the checkout (RFD 0284) before this step, so a head that edits a file
+    # the overlay carries leaves it modified, and a plain checkout of the tip refused "local changes would be
+    # overwritten" on every run: cmux#79380 (scripts/ci/pr_router.json) went red at heads 2e65afc9 and 75406a28,
+    # web bundle build, 2026-12-10/11. The overlay is carried across the checkout and laid again after the merge.
+    overlay = laid_overlay(root)
+    git_run(root, "checkout", "-q", "-f", "--detach", tip)
+    git_run(root, "clean", "-q", "-f", "--", OVERLAY_DIR)  # an overlay-only file must not block a head that adds it
+    try:
+        merged = merge_head(root, tip, head_sha, pr, shallow)
+    finally:
+        for path, data in overlay.items():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_bytes(data)
     if merged is None or merged.returncode != 0:
         text = ((merged.stdout + merged.stderr) if merged else "").strip().splitlines()[-1:] or ["merge failed"]
         print(f"::error title=live base merge::this head does not merge onto {base_ref} {tip[:12]}: {text[0]}")
         return 1
     print(f"merge-live-base: built on {base_ref} {tip[:12]}, not the checkout's {old_base[:12]}")
     return 0
+
+
+OVERLAY_DIR = "scripts/ci"
+
+
+def laid_overlay(root: Path) -> dict[str, bytes]:
+    """The files under scripts/ci that differ from the checkout (the laid ci-stable copy), by path."""
+    out = git_run(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--",
+                  OVERLAY_DIR).stdout
+    paths = [entry[3:] for entry in out.split("\0") if len(entry) > 3]
+    return {path: (root / path).read_bytes() for path in paths if (root / path).is_file()}
+
+
+def merge_head(root: Path, tip: str, head_sha: str, pr: str, shallow: bool) -> subprocess.CompletedProcess | None:
+    merged = None
+    # The head is fetched by its commit (HEAD^2), not refs/pull/N/head: GitHub can leave an open PR with no
+    # refs/pull/N/head, and that fetch then fails "couldn't find remote ref" (cmux run 48388177307, 2026-12-09).
+    for depth in DEPTHS:
+        git_run(root, "fetch", "--no-tags", *([f"--depth={depth}"] if shallow else []), "origin", tip, f"+{head_sha}:refs/remotes/pull/{pr}/head")
+        merged = git_run(root, "-c", "user.name=cmux-ci", "-c", "user.email=ci@cmux.invalid", "merge", "--no-ff",
+                         "--no-edit", "-m", f"Merge {head_sha} into {tip}", head_sha, check=False)
+        if merged.returncode == 0 or "unrelated histories" not in (merged.stderr + merged.stdout):
+            break
+    return merged
 
 
 def cmd_web_build(root: Path, out: str) -> int:

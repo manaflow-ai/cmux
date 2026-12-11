@@ -179,6 +179,9 @@ class Step:
     run: str
     env: dict[str, str]
     working_directory: str | None
+    # The step's own `timeout-minutes`, which Actions applies to it in CI.
+    # None: unbounded here, as in CI (the job's timeout still applies there).
+    timeout_minutes: float | None = None
 
 
 @dataclasses.dataclass
@@ -322,11 +325,26 @@ def plan(workflow: dict, base_sha: str, head_sha: str) -> list[Unit]:
                         run=resolve(raw["run"], context),
                         env=env,
                         working_directory=raw.get("working-directory"),
+                        timeout_minutes=step_timeout_minutes(raw.get("timeout-minutes"), context),
                     )
                 )
             if steps:
                 units.append(Unit(job=job_name, group=group, steps=steps))
     return units
+
+
+def step_timeout_minutes(value, context: dict[str, str]) -> float | None:
+    """A step's `timeout-minutes` as a number of minutes, or None when it has
+    none or it is an expression this runner cannot resolve to a number."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if value > 0 else None
+    try:
+        minutes = float(resolve(str(value), context))
+    except (ValueError, PlanError):
+        return None
+    return minutes if minutes > 0 else None
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -546,6 +564,10 @@ def apt_turn(step: Step):
         APT_TURN.release()
 
 
+# The exit status of a step killed at its timeout-minutes (GNU timeout's).
+STEP_TIMED_OUT = 124
+
+
 ANNOTATION = ("::warning ", "::warning::", "::notice ", "::notice::")
 
 
@@ -576,8 +598,20 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tupl
         )
         with RUNNING_LOCK:
             RUNNING.add(proc.pid)
+        # The step's own timeout-minutes, as Actions applies it: a hung step
+        # fails by name instead of holding the whole job to its timeout (run
+        # 48247644543: the OCR step hung, and CI fast guards ran 10 minutes
+        # with 242 of 244 steps done at 86 s, naming nothing).
+        limit = step.timeout_minutes * 60 if step.timeout_minutes else None
+        timed_out = False
         try:
-            returncode = proc.wait()
+            try:
+                returncode = proc.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                returncode = STEP_TIMED_OUT
         finally:
             with RUNNING_LOCK:
                 RUNNING.discard(proc.pid)
@@ -586,7 +620,11 @@ def run_step(step: Step, cwd: Path, env: dict[str, str], log_path: Path) -> tupl
             except (ProcessLookupError, PermissionError):
                 pass
         out.seek(0)
-        return returncode, out.read()
+        output = out.read()
+        if timed_out:
+            output += (f"\ncmux guards: step timed out after {step.timeout_minutes:g} minutes "
+                       "(its timeout-minutes) and was killed\n")
+        return returncode, output
 
 
 def select_steps(units: list[Unit], names: set[str]) -> list[Unit]:
