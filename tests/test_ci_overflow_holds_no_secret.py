@@ -96,6 +96,20 @@ def foreign_runners(runs_on: str) -> list[str]:
     return sorted({label for label in RUNNER_LITERAL.findall(runs_on) if not ALLOWED_RUNNER.fullmatch(label)})
 
 
+# A pull_request_target job is never a secret-free gate job, whatever its steps read: the event gives it the base
+# repository's secrets context and a write-capable token while an outsider's pull request starts it. So rule 2 never
+# asks it to overflow. It stays pinned to its one-job label, as tests/test_ci_fork_runner_routing.py requires of a
+# required gate (the coordinators' call, 2026-12-10, on backend-migrations.yml plan: "If plan's wait time hurts, the
+# fix is more cmux-need-gate capacity, not spilling"). Rule 1 still applies to it unchanged.
+PULL_REQUEST_TARGET = re.compile(r"(?<![\w-])pull_request_target(?![\w-])")
+
+
+def outsider_target(workflow: dict) -> bool:
+    """The workflow runs on pull_request_target: its jobs hold the base secrets context and a write-capable token."""
+    on = workflow.get("on", workflow.get(True))
+    return bool(PULL_REQUEST_TARGET.search(json.dumps(on)))
+
+
 def jobs() -> list[tuple[str, str, str, str | None]]:
     """(workflow, job, runs-on, what it holds) for every job with a string runs-on."""
     found = []
@@ -105,6 +119,20 @@ def jobs() -> list[tuple[str, str, str, str | None]]:
             runs_on = job.get("runs-on") if isinstance(job, dict) else None
             if isinstance(runs_on, str):
                 found.append((path.name, name, runs_on, secret_held(workflow, job)))
+    return found
+
+
+def secret_free_gate_candidates() -> list[tuple[str, str, str]]:
+    """(workflow, job, runs-on) for every job rule 2 asks to overflow: secret-free, not started by pull_request_target."""
+    found = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if outsider_target(workflow):
+            continue
+        for name, job in (workflow.get("jobs") or {}).items():
+            runs_on = job.get("runs-on") if isinstance(job, dict) else None
+            if isinstance(runs_on, str) and secret_held(workflow, job) is None:
+                found.append((path.name, name, runs_on))
     return found
 
 
@@ -138,10 +166,21 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
                                                              "drop them from AWAITING_OWNER")
 
     def test_secret_free_pr_control_and_gate_jobs_overflow(self) -> None:
-        bad = [f"{wf}: {job}" for wf, job, runs_on, held in jobs()
-               if held is None and any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
+        bad = [f"{wf}: {job}" for wf, job, runs_on in secret_free_gate_candidates()
+               if any(label in runs_on for label in OVERFLOW_LABELS) and not _overflows(runs_on)]
         self.assertEqual(bad, [], "a secret-free job on a pr-control or gate label cannot overflow while the pool is "
                                   "full; put `vars.CI_OVERFLOW_LINUX ||` (or the lane-host attempt-routed re-run) before its owned label")
+
+    def test_a_pull_request_target_workflow_is_never_secret_free(self) -> None:
+        for on in ({"pull_request_target": {"branches": ["main"]}}, ["push", "pull_request_target"],
+                   "pull_request_target"):
+            self.assertTrue(outsider_target({"on": on}), on)
+            self.assertTrue(outsider_target({True: on}), on)  # PyYAML reads a bare `on:` key as True
+        for on in ({"pull_request": {}}, ["push", "workflow_dispatch"], "pull_request_target_x", None):
+            self.assertFalse(outsider_target({"on": on}), on)
+        names = {(wf, job) for wf, job, _ in secret_free_gate_candidates()}
+        self.assertNotIn(("backend-migrations.yml", "plan"), names)
+        self.assertTrue(names, "rule 2 sees no job at all")
 
     def test_the_lane_host_rule_sees_a_bare_lane_host_job(self) -> None:
         bare = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-lane-host-linux' }}"
