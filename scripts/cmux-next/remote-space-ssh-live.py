@@ -1599,7 +1599,9 @@ def empty_space():
         check("reconnect", "R11", not fallbacks, windows=windows, this_mac_fallbacks=fallbacks[:6], count=len(fallbacks))
     # The empty Space shows only what was made in it during the lane (its first workspace, Cmd-N's), all on the host.
     now = workspaces()
-    judge_draws("R12", box.get("draws") or [], space_keys={(now.get(w) or {}).get("key") for w in set(now) - before if (now.get(w) or {}).get("machine")})
+    # A wait the samples missed (the host answered first) still shows in the log: the selection cleared on entry.
+    waits = [l for l in app_log_lines()[box.get("log_from", 0):] if "via space-wait" in l and any(f"window {w} " in l for w in windows)]
+    judge_draws("R12", box.get("draws") or [], wait_lines=waits, space_keys={(now.get(w) or {}).get("key") for w in set(now) - before if (now.get(w) or {}).get("machine")})
     act("space.switch", {"space": S["space"]})
 
 
@@ -1647,14 +1649,17 @@ def drawn_samples(space, seconds, windows=None):
         time.sleep(0.2)  # sleep-ok: the poll interval of an observation window
 
 
-def judge_draws(cid, samples, space_keys):
+def judge_draws(cid, samples, space_keys, wait_lines=()):
     """FAIL when a window in the Space draws a workspace the Space does not show: `drawn` outside `space_keys`, or (a
     build without `drawn`) content on screen while the window selects nothing of the Space."""
     if not samples:
         return record("reconnect", cid, "UNVERIFIED", why="no window showed the Space while it was sampled")
     bad = [x for x in samples if (x["drawn"] not in ("absent", None) and x["drawn"] not in space_keys)
            or (x["drawn"] == "absent" and x["shows"] == "content" and x["selected"] not in space_keys)]
-    check("reconnect", cid, not bad, other_space_drawn=bad[:6], bad=len(bad), samples=len(samples),
+    if not bad and not wait_lines and not any(x["selected"] not in space_keys for x in samples):
+        return record("reconnect", cid, "UNVERIFIED", why="the Space showed its first workspace before the first sample: no wait seen",
+                      samples=len(samples), first=samples[:3])
+    check("reconnect", cid, not bad, other_space_drawn=bad[:6], bad=len(bad), samples=len(samples), wait_lines=list(wait_lines)[:3],
           waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:])
 
 
