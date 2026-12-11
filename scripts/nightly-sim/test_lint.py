@@ -52,6 +52,68 @@ def test_nightly_yml_is_clean():
     assert not bad, bad
 
 
+NEXT = "github.ref == 'refs/heads/nightly-next'"
+NOT_NEXT = "github.ref != 'refs/heads/nightly-next'"
+INLINE01 = "bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh"
+
+
+def decide(sparse):
+    return wf({"name": "Check out the revision under consideration", "if": NOT_NEXT, "uses": "actions/checkout@v6"},
+              {"name": "Check out the NEXT decision helper", "if": NEXT, "uses": "actions/checkout@v6",
+               "with": {"sparse-checkout": sparse, "sparse-checkout-cone-mode": False}},
+              {"name": "Read the Node pins", "id": "node-pins", "run": INLINE01})
+
+
+def test_script_left_out_of_a_sparse_checkout_is_flagged():
+    # Run 48679416459 (2026-12-11): decide's nightly-next sparse checkout had no inline-01: exit 127.
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n/.node-version\n")
+    assert "script-not-checked-out" in rules(w)
+
+
+def test_script_in_the_sparse_list_passes():
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh\n")
+    assert "script-not-checked-out" not in rules(w)
+    w = decide("/scripts/ci/nightly-steps/\n")
+    assert "script-not-checked-out" not in rules(w)
+
+
+def test_cone_mode_directory_and_full_checkout_pass():
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "scripts/ci"}},
+           {"name": "R", "run": INLINE01})
+    assert "script-not-checked-out" not in rules(w)
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
+           {"name": "R", "run": INLINE01})
+    assert "script-not-checked-out" in rules(w)
+
+
+def test_nightly_workflows_have_every_started_script_checked_out():
+    import yaml
+    bad = []
+    for f in sorted((ROOT / ".github/workflows").glob("nightly*.yml")):
+        w = yaml.safe_load(f.read_text())
+        bad += [(f.name, x) for x in lint.lint(w, ROOT, None) if x["rule"] == "script-not-checked-out"]
+    assert not bad, bad
+
+
+def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/there.sh").write_text("#!/bin/bash\n")
+    body = "jobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/gone\n      - run: bash scripts/ci/{}\n"
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("gone.sh"))
+    found = lint.sibling_findings(d, d / ".github/workflows/nightly.yml")
+    assert {f["rule"] for f in found} == {"script-missing", "action-missing"}, found
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("there.sh"))
+    assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
+
+
+def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
+    bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):

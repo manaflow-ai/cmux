@@ -10,7 +10,6 @@ inputs = [
   "scripts/ci/**",
   "tests/test_*",
   ".github/ci-infra.manifest",
-  ".github/ci-infra.pin",
 ]
 run = '''
 event="${GITHUB_EVENT_NAME:-}"

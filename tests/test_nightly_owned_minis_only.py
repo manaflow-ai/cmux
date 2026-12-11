@@ -105,9 +105,9 @@ HOSTED_RESTORE_JOBS = {
 HOSTED_DISPATCH_JOBS = {
     "wake-nightly-next-tick": "asks main's nightly-next tick; a refused dispatch moves to another App's hour",
     "dispatch-published-in": "asks for the post-publication run; a refused dispatch moves to another App's hour",
-    # #78082: cancels older queued nightly-next runs this commit contains; no secret, an actions: write github.token.
-    "supersede-queued-nightly-next": "cancels older queued runs the commit contains (actions: write); holds no mini",
 }
+# supersede-queued-nightly-next (#78082) left the JIT label for the nightly-only Mac pool: no secret, an actions:
+# write github.token, and it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 HOSTED_DISPATCH_SECRETS = {"CMUX_BOT_APP_KEY", "CMUX_CI_POOL_KEYS"}
 # Leo's override (2026-11-08, "no. if this is still a good idea, we can still do it."): loop-run jobs on an ephemeral
 # VM (GitHub-hosted Ubuntu then, JIT_LABEL now). job -> why. Its whole-Mac hold on a fleet host (289-406 s a build, after 79-412 s queued behind keep-published-dsyms:
@@ -158,7 +158,7 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
 # that holds only it still "holds no secret", and the claim gate still comes before the first real secret.
-READ_ONLY_INFRA_SECRETS = {"CI_INFRA_READ_TOKEN"}
+READ_ONLY_INFRA_SECRETS = {"CI_INFRA_READ_TOKEN", "CI_INFRA_DEPLOY_KEY"}
 
 
 def credential_names(node) -> set[str]:
@@ -177,14 +177,35 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
+CLIENT_RESOLVER = "resolve-nightly-cmux-tui-client"
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
+# An RC dry run (rc-dry/** on manaflow-ai, #80049; or an rc_dry=intel dispatch, #80173) builds on the general Mac pool,
+# our own fleet: the nightly-only minis' admission takes protected refs only and refused it (run 48602701934). Every
+# route that can name a nightly-only label leads with this clause (tests/test_nightly_rc_dry_publishes_nothing.py holds
+# what such a run may do); the guards here read the route past it and admit no pool but mac-std in it.
+RC_DRY_CLAUSE = re.compile(r"^\$\{\{ (?:startsWith\(github\.ref, 'refs/heads/rc-dry/'\)"
+                           r"|\(startsWith\(github\.ref, 'refs/heads/rc-dry/'\) \|\| inputs\.rc_dry == 'intel'\))"
+                           r" && github\.repository_owner == 'manaflow-ai' && 'mac-std' \|\| ")
+RC_DRY_POOL = "mac-std"
+
+
+def without_rc_dry(runs_on: str) -> str:
+    """runs-on past its leading rc-dry clause (exactly RC_DRY_CLAUSE, which names only RC_DRY_POOL); unchanged without one."""
+    return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
+
+
 NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
-MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-dmg", "macos-matrix-nightly", "macos-matrix-retry-route")
+MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
+# The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
+# on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
+MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -214,6 +235,11 @@ _REPUBLISH_OFF_SIGNER = f"vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && '{JIT
 # The #75351 move dropped both operator switches (vars.CI_NIGHTLY_MINI_PUBLISHER, vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER)
 # from nightly.yml: no job carries one now, and the test below holds every job to zero.
 HOSTED_SIGNING_SWITCHES: dict[str, str] = {}
+
+
+def rc_dry_free_cells(job) -> list[str] | None:
+    cells = workflow_jobs.runs_on_cells(job)
+    return None if cells is None else [without_rc_dry(cell) for cell in cells]
 
 
 def manaflow_route(name: str) -> str:
@@ -277,7 +303,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(workflow_jobs.single_runs_on(job), PARALLEL_DECIDE_ROUTE)
                 continue
             if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
-                    or name in HOSTED_RESTORE_JOBS or job.get("uses")):
+                    or name in HOSTED_RESTORE_JOBS or name == CLIENT_RESOLVER or job.get("uses")):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
                 if (workflow_jobs.runs_on_cells(job) != [HOSTED_DISPATCH_RUNS_ON]
@@ -290,8 +316,12 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
-                if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
+                if rc_dry_free_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
+                continue
+            if name in MATRIX_LIGHT_JOBS:
+                if rc_dry_free_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or credential_names(job):
+                    failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret"
                 continue
             if name in RESERVED_MEMORY_JOBS:
                 if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or credential_names(job):
@@ -327,6 +357,32 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         failures[name] = (value, {k: v for k, v in context.items() if v})
                         break
         self.assertEqual(sorted(failures), [], "\n".join(f"{k}: {v}" for k, v in sorted(failures.items())))
+
+    def test_client_resolver_uses_the_secret_lane_for_fresh_one_job_next_runs(self) -> None:
+        route = JOBS[CLIENT_RESOLVER]["runs-on"].removeprefix("${{").removesuffix("}}")
+        expression = parse_expression(route)
+        context = {
+            "github.repository_owner": "manaflow-ai",
+            "github.run_attempt": 1,
+            "github.event_name": "push",
+            "inputs.nightly_next_loop_retry": "",
+            "needs.decide.outputs.track": "nightly-next",
+            "needs.decide.outputs.one_job": "true",
+            "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-override",
+        }
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(evaluate(expression, context | {"github.event_name": event}), NIGHTLY_LINUX)
+        for changes, expected in (
+            ({"needs.decide.outputs.one_job": "false"}, JIT_LABEL),
+            ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
+            ({"github.run_attempt": 2}, "glaeda-nightly-override"),
+            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
+            ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(evaluate(expression, context | changes), expected)
 
     def test_other_tracks_keep_the_hosted_route(self) -> None:
         for name in NIGHTLY_NEXT_ONLY_OWNED:
@@ -473,7 +529,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # refuses a dispatch (test_nightly_signing_on_cmux15.test_promote_keeps_its_earlier_route). The nightly-only
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
-            self.assertEqual(manaflow_route(name),
+            self.assertEqual(without_rc_dry(manaflow_route(name)),
                              "${{  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                              "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
         for name in EXCLUSIVE_PUBLISHERS:
@@ -495,6 +551,9 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
 
     def test_claim_gate_first_then_claim_and_clean_workdir_before_any_secret(self) -> None:
         for name in EXCLUSIVE_PUBLISHERS:
+            if name == REPUBLISH_ON_NIGHTLY_LINUX:
+                # It runs on the one-job JIT VM on every route (#75351): no Mac to claim, so no claim gate.
+                continue
             with self.subTest(job=name):
                 job_steps = steps(name)
                 gate = job_steps[0]
