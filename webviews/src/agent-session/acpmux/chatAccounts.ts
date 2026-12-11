@@ -13,6 +13,8 @@ export type BuiltinAccountInfo = {
   signedIn?: boolean;
   enabled?: boolean;
   plan?: string;
+  /// Which account the login is (acpmux's `accountKey`: email and organization id).
+  accountKey?: string;
 };
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
@@ -25,6 +27,9 @@ export type ChatAccount = {
   signedIn?: boolean;
   email?: string;
   plan?: string;
+  /// Which account the route signs in as (acpmux's `accountKey`: email and organization id), so one
+  /// email in two orgs lists, and switches, as two accounts.
+  accountKey?: string;
   builtin?: boolean;
 };
 
@@ -117,6 +122,7 @@ type RawRouteRow = {
   signedIn?: unknown;
   email?: unknown;
   plan?: unknown;
+  accountKey?: unknown;
   builtin?: unknown;
   anthropicBaseUrl?: unknown;
   openaiBaseUrl?: unknown;
@@ -155,6 +161,7 @@ function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
     ...(typeof row.signedIn === "boolean" ? { signedIn: row.signedIn } : {}),
     ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
     ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
+    ...(typeof row.accountKey === "string" && row.accountKey.trim() ? { accountKey: row.accountKey.trim() } : {}),
   };
   return Object.keys(info).length > 0 ? info : undefined;
 }
@@ -261,6 +268,8 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
     if (route.enabled === false && route.id !== active) continue;
     const email = typeof route.email === "string" && route.email.trim() ? route.email.trim() : undefined;
     const plan = typeof route.plan === "string" && route.plan.trim() ? route.plan.trim() : undefined;
+    const accountKey =
+      typeof route.accountKey === "string" && route.accountKey.trim() ? route.accountKey.trim() : undefined;
     accounts.push({
       id: route.id,
       name: typeof route.name === "string" && route.name ? route.name : route.id,
@@ -269,6 +278,7 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
       ...(typeof route.signedIn === "boolean" ? { signedIn: route.signedIn } : {}),
       ...(email ? { email } : {}),
       ...(plan ? { plan } : {}),
+      ...(accountKey ? { accountKey } : {}),
       ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
     });
   }
@@ -369,6 +379,7 @@ export function mergePickerAccounts({
       active: !list?.active,
       builtin: true,
       plan: builtinMeta?.plan,
+      accountKey: builtinMeta?.accountKey,
     });
   }
 
@@ -397,6 +408,7 @@ export function mergePickerAccounts({
       active: choice.id === list?.active,
       builtin: false,
       plan: choice.plan,
+      accountKey: choice.accountKey,
     });
   }
 

@@ -161,6 +161,16 @@ describe("dedupeAccountsByEmail", () => {
     expect(groups.map((g) => g.bestPlan)).toEqual(["plus", "team"]);
   });
 
+  test("keeps one email's accounts in two orgs of one plan apart by acpmux's accountKey", () => {
+    const groups = dedupeAccountsByEmail([
+      { item: { id: "a" }, scope: "claude", email: "a@x.com", signedIn: true, plan: "team", accountKey: "a@x.com/o1" },
+      { item: { id: "b" }, scope: "claude", email: "A@x.com", signedIn: true, plan: "team", accountKey: "a@x.com/o2" },
+      { item: { id: "c" }, scope: "claude", email: "a@x.com", signedIn: true, plan: "team", accountKey: "a@x.com/o1" },
+      { item: { id: "d" }, scope: "claude", email: "a@x.com", signedIn: false },
+    ]);
+    expect(groups.map((g) => g.members.map((m) => m.id))).toEqual([["a", "c", "d"], ["b"]]);
+  });
+
   test("names the account kind of a plan", () => {
     expect(accountKindOfPlan("max_20x")).toBe("personal");
     expect(accountKindOfPlan("Plus")).toBe("personal");
