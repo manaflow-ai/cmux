@@ -853,6 +853,22 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertNotIn(STEP, names, name)
             self.assertFalse(any("macos-matrix-gate.sh" in str(s.get("run", "")) for s in steps), name)
 
+    def test_only_blocking_one_job_legs_stop_when_signing_finishes(self) -> None:
+        steps, _ = self.steps(LEG_JOB)
+        check = next(s for s in steps if "macos-matrix-gate.sh" in str(s.get("run", "")))
+        waiter = check["env"]["NIGHTLY_MATRIX_WAITER_JOB"]
+        for one_job, blocks, expected in (
+            ("true", "", ""),
+            ("true", "1", "nightly-next-one"),
+            ("false", "", ""),
+            ("false", "1", ""),
+        ):
+            with self.subTest(one_job=one_job, blocks=blocks):
+                self.assertEqual(evaluate(waiter, {
+                    "needs.decide.outputs.one_job": one_job,
+                    "vars.MACOS_MATRIX_BLOCKS": blocks,
+                }), expected)
+
     def test_each_verify_path_hands_over_the_dmg_it_publishes(self) -> None:
         for name, dmg, artifact in (("nightly-next-one", "final-dmg/", ARTIFACT),
                                     ("verify-final-dmg-nightly", "final-dmg/", ARTIFACT),
