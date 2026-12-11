@@ -52,7 +52,7 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     densities: [],
     backgrounds: [],
     cues: [],
-    featureFlags: { pricingWall: false, mobileQR: false, cloud: false },
+    featureFlags: { pricingWall: false, mobileQR: false },
     ...overrides,
   };
 }
@@ -89,10 +89,10 @@ test("no Dev button in the walk", async () => {
 test("step dots go back to stages already seen, never ahead to one not yet shown", async () => {
   const { root, actions } = await mount(makePayload({ stageIndex: 3, seenStageIndices: [0, 1, 2, 3] }));
   const dots = Array.from(root.querySelectorAll<HTMLButtonElement>(".imm-dot-btn"));
-  // Permissions, Import, Make cmux yours, Card (Splash and the Tour show no dots).
-  expect(dots.map((d) => d.disabled)).toEqual([false, true, true, true]);
-  expect(dots[2]!.getAttribute("aria-label")).toBe("Step 3: Make cmux yours");
-  await act(async () => dots[3]!.click());
+  // Agents, Permissions, Import, Make cmux yours, Card (Splash and the Tour show no dots).
+  expect(dots.map((d) => d.disabled)).toEqual([false, false, true, true, true]);
+  expect(dots[3]!.getAttribute("aria-label")).toBe("Step 4: Make cmux yours");
+  await act(async () => dots[4]!.click());
   expect(actions()).not.toContain("goTo");
   await act(async () => dots[0]!.click());
   expect(actions()).toContain("goTo");
@@ -122,11 +122,9 @@ test("the last card waits for its Continue: no walk ends on a timer", async () =
   }
 });
 
-test("Agents: no Cloud line while Cloud is off, row buttons name their agent, the switch its row", async () => {
+test("Agents: no Cloud line (the Cloud stage is gone), row buttons name their agent, the switch its row", async () => {
   const empty = await mount(makePayload({}));
   expect(empty.root.textContent).not.toContain("Cloud");
-  const cloudOn = await mount(makePayload({ featureFlags: { pricingWall: false, mobileQR: false, cloud: true } }));
-  expect(cloudOn.root.textContent).toContain("Cloud agents");
 
   const rows = await mount(
     makePayload({
@@ -155,7 +153,7 @@ test("Permissions: each Allow names its row and the card has no helper line", as
 
 test("iPhone has one way on, Continue, and no helper line", async () => {
   const { root } = await mount(
-    makePayload({ stage: "iPhone", stageIndex: 7, featureFlags: { pricingWall: false, mobileQR: true, cloud: false } }),
+    makePayload({ stage: "iPhone", stageIndex: 7, featureFlags: { pricingWall: false, mobileQR: true } }),
   );
   expect(buttonNamed(root, "Not Now")).toBeUndefined();
   expect(buttonNamed(root, "Continue↵")).toBeDefined();

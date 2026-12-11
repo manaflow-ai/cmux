@@ -180,19 +180,20 @@ describe("immersive onboarding buttons keep their look and behavior", () => {
     expect(tour.root.querySelectorAll("button.imm-dot-btn").length).toBe(0);
     await tour.done();
 
-    const { root, sent, done } = await mount(payload({ stageIndex: 4, seenStageIndices: [0, 1, 3, 4] }));
+    const { root, sent, done } = await mount(payload({ stageIndex: 4, seenStageIndices: [0, 1, 2, 3, 4] }));
     const dots = [...root.querySelectorAll<HTMLButtonElement>("button.imm-dot-btn")];
     expect(dots.map((dot) => dot.getAttribute("aria-label"))).toEqual([
-      "Step 1: Permissions",
-      "Step 2: Import",
-      "Step 3: Make cmux yours",
-      "Step 4: Card",
+      "Step 1: Agents",
+      "Step 2: Permissions",
+      "Step 3: Import",
+      "Step 4: Make cmux yours",
+      "Step 5: Card",
     ]);
-    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, "step", null, null]);
+    expect(dots.map((dot) => dot.getAttribute("aria-current"))).toEqual([null, null, "step", null, null]);
     // A step not reached yet stays shut; one already seen goes back to it.
-    expect(dots[2]!.disabled).toBe(true);
-    expectKeyboardActivation(dots[0]!);
-    await expectSends(sent, dots[0]!, "goTo", { stageIndex: 3 });
+    expect(dots[3]!.disabled).toBe(true);
+    expectKeyboardActivation(dots[1]!);
+    await expectSends(sent, dots[1]!, "goTo", { stageIndex: 3 });
     await done();
   });
 
