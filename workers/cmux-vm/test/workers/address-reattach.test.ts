@@ -102,15 +102,15 @@ it.each(["resume", "start"])("%s reads the member row beside the ownership read,
   let release = () => {};
   const f = await released(true, () => hold ?? Promise.resolve());
   hold = new Promise<void>((resolve) => { release = resolve; });
-  const reads = f.h.mesh.storeCallCountOf("memberOf");
+  const reads = f.h.mesh.storeCallCountOf("memberForStart");
   const before = f.h.upstreamRequests.length;
   const answer = f.h.request(`/v1/vms/${f.vm.vmId}/${route}`, bearer(f.key), { method: "POST" });
   // The ownership read is held open: the member row is read meanwhile, and nothing is sent to the provider's network.
-  await expect.poll(() => f.h.mesh.storeCallCountOf("memberOf"), { timeout: 2000 }).toBe(reads + 1);
+  await expect.poll(() => f.h.mesh.storeCallCountOf("memberForStart"), { timeout: 2000 }).toBe(reads + 1);
   expect(f.h.upstreamRequests.slice(before).filter((c) => c.path.endsWith("/networks") || c.path.includes("/start"))).toEqual([]);
   release();
   expect((await answer).status).toBe(200);
-  expect(f.h.mesh.storeCallCountOf("memberOf")).toBe(reads + 1);
+  expect(f.h.mesh.storeCallCountOf("memberForStart")).toBe(reads + 1);
   expect(f.upstream.vpcs).toEqual([{ vpc: f.vpc, vpcId: f.vpc, ipv4: f.recorded }]);
 });
 
