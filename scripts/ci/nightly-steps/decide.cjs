@@ -228,7 +228,8 @@ core.setOutput('profile_channel', nightlyProbe ? 'NIGHTLY' : notaryProbe ? 'RELE
 core.setOutput('channel', channel);
 core.setOutput('track', track);
 // An RC dry run names no environment: no job of it may hold the signing or publishing secrets.
-core.setOutput('environment', isNextRef ? 'release-next' : isRcDryRun ? '' : 'release');
+if (isRcDryRun) core.setOutput('environment', '');
+else core.setOutput('environment', isNextRef ? 'release-next' : 'release');
 core.setOutput('channel_upper', channel.toUpperCase());
 core.setOutput('bundle_id', channelIdentity.bundleId);
 core.setOutput('app_name', channelIdentity.appName);

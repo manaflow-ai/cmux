@@ -201,5 +201,28 @@ class CopyGuardBaseOnAPullRequestHead(unittest.TestCase):
             self.assertNotEqual(mod.run(guard()[1], repo)[0], 0, "HEAD^1 charges the base's drift to the lane")
 
 
+class CopyGuardSkipsWhenAbsent(unittest.TestCase):
+    """RFD 0284 step 3: cmux deletes the copy test; the guard passes with a note then, and still runs it when present."""
+
+    def run_guard(self, root: Path) -> subprocess.CompletedProcess:
+        argv = [a for a in guard()[1]]
+        return subprocess.run(argv, cwd=root, capture_output=True, text=True)
+
+    def test_absent_test_passes_with_a_note(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self.run_guard(Path(tmp))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("absent", p.stdout)
+
+    def test_present_test_runs_and_its_failure_is_red(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "tests").mkdir()
+            (Path(tmp) / mod.COPY_TEST).write_text("import sys\nprint('ran-copy-test')\nsys.exit(3)\n")
+            p = self.run_guard(Path(tmp))
+            self.assertEqual(p.returncode, 3, p.stdout + p.stderr)
+            self.assertIn("ran-copy-test", p.stdout)
+            (Path(tmp) / mod.COPY_TEST).write_text("print('ran-copy-test')\n")
+            self.assertEqual(self.run_guard(Path(tmp)).returncode, 0)
+
 if __name__ == "__main__":
     unittest.main()

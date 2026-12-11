@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_text  # noqa: E402  (moved nightly-steps bodies back inline)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
@@ -915,7 +916,11 @@ class WorkflowTests(unittest.TestCase):
         for step in steps:
             self.assertNotIn("gh_budget_wait", str(step.get("run", "")), step.get("name"))
             self.assertNotIn("attest-build-provenance", str(step.get("uses", "")), step.get("name"))
-        sign = steps[names.index("Sign the SSH daemon provenance offline")]
+        # nightly.yml runs the sign step as scripts/ci/nightly-steps/inline-11-*.sh to stay under GitHub's size
+        # limit: read its commands in place.
+        import yaml
+        expanded = yaml.safe_load(nightly_text())["jobs"]["attest-nightly-remote-daemon"]["steps"]
+        sign = expanded[[s.get("name") for s in expanded].index("Sign the SSH daemon provenance offline")]
         self.assertIn("scripts/ci/attest-offline/sign.mjs", sign["run"])
         self.assertIn("remote-daemon-assets/cmuxd-remote-*", sign["run"])
         self.assertNotIn("GH_TOKEN", sign.get("env", {}))

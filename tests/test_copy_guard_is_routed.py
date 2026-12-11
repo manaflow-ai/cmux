@@ -26,18 +26,17 @@ EDITED = ("scripts/ci/ensure-swift.sh", "scripts/ci/package-test-lane.sh", "scri
 
 
 class CopyGuardIsRouted(unittest.TestCase):
-    def test_each_edited_copy_selects_the_guard(self) -> None:
+    def test_no_rule_routes_the_deleted_guard(self) -> None:
+        # RFD 0284 step 3 deletes the test in cmux; a rule naming it would fail the focused run there. The copy
+        # guard itself runs from fast_gate_static_checks (COPY_GUARD), which skips when the file is absent.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts" / "ci").mkdir(parents=True)
             (root / "scripts/ci/focused-tests-extra.json").write_text(
                 (HERE.parent / "scripts/ci/focused-tests-extra.json").read_text())
-            (root / "tests").mkdir()
-            # A guard that names no changed path, as the real one does not name the .tsv.
-            (root / GUARD).write_text("import unittest\n")
             for path in EDITED:
                 picked = {item["path"] for item in focused_tests.plan(root, [path])["python"]}
-                self.assertIn(GUARD, picked, f"{path} edited without the copy guard running")
+                self.assertNotIn(GUARD, picked, f"{path} routes the copy test, absent after the cmux deletion")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,7 @@ def decide(track: str, env: dict[str, str]) -> dict[str, str]:
         f"const track = {json.dumps(track)};\n"
         "const channel = track === 'rc' ? 'rc' : 'nightly';\n"
         "const isNextRef = track === 'nightly-next';\n"
+        "const isRcDryRun = false;\n"
         + identity_block()
         + "\nconsole.log(JSON.stringify(outputs));\n"
     )
