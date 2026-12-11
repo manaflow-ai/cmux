@@ -145,6 +145,23 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+# The current base preserves the RC-dry Intel run on macOS for shared control anchors.  Portable controls still
+# resolve to CMUX_LINUX on normal runs; tests accept both forms so the route contract stays about the Linux fallback.
+RC_DRY_ROUTE_PREFIX = ("${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && "
+                       "github.repository_owner == 'manaflow-ai' && 'mac-std' || ")
+
+
+def route_variants(expected: str) -> set[str]:
+    """Return the normal route and the current-base RC-dry-preserving form."""
+    if expected.startswith("${{ "):
+        return {expected, RC_DRY_ROUTE_PREFIX + expected[len("${{ "):]}
+    return {expected}
+
+
+def route_matches(actual: str, expected: str) -> bool:
+    return actual in route_variants(expected)
+
+
 CMUX_LINUX_JOBS = (
     "runner-preflight", "decide", "pick-nightly-next-signer", "await-release-surface-ack",
     "retry-nightly-next", "close-nightly-failure-issue", "pick-nightly-build-runner",
@@ -315,11 +332,11 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
                 # Attempt 1 the reserved nightly label no PR job can name; else the owned Linux control route.
-                if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
+                if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(NIGHTLY_PINNED_CREDENTIALED_RUNS_ON)):
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue
             if name in MATRIX_LIGHT_JOBS:
-                if workflow_jobs.runs_on_cells(job) != [NIGHTLY_CONTROL_RUNS_ON] or credential_names(job):
+                if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(NIGHTLY_CONTROL_RUNS_ON)) or credential_names(job):
                     failures[name] = "a light matrix verdict takes the nightly-only minis and holds no secret"
                 continue
             if name in RESERVED_MEMORY_JOBS:
@@ -331,7 +348,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
                 allowed = (credential_names(job) if name in CMUX_LINUX_CREDENTIAL_JOBS
                            else CMUX_LINUX_READ_SECRETS.get(name, set()))
-                if workflow_jobs.runs_on_cells(job) != [expected] or not credential_names(job) <= allowed:
+                if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(expected)) or not credential_names(job) <= allowed:
                     failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
@@ -503,10 +520,10 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # refuses a dispatch (test_nightly_signing_on_cmux15.test_promote_keeps_its_earlier_route). The nightly-only
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
-            self.assertEqual(manaflow_route(name),
-                             "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' ||  "
-                             "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
-                             "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
+            expected = ("${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' ||  "
+                        "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
+                        "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
+            self.assertTrue(route_matches(manaflow_route(name), expected))
         for name in EXCLUSIVE_PUBLISHERS:
             with self.subTest(job=name):
                 route = manaflow_route(name)
