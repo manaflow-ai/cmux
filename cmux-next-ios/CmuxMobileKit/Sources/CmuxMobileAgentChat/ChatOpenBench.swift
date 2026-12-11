@@ -88,9 +88,16 @@ public final class ChatOpenBench: NSObject {
         emit("waiting")
         // The launch's own work is not an open's.
         try? await Task.sleep(for: .seconds(3))
-        // What the launch made ready for the first open (`ChatOpenWarmUp`), and what that cost.
+        // The warm-up first (`ChatOpenWarmUp`): a first open is measured after it, never during it.
+        let waitStart = CACurrentMediaTime()
+        while !ChatOpenWarmUp.isDone, CACurrentMediaTime() - waitStart < 60 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        // What the launch made ready for the first open, and what that cost.
         var warm: [String: Any] = ChatOpenWarmUp.report.mapValues(Self.round)
         warm["mode"] = ChatOpenWarmUp.mode.rawValue
+        warm["done"] = ChatOpenWarmUp.isDone
+        warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
         warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
         emit("warm " + Self.line(warm))
         for cycle in 0..<Self.cycles {

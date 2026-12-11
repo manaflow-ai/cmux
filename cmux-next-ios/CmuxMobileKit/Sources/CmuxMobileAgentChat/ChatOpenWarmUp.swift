@@ -32,6 +32,9 @@ public enum ChatOpenWarmUp {
     /// (`symbolsMs`, `typesMs`) and on it (`pageCpuMs`, `pageMaxMs`).
     @MainActor public private(set) static var report: [String: Double] = [:]
     @MainActor private static var started = false
+    /// The warm-up the switch asks for is over (at once when `off`): the open bench waits for it,
+    /// so a first open is measured after the warm-up, not during it.
+    @MainActor public private(set) static var isDone = mode == .off
 
     /// Starts the warm-up the switch asks for (nothing when `off`). `more` makes the view types
     /// of the modules over this one (the workspace page around the chat), off the main thread.
@@ -51,7 +54,7 @@ public enum ChatOpenWarmUp {
                 report["symbolsMs"] = (afterSymbols - began) * 1000
                 report["types"] = Double(types)
                 report["typesMs"] = (ended - afterSymbols) * 1000
-                if mode == .page { pageWhenIdle(turns: false) }
+                if mode == .page { pageWhenIdle(turns: false) } else { isDone = true }
             }
         }
     }
@@ -103,7 +106,7 @@ public enum ChatOpenWarmUp {
         RunLoop.main.perform(inModes: [.default]) {
             MainActor.assumeIsolated {
                 page(turns: turns)
-                if !turns { pageWhenIdle(turns: true) }
+                if turns { isDone = true } else { pageWhenIdle(turns: true) }
             }
         }
     }
