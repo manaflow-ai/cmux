@@ -98,6 +98,11 @@ public protocol MacLink: AnyObject, Sendable {
     /// screen and a prompt's images each get an acpmux connection of their own, and the channel
     /// is then an ``OnScreenChats``. A link without that opens the ordinary channel.
     func openChatsChannel(args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the open chat's lane (PROTOCOL.md "Lanes", `chat`) for a service
+    /// other than the chats' own: a conversation on screen whose words must wait behind no
+    /// background chat, list or file (Chief's). The lane is fixed for the channel's life. A
+    /// link or a Mac without that lane opens an ordinary channel.
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel
     /// Opens a channel on the lane for large bodies (PROTOCOL.md "Lanes", `body`): a file or a
     /// video, which then waits behind no chat and no chat behind it. A link without one opens an
     /// ordinary channel.
@@ -310,6 +315,10 @@ extension MacLink {
 
     public func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: "acpmux", args: args)
+    }
+
+    public func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
     }
 
     public func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {

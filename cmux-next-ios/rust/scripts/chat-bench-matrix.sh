@@ -3,7 +3,7 @@
 # round trip, 1.5 Mbit/s), before and after the chat and body lanes: `link_chat_bench` once per
 # cell and policy. Prints one "RESULT {json}" line per run.
 #
-#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched] [RUNS] [CELLS]
+#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched|keys|loss|drops|reopen] [RUNS] [CELLS]
 #
 # CELLS: a regular expression; only the cells whose name matches run.
 #
@@ -11,6 +11,13 @@
 #        them and a 5 MB image, a 50 MB video, both, or a 600 KB list load.
 # media: a 5 MB image alone on an otherwise idle link (its time by policy).
 # video: a 50 MB video alone on an otherwise idle link.
+# keys:  a key every 200 ms on a terminal channel, timed to its echo: alone, beside 8 busy chats
+#        and a 50 MB video, and with a 20 MB upload too.
+# loss:  the relayed UDP path dropping 2% of datagrams: the open chat and the keys beside 8 busy
+#        chats and a video.
+# drops: the path passing nothing for 3 s every 30 s: the same traffic over 100 s.
+# reopen: the open chat's channel closed and opened again 10 s into the answer, beside 8 busy
+#        chats and a video: how long until the next word, and words lost or repeated.
 # sched: the tunnel's ranks between streams: a 600 KB list load alone, beside a 50 MB video, and
 #        the same with the ranks off (cells ending _noranks); the open chat beside both.
 set -euo pipefail
@@ -61,6 +68,25 @@ case "$group" in
     ;;
   video)
     run video50_alone --words 0 --video-mb 50 --media-at-ms 500 --limit 600
+    ;;
+  keys)
+    run keys_alone --bg 0 --keys 200 --limit 50
+    run keys_bg8_video50 --bg 8 --video-mb 50 --keys 200 --limit 50
+    run keys_bg8_video50_upload20 --bg 8 --video-mb 50 --upload-mb 20 --keys 200 --limit 50
+    ;;
+  loss)
+    link=(--row turn --relay-rtt 300 --mbit 1.5 --loss 2)
+    run loss2_alone --bg 0 --keys 200 --limit 50
+    run loss2_bg8_video50 --bg 8 --video-mb 50 --keys 200 --limit 50
+    run loss2_bg8_list600 --bg 8 --list-kb 600 --keys 200 --limit 50
+    ;;
+  drops)
+    link+=(--outage-every 30 --outage-ms 3000)
+    run drops_bg8_video50 --bg 8 --video-mb 50 --keys 200 --words 1800 --limit 100
+    ;;
+  reopen)
+    if [[ -z "${POLICIES:-}" ]]; then policies=(after after-main); fi
+    run reopen_bg8_video50 --bg 8 --video-mb 50 --reopen-at-ms 10000 --limit 50
     ;;
   sched)
     policies=(after)

@@ -143,6 +143,15 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         }
     }
 
+    func openChatChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
+        do {
+            return FFIChannel(handle: try await handle.openChatChannel(service: service, argsJson: json))
+        } catch let error as CmuxMobileError {
+            throw error.linkError
+        }
+    }
+
     func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         let json = String(decoding: try JSONSerialization.data(withJSONObject: args), as: UTF8.self)
         do {

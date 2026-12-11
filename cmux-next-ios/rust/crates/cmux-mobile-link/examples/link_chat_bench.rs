@@ -29,7 +29,7 @@
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -37,7 +37,7 @@ use cmux_mobile_link::dial::{self, SessionEvents};
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling, TestTurn, is_test_relay};
 use cmux_mobile_link::{ChannelEvent, DialOptions, Lane, LinkConfig, SignalingClient, TransportKind};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::{TcpListener, TcpSocket, UdpSocket};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
@@ -53,6 +53,107 @@ static PROMPT_UP_US: AtomicU64 = AtomicU64::new(0);
 static STOP_UP_US: AtomicU64 = AtomicU64::new(0);
 static UPLOAD_DONE_US: AtomicU64 = AtomicU64::new(0);
 static UPLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
+/// `--outage-every` and `--outage-ms`, for the forwarders (0: no outage).
+static OUTAGE_EVERY_MS: AtomicU64 = AtomicU64::new(0);
+static OUTAGE_MS: AtomicU64 = AtomicU64::new(0);
+
+/// When the path's outage that holds at `now` ends: the path passes nothing for `--outage-ms`
+/// each `--outage-every` seconds, from the first whole period on.
+fn outage_until(now: Instant) -> Option<Instant> {
+    let every = OUTAGE_EVERY_MS.load(Ordering::Relaxed);
+    let length = OUTAGE_MS.load(Ordering::Relaxed);
+    if every == 0 || length == 0 {
+        return None;
+    }
+    let epoch = *EPOCH.get_or_init(Instant::now);
+    let since = u64::try_from(now.saturating_duration_since(epoch).as_millis()).unwrap_or(0);
+    let (period, into) = (since / every, since % every);
+    (period >= 1 && into < length).then(|| epoch + Duration::from_millis(period * every + length))
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// As `link_flood_bench::udp_throttle`: a UDP forwarder between one client and `target` that
+/// passes `bytes_per_second` each way, drops a datagram that would wait longer than `queue`
+/// (a router's queue, tail drop), `loss` percent of the rest, and everything during an outage.
+async fn udp_throttle(target: SocketAddr, bytes_per_second: f64, queue: Duration, loss: f64) -> SocketAddr {
+    let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("bind the forwarder"));
+    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.expect("bind the forwarder"));
+    back.connect(target).await.expect("connect the forwarder");
+    let address = front.local_addr().expect("forwarder address");
+    let client: Arc<Mutex<Option<SocketAddr>>> = Arc::default();
+    let shape = move |mut due: mpsc::UnboundedReceiver<(Instant, Vec<u8>)>,
+                      out: Arc<UdpSocket>,
+                      to: Option<Arc<Mutex<Option<SocketAddr>>>>| async move {
+        while let Some((at, datagram)) = due.recv().await {
+            tokio::time::sleep_until(at).await;
+            match &to {
+                Some(client) => {
+                    let to = *lock(client);
+                    if let Some(to) = to {
+                        let _ = out.send_to(&datagram, to).await;
+                    }
+                }
+                None => {
+                    let _ = out.send(&datagram).await;
+                }
+            }
+        }
+    };
+    let (up_tx, up_rx) = mpsc::unbounded_channel();
+    let (down_tx, down_rx) = mpsc::unbounded_channel();
+    tokio::spawn(shape(up_rx, Arc::clone(&back), None));
+    tokio::spawn(shape(down_rx, Arc::clone(&front), Some(Arc::clone(&client))));
+    // The same drops in every run: a fixed seed per direction.
+    let dropped = move |state: &mut u64| -> bool {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        (*state % 1_000_000) as f64 / 10_000.0 < loss || outage_until(Instant::now()).is_some()
+    };
+    let admit = move |free_at: &mut Instant, len: usize| -> Option<Instant> {
+        let now = Instant::now();
+        let depart = (*free_at).max(now);
+        if depart - now > queue {
+            return None;
+        }
+        *free_at = depart + Duration::from_secs_f64(len as f64 / bytes_per_second);
+        Some(depart)
+    };
+    {
+        let (front, client) = (Arc::clone(&front), Arc::clone(&client));
+        tokio::spawn(async move {
+            let mut buffer = vec![0u8; 65_535];
+            let mut free_at = Instant::now();
+            let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+            while let Ok((len, from)) = front.recv_from(&mut buffer).await {
+                *lock(&client) = Some(from);
+                if dropped(&mut random) {
+                    continue;
+                }
+                if let Some(at) = admit(&mut free_at, len) {
+                    let _ = up_tx.send((at, buffer.get(..len).unwrap_or_default().to_vec()));
+                }
+            }
+        });
+    }
+    tokio::spawn(async move {
+        let mut buffer = vec![0u8; 65_535];
+        let mut free_at = Instant::now();
+        let mut random = 0xD1B5_4A32_D192_ED03_u64;
+        while let Ok(len) = back.recv(&mut buffer).await {
+            if dropped(&mut random) {
+                continue;
+            }
+            if let Some(at) = admit(&mut free_at, len) {
+                let _ = down_tx.send((at, buffer.get(..len).unwrap_or_default().to_vec()));
+            }
+        }
+    });
+    address
+}
 
 /// A message from the phone that carries when it was sent: `tag`, then 8 bytes of µs.
 fn stamped(tag: u8) -> Bytes {
@@ -107,6 +208,10 @@ async fn tcp_throttle(target: SocketAddr, bytes_per_second: f64) -> SocketAddr {
                         if free_at > now + Duration::from_millis(2) {
                             tokio::time::sleep_until(free_at - Duration::from_millis(2)).await;
                         }
+                        // An outage holds the bytes (a TCP path stalls; it does not lose them).
+                        if let Some(until) = outage_until(Instant::now()) {
+                            tokio::time::sleep_until(until).await;
+                        }
                         if to.write_all(buffer.get(..read).unwrap_or_default()).await.is_err() {
                             break;
                         }
@@ -159,6 +264,17 @@ struct Args {
     list_kb: u64,
     /// The list load starts this long after the media (so a body is in full flow first).
     list_delay_ms: u64,
+    /// `--loss P`: the share (percent) of datagrams the relayed UDP path drops (`--row turn`).
+    loss: f64,
+    /// `--outage-every S --outage-ms M`: the path passes nothing for M ms each S seconds.
+    outage_every_s: u64,
+    outage_ms: u64,
+    /// `--keys MS`: a key each MS ms on a terminal channel of the input lane, echoed by the
+    /// Mac; the echo's round trip is timed (0: none).
+    keys_ms: u64,
+    /// `--reopen-at-ms MS`: MS after the prompt the phone closes the open chat's channel and
+    /// opens it again from the word it has not seen (0: never; not with `--policy before`).
+    reopen_at_ms: u64,
     /// An upload from the phone (a file attached to a prompt), started with the media.
     upload_mb: f64,
     /// When the stop (interrupt) is sent, after the prompt (0: never).
@@ -185,6 +301,11 @@ fn args() -> Args {
         media_at_ms: 2000,
         list_kb: 0,
         list_delay_ms: 0,
+        loss: 0.0,
+        outage_every_s: 0,
+        outage_ms: 0,
+        keys_ms: 0,
+        reopen_at_ms: 0,
         upload_mb: 0.0,
         stop_after_ms: 0,
         limit_s: 120,
@@ -212,6 +333,11 @@ fn args() -> Args {
             "--media-at-ms" => parsed.media_at_ms = number(),
             "--list-kb" => parsed.list_kb = number(),
             "--list-delay-ms" => parsed.list_delay_ms = number(),
+            "--loss" => parsed.loss = real(),
+            "--outage-every" => parsed.outage_every_s = number(),
+            "--outage-ms" => parsed.outage_ms = number(),
+            "--keys" => parsed.keys_ms = number(),
+            "--reopen-at-ms" => parsed.reopen_at_ms = number(),
             "--upload-mb" => parsed.upload_mb = real(),
             "--stop-after-ms" => parsed.stop_after_ms = number(),
             "--limit" => parsed.limit_s = number(),
@@ -257,9 +383,9 @@ async fn pump(sender: cmux_mobile_link::link::ChannelSender, mut queue: mpsc::Re
 }
 
 /// Writes `words` words to `queue`, one each `word_ms`, each stamped when written.
-async fn speak(queue: mpsc::Sender<Vec<u8>>, words: u64, word_ms: u64) {
+async fn speak(queue: mpsc::Sender<Vec<u8>>, from: u64, words: u64, word_ms: u64) {
     let mut at = Instant::now();
-    for index in 0..words {
+    for index in from..words {
         if queue.send(word(index)).await.is_err() {
             return;
         }
@@ -297,7 +423,7 @@ async fn serve(link: cmux_mobile_link::Link, args: Arc<Args>) {
                         match request.first().copied() {
                             Some(b'P') => {
                                 arrived(&request, &PROMPT_UP_US);
-                                tokio::spawn(speak(tx.clone(), args.words, args.word_ms));
+                                tokio::spawn(speak(tx.clone(), 0, args.words, args.word_ms));
                             }
                             Some(b'S') => arrived(&request, &STOP_UP_US),
                             // The image as one message of the connection, base64 in JSON.
@@ -322,9 +448,18 @@ async fn serve(link: cmux_mobile_link::Link, args: Arc<Args>) {
                         match request.first().copied() {
                             Some(b'P') => {
                                 arrived(&request, &PROMPT_UP_US);
-                                tokio::spawn(speak(tx.clone(), args.words, args.word_ms));
+                                tokio::spawn(speak(tx.clone(), 0, args.words, args.word_ms));
                             }
                             Some(b'S') => arrived(&request, &STOP_UP_US),
+                            // A reopened chat: the words from the one the phone has not seen.
+                            Some(b'C') => {
+                                tokio::spawn(speak(
+                                    tx.clone(),
+                                    be_u64(&request, 1),
+                                    args.words,
+                                    args.word_ms,
+                                ));
+                            }
                             _ => {}
                         }
                     }
@@ -362,6 +497,16 @@ async fn serve(link: cmux_mobile_link::Link, args: Arc<Args>) {
                                     UPLOAD_DONE_US.store(now_us(), Ordering::Relaxed);
                                 }
                             }
+                        }
+                    }
+                });
+            }
+            // A terminal: every key comes back.
+            "term" => {
+                tokio::spawn(async move {
+                    while let Some(ChannelEvent::Data(key)) = receiver.recv().await {
+                        if sender.send(key).await.is_err() {
+                            return;
                         }
                     }
                 });
@@ -524,6 +669,9 @@ async fn main() {
     let mac_id = uuid::Uuid::new_v4().to_string();
     let phone_id = uuid::Uuid::new_v4().to_string();
     let lanes = args.policy == "after";
+    EPOCH.get_or_init(Instant::now);
+    OUTAGE_EVERY_MS.store(args.outage_every_s * 1000, Ordering::Relaxed);
+    OUTAGE_MS.store(args.outage_ms, Ordering::Relaxed);
     let base = DialOptions {
         include_loopback: true,
         timeout: Duration::from_secs(20),
@@ -531,12 +679,28 @@ async fn main() {
         impair_inbound: Some(impair),
         chat_lane: lanes,
         body_lane: lanes,
+        list_lane: lanes,
         ..DialOptions::default()
     };
     let mut phone_options = base.clone();
     let mut mac_options = base.clone();
     match args.row.as_str() {
         "lan" => {}
+        // A relayed UDP path: the one that loses datagrams (`--loss`).
+        "turn" => {
+            let mut ice = turn.udp_only();
+            if rate > 0.0 {
+                let first = ice.urls.first().expect("a UDP URL").clone();
+                let forwarder =
+                    udp_throttle(port_of(&first), rate, Duration::from_millis(300), args.loss).await;
+                if let Some(slot) = ice.urls.get_mut(0) {
+                    *slot = with_port(&first, forwarder.port());
+                }
+            }
+            phone_options.ice_servers = vec![ice];
+            phone_options.relay_only = true;
+            mac_options.ice_servers = vec![turn.ice.clone()];
+        }
         "turn-tls" => {
             let mut ice = turn.ice.clone();
             ice.urls.truncate(2);
@@ -596,11 +760,17 @@ async fn main() {
     tokio::spawn(read_messages(shared_rx, Arc::clone(&seen), Arc::clone(&words), Arc::clone(&media_began)));
     // The open chat's own connection.
     let mut chat_own_stream = false;
-    let open_tx = if split && args.words > 0 {
+    let mut open_reader = None;
+    let mut open_tx = if split && args.words > 0 {
         let channel = link.open_on("openchat", serde_json::json!({}), Lane::Chat).await.expect("open chat");
         chat_own_stream = channel.sender.on_own_stream();
         let (tx, rx) = channel.split();
-        tokio::spawn(read_messages(rx, Arc::clone(&seen), Arc::clone(&words), Arc::clone(&media_began)));
+        open_reader = Some(tokio::spawn(read_messages(
+            rx,
+            Arc::clone(&seen),
+            Arc::clone(&words),
+            Arc::clone(&media_began),
+        )));
         Some(tx)
     } else {
         None
@@ -657,7 +827,9 @@ async fn main() {
             tasks.push(tokio::spawn(async move {
                 tokio::time::sleep(delay).await;
                 let counted = Arc::clone(&seen);
-                let done = fetch(link, "list", Lane::Input, bytes, move |have| {
+                // Its own lane after; the input lane before, where #79012 put it.
+                let lane = if split { Lane::List } else { Lane::Input };
+                let done = fetch(link, "list", lane, bytes, move |have| {
                     counted.list_bytes.store(have, Ordering::Relaxed);
                 })
                 .await;
@@ -690,6 +862,33 @@ async fn main() {
         body_own_stream = link.lane_state(Lane::Body) == cmux_mobile_link::LaneState::Ready;
     }
 
+    // Keys on a terminal channel, each timed to its echo.
+    let echoes: Arc<Mutex<Vec<u64>>> = Arc::default();
+    let keys_sent = Arc::new(AtomicU64::new(0));
+    if args.keys_ms > 0 {
+        let channel = link.open_on("term", serde_json::json!({}), Lane::Input).await.expect("open term");
+        let (sender, mut receiver) = channel.split();
+        let (every, sent) = (Duration::from_millis(args.keys_ms), Arc::clone(&keys_sent));
+        tokio::spawn(async move {
+            let mut at = Instant::now() + Duration::from_secs(3);
+            loop {
+                tokio::time::sleep_until(at).await;
+                if sender.send(stamped(b'K')).await.is_err() {
+                    return;
+                }
+                sent.fetch_add(1, Ordering::Relaxed);
+                at += every;
+            }
+        });
+        let echoes = Arc::clone(&echoes);
+        tokio::spawn(async move {
+            while let Some(ChannelEvent::Data(key)) = receiver.recv().await {
+                let sent_us = be_u64(&key, 1);
+                lock(&echoes).push(now_us().saturating_sub(sent_us) / 1000);
+            }
+        });
+    }
+
     // The prompt.
     if args.words > 0 {
         tokio::time::sleep_until(began + Duration::from_millis(args.prompt_at_ms)).await;
@@ -702,6 +901,34 @@ async fn main() {
         }
     }
 
+    // The open chat's channel closed and opened again mid-answer.
+    let mut reopen_ms = None;
+    if args.reopen_at_ms > 0 && open_tx.is_some() {
+        tokio::time::sleep(Duration::from_millis(args.reopen_at_ms)).await;
+        if let Some(reader) = open_reader.take() {
+            reader.abort();
+            let _ = reader.await;
+        }
+        open_tx = None;
+        let closed = Instant::now();
+        let (from, had) = (lock(&words).next, seen.words.load(Ordering::Relaxed));
+        if let Ok(channel) = link.open_on("openchat", serde_json::json!({}), Lane::Chat).await {
+            let (tx, rx) = channel.split();
+            let mut request = vec![b'C'];
+            request.extend_from_slice(&from.to_be_bytes());
+            let _ = tx.send(Bytes::from(request)).await;
+            tokio::spawn(read_messages(rx, Arc::clone(&seen), Arc::clone(&words), Arc::clone(&media_began)));
+            open_tx = Some(tx);
+            while seen.words.load(Ordering::Relaxed) == had && closed.elapsed() < Duration::from_secs(60) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+            if seen.words.load(Ordering::Relaxed) > had {
+                reopen_ms = Some(u64::try_from(closed.elapsed().as_millis()).unwrap_or(u64::MAX));
+            }
+        }
+    }
+    let _open_tx = open_tx;
+
     // Until every word and every body arrived, or the limit.
     loop {
         let words_done = seen.words.load(Ordering::Relaxed) >= args.words;
@@ -713,6 +940,8 @@ async fn main() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let ran_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let mut echo = lock(&echoes).clone();
+    echo.sort_unstable();
     let (late, gap) = {
         let mut words = words.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         words.late_ms.sort_unstable();
@@ -729,7 +958,8 @@ async fn main() {
          \"late_p50_ms\":{},\"late_p95_ms\":{},\"late_max_ms\":{},\"gap_p50_ms\":{},\"gap_p95_ms\":{},\
          \"gap_max_ms\":{},\"image_ms\":{},\"image_bytes\":{},\"video_ms\":{},\"video_bytes\":{},\
          \"list_ms\":{},\"list_bytes\":{},\"bg_kb\":{},\"upload_mb\":{},\"prompt_up_ms\":{},\"stop_up_ms\":{},\
-         \"upload_ms\":{},\"upload_kb\":{},\"ran_ms\":{}}}",
+         \"upload_ms\":{},\"upload_kb\":{},\"loss\":{},\"outage_every_s\":{},\"outage_ms\":{},\
+         \"keys\":{},\"echoes\":{},\"echo_p50_ms\":{},\"echo_p95_ms\":{},\"echo_max_ms\":{},\"reopen_ms\":{},\"ran_ms\":{}}}",
         args.row,
         args.policy,
         path,
@@ -768,6 +998,15 @@ async fn main() {
                 .map(|us| us.saturating_sub(media_began.load(Ordering::Relaxed)) / 1000)
         ),
         UPLOAD_BYTES.load(Ordering::Relaxed) / 1024,
+        args.loss,
+        args.outage_every_s,
+        args.outage_ms,
+        keys_sent.load(Ordering::Relaxed),
+        echo.len(),
+        optional(percentile(&echo, 0.5)),
+        optional(percentile(&echo, 0.95)),
+        optional(echo.last().copied()),
+        optional(reopen_ms),
         ran_ms,
     );
     link.close("bench");
