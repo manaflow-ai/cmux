@@ -33,6 +33,13 @@ public struct PhoneLookAnswers {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// `phone.screenshot`'s answer: the saved file, the phone, and the pixels per point when known (``scale``).
+    public static func screenshot(_ file: URL, _ device: PhoneDevice, _ phones: PhoneService) async -> [String: ActionResultValue] {
+        var result: [String: ActionResultValue] = ["path": .string(file.path), "device": .string(device.id.description)]
+        if let scale = await scale(file, device, phones) { result["scale"] = .double(scale) }
+        return result
+    }
+
     /// The screenshot at `file`'s pixels per point (2 or 3 on iPhones), nil when either size is unknown.
     public static func scale(_ file: URL, _ device: PhoneDevice, _ phones: PhoneService) async -> Double? {
         guard let points = try? await phones.backend.screenPoints(device.id), points.x > 0,

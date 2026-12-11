@@ -45,9 +45,7 @@ enum PhoneHandlers {
             let file = invocation["path"]?.stringValue.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             let saved = try await phones.screenshot(device.id, to: file)
             if invocation.origin == .user { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved.path, forType: .string) }
-            var result: [String: ActionResultValue] = ["path": .string(saved.path), "device": .string(device.id.description)]
-            if let scale = await PhoneLookAnswers.scale(saved, device, phones) { result["scale"] = .double(scale) } // pixels per point
-            return result
+            return await PhoneLookAnswers.screenshot(saved, device, phones)
         }
         answer("phone.list") { _, phones in
             let listed = try await phones.reload()
