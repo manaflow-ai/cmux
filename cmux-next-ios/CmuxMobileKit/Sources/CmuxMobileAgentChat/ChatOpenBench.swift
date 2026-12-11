@@ -367,6 +367,9 @@ public final class ChatOpenBench: NSObject {
         out["sampled"] = ChatFrameSampler.isEnabled
         out["reduceMotion"] = UIAccessibility.isReduceMotionEnabled
         out["footMB"] = Self.round(ChatOpenWarmUp.footprintMB)
+        // The turns each chat alive holds: an open whose chat holds none measured an empty page,
+        // whatever history was asked for (a stress Mac still writing it).
+        out["turns"] = AgentChatStore.debugLive.allObjects.map { $0.turns.count }.sorted()
         if ChatReopenKeep.isOn { out["keep"] = ChatReopenKeep.shared.counts }
         if probesPush { out["push"] = push }
         out["frames"] = frames.count

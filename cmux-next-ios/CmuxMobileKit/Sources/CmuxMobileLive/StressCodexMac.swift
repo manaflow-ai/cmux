@@ -809,7 +809,12 @@ public actor StressCodexMac {
 
     /// Journals `record` with the chat's next seq and pushes it as `_acpmux/event`.
     private func append(_ sessionID: String, _ record: JSONValue, at: Double? = nil, notify: Bool = true) {
-        guard var session = sessions[sessionID], case .object(var fields) = record else { return }
+        // The session is taken out of the table while its journal grows and put back after. A copy
+        // of it changed beside the one in the table shared the journal's storage, so every record
+        // appended copied the whole journal: a 3,000-turn history was still being written minutes
+        // after the chat was opened, the chat showed no turn all that time, and the app's memory
+        // rose as the journal grew, whatever the chat on screen did (2026-12-11, the open bench).
+        guard case .object(var fields) = record, var session = sessions.removeValue(forKey: sessionID) else { return }
         session.seq += 1
         fields["seq"] = .number(Double(session.seq))
         fields["at"] = .number(at ?? Date().timeIntervalSince1970 * 1000)
