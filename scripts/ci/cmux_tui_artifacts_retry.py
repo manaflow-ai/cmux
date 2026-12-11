@@ -56,6 +56,7 @@ except ImportError:  # a sparse or one-file checkout without the sibling: the sa
 import argparse
 from dataclasses import dataclass
 import json
+import re
 import os
 import sys
 import time
@@ -72,6 +73,10 @@ API_ATTEMPTS = 3
 MAX_RATE_WAIT = 45
 CONFLICT_TITLE = "immutable-r2-conflict"
 TREE_PREFLIGHT_JOB = "cmux-tui tree preflight"
+# A platform failure a rerun can outlast; anything else in a refusal is the commit's own (SAME_FAILURE_SKIP).
+FLAKY_TEXT = re.compile(
+    r"rate limit|too many requests|\bHTTP 5\d\d\b|server error|Bad Gateway|Service Unavailable|Gateway Time-?out|"
+    r"lost communication|shutdown signal", re.IGNORECASE)
 TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui",)
 # The reusable build workflow's legs: "build / build TARGET", "build-linux / build TARGET", and the
 # macOS fallback's legs under its own caller job.
@@ -158,6 +163,23 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], comp
         return Decision(
             "skip",
             "a build leg failed on a Rust compile error: a rerun builds the same source and fails the same way",
+        )
+    # SAME_FAILURE_SKIP (as cmux_tui_tree_handoff.same_failure): a tree preflight that refused with a titled error
+    # (an arm64-only commit manifest, an RC head that is a feat-cmux-next tip) refuses the same commit the same way.
+    # Only a platform failure in its message (5xx, rate limit, lost runner) is worth another attempt.
+    refused = [
+        f"{job['name']} ({note.get('title')})"
+        for job in failed
+        if job.get("name") == TREE_PREFLIGHT_JOB and job.get("conclusion") == "failure"
+        for note in annotations.get(job["id"], [])
+        if note.get("annotation_level") == "failure" and note.get("title")
+        and not FLAKY_TEXT.search(f"{note.get('title')} {note.get('message') or ''}")
+    ]
+    if refused:
+        return Decision(
+            "skip",
+            "the tree preflight refused: " + ", ".join(refused)
+            + "; a rerun of the same commit is refused the same way (SAME_FAILURE_SKIP)",
         )
     return Decision("rerun-failed-jobs", "failed: " + ", ".join(job["name"] for job in failed))
 

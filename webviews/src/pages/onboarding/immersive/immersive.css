@@ -739,13 +739,24 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-keycap-pill[data-nudge="true"] {
-  background: rgba(110, 48, 18, 0.94);
-  border-color: rgba(255, 174, 88, 0.96);
+  background: rgba(84, 30, 34, 0.78);
+  border-color: rgba(229, 126, 138, 0.80);
   box-shadow:
-    0 0 0 4px rgba(255, 162, 74, 0.36),
-    0 6px 24px rgba(0, 0, 0, 0.5);
-  color: #fff6eb;
-  animation: immNudgeShake 360ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+    inset 0 1px 0 rgba(242, 174, 182, 0.18),
+    0 8px 22px rgba(18, 6, 10, 0.44);
+  color: #f7dce0;
+  animation: immNudgeShake 340ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.imm-keycap-pill[data-nudge="true"] .imm-step-num {
+  background: rgba(229, 126, 138, 0.26);
+  color: #ee99a3;
+}
+
+.imm-keycap-pill[data-nudge="true"] .imm-kbd {
+  background: rgba(229, 126, 138, 0.18);
+  border-color: rgba(229, 126, 138, 0.48);
+  color: #f2a4ae;
 }
 
 @keyframes immPulseNext {
@@ -799,10 +810,12 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-sidebar-hint[data-nudge="true"] {
-  background: rgba(74, 42, 22, 0.88);
-  border-color: rgba(255, 182, 108, 0.88);
-  box-shadow: 0 0 0 3px rgba(255, 174, 92, 0.28);
-  color: #fff3e4;
+  background: rgba(80, 28, 32, 0.76);
+  border-color: rgba(229, 126, 138, 0.76);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 174, 182, 0.16),
+    0 6px 18px rgba(18, 6, 10, 0.42);
+  color: #f7dce0;
   animation: immNudgeShake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97);
 }
 
@@ -902,13 +915,12 @@ html.cmux-immersive cmux-live-note {
 }
 
 .imm-continue-pill[data-nudged="true"] {
-  background: rgba(255, 146, 68, 0.30);
-  border-color: rgba(255, 180, 102, 0.96);
-  color: #fff3e5;
-  font-weight: 600;
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(255, 255, 255, 0.98);
+  color: #11131a;
   box-shadow:
-    0 0 0 4px rgba(255, 152, 72, 0.28),
-    0 8px 22px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 8px 22px rgba(0, 0, 0, 0.36);
 }
 
 .imm-continue-pill[data-shake="true"] {
@@ -2483,16 +2495,19 @@ html.cmux-immersive cmux-live-note {
 
 .imm-finale-title {
   margin: 0;
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 600;
-  letter-spacing: 0;
+  letter-spacing: -0.024em;
+  line-height: 1.18;
   color: var(--imm-white);
 }
 
 .imm-finale-sub {
-  margin: 6px 0 0;
-  font-size: 14px;
-  color: rgba(255, 255, 255, 0.62);
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.74);
   opacity: 0;
   transform: translateY(6px);
   filter: blur(5px);
