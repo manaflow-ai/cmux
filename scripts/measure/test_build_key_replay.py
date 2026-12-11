@@ -116,6 +116,33 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
 
+    def test_dependency_paths_distinguish_parallel_work_from_serial_chain(self):
+        rows = [row("join", ["join"], ["out/left", "out/right"], 3),
+                row("left", ["left"], ["out/root"], 7),
+                row("right", ["right"], ["out/root"], 11),
+                row("root", ["root"], seconds=5)]
+        r = mod.replay(rows, {"root"})
+        self.assertEqual(r["affected"]["prior_compile_seconds"], 26)
+        self.assertEqual(r["dependency_path_seconds"], {
+            "all_captured": 19, "affected_only": 19, "affected_or_unproven": 19})
+        self.assertEqual(r, mod.replay(reversed(rows), {"root"}))
+        self.assertEqual(mod.replay(rows, {"left"})["dependency_path_seconds"], {
+            "all_captured": 19, "affected_only": 10, "affected_or_unproven": 10})
+        self.assertEqual(mod.replay(rows, set())["dependency_path_seconds"], {
+            "all_captured": 19, "affected_only": 0, "affected_or_unproven": 0})
+
+    def test_dependency_paths_include_uncertainty_without_double_counting(self):
+        self.rows[1]["parts"]["externs"]["unknown"] = "digest"
+        r = mod.replay(self.rows, {"$ROOT/app"})
+        self.assertEqual(r["dependency_path_seconds"], {
+            "all_captured": 14, "affected_only": 10, "affected_or_unproven": 14})
+        r = mod.replay(self.rows, {"$ROOT/core"})
+        self.assertEqual(r["dependency_path_seconds"], {
+            "all_captured": 14, "affected_only": 14, "affected_or_unproven": 14})
+        r = mod.replay(self.rows, {"unmapped"})
+        self.assertEqual(r["dependency_path_seconds"], {
+            "all_captured": 14, "affected_only": 0, "affected_or_unproven": 14})
+
     def test_large_graph_does_not_need_recursion(self):
         rows = [row(str(i), [str(i)], ["out/" + str(i - 1)] if i else []) for i in range(2500)]
         self.assertEqual(mod.replay(rows, {"0"})["affected"]["units"], 2500)
