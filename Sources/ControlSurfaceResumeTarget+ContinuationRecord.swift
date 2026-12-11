@@ -117,7 +117,8 @@ extension TerminalController {
             legacyCommand: compatibilityBinding?.inlineStartupInput,
             forkArguments: forkArguments,
             forkArgumentsWorkingDirectory: forkArguments == nil ? nil : workingDirectory,
-            legacyForkCommand: nil
+            legacyForkCommand: nil,
+            modelName: binding.modelName
         )
     }
 
@@ -143,11 +144,13 @@ extension TerminalController {
             sessionId: checkpointID,
             workingDirectory: workingDirectory,
             launchCommand: binding.launchCommand,
-            permissionMode: binding.permissionMode
+            permissionMode: binding.permissionMode,
+            modelName: binding.modelName
         ).preparedResumeArguments(
             launchCommand: binding.launchCommand,
             workingDirectory: workingDirectory,
-            observedPermissionMode: binding.permissionMode
+            observedPermissionMode: binding.permissionMode,
+            observedModelName: binding.modelName
         )
     }
 
@@ -169,7 +172,10 @@ extension TerminalController {
             sessionId: checkpointID,
             workingDirectory: workingDirectory,
             launchCommand: binding.launchCommand,
-            permissionMode: binding.permissionMode
+            permissionMode: binding.permissionMode,
+            // The fork planner ignores the model today (no antigravity fork
+            // form); carried for parity with the snapshot the binding replaced.
+            modelName: binding.modelName
         ).preparedForkArguments(
             launchCommand: binding.launchCommand,
             workingDirectory: workingDirectory,
