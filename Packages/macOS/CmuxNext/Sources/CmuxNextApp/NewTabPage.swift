@@ -87,7 +87,7 @@ enum NewTabPage {
     static func places(_ services: AppServices, excluding selectedID: String?, current: String? = nil)
         -> (tabs: [AgentPaneOmnibar.Tab], workspaces: [AgentPaneOmnibar.Workspace], folders: [String]) {
         let current = current ?? services.windows.active?.state.workspaceID
-        let limit = services.settings?.snapshot.nativeNewTabPage == true ? nil : AgentPaneOmnibar.maximumEntries
+        let limit = (services.settings?.snapshot.nativeNewTabPage == true || AgentPaneTunables.newTabOverlay.value) ? nil : AgentPaneOmnibar.maximumEntries
         return services.newTabPlaces.places(current: current, excluding: selectedID, limit: limit, icon: { machine, id in
             // The row's own machine, also while its feature is off: the walk gave each listed row its own tab's icon.
             let tab = machine.flatMap { services.machines.anyDaemon(machine: $0) }?.store.tab(idOrResource: id)
