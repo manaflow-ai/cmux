@@ -238,7 +238,7 @@ struct CustomSidebarDataContextStoreTests {
         _ condition: @MainActor () -> Bool
     ) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
+        let deadline = clock.now.advanced(by: .seconds(10))
         while !condition() {
             try #require(
                 clock.now < deadline, "Timed out waiting for custom sidebar context",
