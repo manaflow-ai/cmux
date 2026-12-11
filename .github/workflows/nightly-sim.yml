@@ -20,6 +20,7 @@ on:
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
       - "tests/test_nightly_sim_scenarios.py"
+      - "tests/test_nightly_timing.py"
       - "tests/test_verify_final_dmg_staple_modes.py"
       # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
       - ".github/workflows/ci-infra-overlay.yml"
@@ -140,6 +141,14 @@ jobs:
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" "${base[@]}"
+
+      # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
+      # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
+      - name: Nightly timing model stays within the p90 budget
+        timeout-minutes: 2
+        run: |
+          python3 -I tests/test_nightly_timing.py
+          python3 -I scripts/ci/nightly_timing.py check --trials 4000
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
       # (one-job.sh `paths` reads decide's variants) keep every scenario.

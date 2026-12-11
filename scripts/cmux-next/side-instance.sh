@@ -931,6 +931,9 @@ PY
   cli)
     [[ "${1:-}" == -- ]] && shift
     copy="$(app_of)"
+    # Someone drives the copy: loop's idle bound reads this mark (IDLE_RELEASE_S); loop's own ping sets
+    # CMUX_SIDE_NO_TOUCH, so a status sweep is not use.
+    [[ -n "${CMUX_SIDE_NO_TOUCH:-}" ]] || touch "$dir/cli-used" 2>/dev/null || true
     eval "$(cli_env)"
     exec "$copy/Contents/Resources/bin/cmux" "$@"
     ;;
