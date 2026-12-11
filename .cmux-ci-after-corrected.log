@@ -9,3 +9,13 @@ da754b9b58da1c9db6b67ee4 state=queued worker=unassigned total_seconds=0.22 queue
 da754b9b58da1c9db6b67ee4 state=leased worker=cmux-linux-pool-1211-070742-0b30cca5 total_seconds=15.64 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
 cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T07:42Z: started 2026-12-11T07:17Z + its declared timeout 15m00s + 10m00s
 da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070742-0b30cca5 total_seconds=16.24 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070742-0b30cca5 after 1m00s; still waiting (deadline 2026-12-11T07:42Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070742-0b30cca5 after 2m00s; still waiting (deadline 2026-12-11T07:42Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070742-0b30cca5 after 3m00s; still waiting (deadline 2026-12-11T07:42Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070742-0b30cca5 after 4m01s; still waiting (deadline 2026-12-11T07:42Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070742-0b30cca5 after 5m01s; still waiting (deadline 2026-12-11T07:42Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T08:02Z: its placement SLO 2026-12-11T07:47:27Z + its class p90 run time 8m49s
+da754b9b58da1c9db6b67ee4 state=queued worker=unassigned total_seconds=319.59 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+da754b9b58da1c9db6b67ee4 state=leased worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=321.55 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T07:47Z: started 2026-12-11T07:22Z + its declared timeout 15m00s + 10m00s
+da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=323.16 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown

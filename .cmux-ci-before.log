@@ -1,0 +1,3 @@
+cmux-ci test: --ref b9a1d074a332e2576d1eecc2236558d63e6f3cd9 is b9a1d074a3, not this checkout's HEAD: testing that commit as committed (its own tree; this checkout, its edits and untracked files are not read or changed)
+cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/c17e6b0817b0473493b2dc00a4146d3c.json
+cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
