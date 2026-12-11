@@ -198,7 +198,8 @@ final class KeyboardPinTrace: NSObject {
             let placeholder = announcedEnds.contains { abs($0 - keyboardTop) <= 0.5 }
             fieldSteps.add(time: CACurrentMediaTime() - start, frame: link.targetTimestamp - start,
                            bottom: rect.maxY, keyboardTop: placeholder ? nil : keyboardTop)
-            fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil)
+            fieldRest.add(bottom: rect.maxY, keyboardDrawn: drawnKeyboard != nil,
+                          floor: window.bounds.maxY - window.safeAreaInsets.bottom)
             if let guide = Self.keyboardGuide(above: field) {
                 let frame = guide.owningView.map { window.convert(guide.layoutFrame, from: $0) } ?? .zero
                 parts.append(String(format: "kg=%.2f kgh=%.1f", frame.minY, frame.height))
@@ -705,30 +706,34 @@ struct FieldStepMeter {
 }
 
 /// Where the composer field rests with no keyboard, and the frames since counting started that
-/// drew it lower. The rest is the lowest place it stayed for 20 frames with no keyboard drawn,
-/// over the whole run: the bar can settle higher before the screen's first layout finishes.
-/// `framesBelow` reads the run's frames against it, so a rest found later still counts the
-/// frames before it.
+/// drew it lower. The rest is the lowest place it stayed within 0.5 pt for 20 frames with no
+/// keyboard drawn, over the whole run (the bar can settle higher before the screen's first layout
+/// finishes), and never below `floor`, the window's safe-area bottom: a field left stuck lower is
+/// below rest, not a new one. A rest found later recounts the frames before it.
 struct FieldRestMeter {
     private(set) var rest: CGFloat?
     private(set) var lowest: CGFloat?
+    private(set) var framesBelow = 0
     var counting = false
     private var bottoms: [CGFloat] = []
-    private var last: CGFloat?
+    private var anchor: CGFloat?
     private var still = 0
 
-    mutating func add(bottom: CGFloat, keyboardDrawn: Bool) {
-        if !keyboardDrawn, let last, abs(bottom - last) <= 0.5 { still += 1 } else { still = 0 }
-        last = bottom
-        if still >= 20 { rest = max(rest ?? bottom, bottom) }
+    mutating func add(bottom: CGFloat, keyboardDrawn: Bool, floor: CGFloat) {
+        if !keyboardDrawn, let anchor, abs(bottom - anchor) <= 0.5 {
+            still += 1
+        } else {
+            anchor = bottom
+            still = 0
+        }
+        if still >= 20, bottom <= floor + 1, bottom > (rest ?? -.greatestFiniteMagnitude) {
+            rest = bottom
+            framesBelow = bottoms.reduce(0) { $0 + ($1 > bottom + 1 ? 1 : 0) }
+        }
         guard counting else { return }
         bottoms.append(bottom)
         lowest = max(lowest ?? bottom, bottom)
-    }
-
-    var framesBelow: Int {
-        guard let rest else { return 0 }
-        return bottoms.reduce(0) { $0 + ($1 > rest + 1 ? 1 : 0) }
+        if let rest, bottom > rest + 1 { framesBelow += 1 }
     }
 }
 #endif

@@ -84,7 +84,7 @@ import Testing
         for (bottom, keyboard, frames) in settle {
             for _ in 0..<frames {
                 if index == from { meter.counting = true }
-                meter.add(bottom: bottom, keyboardDrawn: keyboard)
+                meter.add(bottom: bottom, keyboardDrawn: keyboard, floor: 840)
                 index += 1
             }
         }
@@ -109,8 +109,22 @@ import Testing
 
     /// A field held still over a drawn keyboard is not its rest.
     @Test func aFieldStillOverTheKeyboardIsNoRest() {
-        let meter = rest([(840, false, 25), (558, true, 60)], counting: 0)
+        let meter = rest([(558, true, 60)], counting: 0)
+        #expect(meter.rest == nil)
+    }
+
+    /// A field left still below the safe area after a toggle is below rest, not a new rest.
+    @Test func aFieldStuckLowerIsBelowRest() {
+        let meter = rest([(840, false, 30), (558, true, 10), (900, false, 40)], counting: 30)
         #expect(meter.rest == 840)
+        #expect(meter.framesBelow == 40)
+    }
+
+    /// A field that creeps under 0.5 pt a frame never stays within 0.5 pt of where it began.
+    @Test func aCreepingFieldIsNoRest() {
+        var meter = FieldRestMeter()
+        for frame in 0..<40 { meter.add(bottom: 800 + CGFloat(frame) * 0.4, keyboardDrawn: false, floor: 840) }
+        #expect(meter.rest == nil)
     }
 }
 #endif
