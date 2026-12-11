@@ -507,6 +507,22 @@ class PreflightWeb(unittest.TestCase):
 
 
 class SharedWebArtifact(unittest.TestCase):
+    def test_live_base_reset_runs_before_the_root_overlay_is_laid(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        stage_at, stage = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Stage ci-stable scripts/ci outside checkout for live-base reset")
+        merge_at, merge = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Merge the head onto the live base")
+        lay_at, lay = next((i, step) for i, step in enumerate(steps)
+                           if step.get("name") == "Lay ci-stable scripts/ci (RFD 0284)"
+                           and (step.get("with") or {}).get("path") == "scripts/ci")
+        self.assertLess(stage_at, merge_at)
+        self.assertLess(merge_at, lay_at)
+        self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
+        self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
+        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
         document = yaml.safe_load(CALLEE.read_text())
