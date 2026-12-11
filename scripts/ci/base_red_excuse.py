@@ -7850,9 +7850,6 @@ GUARD_WORKFLOWS = {
         "generated-files-base-red": "decides whether generated-files skips while the base is red (base_red_skip.py); "
                                     "it checks nothing itself",
     },
-    "cmux-next-swift-typecheck.yml": {
-        "swift-typecheck-fleet": _PLACE,
-    },
 }
 GUARD_JOBS_FILE = Path(__file__).with_name("base_red_guard_jobs.json")
 GITHUB_NAME_MAX = 100  # GitHub cuts a longer job or check name to its first 97 characters and "..."
