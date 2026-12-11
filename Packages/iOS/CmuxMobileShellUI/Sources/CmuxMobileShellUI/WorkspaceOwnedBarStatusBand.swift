@@ -13,6 +13,16 @@ struct WorkspaceOwnedBarContainerTop: Equatable {
     static let zero = WorkspaceOwnedBarContainerTop(barTop: 0, topInset: 0, topTrailingCorner: .zero)
 }
 
+/// The owned bar row's unraised position, in window coordinates.
+struct WorkspaceOwnedBarRowSpan: Equatable {
+    /// Where the row's top sits before placement: the container's safe-area top.
+    let top: CGFloat
+    /// The row's physical left edge, before its own horizontal padding.
+    let minX: CGFloat
+    /// The row's physical right edge, before its own horizontal padding.
+    let maxX: CGFloat
+}
+
 /// Where the workspace detail bar sits on a phone split layout.
 ///
 /// With the sidebar hidden, the bar can rise into a status band whose system
@@ -27,6 +37,9 @@ struct WorkspaceOwnedBarStatusBand: Equatable {
     let raise: CGFloat
     /// Extra trailing room that keeps the bar clear of the corner content.
     let trailingClearance: CGFloat
+    /// Extra leading room; set when a right-to-left layout puts the corner
+    /// content on the bar's leading edge.
+    var leadingClearance: CGFloat = 0
     /// Extra height above and below each control, matching the system
     /// toolbar's glass group (a 44 pt control draws a 48 pt group).
     var controlOutset: CGFloat = 0
@@ -57,6 +70,18 @@ struct WorkspaceOwnedBarStatusBand: Equatable {
             raise: barHeight,
             trailingClearance: topTrailingCorner.width
         )
+    }
+
+    /// Places the bar inside the system's top bar region.
+    /// - Returns: `nil` until region-based placement is available.
+    static func placement(
+        barRegion: CGRect,
+        row: WorkspaceOwnedBarRowSpan,
+        rowHeight: CGFloat,
+        rowHorizontalPadding: CGFloat,
+        isRightToLeft: Bool
+    ) -> WorkspaceOwnedBarStatusBand? {
+        nil
     }
 
     /// Centers the bar on the sidebar's toolbar row.

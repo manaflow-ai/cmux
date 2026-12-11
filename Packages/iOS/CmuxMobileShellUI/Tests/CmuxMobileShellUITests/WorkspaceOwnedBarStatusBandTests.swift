@@ -75,6 +75,75 @@ import Testing
         #expect(band == nil)
     }
 
+    // The system bar region below is UIKit's `.bar(onEdge: .top, extent: 44)`
+    // in window coordinates, as measured on the iPhone Duo simulator (iOS 27.2).
+    // The row is 54 pt: a 44 pt control, the 2 pt glass rim the system toolbar
+    // draws around it, and 3 pt of padding above and below.
+    private let regionRowHeight: CGFloat = 54
+
+    @Test func barRegionCentresTheRowOnTheStatusItemsUpright() {
+        // Unfolded upright: 82 pt top inset; the region spans x 16...525,
+        // y 26...70, ending where the time and connection cluster begins.
+        let band = WorkspaceOwnedBarStatusBand.placement(
+            barRegion: CGRect(x: 16, y: 26, width: 509, height: 44),
+            row: WorkspaceOwnedBarRowSpan(top: 82, minX: 0, maxX: 669),
+            rowHeight: regionRowHeight,
+            rowHorizontalPadding: 16,
+            isRightToLeft: false
+        )
+
+        // Row centre 48 = the region's centre, so the glass spans y 24...72 like
+        // the system toolbar's; the trailing control ends at x 525 because the
+        // row's own 16 pt padding is counted once.
+        #expect(band == WorkspaceOwnedBarStatusBand(raise: 61, trailingClearance: 128, controlOutset: 2))
+    }
+
+    @Test func barRegionLowersTheRowOutOfTheCornerSideways() {
+        // Unfolded sideways: no top inset and a trailing 84 pt strip, so the
+        // row's safe span already ends where the region ends.
+        let band = WorkspaceOwnedBarStatusBand.placement(
+            barRegion: CGRect(x: 16, y: 26, width: 851, height: 44),
+            row: WorkspaceOwnedBarRowSpan(top: 0, minX: 0, maxX: 867),
+            rowHeight: regionRowHeight,
+            rowHorizontalPadding: 16,
+            isRightToLeft: false
+        )
+
+        #expect(band == WorkspaceOwnedBarStatusBand(raise: -21, trailingClearance: 0, controlOutset: 2))
+    }
+
+    @Test func barRegionClearanceFollowsTheLayoutDirection() {
+        // The status cluster stays on the physical right; in a right-to-left
+        // layout that edge is the row's leading edge.
+        let band = WorkspaceOwnedBarStatusBand.placement(
+            barRegion: CGRect(x: 16, y: 26, width: 509, height: 44),
+            row: WorkspaceOwnedBarRowSpan(top: 82, minX: 0, maxX: 669),
+            rowHeight: regionRowHeight,
+            rowHorizontalPadding: 16,
+            isRightToLeft: true
+        )
+
+        #expect(band == WorkspaceOwnedBarStatusBand(
+            raise: 61,
+            trailingClearance: 0,
+            leadingClearance: 128,
+            controlOutset: 2
+        ))
+    }
+
+    @Test func missingBarRegionFallsBackToTheCornerHeuristic() {
+        // Before iOS 27.1, or built with an older SDK, there is no region.
+        let band = WorkspaceOwnedBarStatusBand.placement(
+            barRegion: .null,
+            row: WorkspaceOwnedBarRowSpan(top: 82, minX: 0, maxX: 669),
+            rowHeight: regionRowHeight,
+            rowHorizontalPadding: 16,
+            isRightToLeft: false
+        )
+
+        #expect(band == nil)
+    }
+
     @Test func unmeasuredSidebarRowLeavesTheBarInPlace() {
         let band = WorkspaceOwnedBarStatusBand.aligned(
             withSidebarRow: .zero,
