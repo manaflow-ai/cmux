@@ -1729,10 +1729,20 @@ public final class AgentChatStore {
     // MARK: Spill
 
     /// Turns the chat keeps in memory once the reader is back at the newest (`spillOlder`).
-    public static let windowKeep = 80
+    public static let windowKeep = benchWindow.map { $0 * 2 / 3 } ?? 80
     /// The chat spills only past this many turns, so a reader at the bottom does not spill a
     /// turn per new turn.
-    public static let windowTrigger = 120
+    public static let windowTrigger = benchWindow ?? 120
+    /// A bench's window (`CMUX_MOBILE_CHAT_WINDOW`, DEBUG builds): the turns a chat holds before it
+    /// spills, so a bench can stream into a list of thousands of rows (a phone gets there with
+    /// turns of many rows; the stress chat's turns are short).
+    private static let benchWindow: Int? = {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_WINDOW"].flatMap(Int.init)
+        #else
+        return nil
+        #endif
+    }()
     /// Turns kept on a memory warning (with the reader's own and those after it).
     public static let pressureKeep = 20
 
