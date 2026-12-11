@@ -211,13 +211,16 @@ gh_bin=${gh_bin:-/nonexistent/gh}
 # Retry it with backoff (about 75 s in all) before the caller sees the failure.
 busy_pause=${GH_MERGE_GREEN_BUSY_PAUSE:-5}
 gh() {
-  local errors status=0 tries=0
+  local errors status=0 tries=0 pause
   errors=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-gh.XXXXXX")
   while :; do
     status=0
     "$gh_bin" "$@" 2>"$errors" || status=$?
-    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] && grep -Eq 'login request slots.*stayed busy' "$errors"; then
-      sleep $((busy_pause << tries))
+    pause=$((busy_pause << tries))
+    # In a CI job, a pause that would run past the job's end (JOB_END_EPOCH) gives up instead.
+    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] && grep -Eq 'login request slots.*stayed busy' "$errors" &&
+        { [ -z "${JOB_END_EPOCH:-}" ] || [ $(($(date +%s) + pause + 90)) -lt "$JOB_END_EPOCH" ]; }; then
+      sleep "$pause"
       tries=$((tries + 1))
       continue
     fi
