@@ -304,7 +304,7 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
+        run: &ci-infra-scripts-run |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
           ref=refs/heads/ci-infra/stable how=ci-infra/stable
@@ -1538,6 +1538,16 @@ jobs:
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
+      - &ci-infra-scripts-early
+        name: Run cmux-infra's CI scripts at ci-stable, before a later checkout
+        # The job's own overlay runs once, after its last checkout; this step serves the scripts/ci a step
+        # runs before that (RFD 0284 step 3: no checkout carries scripts/ci). Guard: tests/test_ci_scripts_from_overlay.py.
+        timeout-minutes: 3
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: *ci-infra-scripts-run
       - name: Restore the original unsigned nightly inputs
         if: inputs.nightly_next_unsigned_run != ''
         id: resume
@@ -1712,7 +1722,6 @@ jobs:
           c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           mkdir -p .github/actions/mirror-checkout
           git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
-      - *ci-infra-scripts
 
       - &pub-tooling-from-mirror
         name: Checkout publication tooling at the workflow commit (host git mirror)
@@ -1733,6 +1742,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes.md#note-20, note-54
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
@@ -2850,6 +2860,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
+      - *ci-infra-scripts-early
       - name: Clear the half-made checkout before the retry
         if: steps.shelf-checkout.outcome == 'failure'
         shell: bash
@@ -3042,6 +3053,7 @@ jobs:
 
       - *wait-through-github-api-rate-l
 
+      - *ci-infra-scripts-early
       - &init-cmux-next-notices-submodu
         name: Initialize cmux-next notices submodule
         if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/'))) && !env.LEFT_SLOT }}
@@ -3263,6 +3275,7 @@ jobs:
 
       - *wait-through-github-api-rate-l
 
+      - *ci-infra-scripts-early
       - *init-cmux-next-notices-submodu
 
 
@@ -4983,6 +4996,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts-early
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
@@ -5220,6 +5234,7 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
 
+      - *ci-infra-scripts-early
       - name: Select the build to publish
         id: source
         env:
@@ -6196,6 +6211,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts-early
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6885,6 +6901,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts-early
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -7576,6 +7593,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts-early
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -7767,6 +7785,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts-early
       - name: Checkout build ref (warm nightly-next builder)
         if: *warm-checkout-if
         timeout-minutes: 15

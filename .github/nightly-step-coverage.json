@@ -81,6 +81,10 @@
         },
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "nightly-next-pkg": {
@@ -568,6 +572,10 @@
         "Finish building fast arm64 cmux-tui client": {
           "plumbing": true,
           "note": "joins the fast cmux-tui build before its local client is bundled; a failed cargo build still fails the nightly"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "build-nightly-remote-daemon": {
@@ -845,6 +853,10 @@
         },
         "Require the cmux-tui client build-nightly-app bundled": {
           "nightly_only": "compares the cmux-tui.version build-nightly-app wrote with the commit resolve-nightly-cmux-tui-client chose; only the nightly installs a resolved client into a Release app"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "prepare-nightly-variant": {
@@ -914,6 +926,10 @@
         },
         "Require the cmux-tui client build-nightly-app bundled": {
           "nightly_only": "compares the cmux-tui.version build-nightly-app wrote with the commit resolve-nightly-cmux-tui-client chose; only the nightly installs a resolved client into a Release app"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "build-sign-notarize-nightly": {
@@ -1260,6 +1276,10 @@
         "Report where the leg stood": {
           "plumbing": true,
           "note": "writes a hung leg's cannot-run verdict for the aggregate; continue-on-error"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "macos-matrix-dmg": {
@@ -1457,6 +1477,10 @@
         },
         "Wipe this job's credentials and files from the owned Mac": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate every nightly job runs on our own Mac minis and the publishers hold the whole Mac"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "publish-nightly-next-github": {
@@ -2120,6 +2144,10 @@
         },
         "Build nightly app (Release)": {
           "nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "nightly-next-build": {
@@ -2546,6 +2574,10 @@
         },
         "Pack the prebuilt app": {
           "plumbing": true
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "place-nightly-next-hedge": {
@@ -3097,6 +3129,10 @@
         },
         "Mint the release App token for the warm checkout": {
           "nightly_only": "mints the release App token from CMUX_RELEASE_APP_KEY for the self-hosted warm checkout; a pull request holds no release App secret"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "published-build": {
@@ -3154,6 +3190,10 @@
         },
         "Build the deltas without the key": {
           "nightly_only": "diffs the published DMG against earlier releases' DMGs on the nightly-only Mac pool with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+        },
+        "Run cmux-infra's CI scripts at ci-stable, before a later checkout": {
+          "plumbing": true,
+          "note": "lays cmux-infra's ci-stable scripts/ci over the job's checkouts so far, for the steps that run them before the job's own overlay step (RFD 0284 step 3); no check of its own"
         }
       },
       "published-in": {
