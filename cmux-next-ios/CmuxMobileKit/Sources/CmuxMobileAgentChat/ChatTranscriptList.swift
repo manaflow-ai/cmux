@@ -182,6 +182,75 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         markDirty(first)
     }
 
+    /// `setItems` for rows that differ from the layout's from row `start` on alone (a reload of the
+    /// chat's last turn, `ChatTranscriptList.reloadsTail`): the rows before `start` are not read.
+    /// It leaves the heights, the places and the index `setItems` leaves for those rows followed by
+    /// `tail`. No id in `tail` is one of a row before `start`.
+    func setTail(_ tail: [Item], from start: Int) {
+        guard start <= items.count, heights.count == items.count else { return setItems(Array(items.prefix(start)) + tail) }
+        let old = Array(items[start...])
+        var first: Int?
+        let common = min(tail.count, old.count)
+        for row in 0..<common where tail[row] != old[row] {
+            first = row
+            break
+        }
+        if first == nil, tail.count != old.count { first = common }
+        guard let first else { return }
+        var idsMoved = tail.count != old.count
+        if !idsMoved {
+            for row in first..<tail.count where tail[row].id != old[row].id {
+                idsMoved = true
+                break
+            }
+        }
+        items.replaceSubrange((start + first)..., with: tail[first...])
+        let count = start + tail.count
+        if heights.count > count { heights.removeSubrange(count...) }
+        for offset in first..<tail.count {
+            let row = start + offset
+            let new = tail[offset]
+            var height = height(for: new)
+            // A row whose disclosures alone changed keeps its laid-out height, as in `setItems`.
+            if offset < old.count, row < heights.count, old[offset].id == new.id, old[offset].revision == new.revision,
+               old[offset].fold != new.fold, !new.exact,
+               holdsHeights || measured[new.id]?.height(fold: new.fold) == nil {
+                if measured[new.id]?.height(fold: new.fold) != nil { heldStale.insert(new.id) }
+                height = heights[row]
+            }
+            if row < heights.count { heights[row] = height } else { heights.append(height) }
+        }
+        if idsMoved {
+            for offset in first..<old.count where index[old[offset].id] == start + offset { index[old[offset].id] = nil }
+            for offset in first..<tail.count { index[tail[offset].id] = start + offset }
+        }
+        markDirty(start + first)
+    }
+
+    #if DEBUG
+    /// The reload check: `setTail`, and what it left that `setItems(full)` would not have (nil: nothing).
+    func setTailChecked(_ tail: [Item], from start: Int, full: [Item]) -> String? {
+        let before = (items, heights, index, heldStale, dirtyFrom)
+        let changesBefore = changes
+        setItems(full)
+        let want = (items, heights, index, heldStale, dirtyFrom)
+        let changed = changes != changesBefore
+        (items, heights, index, heldStale, dirtyFrom) = before
+        changes = changesBefore
+        setTail(tail, from: start)
+        if changed != (changes != changesBefore) { return "layoutChanges" }
+        if items != want.0 { return "layoutItems" }
+        if heights != want.1 { return "layoutHeights" }
+        if index != want.2 { return "layoutIndex" }
+        if heldStale != want.3 { return "layoutHeld" }
+        if dirtyFrom != want.4 { return "layoutDirty" }
+        return nil
+    }
+
+    /// The rows' heights as laid out (the reload check).
+    var heightsForCheck: [CGFloat] { heights }
+    #endif
+
     private func height(for item: Item) -> CGFloat {
         guard !item.exact, let known = measured[item.id]?.height(fold: item.fold) else { return item.estimate }
         return known.width == width || width == 0 ? known.height : item.estimate
@@ -1223,6 +1292,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         primed = false
         shownIDs = []
         shownTurns = [:]
+        tailBase = nil
+        builtAtChange = nil
+        observedAtChange = nil
         committedTurns = []
         steadyWaitingTurns = 0
         steadyWaitingBelow = 0
@@ -1385,6 +1457,225 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var streamUnmeasured: String?
     /// The turn last seen running (its rows far from a reader may still lack heights when it ends).
     private var lastRunningTurn: String?
+
+    /// `devswitch.chat.reload` is `tail`: a reload after which only the chat's last turn can differ
+    /// (a streamed reveal, a delta, a tool call starting in the running turn) builds and weighs that
+    /// turn alone, and changes the list's rows, items and snapshot from its first row on. `whole`
+    /// (the default, today's behavior) looks at every turn and makes the whole list's again: 0.7 ms
+    /// a reload in a list of 200 rows and 2.1 ms in one of 2,900, 67 times a second while an answer
+    /// streams (the stream bench, 2026-12-11). Anything else that changed (a turn before the last,
+    /// the number of turns, a disclosure, a page, a seek, a width, a turn waiting for its heights)
+    /// takes the whole path, as does every reload after one that ended early.
+    static var reloadsTail: Bool {
+        #if DEBUG
+        if let bench = benchReload { return bench == "tail" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.reload")) == "tail"
+    }
+    #if DEBUG
+    private static let benchReload = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD"]
+    /// The reload check (`CMUX_MOBILE_CHAT_RELOAD_CHECK`): 1, after every reload that took the tail
+    /// path the whole path runs on the same state and must find nothing to change (`checkReload`);
+    /// 2, after every reload (what the check counts with no tail path at all); N of 3 or more,
+    /// after every Nth tail reload, so N - 1 tail reloads in a row go unchecked and what they
+    /// leave together is checked.
+    private static let checksReload = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_CHECK"] ?? "") ?? 0
+    private var tailsSinceCheck = 0
+    #endif
+    /// The list as the last reload left it, when the next one may be of the last turn alone: every
+    /// turn in the list, and every row before the last turn's with its height. Taken by each reload
+    /// and set again at its end, so a reload that ends early leaves the next one whole.
+    private struct TailBase {
+        var turnCount: Int
+        var lastTurn: String
+        /// Rows before the last turn's.
+        var prefixRows: Int
+        var columnWidth: CGFloat
+        var shownTurnCount: Int
+        var committedCount: Int
+    }
+    private var tailBase: TailBase?
+    /// This reload is of the last turn alone.
+    private struct TailPlan {
+        var rows: ChatTurnRows
+        var prefixRows: Int
+        var turnCount: Int
+    }
+    /// The last reload took the tail path, and rows it left for a later reload to measure.
+    private var tailed = false
+    private var lateRows = 0
+    #if DEBUG
+    /// The last turn as the pace gave it to the last reload (the reload check's whole path builds from it).
+    private var checkShown: AgentTurn?
+    /// What the pace let go in that reload, and what it gave when the check asked it again.
+    private var checkRelease: String?
+    private var checkSecond: String?
+    private var checkMismatches = 0
+    /// `CMUX_MOBILE_CHAT_RELOAD_CHECK_PACE=again`: the check as it first was, asking the pace for the
+    /// last turn a second time in one reload.
+    static let checkAsksPaceAgain = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_CHECK_PACE"] == "again"
+    /// `CMUX_MOBILE_CHAT_RELOAD_PLANT=N`: the launch's Nth tail reload builds one row of the wrong kind
+    /// (the check must report it).
+    static let plantAt = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_PLANT"] ?? "") ?? 0
+    private var tailReloads = 0
+    private var checkPlanted: String?
+    /// `CMUX_MOBILE_CHAT_RELOAD_PLANT_KIND=context`: the planted difference is a wrong fact given to the
+    /// last turn's build (whether the turn before it ended in its actions row), not a wrong row.
+    static let plantsContext = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_PLANT_KIND"] == "context"
+    /// The rows the last tail reload built for the last turn, and what the check's own build of that
+    /// turn from nothing found apart from them.
+    private var checkTailRows: [ChatRow]?
+    private var checkRowsApart: String?
+    private var checkForced = 0
+    #endif
+    /// Counts the store's changes the list was told of (`observe`): from any thread, as the
+    /// observation calls back.
+    private final class Changes: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func note() {
+            lock.lock()
+            count += 1
+            lock.unlock()
+        }
+        var value: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+    }
+    private let storeChanges = Changes()
+    /// `storeChanges` when `observe` last set the observation: while it is still that, nothing the
+    /// list observes changed since (the observation tells of the first change only, and that one
+    /// is counted before it lands).
+    private var observedAtChange: Int?
+    /// `storeChanges` at the last build of the turns made with nothing changed since the
+    /// observation was set; nil when something had. While `storeChanges` is still that, no turn
+    /// changed since that build: the observation set before it has not been told of a change.
+    private var builtAtChange: Int?
+
+    /// The reload of the last turn alone, or nil when the whole path must run (`reloadsTail`).
+    private func tailPlan(_ base: TailBase, turns: [AgentTurn], shownLast: AgentTurn?, wrap: Bool) -> TailPlan? {
+        guard steady != nil, loaded, primed, source.pagesHistory, forced.isEmpty,
+              !store.hasNewerHistory, topJump == nil, !seekLands, !store.isSeeking,
+              // The app's indicator is taking the list to a place; the page is off screen, rests there,
+              // or is being brought up to date after it (the running answer shows in full then).
+              wantedPlace == nil, !placePursues, !placeSeeks,
+              !disclosureSprings, !Self.measuresNear,
+              !surface.pageOffScreen, !showingAfterOffScreen, !restsOffScreen, !offScreenPending,
+              // The answer ended with `chat.streamEnd` at ahead and the reader is away from it: the reload
+              // leaves its far rows to be measured later (`endedTurn`), which the whole path does.
+              !(Self.streamEndsAhead && !surface.following && lastRunningTurn != nil && (pace?.trailingTurn ?? source.runningTurn()) == nil),
+              steadyWaitingTurns == 0, steadyWaitingBelow == 0, !steadyForcesWaiting,
+              lookup.layouts.environment?.wrapCode == wrap, layout.columnWidth == base.columnWidth,
+              turns.count == base.turnCount, let storeLast = turns.last, storeLast.id == base.lastTurn,
+              reweighTurns.allSatisfy({ $0 == base.lastTurn }),
+              shownTurns.count == base.shownTurnCount, committedTurns.count == base.committedCount,
+              let shown = shownTurns[base.lastTurn], shownIDs.count == base.prefixRows + shown.ids.count,
+              layout.items.count == shownIDs.count, source.frame() == nil else { return nil }
+        let sameTurns = builtAtChange != nil && builtAtChange == storeChanges.value
+        #if DEBUG
+        // A diff landed since the last whole build (an edited-files card takes its counts): this reload is whole.
+        if builder.diffMovedSinceTail { ChatPerfSignal.count("chat.tailDiffWhole") }
+        #endif
+        guard let rows = builder.buildTail(turns: turns, last: shownLast ?? storeLast, pendingPermission: store.pendingPermission,
+                                           askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
+                                           permissionBarHidden: surface.permissionBarHidden,
+                                           earlierHistory: store.hasEarlierHistory, startLabels: store.startLabels,
+                                           stamp: shownDisclosures, sameTurns: sameTurns,
+                                           folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) }) else { return nil }
+        // An id a row before the turn has, or two of its own alike (the whole path renames a repeat).
+        var own = Set<String>(minimumCapacity: rows.rows.count)
+        for row in rows.rows {
+            guard own.insert(row.id).inserted else { return nil }
+            if let at = layout.row(of: row.id), at < base.prefixRows { return nil }
+        }
+        return TailPlan(rows: rows, prefixRows: base.prefixRows, turnCount: base.turnCount)
+    }
+
+    #if DEBUG
+    /// The reload check: the whole path, run on the state a reload just left, must change nothing.
+    /// Counts `chat.reloadChecked`, and for each thing it changed `chat.reloadMismatch` and
+    /// `chat.mismatch.<what>`. Not run when the reload left rows for a later one to measure.
+    /// A turn the pace gave, for the reload check's log.
+    private static func checkNote(_ turn: AgentTurn?) -> String {
+        guard let turn else { return "the store's turn" }
+        var end = "no answer"
+        if case .message(let id, let text)? = turn.items.last { end = "\(id.suffix(12)) \(text.utf8.count) bytes" }
+        return "a turn cut to \(turn.items.count) items ending \(end)"
+    }
+
+    private func checkReload() {
+        guard lateRows == 0 else { return ChatPerfSignal.count("chat.reloadCheckSkipped") }
+        let builds = builder.turnBuilds, weighed = rowsWeighed
+        let ids = shownIDs, items = layout.items, heights = layout.heightsForCheck, height = layout.contentHeight, room = layout.room
+        let committed = committedTurns, offset = collectionView.contentOffset.y
+        let base = tailBase
+        let rowsWere = rows
+        builder.debugBuilt = []
+        checkForced = 0
+        checkRowsApart = nil
+        reloadNow(tails: false, checking: true)
+        let rebuilt = builder.debugBuilt ?? []
+        builder.debugBuilt = nil
+        var wrong: [String] = []
+        // (The check's own build of the last turn is one more.)
+        if builder.turnBuilds != builds + checkForced { wrong.append("builds") }
+        if checkRowsApart != nil { wrong.append("rows") }
+        if rowsWeighed != weighed { wrong.append("weighed") }
+        if shownIDs != ids { wrong.append("ids") }
+        if layout.items != items { wrong.append("items") }
+        if layout.heightsForCheck != heights { wrong.append("heights") }
+        if layout.contentHeight != height { wrong.append("contentHeight") }
+        if layout.room.before != room.before || layout.room.after != room.after { wrong.append("room") }
+        if committedTurns != committed { wrong.append("committed") }
+        if dataSource.snapshot().itemIdentifiers != shownIDs { wrong.append("snapshot") }
+        if lastReconfigured != 0 { wrong.append("changed") }
+        if collectionView.contentOffset.y != offset { wrong.append("offset") }
+        ChatPerfSignal.count("chat.reloadChecked")
+        if !wrong.isEmpty {
+            ChatPerfSignal.count("chat.reloadMismatch")
+            checkMismatches += 1
+            // For the bench's log: the first row the two paths weighed apart, the turns the whole path
+            // built again, and what the pace did in this reload.
+            let tag = "#\(checkMismatches) "
+            let now = layout.items
+            let lastTurn: String? = store.turns.last?.id
+            var rowNote = "no row apart"
+            let apart: Int? = items.indices.first { $0 < now.count && items[$0] != now[$0] }
+            if let apart {
+                let was = items[apart], new = now[apart]
+                let wasRow: ChatRow? = rowsWere[was.id]
+                let newRow: ChatRow? = rows[new.id]
+                let place: String = newRow?.turnID == lastTurn ? "the last turn" : "an earlier turn"
+                let wasKind: String = wasRow?.costKind ?? "?"
+                let newKind: String = newRow?.costKind ?? "?"
+                let wasSize: Int = wasRow.map { String(describing: $0.kind).count } ?? -1
+                let newSize: Int = newRow.map { String(describing: $0.kind).count } ?? -1
+                let sameRevision: String = was.revision == new.revision ? "same" : "new"
+                rowNote = "row \(apart) of \(items.count) in \(place) kind \(wasKind)->\(newKind) size \(wasSize)->\(newSize)"
+                rowNote += " revision \(sameRevision) height \(Int(was.estimate))->\(Int(new.estimate)) id \(was.id)"
+            }
+            ChatPerfSignal.event("chat.mismatchDetail", tag + wrong.joined(separator: " ") + " | " + rowNote)
+            let builtNote: String = rebuilt.map { $0 == lastTurn ? "last" : String($0.suffix(8)) }.joined(separator: ",")
+            var state = "whole path built \(rebuilt.count) turns [\(builtNote)] first \(base?.prefixRows ?? -1) running \(store.isRunning) following \(surface.following)"
+            if let checkPlanted { state += " planted \(checkPlanted)" }
+            ChatPerfSignal.event("chat.mismatchDetail", tag + state)
+            if let checkRowsApart { ChatPerfSignal.event("chat.mismatchDetail", tag + "built again from nothing: " + checkRowsApart) }
+            ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the reload's ask: " + (checkRelease ?? "let nothing go"))
+            let again: String = Self.checkAsksPaceAgain ? "second ask gave the same turn" : "not asked again"
+            ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the check: " + (checkSecond ?? again))
+        }
+        checkPlanted = nil
+        // Nothing changed: the next reload may still be of the last turn alone.
+        if wrong.isEmpty { tailBase = base }
+        for what in wrong { ChatPerfSignal.count("chat.mismatch.\(what)") }
+    }
+    #endif
+    /// A bench's reload counts are also taken in main-thread CPU time (`chat.reloadCpuMs` and its
+    /// parts): on a busy host the wall time of a reload measures the host. Off with no bench.
+    static let countsCPU = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1"
+    static func cpuMs() -> Double { countsCPU ? Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 : 0 }
     /// `devswitch.chat.streamEnd` is `ahead`: when a turn ends with a reader far above it, the rows
     /// the stream left unmeasured are laid out off the main thread and take their heights as they
     /// land, where `now` (the default, today's behavior) lays them all out in the reload that ends
@@ -1398,6 +1689,57 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     #if DEBUG
     private static let benchStreamEnd = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"]
     #endif
+
+    /// `devswitch.chat.hostedWarm` at `rest`: the SwiftUI rows a turn shows as it starts (the
+    /// working line, a tool call's line, a group of calls) are built once in the off-screen sizer
+    /// about a second after the chat's rows load, one a frame, while nothing moves. Today (`use`)
+    /// the first of each a launch shows is built as its turn starts: the types' first use held the
+    /// main thread 17 to 23 ms in the frame the working line came in, and 8 to 10 ms at the first
+    /// call (the stream bench, 2026-12-11). Developer builds only, read once a launch;
+    /// `CMUX_MOBILE_CHAT_HOSTED_WARM` says it for one launch.
+    static let warmsHosted: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_HOSTED_WARM"] { return asked == "rest" }
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.hostedWarm")) == "rest"
+        #else
+        return false
+        #endif
+    }()
+    private var hostedWarmed = false
+
+    /// Starts the warm-up once (`warmsHosted`): a row of each kind, measured as any hosted row is.
+    private func warmHostedOnce() {
+        guard Self.warmsHosted, !hostedWarmed, steady != nil, var working = lookup.rows.values.first else { return }
+        hostedWarmed = true
+        working.id = "warm-working"
+        working.kind = .working(label: "Working", since: nil)
+        // A call's line and a group of calls as they show while they run: SwiftUI views then (native rows at rest),
+        // and a finished turn's calls are folded away, so none is among the rows to copy.
+        var tool = working
+        tool.id = "warm-tool"
+        tool.kind = .tool(ACPToolCall(id: "warm-tool", title: "Read file", kind: .read))
+        var group = working
+        group.id = "warm-group"
+        group.kind = .toolGroup([ACPToolCall(id: "warm-a", title: "Read file", kind: .read, status: .completed),
+                                 ACPToolCall(id: "warm-b", title: "Search", kind: .search)], turnRunning: true)
+        let warm = [working, tool, group]
+        Task { @MainActor [weak self] in
+            var rows = warm
+            var tries = 0
+            while !rows.isEmpty, tries < 60 {
+                tries += 1
+                // A cadence for work nobody waits on, not a wait on any state.
+                try? await Task.sleep(for: .milliseconds(350))
+                guard let self, let steady = self.steady else { return }
+                let view = self.collectionView
+                let width = self.layout.columnWidth
+                // Not under a finger, a fling, a reload or a running turn: a frame nobody is watching move.
+                guard width > 0, view.window != nil, !view.isDragging, !view.isDecelerating, !self.reloading, !self.store.isRunning else { continue }
+                _ = steady.measure(rows.removeFirst(), context: self.lookup.context, width: width, fromText: false)
+                ChatPerfSignal.count("chat.hostedWarm")
+            }
+        }
+    }
 
     /// `devswitch.chat.streamTail` `ahead`: the running answer's last block, once long, is laid out
     /// off the main thread. Its row keeps the text it was last laid out with until the next layout
@@ -1424,7 +1766,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var landed = false
         var layout: ChatNativeLayout?
         var environment: ChatNativeEnvironment?
+        /// Its text drawn with the layout (`chat.tailPicture`), and the look they were drawn for.
+        var pictures: [ChatTextPicture?]?
+        var look: Int?
     }
+    /// The key of the pictures last kept for the tail (`chat.tailPicture`).
+    private var tailPictures: ChatRowPictures.Key?
     /// The tail layout on its way or landed, one at a time.
     private var tailAhead: TailAhead?
     private var tailToken = 0
@@ -1444,10 +1791,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         tailToken &+= 1
         let token = tailToken
         let deadline = Self.tailShowsWithinNanoseconds
-        let started = lookup.layouts.makeAside(row.kind, id: row.id, expanded: expanded) { [weak self] layout, environment in
+        let draw: ChatRowPictures.Look? = {
+            guard ChatRowPictures.drawsTailAhead, lookup.pictures != nil, let traits = lookup.pictureTraits,
+                  let look = lookup.pictureKey(row.id)?.look else { return nil }
+            return ChatRowPictures.Look(look: look, scale: max(traits.displayScale, 1), traits: traits)
+        }()
+        let started = lookup.layouts.makeAside(row.kind, id: row.id, expanded: expanded, draw: draw) { [weak self] layout, environment, pictures in
             guard let self, var ahead = self.tailAhead, ahead.token == token else { return }
             ahead.layout = layout
             ahead.environment = environment
+            ahead.pictures = pictures
+            ahead.look = draw?.look
             ahead.landed = true
             self.tailAhead = ahead
             // The next reveal's reload shows it. When the stream stands still (a tool call starts,
@@ -2208,6 +2562,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             picturesRows = (0, nil, nil)
             steady?.reset()
             shownTurns = [:]
+            #if DEBUG
+            if tailBase != nil { ChatPerfSignal.count("chat.tailEnvWhole") }
+            #endif
+            tailBase = nil
             forced.formUnion(wereNative)
             forced.formUnion(lookup.shownNative.compactMap { id, native in native != lookup.isNativeCandidate(id) ? id : nil })
             reload()
@@ -2228,6 +2586,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard !lookup.layouts.has(id, revision: revision, expanded: open) else { return }
         guard lookup.layouts.makeNow(row, revision: revision, expanded: open) != nil else { return }
         shownTurns[row.turnID] = nil
+        tailBase = nil
         reload()
     }
 
@@ -2235,6 +2594,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private func showAll(_ id: String) {
         surface.disclosures.set("code-\(id)", true)
         if let row = rows[id] { shownTurns[row.turnID] = nil }
+        tailBase = nil
         forced.insert(id)
         reload()
     }
@@ -2267,7 +2627,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             _ = store.onFirstPage
             _ = store.startLabels
             _ = DiffViewedStore.shared.isViewed(Self.viewedProbe)
-        } onChange: { [weak self, weak store, weak surface] in
+        } onChange: { [weak self, weak store, weak surface, changes = storeChanges] in
+            changes.note()
             // Called before the change lands: rebuild once it has, later in this turn.
             // Weak: the store's and surface's registrars hold this until a change, and a
             // closed chat's never comes.
@@ -2295,6 +2656,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 self.reload()
             }
         }
+        observedAtChange = storeChanges.value
     }
 
     /// A change arrived while the page was off screen and is not in the rows yet.
@@ -2425,6 +2787,30 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var shownDisclosures = -1
 
     func reload() {
+        reloadNow(tails: Self.reloadsTail)
+        #if DEBUG
+        if Self.checksReload >= 3, tailed {
+            tailsSinceCheck += 1
+            if tailsSinceCheck >= Self.checksReload {
+                tailsSinceCheck = 0
+                checkReload()
+            }
+        } else if Self.checksReload == 2 || (Self.checksReload == 1 && tailed) {
+            checkReload()
+        }
+        #endif
+    }
+
+    /// `checking`: the reload check's whole path, which keeps what the next tail reload needs.
+    private func reloadNow(tails: Bool, checking: Bool = false) {
+        // Taken: a reload that ends early, or does not set it again, leaves the next one whole.
+        let tailFrom = tailBase
+        tailBase = nil
+        tailed = false
+        #if DEBUG
+        if !checking { checkTailRows = nil }
+        #endif
+        lateRows = 0
         if waitsForWidth, lookup.layouts.environment == nil { return }
         // Steady: no row has a height before the list has a width.
         if steady != nil, lookup.layouts.environment == nil { return }
@@ -2436,6 +2822,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let openMark = ChatOpenTrace.mark()
         defer { ChatOpenTrace.end("list.reload", openMark) }
         let reloadStart = ContinuousClock.now
+        let cpuStart = Self.cpuMs()
         let wasReloading = reloading
         reloading = true
         defer { reloading = wasReloading }
@@ -2450,10 +2837,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let spent = reloadStart.duration(to: .now)
             reloadTime += spent
             ChatPerfSignal.count("chat.reloadMs", Double(spent.components.seconds) * 1000 + Double(spent.components.attoseconds) / 1e15)
+            if Self.countsCPU { ChatPerfSignal.count("chat.reloadCpuMs", Self.cpuMs() - cpuStart) }
         }
         // A disclosure opened or closed, or a file was marked viewed: shown rows may change
         // their cell type or their drawing.
         let disclosures = surface.disclosures.revision
+        let disclosuresSame = disclosures == shownDisclosures
         if disclosures != shownDisclosures {
             if shownDisclosures >= 0 {
                 shownTurns = [:]
@@ -2495,28 +2884,124 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if steady != nil, loaded, seekLands || topJump != nil, !store.isSeeking, landHolds(turns) { return }
         landWaitBegan = nil
         // The running answer trails the stream at an even pace; anything not live shows in full.
+        // The pace changes the last turn alone (`ChatStreamPace.present`).
+        var shownLast: AgentTurn?
         if let pace {
-            turns = pace.present(turns, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen || store.lastChangeWasReplay || store.isLoadingHistory
-                                 || ChatStreamPace.reducesMotion)
+            let instant = !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen
+                || store.lastChangeWasReplay || store.isLoadingHistory || ChatStreamPace.reducesMotion
+            #if DEBUG
+            // The reload check builds from the turn its reload showed. Asked a second time in one reload
+            // the pace has moved on: an answer that is all out behind a newer one is let go by the first
+            // call, and the second starts the newer one at its first word (`chat.paceTwiceDiffers`).
+            if checking, !Self.checkAsksPaceAgain {
+                shownLast = checkShown
+            } else {
+                shownLast = pace.presentLast(turns.last, instant: instant)
+                if checking {
+                    // The check as it first was: did the second ask give another turn?
+                    if shownLast != checkShown {
+                        ChatPerfSignal.count("chat.paceSecondDiffered")
+                        checkSecond = "second ask gave \(Self.checkNote(shownLast)); the reload had \(Self.checkNote(checkShown))"
+                    }
+                } else if Self.checksReload > 0 {
+                    checkShown = shownLast
+                    checkRelease = pace.lastRelease
+                    checkSecond = nil
+                }
+            }
+            #else
+            shownLast = pace.presentLast(turns.last, instant: instant)
+            #endif
+        }
+        let wrap = CmuxMobilePreferences.wrapCode()
+        // The last turn alone (`reloadsTail`): `turns` stay the store's, and no other turn is read.
+        var tail: TailPlan?
+        builder.keepsTail = (tails || checking) && steady != nil
+        #if DEBUG
+        builder.debugPlantContext = Self.plantsContext && Self.plantAt > 0 && tailReloads + 1 == Self.plantAt && tails
+        #endif
+        if tails, disclosuresSame, let tailFrom { tail = tailPlan(tailFrom, turns: turns, shownLast: shownLast, wrap: wrap) }
+        #if DEBUG
+        builder.debugPlantContext = false
+        #endif
+        #if DEBUG
+        // A disclosure changed (a tapped "Worked for" line, a tool row): this reload is whole.
+        if tails, !disclosuresSame, tailFrom != nil { ChatPerfSignal.count("chat.tailFoldWhole") }
+        #endif
+        if tail == nil, let shownLast { turns[turns.count - 1] = shownLast }
+        if tail != nil {
+            tailed = true
+            ChatPerfSignal.count("chat.reloadTail")
         }
         // While newer turns are on disk the list ends before the newest ones, and so before their asks.
         let endsEarly = source.pagesHistory && store.hasNewerHistory
         let buildStart = CACurrentMediaTime()
-        var built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
+        let cpuBuild = Self.cpuMs()
+        if Self.countsCPU { ChatPerfSignal.count("chat.preCpuMs", cpuBuild - cpuStart) }
+        var built: [ChatTurnRows]
+        if let tail {
+            built = [tail.rows]
+            #if DEBUG
+            if Self.plantAt > 0 {
+                tailReloads += 1
+                if tailReloads == Self.plantAt, Self.plantsContext {
+                    checkPlanted = "a wrong fact about the turn before"
+                    ChatPerfSignal.count("chat.reloadPlanted")
+                } else if tailReloads == Self.plantAt, let at = built[0].rows.indices.last {
+                    built[0].rows[at].kind = .working(label: "planted", since: nil)
+                    checkPlanted = built[0].rows[at].id
+                    ChatPerfSignal.count("chat.reloadPlanted")
+                }
+            }
+            if Self.checksReload > 0 { checkTailRows = built[0].rows }
+            #endif
+        } else {
+            built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
                                   permissionBarHidden: surface.permissionBarHidden,
                                   earlierHistory: source.pagesHistory && store.hasEarlierHistory,
-                                  startLabels: store.startLabels,
+                                  startLabels: store.startLabels, stamp: builder.keepsTail ? disclosures : nil,
                                   folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+            #if DEBUG
+            if checking, let was = checkTailRows, let lastID = turns.last?.id {
+                // The check's own build of the last turn from nothing, with the whole path's arguments: its
+                // rows against the rows the tail reload built, by value. (The list keeps a turn's rows while
+                // its build's generation stands, so a wrong row at the same generation went unseen.)
+                builder.debugForget(lastID)
+                let fresh: [ChatTurnRows] = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
+                                  askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),
+                                  permissionBarHidden: surface.permissionBarHidden,
+                                  earlierHistory: source.pagesHistory && store.hasEarlierHistory,
+                                  startLabels: store.startLabels, stamp: builder.keepsTail ? disclosures : nil,
+                                  folds: { [disclosures = surface.disclosures] in disclosures.isOpen($0) })
+                checkForced = 1
+                ChatPerfSignal.count("chat.reloadRowsChecked")
+                let now: [ChatRow] = fresh.last?.rows ?? []
+                if now != was {
+                    let at: Int = was.indices.first { $0 >= now.count || was[$0] != now[$0] } ?? min(was.count, now.count)
+                    let wasRow: ChatRow? = at < was.count ? was[at] : nil
+                    let nowRow: ChatRow? = at < now.count ? now[at] : nil
+                    let wasKind: String = wasRow?.costKind ?? "none"
+                    let nowKind: String = nowRow?.costKind ?? "none"
+                    let wasSize: Int = wasRow.map { String(describing: $0.kind).count } ?? -1
+                    let nowSize: Int = nowRow.map { String(describing: $0.kind).count } ?? -1
+                    let id: String = wasRow?.id ?? nowRow?.id ?? "?"
+                    checkRowsApart = "row \(at) of the last turn's \(was.count) (built again: \(now.count)) kind \(wasKind)->\(nowKind) size \(wasSize)->\(nowSize) id \(id)"
+                }
+            }
+            #endif
+        }
+        builtAtChange = observedAtChange == storeChanges.value ? observedAtChange : nil
         ChatPerfSignal.count("chat.rowsMs", (CACurrentMediaTime() - buildStart) * 1000)
+        if Self.countsCPU { ChatPerfSignal.count("chat.rowsCpuMs", Self.cpuMs() - cpuBuild) }
         // The last turn before the turns on disk waits for the page after it: what it shows depends
         // on the turn that follows (a tagged ask is a card only with the reply that answered it,
         // the last turn has Retry), so shown alone it changed height under the reader when that
         // page went in (150 pt, at the end of a seek's page).
-        if endsEarly, built.count > 1 { built.removeLast() }
+        if tail == nil, endsEarly, built.count > 1 { built.removeLast() }
         // A subagent transcript: its parent's pill first, its state last (each its own "turn",
         // kept while its content is the same).
-        if let frame = source.frame() {
+        if tail == nil, let frame = source.frame() {
             if let parent = frame.parent {
                 let pill = ChatRow(id: "subagent-of", turnID: "subagent-of", kind: .subagentOf(parent), gap: 0)
                 built.insert(ChatTurnRows(turnID: pill.turnID, rows: [pill], generation: Self.frameGeneration(pill)), at: 0)
@@ -2530,10 +3015,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Rows weighed in full this reload (new, changed or re-laid out): the warm-up's offers.
         var weighed: [String] = []
         var items: [ChatTranscriptLayout.Item] = []
-        ids.reserveCapacity(shownIDs.count + 4)
-        items.reserveCapacity(shownIDs.count + 4)
+        if tail == nil {
+            ids.reserveCapacity(shownIDs.count + 4)
+            items.reserveCapacity(shownIDs.count + 4)
+        }
         let width = max(layout.columnWidth - 40, 100)
-        let wrap = CmuxMobilePreferences.wrapCode()
         if lookup.layouts.environment?.wrapCode != wrap, lookup.layouts.environment != nil {
             environmentChanged()
             return
@@ -2586,7 +3072,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             tailID = running.rows.suffix(3).last(where: { if case .block = $0.kind { return true } else { return false } })?.id
         }
         if let ahead = tailAhead, ahead.id != tailID { tailAhead = nil }
-        var tailLanded: (id: String, layout: ChatNativeLayout?)?
+        var tailLanded: (id: String, layout: ChatNativeLayout?, pictures: [ChatTextPicture?]?, look: Int?)?
         for turn in built {
             if !reweighTurns.contains(turn.turnID), let shown = shownTurns[turn.turnID], shown.generation == turn.generation,
                !shown.ids.contains(where: seen.contains) {
@@ -2631,7 +3117,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                         tailAhead = nil
                         if ahead.row != row { _ = layTailAhead(row, expanded: open) }
                         if ahead.row != shown {
-                            tailLanded = (ahead.row.id, ahead.layout)
+                            tailLanded = (ahead.row.id, ahead.layout, ahead.pictures, ahead.look)
                             row = ahead.row
                         }
                     } else if (tailAhead.map { $0.id == row.id && $0.expanded == open && !$0.landed } ?? false) || layTailAhead(row, expanded: open) {
@@ -2666,6 +3152,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                         tailLanded = nil
                         lookup.layouts.install(row.id, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id), layout: landed.layout)
                         ChatPerfSignal.count("chat.tailAhead")
+                        if let made = landed.pictures, let key = lookup.pictureKey(row.id), key.look == landed.look {
+                            lookup.pictures?.keep(made, at: key, dropping: tailPictures?.id == key.id ? tailPictures : nil)
+                            tailPictures = key
+                        }
                     } else if tailAhead?.id == row.id {
                         // Laid out here (forced, weighed again, the reader away): a layout of
                         // older text on its way is dropped, never shown over this one.
@@ -2754,8 +3244,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if steady != nil {
             ChatPerfSignal.count("chat.buildMs", (CACurrentMediaTime() - buildStart) * 1000)
             let commitStart = CACurrentMediaTime()
-            let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen, endedTurn: endedTurn)
+            let cpuCommit = Self.cpuMs()
+            if Self.countsCPU { ChatPerfSignal.count("chat.buildCpuMs", cpuCommit - cpuBuild) }
+            let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen, endedTurn: endedTurn, tail: tail != nil)
             ChatPerfSignal.count("chat.commitMs", (CACurrentMediaTime() - commitStart) * 1000)
+            if Self.countsCPU { ChatPerfSignal.count("chat.commitCpuMs", Self.cpuMs() - cpuCommit) }
             ids = settled.ids
             items = settled.items
             waitingTurns = Array(staged[..<settled.boundary]) + Array(staged[settled.end...])
@@ -2767,15 +3260,17 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 let present = Set(ids)
                 changed = changed.filter(present.contains)
             }
-            ChatPerfSignal.gauge("chat.rows", Double(ids.count))
+            ChatPerfSignal.gauge("chat.rows", Double((tail?.prefixRows ?? 0) + ids.count))
             ChatPerfSignal.gauge("chat.rowsWaiting", Double(waitingRows))
             ChatPerfSignal.gauge("chat.turnsInMemory", Double(store.turns.count))
             ChatPerfSignal.gauge("chat.turnsOnDiskOlder", Double(store.turnsOnDisk))
             ChatPerfSignal.gauge("chat.turnsOnDiskNewer", Double(store.newerOnDisk))
         }
         layout.trailingGap = ChatTranscriptBuilder.trailingGap(after: built.last?.rows.last)
-        if ids.count + heldRows.count + waitingRows < rows.count {
+        if (tail?.prefixRows ?? 0) + ids.count + heldRows.count + waitingRows < rows.count {
             var live = Set(ids).union(heldRows)
+            // The tail path's `ids` are the last turn's: the rows before it are in the list as they were.
+            if let tail { live.formUnion(shownIDs[..<tail.prefixRows]) }
             for turnID in waitingTurns { live.formUnion(shownTurns[turnID]?.ids ?? []) }
             steady?.retain(live)
             rows = rows.filter { live.contains($0.key) }
@@ -2798,7 +3293,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
-        defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
+        let cpuApply = Self.cpuMs()
+        defer {
+            ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000)
+            if Self.countsCPU { ChatPerfSignal.count("chat.applyCpuMs", Self.cpuMs() - cpuApply) }
+        }
         let changesWas = layout.changes
         #if DEBUG
         // Rows on screen that take another height or another gap with this reload (the bench names them).
@@ -2817,7 +3316,25 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             > layout.contentHeight - layout.endRoom - 0.5
         layout.keepsEnd = loaded && Self.holdsStreamEnd && (surface.following || endSeen)
         layout.holdsEnd = layout.keepsEnd && surface.following && runningTurn != nil
-        layout.setItems(items)
+        if let tail {
+            #if DEBUG
+            if Self.checksReload > 0 {
+                // What the whole path would set: every turn's items as weighed, in the store's order.
+                var full: [ChatTranscriptLayout.Item] = []
+                for turn in turns.dropLast() { full += shownTurns[turn.id]?.items ?? [] }
+                if let what = layout.setTailChecked(items, from: tail.prefixRows, full: full + items) {
+                    ChatPerfSignal.count("chat.reloadMismatch")
+                    ChatPerfSignal.count("chat.mismatch.\(what)")
+                }
+            } else {
+                layout.setTail(items, from: tail.prefixRows)
+            }
+            #else
+            layout.setTail(items, from: tail.prefixRows)
+            #endif
+        } else {
+            layout.setItems(items)
+        }
         #if DEBUG
         var before: (id: String, top: CGFloat, wasTop: CGFloat)?
         for was in seenWas {
@@ -2839,7 +3356,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             before = (was.id, top, was.top)
         }
         #endif
-        keepRoom(turnsInList: staged.count - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
+        keepRoom(turnsInList: (tail?.turnCount ?? staged.count) - waitingAbove - waitingBelow, waitingAbove: waitingAbove, waitingBelow: waitingBelow)
         keepEdgeBlocks(older: waitingAbove > 0, newer: waitingBelow > 0, anchors: steadyAnchors, offset: offsetBefore)
         // `chat.seenRows`: a seek's page lands at a place inside it (`landPlace`, after the rows are
         // applied). The rows that place shows take their heights before their cells are made: a cell
@@ -2860,39 +3377,78 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // and SwiftUI, or a streaming block that became a list) is reloaded.
             if let was = lookup.shownPool[id], was != lookup.pool(for: id) { reloadIDs.append(id) } else { reconfigure.append(id) }
         }
+        // The list's rows with this reload's: the tail path's `ids` are the last turn's, after the
+        // first `prefixRows` of `shownIDs`.
+        let firstOwn = tail?.prefixRows ?? 0
+        let rowsNow = firstOwn + ids.count
         #if DEBUG
         let rowsBefore = shownIDs.count
         #if DEBUG
         // The rows this reload puts into a list that had rows, by kind (`ChatShiftRecorder`'s cause).
         var wentIn = ""
-        if ChatShiftRecorder.isWanted, rowsBefore > 0, ids.count > rowsBefore, ids.count - rowsBefore <= 12 {
-            let had = Set(shownIDs)
+        if ChatShiftRecorder.isWanted, rowsBefore > 0, rowsNow > rowsBefore, rowsNow - rowsBefore <= 12 {
+            let had = Set(shownIDs[firstOwn...])
             wentIn = " [" + ids.filter { !had.contains($0) }.map { String($0.prefix(2)) }.joined(separator: ",") + "]"
         }
         #endif
         var sprung = false
         var sprungCells = 0
         #endif
-        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, ids.count > shownIDs.count {
-            let had = Set(shownIDs)
+        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, rowsNow > shownIDs.count {
+            // The tail path: every row before the turn is kept, so with none of the turn's own kept
+            // the last row kept is the one before the turn.
+            let had = Set(shownIDs[firstOwn...])
             var under = false
-            if let lastKept = ids.lastIndex(where: had.contains), let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
-                under = firstNew > lastKept
+            if let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
+                if let lastKept = ids.lastIndex(where: had.contains) { under = firstNew > lastKept } else { under = firstOwn > 0 }
             }
             #if DEBUG
             ChatShiftRecorder.cause("arrival under=\(under) replay=\(store.lastChangeWasReplay)")
             #endif
             if under, !store.lastChangeWasReplay { turnBegan?() }
         }
-        if ids != shownIDs {
-            var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
-            snapshot.appendSections([0])
-            snapshot.appendItems(ids)
+        // The tail path's `ids` are the last turn's, and the rows before them are `shownIDs`' as they are.
+        let idsChanged: Bool
+        if let tail {
+            idsChanged = shownIDs.count - tail.prefixRows != ids.count || !shownIDs[tail.prefixRows...].elementsEqual(ids)
+        } else {
+            idsChanged = ids != shownIDs
+        }
+        if idsChanged {
+            var snapshot: NSDiffableDataSourceSnapshot<Int, String>
             // Only rows in both the old and the new snapshot: a reconfigure or reload of one the new
             // snapshot leaves out traps. `session-start` is the first turn's row, so when an older
             // page lands it moves into that page's first turn, which may be held until its rows are
             // laid out (`holdable`): it was shown and changed, and is not in `ids` this time.
-            let both = Set(shownIDs).intersection(ids)
+            let both: Set<String>
+            // The rows the new snapshot leaves out, among those shown (the whole path: every row it keeps).
+            let gone: Set<String>
+            let kept: Set<String>
+            if let tail {
+                // The snapshot shown with the turn's rows put in again from the first that differs:
+                // the same rows in the same order as a snapshot made of every id.
+                let old = Array(shownIDs[tail.prefixRows...])
+                var first = 0
+                while first < old.count, first < ids.count, old[first] == ids[first] { first += 1 }
+                snapshot = dataSource.snapshot()
+                snapshot.deleteItems(Array(old[first...]))
+                snapshot.appendItems(Array(ids[first...]))
+                let new = Set(ids)
+                both = Set(old).intersection(new)
+                gone = Set(old).subtracting(new)
+                kept = []
+                shownIDs.replaceSubrange((tail.prefixRows + first)..., with: ids[first...])
+            } else {
+                snapshot = NSDiffableDataSourceSnapshot<Int, String>()
+                snapshot.appendSections([0])
+                snapshot.appendItems(ids)
+                both = Set(shownIDs).intersection(ids)
+                gone = []
+                kept = Set(ids)
+                shownIDs = ids
+            }
+            let ofTail = tail != nil
+            func keeps(_ id: String) -> Bool { ofTail ? !gone.contains(id) : kept.contains(id) }
             snapshot.reconfigureItems(reconfigure.filter { both.contains($0) })
             snapshot.reloadItems(reloadIDs.filter { both.contains($0) })
             // Rows the reader sees go away while others they see stay (a turn finished and its
@@ -2900,18 +3456,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // on the disclosure's spring. Cut there, the page jumped under the reader (Aziz,
             // 2026-12-04). A page spilled or a jump to either end leaves nothing seen in place.
             let seen = Set(collectionView.indexPathsForVisibleItems.compactMap { dataSource.itemIdentifier(for: $0) })
-            let kept = Set(ids)
             // Not a page arriving or leaving (the first turn's `session-start` row moves into a
             // waiting turn then), and not under a finger or a fling: those cut, with the reader's
             // row held.
             let disclosed = disclosureSprings
-            let goes = disclosed || seen.contains { !kept.contains($0) && $0 != "session-start" }
+            let goes = disclosed || seen.contains { !keeps($0) && $0 != "session-start" }
             let free = foldSprings == 0 || disclosed
             let folds = loaded && free && !ChatStreamPace.reducesMotion
                 && (disclosed || !store.lastChangeWasReplay) && !collectionView.isDragging && !collectionView.isDecelerating
-                && goes && seen.contains { kept.contains($0) }
-                && (seen.contains("session-start") ? kept.contains("session-start") : true)
-            shownIDs = ids
+                && goes && seen.contains { keeps($0) }
+                && (seen.contains("session-start") ? keeps("session-start") : true)
             snapshotApplies += 1
             if folds {
                 foldSprings += 1
@@ -2953,6 +3507,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 dataSource.apply(snapshot, animatingDifferences: false)
                 layout.updateShift = 0
             }
+            if Self.countsCPU {
+                ChatPerfSignal.count("chat.snapshots")
+                ChatPerfSignal.count("chat.snapshotCpuMs", Self.cpuMs() - cpuApply)
+            }
         } else if !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
             // The same rows, only content changed (a streamed token): the cell on screen for each
             // is drawn again in place, and a row with none is drawn when it comes into view
@@ -2993,13 +3551,25 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #if DEBUG
         noteEdgeBlockChange()
         let anchorShift = anchor.flatMap { held in layout.top(of: held.id).map { $0 - held.top } } ?? 0
-        ChatMotionLog.note(String(format: "agent reload rows=%d changed=%d anchor=%.1f height=%.1f inh=%.3f", ids.count, changed.count,
+        ChatMotionLog.note(String(format: "agent reload rows=%d changed=%d anchor=%.1f height=%.1f inh=%.3f", (tail?.prefixRows ?? 0) + ids.count, changed.count,
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring a\(sprungCells)" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", rowsNow - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring a\(sprungCells)" : ""))
         #endif
+        // The next reload may be of the last turn alone: every turn is in the list (none waits, none
+        // is held, no frame row), and no turn before the last has a row without its height.
+        // A reload that left rows to be measured later (the stream's end with `chat.streamEnd` at ahead,
+        // a spent budget) is followed by a whole one: those rows land in reloads of their own.
+        if tails, steady != nil, lateRows == 0, waitingAbove == 0, waitingBelow == 0, heldRows.isEmpty, let lastID = staged.last, lastID == turns.last?.id,
+           let lastShown = shownTurns[lastID],
+           tail != nil || (staged.count == turns.count && !staged.dropLast().contains { !(shownTurns[$0]?.unready.isEmpty ?? true) }) {
+            let total = (tail?.prefixRows ?? 0) + ids.count
+            tailBase = TailBase(turnCount: turns.count, lastTurn: lastID, prefixRows: total - lastShown.ids.count,
+                                columnWidth: layout.columnWidth, shownTurnCount: shownTurns.count, committedCount: committedTurns.count)
+        }
         loaded = true
+        warmHostedOnce()
         readFirstPageAheadOnce()
         if seekLands, !ids.isEmpty, !store.isSeeking {
             seekLands = false
@@ -3198,7 +3768,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Rows in the list that have no exact height (new or changed) get it here, on the main thread,
     /// newest first and within a bound (`steadySyncRows`, `steadySyncSeconds`); past the bound a row
     /// shows at its estimate and is measured with the waiting ones.
-    private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool, endedTurn: String? = nil)
+    ///
+    /// `tail` (`reloadsTail`): `staged` is the chat's last turn alone, every turn before it is in the
+    /// list with its heights, and the turns in the list stay the ones they are.
+    private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool, endedTurn: String? = nil, tail: Bool = false)
         -> (ids: [String], items: [ChatTranscriptLayout.Item], boundary: Int, end: Int) {
         guard let steady else { return ([], [], staged.count, staged.count) }
         let openMark = ChatOpenTrace.mark()
@@ -3413,6 +3986,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             relayoutEnded?()
         }
         if !late.isEmpty { ChatPerfSignal.count("chat.lateRows", Double(late.count)) }
+        lateRows = late.count
         if opens { ChatPerfSignal.count("chat.opens") }
         // The rest are measured ahead, nearest the list first: native rows off the main thread,
         // SwiftUI rows a few milliseconds a frame.
@@ -3462,7 +4036,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             ids += turn.ids
             items += turn.items
         }
-        committedTurns = Set(staged[boundary..<end])
+        if !tail { committedTurns = Set(staged[boundary..<end]) }
         steadyWaitingTurns = boundary
         steadyWaitingBelow = staged.count - end
         steadyForcesWaiting = false
