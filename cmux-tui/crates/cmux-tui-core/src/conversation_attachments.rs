@@ -289,6 +289,11 @@ impl Attachments {
         }
     }
 
+    /// The first `length` bytes of a stored file, or `None` when it is not held.
+    pub(crate) fn blob_head(&self, hash: &str, length: usize) -> Option<Vec<u8>> {
+        self.read_blob(hash, 0, length).ok()
+    }
+
     fn new_sink(&self, upload: &str, piece: Piece) -> anyhow::Result<Sink> {
         Ok(match &self.blobs {
             Blobs::Directory(root) => {
