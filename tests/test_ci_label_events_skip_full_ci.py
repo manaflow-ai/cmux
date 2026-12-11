@@ -82,12 +82,6 @@ UNGUARDED_JOBS: dict[tuple[str, str], str] = {
     ("merge-freeze.yml", "expire"): "runs only on its schedule and on dispatch, never on a pull request event",
 }
 
-# Jobs whose label guard ships in its own pull request (a held path), with that PR. Not an allowance:
-# once the guard is on the base the entry is a failure until it is deleted, so it expires on that merge.
-GUARD_IN_FLIGHT: dict[tuple[str, str], str] = {
-    ("billing.yml", "ci-infra-overlay"): "manaflow-ai/cmux#80823 (billing.yml waits on Leo's ack; split from #80720)",
-}
-
 # Label-triggered workflows that may run on any label, and why.
 REACTS: dict[str, str] = {
     "language-boundaries.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
@@ -288,11 +282,6 @@ def main() -> int:
                 if expected in text:
                     failures.append(f"{name} job {job} must run on every label event: "
                                     f"{UNGUARDED_JOBS[(name, job)]}")
-                continue
-            if (name, job) in GUARD_IN_FLIGHT:
-                if expected in text:
-                    failures.append(f"{name} job {job} has its label guard now: delete its GUARD_IN_FLIGHT entry "
-                                    f"({GUARD_IN_FLIGHT[(name, job)]})")
                 continue
             if not reachable_by_label_event(body or {}, text, event_name):
                 continue
