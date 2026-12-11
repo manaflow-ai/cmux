@@ -160,6 +160,7 @@ impl WgNet {
         let wake = Arc::new(Notify::new());
         let max_datagram = usize::from(config.mtu).saturating_sub(datagram_ops::DATAGRAM_OVERHEAD);
         let ultra = Arc::new(UltraCounters::default());
+        let auto = auto.map(|auto| auto.on_carrier(underlay.reorders()));
         let mut underlay = UltraUnderlay::new(Box::new(underlay), mode, Arc::clone(&ultra));
         underlay.set_max_datagram(max_datagram);
         underlay.set_floor(auto.is_some());
@@ -477,6 +478,8 @@ struct Driver {
     /// Dials waiting for a session ([`Driver::begin_connect`]).
     held_connects: Vec<HeldConnect>,
     scratch: Vec<u8>,
+    /// `CMUX_WG_STALL_TRACE` only.
+    trace: Option<crate::stall_trace::Trace>,
 }
 
 /// A dial made before the tunnel had a session. Its SYN is made once the
@@ -640,6 +643,7 @@ impl Driver {
             responded_at: None,
             held_connects: Vec::new(),
             scratch: vec![0u8; BUFFER_BYTES + 32],
+            trace: crate::stall_trace::Trace::new("net"),
         })
     }
 
@@ -674,6 +678,7 @@ impl Driver {
                 retry,
                 hello,
                 self.stack.release_deadline(),
+                self.trace.as_ref().map(crate::stall_trace::Trace::next_dump),
             ]
             .into_iter()
             .flatten()
@@ -704,6 +709,12 @@ impl Driver {
                 () = stack_deadline => Event::StackDeadline,
             };
             self.wakeups.fetch_add(1, Ordering::Relaxed);
+            if let Some(trace) = &mut self.trace {
+                trace.pass();
+                if let Event::Datagram(count, _) = &event {
+                    trace.received(*count);
+                }
+            }
             self.tap_parity();
             self.catch_up_timers();
             self.run_watchdog();
@@ -740,7 +751,26 @@ impl Driver {
             self.service();
             self.run_probes();
             self.underlay.flush();
+            self.dump_trace();
         }
+    }
+
+    /// `CMUX_WG_STALL_TRACE` only: the state every [`crate::stall_trace::EVERY`].
+    fn dump_trace(&mut self) {
+        let Some(mut trace) = self.trace.take() else { return };
+        let now = Instant::now();
+        let (pacer, stack, backlogged) = (&self.pacer, &self.stack, self.underlay.backlogged());
+        let pace_in = self.pace_deadline.map(|at| at.saturating_duration_since(now).as_millis());
+        let handshake = self.tunn.time_since_last_handshake();
+        trace.due(
+            || format!(
+                "backlogged={backlogged} pace_in_ms={pace_in:?} has_room={} last_handshake={handshake:?} pacer {}",
+                pacer.has_room(),
+                pacer.trace_state(now)
+            ),
+            || stack.trace_state(),
+        );
+        self.trace = Some(trace);
     }
 
     /// Measurement only: reports the parity datagrams the repair layer
@@ -960,6 +990,9 @@ impl Driver {
             if let TunnResult::WriteToNetwork(encrypted) =
                 self.tunn.encapsulate(&packet, &mut self.scratch)
             {
+                if let Some(trace) = &mut self.trace {
+                    trace.sent(encrypted.len());
+                }
                 self.underlay.send_classified(encrypted, priority);
             }
             // Datagrams are unreliable: the watchdog neither waits on them
@@ -968,6 +1001,8 @@ impl Driver {
                 self.watchdog.on_data_sent(now, &packet);
             }
         }
+        let pacer = &self.pacer;
+        self.stack.set_pacer_held(|local, remote| pacer.held(local, remote));
         if fresh {
             self.schedule.on_activity(now);
         }
@@ -977,14 +1012,7 @@ impl Driver {
     /// bytes between sockets and streams, then poll again so anything the
     /// streams produced leaves in the same pass.
     fn service(&mut self) {
-        // Both are taken every pass, so neither carries over.
-        let roamed = self.underlay.take_path_change();
-        if std::mem::take(&mut self.resumed) | roamed {
-            self.stack.path_changed();
-            self.pacer.path_changed();
-        }
-        let path_rtt = self.path_rtt();
-        self.stack.set_path_rtt(path_rtt);
+        self.read_path();
         self.release_held_connects();
         loop {
             let progressed = self.stack.step();
@@ -1073,11 +1101,13 @@ impl Driver {
                         let max = usize::from(self.config.mtu)
                             .saturating_sub(datagram_ops::DATAGRAM_OVERHEAD);
                         self.underlay.set_max_datagram(max);
+                        self.carrier_replaced();
                     }
                     Rebind::Socket(socket) => {
                         let peer = self.underlay.peer_hint();
                         self.underlay.flush();
                         self.underlay.replace(Box::new(SocketPath::new(socket, peer)));
+                        self.carrier_replaced();
                     }
                     Rebind::Keep | Rebind::PeerMoved => {}
                 }
@@ -1173,6 +1203,9 @@ impl Driver {
 
 #[path = "net_timers.rs"]
 mod timer_ops;
+
+#[path = "net_carrier.rs"]
+mod carrier_ops;
 
 #[path = "net_datagrams.rs"]
 mod datagram_ops;

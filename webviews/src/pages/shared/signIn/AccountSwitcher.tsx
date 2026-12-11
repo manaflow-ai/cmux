@@ -4,17 +4,26 @@
 // A running sign-in draws the device card (DeviceSignInCard) where `look` puts it: inside the row
 // (inline), over the page (sheet) or as one strip over the list (strip).
 import { Button } from "../../../ui/Button";
-import { ACCOUNT_FAMILIES, type AccountFamily, type AccountRowWire, type SignInView } from "./accountSignIn";
+import { defaultAccountLabel } from "../accountLabels";
+import {
+  ACCOUNT_FAMILIES,
+  type AccountFamily,
+  type AccountRowWire,
+  type SignInFamily,
+  type SignInView,
+} from "./accountSignIn";
 import { DeviceSignInCard, ProviderMark, type DeviceSignInCardProps, type SignInLook } from "./DeviceSignInCard";
 import { useSignInStrings } from "./strings";
 
 /** The sign-in the list is running: its provider, the row it signs in (null: a new account) and its view. */
-export type ActiveSignIn = { family: AccountFamily; account: string | null; view: SignInView };
+export type ActiveSignIn = { family: SignInFamily; account: string | null; view: SignInView };
 
 export type AccountSwitcherProps = {
   accounts: readonly AccountRowWire[];
   signIn?: ActiveSignIn | null;
   look?: SignInLook;
+  /** Provider add rows already surfaced by a dedicated settings card. */
+  hideAddFamilies?: readonly AccountFamily[];
   /** An account a gesture runs on (its buttons wait). */
   busy?: string | null;
   onAdd?(family: AccountFamily): void;
@@ -33,7 +42,7 @@ const GROUP_KEY: Record<AccountFamily, string> = {
 };
 
 export function AccountSwitcher(props: AccountSwitcherProps) {
-  const { accounts, signIn = null, look = "inline", busy = null } = props;
+  const { accounts, signIn = null, look = "inline", busy = null, hideAddFamilies = [] } = props;
   const strings = useSignInStrings();
   const card = (active: ActiveSignIn) => (
     <DeviceSignInCard family={active.family} view={active.view} look={look} {...props.card} />
@@ -63,16 +72,18 @@ export function AccountSwitcher(props: AccountSwitcherProps) {
               )}
               {rows.map((row) => {
                 const waits = busy === row.id || (signingHere && onRow(row));
+                const title = defaultAccountLabel(row.id, row.name, row.email);
+                const showEmail = Boolean(row.email && row.email.toLowerCase() !== title.toLowerCase());
                 return (
                   <div className="row accounts-row" key={row.id} data-sign-in-account={row.id}>
                     <div className="row-main">
                       <ProviderMark family={family} />
                       <div className="row-label">
-                        <div className="row-title">{row.name}</div>
-                        {(row.email && row.email !== row.name) || row.plan || row.builtin ? (
+                        <div className="row-title">{title}</div>
+                        {showEmail || row.plan || row.builtin ? (
                           <div className="row-help">
                             {[
-                              row.email && row.email !== row.name ? row.email : null,
+                              showEmail ? row.email : null,
                               row.plan ?? null,
                               row.builtin ? strings.t("signIn.account.cliLogin") : null,
                             ]
@@ -139,22 +150,26 @@ export function AccountSwitcher(props: AccountSwitcherProps) {
                   </div>
                 );
               })}
-              <div className="row accounts-row signin-add" data-sign-in-add={family}>
-                <div className="row-main">
-                  <span className="accounts-buttons">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={signingHere}
-                      data-sign-in-row-action="add"
-                      onClick={() => props.onAdd?.(family)}
-                    >
-                      {strings.t("signIn.account.add")}
-                    </Button>
-                  </span>
+              {!hideAddFamilies.includes(family) && (
+                <div className="row accounts-row signin-add" data-sign-in-add={family}>
+                  <div className="row-main">
+                    <span className="accounts-buttons">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={signingHere}
+                        data-sign-in-row-action="add"
+                        onClick={() => props.onAdd?.(family)}
+                      >
+                        {strings.t("signIn.account.add")}
+                      </Button>
+                    </span>
+                  </div>
+                  {look === "inline" && signIn && underAdd(family) && (
+                    <div className="accounts-body">{card(signIn)}</div>
+                  )}
                 </div>
-                {look === "inline" && signIn && underAdd(family) && <div className="accounts-body">{card(signIn)}</div>}
-              </div>
+              )}
             </div>
           </section>
         );

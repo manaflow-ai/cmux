@@ -56,9 +56,9 @@ final class HangReportsController {
     /// The controller for this launch: the service over this build's folder, the real transport,
     /// classifier and dyld resolver, and the app's own envelope values.
     static func forThisLaunch(policy: CrashReportingPolicy, folder: URL, counts: @escaping @Sendable () async -> CoarseCounts,
-                              environment: [String: String] = ProcessInfo.processInfo.environment) -> HangReportsController {
+                              environment: [String: String] = ProcessInfo.processInfo.environment, processName: String = ProcessInfo.processInfo.processName) -> HangReportsController {
         let devOptIn = policy.channel == .dev && environment[devOptInKey] == "1"
-        let mayReport = (policy.channel == .nightly || devOptIn) && !CrashReportingPolicy.isTestProcess(environment)
+        let mayReport = (policy.channel == .nightly || devOptIn) && !CrashReportingPolicy.isTestProcess(environment, processName: processName)
         let managed = ManagedPreferenceLocation.defaultReader(environment: environment)
         let managedDisables: @Sendable () -> Bool = {
             managed.read().forced[CrashReportingPolicy.disableTelemetryPolicyKey]?.boolValue == true

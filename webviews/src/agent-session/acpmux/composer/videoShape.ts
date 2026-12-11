@@ -7,9 +7,13 @@
 // height; a video whose header gives no size is the square (Leo, 2026-10-26: "Just do the square").
 // The host's read (`video.info`) only fills the box with the poster: it never sizes it.
 
-/// The narrowest and widest a video's tile draws, as width over height: a tall phone recording or a
-/// wide screen recording is cropped to fill past those bounds rather than drawn as a sliver.
-export const VIDEO_RATIO = { min: 0.75, max: 1.6 } as const;
+/// The narrowest and widest a video's tile draws, as width over height, in the composer and in the
+/// sent message alike (conversation/userBubbleModel.ts sentVideoSize reads this rule too, so the two
+/// are one shape; Leo, 2026-11-22: "having this square is kinda strange"). As wide as an image's
+/// thumbnail goes (imageWork.ts thumbRatio, 4:1), so a 16:9 or a short wide screen recording is its
+/// own shape, whole; a tall phone recording is cropped to 3:4 rather than drawn as a sliver the play
+/// glyph and its × do not fit.
+export const VIDEO_RATIO = { min: 0.75, max: 4 } as const;
 
 /// The tile's width over its height for a video of `size`: its own shape within VIDEO_RATIO, the
 /// square while no size is known.
@@ -30,8 +34,8 @@ export function videoShapeStyle(ratio: number | undefined): Record<string, strin
   return { "--acpmux-video-ratio": String(ratio ?? 1) };
 }
 
-/// How long a pasted video's tile is held unseen for its header (as an image's is,
-/// attachmentIntakeModel.ts HEADER_WAIT_MS): past it, the tile shows square.
+/// How long a video's header may take to give its shape (its tile shows after attachmentIntakeModel.ts
+/// SHAPE_WAIT_MS whatever, square until then): past this it stays square.
 // motion-allow: a header read timeout, not a motion
 export const VIDEO_HEADER_WAIT_MS = 120;
 

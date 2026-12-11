@@ -49,6 +49,10 @@ forbidden=(
   # user, and the old fake terminal placeholder page.
   DemoDirector WorkspaceDemoDirector "Mock session" "aziz@example.com"
   "Last login: Sun Oct 12" "Live terminal arrives with CmuxMobileTerminal"
+  # Swift live code (Packages/Shared/CmuxLiveCode on iOS, CmuxMobileLive LiveCodeLinkFeed): the
+  # loader, the interposer, the device patch check and the link feed are DEBUG only.
+  dyld_dynamic_interpose CMUX_LIVE_CODE_DIR CMUX_LIVE_CODE_LINK LiveCodeLinkFeed LiveCodeDeviceSigner
+  LiveCodeRedraw MachOCodeSignature "cmux-live-code/live"
 )
 
 # Every Mach-O in the bundle: the executable, Frameworks/, and the
@@ -75,6 +79,13 @@ if [[ $shipping == 1 ]]; then
   api=$(plutil -extract CmuxMobileAPIBase raw "$app/Info.plist" 2>/dev/null || true)
   [[ "$api" == https://* && ! "$api" =~ (-dev[.-]|localhost|127\.0\.0\.1|\.local) ]] \
     || bad+=("CmuxMobileAPIBase '$api' is not a production service address")
+fi
+# A shipping build's Sentry DSN (Info.plist CmuxSentryDSN, from the CMUX_SENTRY_DSN build setting) is empty (Sentry off)
+# or an https ingest address: never an unsubstituted $(...) or a stray string.
+if [[ $shipping == 1 || $staging == 1 ]]; then
+  sentry_dsn=$(plutil -extract CmuxSentryDSN raw "$app/Info.plist" 2>/dev/null || true)
+  [[ -z "$sentry_dsn" || "$sentry_dsn" =~ ^https://[0-9a-f]+@[A-Za-z0-9.-]+\.sentry\.io/[0-9]+$ ]] \
+    || bad+=("CmuxSentryDSN is not empty or a Sentry ingest address")
 fi
 dump=$(mktemp)
 trap 'rm -f "$dump"' EXIT

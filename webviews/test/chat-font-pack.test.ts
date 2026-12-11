@@ -4,7 +4,7 @@
 // data URLs in one managed <style>. With none of its keys, the chat draws and measures as before.
 import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { PreparedText } from "@chenglou/pretext";
+import type { PreparedText } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><head></head></html>", { url: "http://localhost/" });
@@ -106,6 +106,13 @@ describe("with no pack keys", () => {
       "--cv-user-align": null,
       "--cv-card-radius": null,
       "--cv-code-radius": null,
+      // A tool row's type tokens (transcriptLook.ts, #46778): unset, a tool row draws in the chat's own type.
+      "--cv-tool-font": null,
+      "--cv-tool-command-font": null,
+      "--cv-tool-output-font": null,
+      "--cv-tool-text-scale": null,
+      "--cv-tool-output-scale": null,
+      "--cv-tool-weight": null,
     });
     expect(chatDisplayVariables(DEFAULT_CHAT_DISPLAY)).toEqual(variables);
   });

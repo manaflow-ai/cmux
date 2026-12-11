@@ -2,8 +2,10 @@
 // reader left must not prevent visibility changes from reaching the chat now on screen.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
 import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
 
 const SESSION_A = "view-race-a";
 const SESSION_B = "view-race-b";
@@ -164,9 +166,12 @@ test("a stale attach cannot suppress view updates for the newly selected session
     () => socket as unknown as WebSocket,
   );
   try {
+    // The open's own attaches: since the 0-RTT open (#55175) it may send two, a guessed one with the
+    // handshake and the plain one when the handshake does not hold the guess. The held one is the next.
+    const opened = socket.attachCounts.get(SESSION_A) ?? 0;
     socket.holdA = true;
     const staleSelection = client.select(SESSION_A);
-    await socket.waitForAttach(SESSION_A, 2);
+    await socket.waitForAttach(SESSION_A, opened + 1);
     setVisibility("hidden");
     await client.select(SESSION_B);
 

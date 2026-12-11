@@ -3,6 +3,7 @@
 import { followBrowserTheme } from "../../guest/theme";
 import { setNativeHost } from "../native";
 import { installBrowserNavigation, type BrowserChatRoute } from "../../browser/routes";
+import { setBrowserSignInLink } from "../browserDevice";
 
 export function isBrowserPane(url: URL): boolean {
   return (
@@ -37,6 +38,8 @@ export function installBrowserHost(): void {
     history.replaceState(history.state, "", launch);
   }
   const endpoint = browserSocketURL(launch);
+  // The sign-in gate (BrowserSignIn.tsx) asks this daemon for the person's email code on the same link.
+  setBrowserSignInLink(token ? { endpoint: endpoint.href, token } : undefined);
   document.documentElement.dataset.cmuxBrowserPane = "";
   document.title = "cmux NEXT";
   followBrowserTheme();
@@ -44,7 +47,9 @@ export function installBrowserHost(): void {
     switch (method) {
       case "ready":
       case "handshake": {
+        // l10n-allow: the browser host's connect error, a developer/URL-context message surfaced in the dev console
         if (!window.isSecureContext) throw new Error("Open cmux over HTTPS or on localhost to connect this browser.");
+        // l10n-allow: the browser host's connect error, a developer/URL-context message surfaced in the dev console
         if (!token) throw new Error("Open the browser link from your cmux daemon to connect this tab.");
         const sessionId = new URL(location.href).searchParams.get("session") ?? undefined;
         return {
@@ -68,15 +73,16 @@ export function installBrowserHost(): void {
       case "cmux.page.heartbeat":
         return { rest: true };
       default:
+        // l10n-allow: the browser host's connect error, a developer/URL-context message surfaced in the dev console
         throw new Error(`This browser does not support ${method}.`);
     }
   });
-  // Back, Forward and in-page chat links select through the pane's own chat.select. The first
+  // Back, Forward and in-page chat links bind the pane to the addressed chat. The first
   // route rides the handshake's sessionId, so a route read before the pane mounts is not replayed.
   installBrowserNavigation(selectBrowserRoute);
 }
 
 function selectBrowserRoute(route: BrowserChatRoute | undefined): void {
-  const select = window.cmuxAcpmuxActions?.["chat.select"];
+  const select = window.cmuxAcpmuxActions?.["chat.adopt"];
   if (route && select) void Promise.resolve(select({ sessionId: route.session })).catch(() => undefined);
 }

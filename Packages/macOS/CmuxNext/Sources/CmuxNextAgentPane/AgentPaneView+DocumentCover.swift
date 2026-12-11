@@ -11,6 +11,7 @@ extension AgentPaneView {
     public func documentWillChange(_ change: PageDocumentChange) {
         switch change {
         case .reload:
+            recordReload(page?.takeReloadCause(), covered: reloadCover != nil || model.hasPainted)
             // The old document still draws until the new one commits: its picture now, kept by the cover when
             // it lands before the commit, and the last one meanwhile. With none, nothing covers a page that
             // still draws; its commit does.
@@ -28,14 +29,30 @@ extension AgentPaneView {
         }
     }
 
+    /// The page's last error boundary caught a render error (`pane.renderFailed`, webviews PaneBoundary.tsx). React
+    /// took the whole app down with it, so the document draws nothing (the window's wallpaper through a clear page) until
+    /// the boundary's retry reloads it, a second at first and longer on each failure in a row. That empty page was the
+    /// blank pane Leo saw, then the bare `location.reload()` (Leo, 2026-11-22: "the agent pane just blanked out entirely
+    /// yet again. i dont know what that was, some sort of ultra hard reload?"). The pane keeps its last frame over it
+    /// now (the loading state when it has none) until the reloaded document paints, as for every other new document;
+    /// the remembered frame is from before the failure (none is taken while a cover shows).
+    func pageRenderFailed() {
+        documentCoverLogger.error("agent pane page render failed; covering it session=\(self.model.sessionId ?? "none", privacy: .public) engine=\(self.engineName, privacy: .public)")
+        coverNewDocument(.renderFailed)
+    }
+
     /// Puts the cover over a page that drew before: its last frame when it has one of this size and look,
     /// else the loading state. `onlyWithPicture`: nothing without a picture (the old document still draws).
     func coverNewDocument(_ cause: AgentPaneDocumentCover.Cause, onlyWithPicture: Bool = false, afterCommit: Bool = false) {
         let cover = documentCover
         // A first document has the loading state; a crash notice says what happened; a web update's reload holds
         // its own picture of the chat (``AgentPaneView/reloadUnderCover(_:)``, cmux#50512) until the page drew.
-        guard model.hasPainted, loadingView.superview !== self, crashNotice == nil, reloadCover == nil else { return }
-        let place = topBar.pageFrame(in: bounds)
+        // A loading state that fades out after the first paint is already going: its fade removes it with nothing
+        // left over the new document, so that document gets the cover too.
+        let loadingStays = loadingView.superview === self && !loadingView.isLeaving
+        guard model.hasPainted, !loadingStays, crashNotice == nil, reloadCover == nil else { return }
+        // Over the page's web contents, which is what its picture shows (a Chromium page's view is a point taller).
+        let place = topBar.contentFrame(in: bounds)
         let picture = cover.picture(size: place.size, appearance: launchImageAppearance)
         if cover.isShown {
             // A fresh picture of the old document that landed before its reload committed replaces the older one.
@@ -117,8 +134,8 @@ extension AgentPaneView {
         if cover.heldPageAway {
             cover.heldPageAway = false
             if holdsPageAway {
-                holdsPageAway = false
                 pageContent.frame = topBar.pageFrame(in: bounds)
+                holdsPageAway = false
                 applyNativeRects()
                 needsLayout = true
                 page?.chromiumWindowMoved()
@@ -139,7 +156,7 @@ extension AgentPaneView {
                                                   "first_paint_ms": recovery.milliseconds, "picture": recovery.picture])
     }
 
-    /// The cover follows the page's place; a picture of another size gives way to the loading state.
+    /// The cover follows the page's web contents; a picture of another size gives way to the loading state.
     func layOutDocumentCover(_ place: NSRect) {
         let cover = documentCover
         guard cover.isShown, cover.view.superview === self else { return }
@@ -159,7 +176,7 @@ extension AgentPaneView {
         }
     }
 
-    /// Takes the page's picture (``pageImage()``) as the cover's last frame. Not of a page that has not drawn,
+    /// Takes the page's picture (``pageImage(for:)``) as the cover's last frame. Not of a page that has not drawn,
     /// one whose renderer ended (its picture is empty), one frozen (its thaw is work for nobody), one out of a
     /// window, or one under the cover (but for a reload asked for while the old document still draws).
     /// `fresh`: a reload was asked for, so the throttle does not apply; `done` runs when the picture was kept.
@@ -167,7 +184,7 @@ extension AgentPaneView {
         let cover = documentCover
         guard model.hasPainted, !cover.pageEnded, !pageIsFrozen, window != nil, !isHiddenOrHasHiddenAncestor, cover.documentsSince == 0,
               !cover.isShown || (fresh && cover.cause == .reload), cover.mayCapture(fresh: fresh) else { return }
-        let size = topBar.pageFrame(in: bounds).size
+        let size = topBar.contentFrame(in: bounds).size
         guard size.width > 0, size.height > 0 else { return }
         let appearance = launchImageAppearance
         let serial = cover.captureStarted()
@@ -175,7 +192,7 @@ extension AgentPaneView {
         Task { [weak self, weak cover] in
             guard let self, let cover else { return }
             let image: NSImage?
-            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage() }
+            if let take = cover.takePicture { image = await take(self) } else { image = await pageImage(for: .cover) }
             if cover.captureEnded(image, size: size, appearance: appearance, serial: serial) { done?() }
         }
     }

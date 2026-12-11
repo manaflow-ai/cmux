@@ -75,15 +75,15 @@ main() {
       echo "::error::regenerating the settings exports on ${at:0:12} failed" >&2
       return 1
     }
-    git fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "refs/heads/$branch" || {
+    git fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "refs/heads/$branch" || {
       echo "::error::cannot read $branch, so the settings exports made at ${at:0:12} are not known to be current" >&2
       return 1
     }
     tip="$(git rev-parse FETCH_HEAD)"
     # A diff or area read that fails counts as moved: it never proves the exports current.
     moved=1
-    if changed="$(git diff --name-only --no-renames "$at" "$tip")" && areas="$("$work/areas.sh" <<<"$changed")"; then
-      grep -qx 'settings=true' <<<"$areas" || moved=0
+    if changed="$(git diff --name-only --no-renames "$at" "$tip")" && areas="$("$work/areas.sh" < <(printf '%s\n' "$changed"))"; then
+      grep -qx 'settings=true' < <(printf '%s\n' "$areas") || moved=0
       # A settings-area move whose sources give the same source stamp at the tip as where the exports
       # were made, with the same regeneration, changed none of the exports' inputs (base-autofix-push.sh
       # judges it the same way). The stamp is derived from each tree, never committed. The checkout's

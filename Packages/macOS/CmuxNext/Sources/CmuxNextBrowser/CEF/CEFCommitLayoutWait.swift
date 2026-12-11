@@ -2,7 +2,7 @@ import AppKit
 import CmuxNextWakeups
 
 /// How a Chromium page that took its pane's next size ahead of a layout commit (a zoom, the close of a pane beside it)
-/// tells that it laid out at that size, on an engine with no resize fence (fork API 33 and older): the page's own
+/// tells that it laid out at that size with the resize fence off (the default; API 33 and older had none): its own
 /// animation frames, read by a script, and the display frames of its window, which bound the wait. Chromium shows its
 /// GPU output through a `CALayerHost` of the GPU process's context (`DisplayCALayerTree::GotCALayerFrame`), so no
 /// layer in this process carries the size of the frame it shows.

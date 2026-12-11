@@ -1,9 +1,10 @@
 // Session Info's Sources, drawn by the App (SourcesSection.tsx): what the chat read, five then View
-// all N. A file in the chat's folder opens in a tab; a link opens beside the chat, and a pull
-// request's menu also opens its diff (View diff).
+// all N. A file opens in a tab (one outside the chat's folders as a path chip opens it,
+// sourcesSectionModel.ts `openSourceFile`); a link opens as one in the chat does (sessionInfoLinks.ts),
+// and a pull request's menu also opens its diff (View diff).
 import type { Translate } from "../../i18n";
 import type { SummarySource, SummarySourceKind } from "../../summary/sessionSummary";
-import { SOURCES_SHOWN, scopedPath, sourceLabels } from "../sourcesSectionModel";
+import { SOURCES_SHOWN, sourceLabels, sourcePath } from "../sourcesSectionModel";
 import type { NativeInfoActions, NativeInfoRow, NativeInfoSection } from "./model";
 import { nativeExternalUrl, safeExternalUrl } from "./links";
 import { extraFolderName } from "../../extraFolders";
@@ -22,10 +23,11 @@ export type SourcesInput = {
   sources: readonly SummarySource[];
   /// The folders the chat sees beside its own (acpmux `additionalDirectories`), listed first.
   folders?: readonly string[];
-  /// The chat's folder: a file outside it does not open.
+  /// The chat's folder, which a relative file path is under.
   cwd?: string;
   onOpenFile?: (path: string) => unknown;
   onOpenBeside?: (url: string) => void;
+  onRemoveFolder?: (folder: string) => Promise<unknown> | unknown;
   failures?: Readonly<Record<string, string>>;
   /// Every source shows (`sessionInfoState.sourcesAll`).
   expanded: boolean;
@@ -39,21 +41,35 @@ export function sourcesSection(
   actions: NativeInfoActions,
   t: Translate,
 ): NativeInfoSection | undefined {
-  const { sources, cwd, onOpenFile, onOpenBeside, expanded, onExpandedChange } = input;
+  const { sources, cwd, onOpenFile, onOpenBeside, expanded, onExpandedChange, onRemoveFolder } = input;
   const openUrl = nativeExternalUrl(onOpenBeside);
   const folders = input.folders ?? [];
   if (sources.length + folders.length === 0) return undefined;
   const folds = sources.length > SOURCES_SHOWN;
   const shown = folds && !expanded ? sources.slice(0, SOURCES_SHOWN) : sources;
-  const folderRows = folders.map((folder): NativeInfoRow => ({
-    id: `folder:${folder}`,
-    symbol: "folder",
-    title: extraFolderName(folder),
-    help: folder,
-  }));
+  const folderRows = folders.map((folder): NativeInfoRow => {
+    const name = extraFolderName(folder);
+    return {
+      id: `folder:${folder}`,
+      symbol: "folder",
+      title: name,
+      help: folder,
+      ...(onRemoveFolder
+        ? {
+            buttons: [
+              {
+                label: t("composer.removeFolder", { name }),
+                symbol: "xmark",
+                action: actions.add(`sources.removeFolder:${folder}`, () => onRemoveFolder(folder)),
+              },
+            ],
+          }
+        : {}),
+    };
+  });
   const labels = sourceLabels(t, sources);
   const sourceRows = shown.map((source, index): NativeInfoRow => {
-    const path = source.kind === "file" ? scopedPath(source.label, cwd) : undefined;
+    const path = source.kind === "file" ? sourcePath(source.label, cwd) : undefined;
     const failure = path ? input.failures?.[path] : undefined;
     const row: NativeInfoRow = {
       id: source.image ? `image:${source.image.id}` : `${source.kind}:${source.url ?? source.label}`,

@@ -19,6 +19,7 @@ import {
   sendLabel,
   serverUrl,
   splitCommands,
+  stopId,
   type BackgroundCommand,
   type SessionInfoProcess,
 } from "../processes";
@@ -133,7 +134,7 @@ export function tasksSection(
           symbol: "link",
           action: actions.add(`tasks.openUrl:${server.id}:${url}`, () => openUrl(url)),
         });
-    if (input.onStopProcess)
+    if (input.onStopProcess && server.stoppable !== false)
       buttons.push(stop(server.id, server.command, input.onStopProcess, `tasks.stop:${server.id}`));
     rows.push({
       id: `server:${server.id}`,
@@ -155,6 +156,7 @@ export function tasksSection(
         ? undefined
         : "sessionInfo.tasks.noTerminal.remote";
     const onStop = input.onStopProcess;
+    const stopping = stopId(item);
     return {
       id: `command:${key}`,
       symbol: TASK_ICONS.command.native,
@@ -169,8 +171,8 @@ export function tasksSection(
           }
         : {}),
       help: why ? t(why) : item.command,
-      ...(item.state === "running" && item.processId && onStop
-        ? { buttons: [stop(item.processId, item.command, onStop, `tasks.stop:${item.processId}`)] }
+      ...(item.state === "running" && stopping && onStop
+        ? { buttons: [stop(stopping, item.command, onStop, `tasks.stop:${stopping}`)] }
         : {}),
     };
   };
@@ -245,7 +247,7 @@ export function tasksSection(
     id: "tasks",
     group: "running",
     title: t("summary.backgroundTasks"),
-    // The number of what runs, no word (as the page's head and Also here's count).
+    // The number of what runs, no word (as the page's head).
     ...(runningCount > 0 ? { meta: String(runningCount), metaTone: "running" as const } : {}),
     open: input.open,
     foldable: true,

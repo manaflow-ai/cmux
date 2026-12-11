@@ -19,7 +19,10 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-import workload_entrypoints
+import sys  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # this script's siblings, under `python3 -I` too
+import workload_entrypoints  # noqa: E402
 
 
 GUARD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci-guards.yml"
@@ -62,18 +65,21 @@ PATH_OWNERS = {
     ".github/runners.json": frozenset(("ci",)),
     # check-single-host-fallbacks.py (advisory in CI) reads every workflow's runs-on against this declaration.
     ".github/single-host-fallbacks.json": frozenset(("ci",)),
-    ".github/workflows/resolve-runners.yml": frozenset(("ci",)),
     ".github/workflows/ios-app-store.yml": frozenset(("ci",)),
     "cmux-next-ios/scripts/asc_ensure_signing.py": frozenset(("ci",)),
-    "scripts/ci/resolve_runners.py": frozenset(("ci",)),
     # test_runner_routing_table.py imports the routing check and reads every
     # workflow's runs-on against .github/runners.json.
     "scripts/ci/runner_routing_table.py": frozenset(("ci",)),
+    # hosted_light_policy.py (the light-job credential guard, out of the routing table for RFD 0106 R3)
+    # reads every workflow against .github/runners.json too.
+    "scripts/ci/hosted_light_policy.py": frozenset(("ci",)),
 
     # test_ci_upload_artifact_retention.py reads its allowlist.
     "tests/upload_artifact_retention_allowlist.json": frozenset(("ci",)),
+    # ... and the retention classes and their writer (hq#11721 row 8).
+    ".github/artifact-retention.json": frozenset(("ci",)),
+    "scripts/ci/artifact_retention.py": frozenset(("ci",)),
     ".github/workflows/ci-health-report.yml": frozenset(("ci",)),
-    ".github/workflows/ci-queue-janitor.yml": frozenset(("ci",)),
     ".github/workflows/required-checks-drift.yml": frozenset(("ci",)),
     # Many groups load the two reusable workflows with yaml.safe_load rather
     # than naming them in a `run:`, so every group observes an edit to them.
@@ -152,9 +158,6 @@ PATH_OWNERS = {
     "scripts/ci/nightly-sparkle-key.sh": frozenset(("release-notary",)),
     "scripts/ci/product_input_identity.py": frozenset(("preflight",)),
     "scripts/ci/ci_health_report.py": frozenset(("ci",)),
-    "scripts/ci/queue_janitor.py": frozenset(("ci",)),
-    # test_ci_starved_labels.py (ci) loads it by path; queue_janitor.py imports it.
-    "scripts/ci/starved_labels.py": frozenset(("ci",)),
     "scripts/ci/required_status_checks.py": frozenset(("ci",)),
     "scripts/ci/relocate_package_framework_rpaths.py": frozenset(("preflight",)),
     "scripts/ci/restore-app-host-test-product.sh": frozenset(("preflight",)),
@@ -177,7 +180,8 @@ PATH_OWNERS = {
     "scripts/swift_source_mask.py": frozenset(("preflight",)),
     # test_ci_reusable_workflow_permissions.py loads it; cmux.ci.guard runs that.
     "scripts/ci/check_reusable_workflow_permissions.py": frozenset(("ci",)),
-    "scripts/ci/require_swift_test_execution.py": frozenset(("app-host-execution",)),
+    "scripts/ci/require_swift_test_execution.py": frozenset(("app-host-execution", "ci")),
+    "scripts/ci/package-test-lane/swift_suite_outcomes.py": frozenset(("ci",)),
     "scripts/ci/run-swift-testing-suites.sh": frozenset(("app-host-execution",)),
     # run-swift-testing-suites.sh runs it.
     "scripts/ci/swift_package_submodules.py": frozenset(("app-host-execution",)),
@@ -186,6 +190,8 @@ PATH_OWNERS = {
     # The swift-package-tests lane; detect_ci_change_areas.py reads its package list.
     "scripts/ci/package-test-lane.sh": frozenset(("app-host-execution", "ci")),
     "scripts/ci/sanitize-xcode-source-packages-cache.py": frozenset(("preflight",)),
+    # tests/test_ci_pr_media_lint.py (ci) loads the warn-only lint by path.
+    "scripts/ci/pr_media_lint.py": frozenset(("ci",)),
     # detect_ci_change_areas.py imports this to decide the swift-package-tests
     # route, so the ci group's router tests observe an edit to it even though
     # no guard step names it in a `run:`.
@@ -216,7 +222,7 @@ ROUTING_POLICY_PATHS = frozenset({
     "scripts/ci/workload_entrypoints.py",
     "scripts/ci/cmux-workload-profiles.json",
     "tests/test_ci_change_areas.py",
-    "tests/test_ci_fork_runner_routing.py",
+    "tests/fork_runner_routing.py",
     "tests/test_ci_linux_guard_routing.py",
     "tests/test_ci_guard_workflow_structure.py",
 })

@@ -791,3 +791,136 @@ async fn a_program_notice_an_older_pass_opened_stops_counting_at_the_next_pass()
     assert_eq!(hub.surge_triage_pass(&s).await.unwrap(), PassEnd::Done);
     assert_eq!(need_you(&hub, &s), 0, "the pass counts it again under the rule");
 }
+
+/// RFD 0158 §16: three votes run, and only what two of them agree on is decided.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn consensus_runs_three_votes_and_keeps_the_majority() {
+    let (hub, _s) = chat(None).await;
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = calls.clone();
+    hub.set_surge_triager(Some(Arc::new(move |_| {
+        let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(["1 noise\n2 this", "1 noise\n2 handled", "1 this\n2 noise"][n % 3].to_owned())
+    })));
+    let list = vec![
+        triage::Held {
+            prompt_id: "p1".into(),
+            thread_id: "t1".into(),
+            from: "a".into(),
+            class: "fyi".into(),
+            text: "green".into(),
+            program: false,
+        },
+        triage::Held {
+            prompt_id: "p2".into(),
+            thread_id: "t2".into(),
+            from: "a".into(),
+            class: "fyi".into(),
+            text: "hmm".into(),
+            program: false,
+        },
+    ];
+    let batch = triage::batches("coord", list).remove(0);
+    let owners = Owners::default();
+    let kept = hub.surge_triage_voted(None, &batch, &owners, CONSENSUS_VOTES).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    assert_eq!(kept[0].as_ref().map(|d| d.category), Some(triage::Category::Noise));
+    assert_eq!(kept[1], None, "a three-way split stays held");
+    let one = hub.surge_triage_voted(None, &batch, &owners, 1).await;
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 4, "one vote is one call");
+    assert!(one.iter().all(Option::is_some));
+}
+
+#[test]
+fn consensus_is_off_unless_turned_on() {
+    let on = json!({"agents": {"harnessMagic": {"consensus": {"enabled": true}}}});
+    assert!(!consensus_enabled_with(None, None));
+    assert!(!consensus_enabled_with(Some(&json!({})), None));
+    assert!(consensus_enabled_with(Some(&on), None));
+    assert!(!consensus_enabled_with(Some(&on), Some("0")));
+    assert!(consensus_enabled_with(None, Some("1")));
+}
+
+/// The first pass reads every chat's subscriptions, which brings a cold-archived chat's log back
+/// (a large one: seconds of decode, hash and sync). That read runs off the runtime: a one-thread
+/// runtime keeps running its other tasks while the archive comes back (RFD 0124 R2).
+#[tokio::test(flavor = "current_thread")]
+async fn a_cold_chat_brought_back_for_the_subscriber_read_stalls_no_runtime() {
+    use crate::config::{Config, StoreMode};
+    use crate::store::REHYDRATE_PAUSES;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    struct Root(std::path::PathBuf);
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-surge-cold-{}", uuid::Uuid::now_v7())));
+    let old = format!("old-{}", uuid::Uuid::now_v7());
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
+    let mut cfg: Config = serde_json::from_value(cfg).unwrap();
+    cfg.store.mode = StoreMode::Local;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": old, "name": "an old chat",
+            "harness": "fake", "cwd": "/tmp", "status": "closed", "createdAt": 1,
+            "updatedAt": 2, "lastSeq": 2, "eventCount": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+        for seq in 1..=2u64 {
+            let msg = json!({"text": format!("question {seq} {}", "q".repeat(400))});
+            let record = EventRecord {
+                seq,
+                at: 1_000 + seq,
+                dir: "mux".into(),
+                kind: "user_message".into(),
+                msg,
+                host_seq: None,
+            };
+            store.append(&old, &record).unwrap();
+        }
+        store.close_log(&old);
+        store.flush().unwrap();
+    }
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root.0).unwrap());
+    hub.cold_archive_request(hub.resolve(&old).unwrap(), true).await.unwrap();
+    hub.set_surge_inbox(Some(true));
+    let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+    let s = hub.new_session(req).await.unwrap();
+    hub.set_surge_triager(Some(Arc::new(|_| Some("1 this".to_owned()))));
+    hub.surge_triage_due.lock().unwrap().insert(s.id.clone(), false);
+    hold(&hub, &s, "m1", "review", "result", "pick a base for #12");
+
+    // A task that counts every 5 ms it gets to run, and a pause that stands in a large
+    // archive's decode, counting how often that task ran meanwhile.
+    let ticks = Arc::new(AtomicU64::new(0));
+    let t = ticks.clone();
+    let ticker = tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            t.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (t, r) = (ticks.clone(), ran.clone());
+    let pause = move || {
+        let before = t.load(Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(500));
+        r.lock().unwrap().push(t.load(Ordering::SeqCst) - before);
+    };
+    assert!(hub.store.is_cold(&old), "the old chat is archived before the pass");
+    REHYDRATE_PAUSES.lock().unwrap().insert(old.clone(), Arc::new(pause));
+    let end = hub.surge_triage_pass(&s).await;
+    REHYDRATE_PAUSES.lock().unwrap().remove(&old);
+    ticker.abort();
+    end.unwrap();
+    let ran = ran.lock().unwrap().clone();
+    assert!(!ran.is_empty(), "the pass's subscriber read brought the cold chat back");
+    assert!(
+        ran.iter().all(|&n| n > 0),
+        "the runtime ran no task while a cold chat came back for the pass: {ran:?}"
+    );
+}

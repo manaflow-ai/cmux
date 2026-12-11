@@ -20,24 +20,24 @@ fn matches_at(pattern: &[char], text: &[char]) -> bool {
     let mut star: Option<(usize, usize, bool)> = None;
     while t < text.len() {
         if pattern.get(p) == Some(&'*') {
-            let double = pattern.get(p + 1) == Some(&'*');
-            p += if double { 2 } else { 1 };
+            let double = pattern.get(p.saturating_add(1)) == Some(&'*');
+            p = p.saturating_add(if double { 2 } else { 1 });
             star = Some((p, t, double));
             continue;
         }
         if let Some(c) = pattern.get(p)
             && (*c == '?' || text.get(t) == Some(c))
         {
-            p += 1;
-            t += 1;
+            p = p.saturating_add(1);
+            t = t.saturating_add(1);
             continue;
         }
         match star {
             // A single star never swallows a '/'.
             Some((sp, st, double)) if double || text.get(st) != Some(&'/') => {
-                star = Some((sp, st + 1, double));
+                star = Some((sp, st.saturating_add(1), double));
                 p = sp;
-                t = st + 1;
+                t = st.saturating_add(1);
             }
             _ => return false,
         }
@@ -46,19 +46,5 @@ fn matches_at(pattern: &[char], text: &[char]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::matches;
-
-    #[test]
-    fn segment_and_tree_stars() {
-        assert!(matches("cmux-tui/crates/acpmux/**", "cmux-tui/crates/acpmux/src/hub/inbox.rs"));
-        assert!(matches("cmux-tui/crates/acpmux/**", "cmux-tui/crates/acpmux"));
-        assert!(!matches("cmux-tui/crates/acpmux/**", "cmux-tui/crates/acpmux-core/src/lib.rs"));
-        assert!(matches("cmux-tui/crates/*/Cargo.toml", "cmux-tui/crates/acpmux/Cargo.toml"));
-        assert!(!matches("cmux-tui/crates/*/Cargo.toml", "cmux-tui/crates/a/b/Cargo.toml"));
-        assert!(matches("label:forum*", "label:Forum-hosted"));
-        assert!(matches("?ebviews/**", "webviews/src/x.tsx"));
-        assert!(!matches("label:forum", "label:forums"));
-        assert!(matches("**", "anything/at/all"));
-    }
-}
+#[path = "glob_tests.rs"]
+mod tests;

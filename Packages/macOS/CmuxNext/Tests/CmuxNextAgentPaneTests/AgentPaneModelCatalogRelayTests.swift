@@ -25,13 +25,15 @@ struct AgentPaneModelCatalogRelayTests {
         #expect(await transport.send(connection: id, frames: [#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#]) == nil)
         let sent = { server.peers.first?.frames.filter { $0.contains(#""method":"\#(method)""#) } ?? [] }
 
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: method, params: #"{"url":"https://x"}"#)]) != nil,
-                "a param the pane never sends")
-        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, method: method, params: #"{"url":"https://x"}"#)]) == nil,
+                "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":2"#)
+        #expect(sent().count == 1 && sent().allSatisfy { !$0.contains("https://x") },
+                "a refused frame or a dropped param reached acpmux: \(sent())")
 
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, method: method)]) == nil)
         _ = await inbox.frame(containing: #""id":3"#)
-        #expect(sent().count == 1, "\(sent())")
+        #expect(sent().count == 2, "\(sent())")
     }
 
     @Test(arguments: ["catalog.get", "catalog.refresh"])

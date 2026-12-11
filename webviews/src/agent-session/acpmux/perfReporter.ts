@@ -1,29 +1,37 @@
 // The chat page's half of the live perf commentator (acpmux perf_watch.rs; Leo, 2026-11-18: "just
 // some sort of watcher that doesn't really affect anything, but it's just like, okay, it's timing
-// this, it's timing that"). The daemon judges every number against its budgets and writes the
-// notes; the page only measures what only it sees and reports it, once a second, as
-// `_acpmux/perf {op:"report"}`:
+// this, it's timing that"). The daemon judges numbers against budgets and writes the notes; the
+// page reports only what it alone sees, once a second, as `_acpmux/perf {op:"report"}`:
 //
 // - renders per component since the last report (perf.ts `renders`, perfRender.ts),
-// - long frames (>= 50 ms) from the engine's `long-animation-frame` or `longtask` entries, else the
-//   flicker log's frame watch (flickerLog.ts, which times frames past 100 ms),
-// - layout shifts (`layout-shift` entries), each said as after the first paint or not,
-// - bytes per method the page's socket carried (wire.ts), the watch's own requests left out,
-// - spans the page owns: a new chat (handshake to first token), the page load (navigation to
-//   first paint), a workspace switch (the page shown again to a settled transcript), each send (its
-//   Enter to the frame that paints the sent row and the agent's reserved turn, to its first token,
-//   and the layout shifts over it) and a chat switch in the page (the pick to the frame that paints
-//   the new chat's rows). Leo, 2026-11-25: "when you press enter, the stuff should just start
-//   playing. we dont need to wait/get blocked by anything on rendering."
+// - long frames (>= 50 ms) from `long-animation-frame` or `longtask`, else flickerLog.ts's frame
+//   watch (frames past 100 ms),
+// - layout shifts (`layout-shift`), flagged as after first paint or not,
+// - bytes per method on the page's socket (wire.ts), excluding the watch's own requests,
+// - spans: new chat (handshake to first token), page load (navigation to first paint), workspace
+//   switch (page shown to settled transcript), each send (Enter to the frame painting the sent row
+//   and the reserved agent turn, to first token, plus shifts over it) and chat switch (pick to
+//   the frame painting the new chat's rows). Leo, 2026-11-25: "when you press enter, the stuff
+//   should just start playing. we dont need to wait/get blocked by anything on rendering."
 //
-// Off by default, and off costs nothing: no observer, timer or listener is registered until the
-// daemon says the watch is on (one `status` read when the page first connects, the Inspector's
-// Perf tab, or a report's answer), and all of them go when it says off.
+// Off by default and free when off: no observer, timer or listener exists until the daemon says
+// the watch is on (one `status` read on first connect, the Inspector's Perf tab, or a report's
+// answer); all go when it says off.
 
-import { acpmuxPerf, type AcpmuxPerf, type AgentMark, type PerfSendMark, type PerfTransport } from "./perf";
+import {
+  acpmuxPerf,
+  keyDroppedFrames,
+  percentile,
+  typingFrameInterval,
+  type AcpmuxPerf,
+  type AgentMark,
+  type TypingSample,
+  type PerfSendMark,
+  type PerfTransport,
+} from "./perf";
 import { acpWire, type AcpWireLog, type WireEntry } from "./wire";
+import { cssEscape } from "../../cssEscape";
 
-/** Sends one `_acpmux/perf` request (the page's client, direct.ts `perf`). */
 export type PerfSend = (params: Record<string, unknown>) => Promise<unknown>;
 
 export type PerfPart = { name: string; startMs: number; ms: number };
@@ -49,43 +57,40 @@ export type PerfReport = {
 
 /** How often a report goes while the watch is on. */
 export const REPORT_EVERY_MS = 1_000;
-/** While on, an empty report goes at least this often, so a page with nothing to say still hears an `off`
- * from another client (`cmux debug perf off`). */
+/** While on, an empty report goes at least this often, so a quiet page still hears `off` from another client. */
 export const HEARTBEAT_EVERY_MS = 5_000;
-/** While off, a page shown again asks the daemon at most this often whether the watch was turned on
- * elsewhere (`cmux debug perf on`): one status read, never a timer. */
+/** While off, a page shown again checks at most this often whether the watch was turned on elsewhere (one status read, no timer). */
 export const RECHECK_EVERY_MS = 10_000;
 /** A frame at least this long is reported (the daemon's `frame` budget is 50 ms). */
 export const LONG_FRAME_REPORT_MS = 50;
-/** Held between reports at most, each list; older items go first. */
+/** Cap per list between reports; oldest go first. */
 const HELD_CAP = 256;
-/** A send's rows not painted this long after its start are reported unpainted. */
+/** A send's rows unpainted this long after its start are reported unpainted. */
 export const SEND_PAINT_MAX_MS = 5_000;
 /** A send with no first token this long after its start goes out without one. */
 export const SEND_TOKEN_MAX_MS = 120_000;
-/** A send's shifts are counted until this long after its first token, and at least SEND_SHIFT_MIN_MS from its start. */
+/** Shifts count until this long after the first token, and at least SEND_SHIFT_MIN_MS from the start. */
 export const SEND_SHIFT_AFTER_TOKEN_MS = 1_000; // motion-allow: a measurement window, not an animation
 export const SEND_SHIFT_MIN_MS = 5_000; // motion-allow: a measurement window, not an animation
 /** Sends timed at once, at most (the oldest goes out as it is). */
 const SENDS_CAP = 8;
-/** A chat switch whose rows are not painted this long after the pick is reported unpainted. */
+/** A chat switch unpainted this long after the pick is reported unpainted. */
 export const CHAT_SWITCH_MAX_MS = 5_000;
-/** Reports that failed in a row before the reporter stops (the page lost its daemon for good). */
+/** Consecutive failed reports before the reporter stops (daemon lost for good). */
 const FAILURES_TO_STOP = 30;
-/** Frames a workspace switch waits for its transcript to settle before it is reported unsettled. */
+/** Frames a workspace switch waits for a settled transcript before it is reported unsettled. */
 const SWITCH_MAX_FRAMES = 300;
 /** Quiet frames in a row that make a transcript settled. */
 const SETTLED_FRAMES = 2;
-/** The page-load span goes once its marks are all in, or this long after its first paint. */
+/** The page-load span goes once all marks are in, or this long after first paint. */
 const PAGE_LOAD_WAIT_MS = 2_000;
 /** A page load older than this when the watch turns on is not reported. */
 const PAGE_LOAD_MAX_AGE_MS = 60_000;
-/** The watch's own requests are not counted as the page's data. */
 const OWN_METHOD = "_acpmux/perf";
 
 const round = (ms: number) => Math.round(ms * 10) / 10;
 
-/// Consecutive marks as parts: each part runs from the mark before it to its own, named by its own.
+/// Consecutive marks as parts: each runs from the previous mark to its own, named by it.
 function partsOf(marks: readonly (readonly [name: string, at: number])[], start: number): PerfPart[] {
   const parts: PerfPart[] = [];
   let previous = start;
@@ -97,11 +102,10 @@ function partsOf(marks: readonly (readonly [name: string, at: number])[], start:
 }
 
 /**
- * The new-chat span from a page's agent marks (perf.ts, `performance.now()` clock): handshake,
- * composer ready, the first prompt sent and the first token. Only a chat whose first token came
- * after its first prompt is a new chat (a chat opened with a reply already in its history marks its
- * first token as it draws it). The person's own time between the composer being ready and their
- * send is not the app's: it is left out of the total and said as `waitedMs`.
+ * The new-chat span from agent marks (perf.ts, `performance.now()`): handshake, composer ready,
+ * first prompt sent, first token. Only a first token after the first prompt counts (a chat opened
+ * with a reply in history marks it while drawing). The person's time between composer ready and
+ * send is not the app's: left out of the total, reported as `waitedMs`.
  */
 export function newChatSpan(marks: Partial<Record<AgentMark, number>>): PerfSpan | undefined {
   const { handshakeStart, handshakeReady, composerReady, promptSent, firstToken } = marks;
@@ -112,19 +116,24 @@ export function newChatSpan(marks: Partial<Record<AgentMark, number>>): PerfSpan
   if (composerReady !== undefined && composerReady <= promptSent) before.push(["composer ready", composerReady]);
   before.sort((left, right) => left[1] - right[1]);
   const ready = before.at(-1)?.[1] ?? handshakeStart;
-  // A prompt sent before the page was ready (a queued send) waited on the app, not the person.
+  // A prompt sent before the page was ready (queued) waited on the app, not the person.
   const waited = before.length ? Math.max(0, promptSent - ready) : 0;
   const parts = partsOf(before, handshakeStart);
   const readyMs = Math.max(0, ready - handshakeStart);
   const sendToToken = Math.max(0, firstToken - promptSent);
   if (!before.length) {
-    // No ready marks: the span runs from the handshake to the first token as it came.
+    // No ready marks: span runs from handshake to first token.
+    // l10n-allow: perf-report span names, a developer metric
     parts.push({ name: "prompt sent", startMs: 0, ms: round(Math.max(0, promptSent - handshakeStart)) });
+    // l10n-allow: perf-report span names, a developer metric
     parts.push({ name: "first token", startMs: round(promptSent - handshakeStart), ms: round(sendToToken) });
+    // l10n-allow: perf-report span names, a developer metric
     return { name: "new chat", budget: "chat.first_token", ms: round(firstToken - handshakeStart), parts };
   }
+  // l10n-allow: perf-report span names, a developer metric
   parts.push({ name: "first token", startMs: round(readyMs), ms: round(sendToToken) });
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "new chat",
     budget: "chat.first_token",
     ms: round(readyMs + sendToToken),
@@ -133,7 +142,7 @@ export function newChatSpan(marks: Partial<Record<AgentMark, number>>): PerfSpan
   };
 }
 
-/// The page-load marks, in the order a page goes through them, with the names the span says.
+/// Page-load marks in order, with the span's names.
 const PAGE_LOAD_MARKS: readonly (readonly [key: string, name: string])[] = [
   ["connectStart", "connect start"],
   ["connected", "connected"],
@@ -143,10 +152,9 @@ const PAGE_LOAD_MARKS: readonly (readonly [key: string, name: string])[] = [
 ];
 
 /**
- * The page-load span from the page's launch timeline (perf.ts `launchTimeline`, wall clock): from
- * the navigation (`page_origin_epoch_ms`) to its first paint, with each launch mark as a part.
- * Undefined until the page painted. Marks after the paint (a first event that came after a kept
- * copy painted) are still parts; the total is the paint.
+ * The page-load span from the launch timeline (perf.ts `launchTimeline`, wall clock): navigation
+ * (`page_origin_epoch_ms`) to first paint, each launch mark a part. Undefined until painted.
+ * Marks after the paint still count as parts; the total is the paint.
  */
 export function pageLoadSpan(timeline: Record<string, number>): PerfSpan | undefined {
   const origin = timeline.page_origin_epoch_ms;
@@ -157,6 +165,7 @@ export function pageLoadSpan(timeline: Record<string, number>): PerfSpan | undef
     return at === undefined ? [] : [[name, at] as const];
   }).sort((left, right) => left[1] - right[1]);
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "page load",
     budget: "page.load",
     ms: round(Math.max(0, painted - origin)),
@@ -164,12 +173,12 @@ export function pageLoadSpan(timeline: Record<string, number>): PerfSpan | undef
   };
 }
 
-/** Whether the page-load marks are all in (so its span is whole). */
+/** Whether all page-load marks are in. */
 export function pageLoadComplete(timeline: Record<string, number>): boolean {
   return PAGE_LOAD_MARKS.every(([key]) => timeline[`${key}_epoch_ms`] !== undefined);
 }
 
-/** The workspace-switch span: the page shown at `visible`, its first frame, its transcript settled. */
+/** Workspace-switch span: shown at `visible`, first frame, transcript settled. */
 export function workspaceSwitchSpan(
   visible: number,
   firstFrame: number,
@@ -177,6 +186,7 @@ export function workspaceSwitchSpan(
   isSettled: boolean,
 ): PerfSpan {
   const span: PerfSpan = {
+    // l10n-allow: perf-report span names, a developer metric
     name: "workspace switch",
     budget: "workspace.switch",
     ms: round(Math.max(0, settled - visible)),
@@ -192,31 +202,73 @@ export function workspaceSwitchSpan(
   return span;
 }
 
-/** One send as the reporter times it (`PerfReporter.sendStarted`), on `performance.now()`'s clock. */
+/** Max keys a key-to-paint span carries times for (a second of fast typing is ~10). */
+const KEY_PAINT_KEYS = 64;
+/** A key whose frame-after mark has not come this long after its paint is reported without it (a hidden page). */
+const KEY_NEXT_FRAME_WAIT_MS = 1_000;
+
+/**
+ * Typing since the last report as one span (Leo: "we need typing in the gui to be fast too and
+ * smootha nd stuff"): each key from keydown to after its frame (perf.ts composer key listener:
+ * one rAF, then a post-paint task). Total is the slowest key, judged against `composer.key_paint`;
+ * parts are its stages. `detail` has every key's paint time (for p50/p95/p99 across reports),
+ * dropped frames (`keyDroppedFrames`) and prompt length. Undefined with no keys.
+ */
+export function keyPaintSpan(
+  samples: readonly TypingSample[],
+  nominal = typingFrameInterval(samples),
+): PerfSpan | undefined {
+  if (!samples.length) return undefined;
+  const slowest = samples.reduce((worst, sample) => (sample.paint > worst.paint ? sample : worst));
+  const stages: [string, number][] = [];
+  if (slowest.listener !== undefined) stages.push(["listener", slowest.listener]);
+  if (slowest.work !== undefined) stages.push(["edit", slowest.work]);
+  stages.push(["frame", slowest.frame], ["paint", slowest.paint]);
+  const sorted = samples.map((sample) => sample.paint).sort((a, b) => a - b);
+  return {
+    // l10n-allow: perf-report span names, a developer metric
+    name: "key to paint",
+    budget: "composer.key_paint",
+    ms: round(slowest.paint),
+    parts: partsOf(stages, 0),
+    detail: {
+      keys: samples.length,
+      p50Ms: round(percentile(sorted, 0.5)),
+      p95Ms: round(percentile(sorted, 0.95)),
+      p99Ms: round(percentile(sorted, 0.99)),
+      droppedFrames: samples.reduce((total, sample) => total + keyDroppedFrames(sample, nominal), 0),
+      frameIntervalMs: round(nominal),
+      chars: samples.reduce((most, sample) => Math.max(most, sample.chars ?? 0), 0),
+      paintMs: samples.slice(-KEY_PAINT_KEYS).map((sample) => round(sample.paint)),
+    },
+  };
+}
+
+/** One send as timed by `PerfReporter.sendStarted`, on `performance.now()`. */
 export type SendTiming = PerfSendMark & {
-  /** After the paint of the first frame that drew the sent row; the frame's own number. */
+  /** After the paint of the first frame drawing the sent row; that frame's number. */
   userAt?: number;
   userFrame?: number;
-  /** After the paint of the first frame that drew a row after it: the agent's reserved turn. */
+  /** After the paint of the first frame drawing a row after it (the agent's reserved turn). */
   reservedAt?: number;
   reservedFrame?: number;
-  /** After the paint of the first frame after the send's first agent text. */
+  /** After the paint of the first frame after the first agent text. */
   tokenAt?: number;
-  /** The first agent text came (its frame not painted yet). */
+  /** The first agent text came (frame not yet painted). */
   tokenSeen?: boolean;
   shifts: number;
   inputShifts: number;
   shiftScore: number;
   shiftWhat: string[];
-  /** Whether the engine reports layout shifts at all (WebKit does not: `shifts` is then null). */
+  /** Whether the engine reports layout shifts (WebKit does not: `shifts` is then null). */
   shiftsObserved: boolean;
 };
 
 /**
- * The per-send span: the Enter to the frame that paints both the sent row and the agent's reserved
- * turn (budget `chat.send_paint`), with the first token as a part and in `detail.firstTokenMs`, and
- * the layout shifts from the Enter to a second after the first token (at least 5 s). A send whose
- * reserved turn never painted is timed to its row; one whose row never painted, to SEND_PAINT_MAX_MS.
+ * The per-send span: Enter to the frame painting both the sent row and the reserved agent turn
+ * (budget `chat.send_paint`), first token as a part and in `detail.firstTokenMs`, plus layout
+ * shifts from Enter to 1 s after the first token (at least 5 s). Reserved turn never painted: timed
+ * to the row; row never painted: SEND_PAINT_MAX_MS.
  */
 export function sendSpan(send: SendTiming): PerfSpan {
   const marks: [string, number][] = [];
@@ -252,12 +304,12 @@ export function sendSpan(send: SendTiming): PerfSpan {
   };
 }
 
-/** One chat switch in the page (`PerfReporter.chatSwitched`). */
+/** One in-page chat switch (`PerfReporter.chatSwitched`). */
 export type ChatSwitchTiming = {
   start: number;
   sessionId: string;
   transport: () => PerfTransport;
-  /** The row ids drawn when the pick came: the new chat's rows are the first frame with none of them. */
+  /** Row ids drawn at the pick; the new chat's rows are the first frame with none of them. */
   before: Set<string>;
   frames: number;
   paintFrame?: number;
@@ -268,12 +320,13 @@ export type ChatSwitchTiming = {
   handle?: unknown;
 };
 
-/** The chat-switch span: the pick to after the paint of the frame that draws the new chat's rows (budget `chat.switch_paint`). */
+/** Chat-switch span: pick to after the paint of the frame drawing the new chat's rows (budget `chat.switch_paint`). */
 export function chatSwitchSpan(state: ChatSwitchTiming, end: number): PerfSpan {
   const painted = state.paintedAt ?? end;
   const marks: [string, number][] = [["rows painted", painted]];
   if (state.settledAt !== undefined) marks.push(["settled", Math.max(painted, state.settledAt)]);
   return {
+    // l10n-allow: perf-report span names, a developer metric
     name: "chat switch",
     budget: "chat.switch_paint",
     ms: round(Math.max(0, painted - state.start)),
@@ -287,9 +340,9 @@ export function chatSwitchSpan(state: ChatSwitchTiming, end: number): PerfSpan {
   };
 }
 
-/** What a frame of the page draws, for the send and chat-switch spans (the page's own DOM). */
+/** What a frame draws, for send and chat-switch spans (the page's DOM). */
 export type PerfProbe = {
-  /** Whether the frame draws the row `rowId`, and a transcript row after it (the agent's reserved turn). */
+  /** Whether the frame draws row `rowId` and a transcript row after it (the reserved turn). */
   sendRows: (rowId: string) => { user: boolean; reserved: boolean };
   /** The transcript row ids drawn now. */
   rowIds: () => string[];
@@ -300,7 +353,7 @@ const ROW_SELECTOR = ".acpmux-row[data-row-id]";
 function domProbe(): PerfProbe {
   return {
     sendRows: (rowId) => {
-      const user = document.querySelector(`${ROW_SELECTOR}[data-row-id="${CSS.escape(rowId)}"]`);
+      const user = document.querySelector(`${ROW_SELECTOR}[data-row-id="${cssEscape(rowId)}"]`);
       if (!user) return { user: false, reserved: false };
       let reserved = false;
       for (const row of document.querySelectorAll(ROW_SELECTOR)) {
@@ -316,7 +369,7 @@ function domProbe(): PerfProbe {
   };
 }
 
-/** Runs `run` after the current frame's paint (a posted message from inside its frame callback). */
+/** Runs `run` after the current frame's paint (posted message from its frame callback). */
 function afterPaintBrowser(run: () => void): void {
   const channel = new MessageChannel();
   channel.port1.onmessage = () => {
@@ -326,7 +379,7 @@ function afterPaintBrowser(run: () => void): void {
   channel.port2.postMessage(0);
 }
 
-/** Bytes per method of the wire entries after `afterSeq`, the watch's own left out, largest first. */
+/** Bytes per method of wire entries after `afterSeq`, excluding the watch's own, largest first. */
 export function bytesByMethod(entries: readonly WireEntry[], afterSeq: number): { label: string; bytes: number }[] {
   const sums = new Map<string, number>();
   for (const entry of entries) {
@@ -342,9 +395,9 @@ export function bytesByMethod(entries: readonly WireEntry[], afterSeq: number): 
 }
 
 /**
- * Renders per component since `last` (both perf.ts `renders` counts). A transcript row's own mount
- * (`mount:<id>`) is not a re-render; its remounts (`remount:<id>`) are counted together as
- * `row remount`. A count below its last one was reset meanwhile (a debug bench): all of it is new.
+ * Renders per component since `last` (perf.ts `renders` counts). A row's first mount (`mount:<id>`)
+ * is not a re-render; remounts (`remount:<id>`) sum as `row remount`. A count below its last was
+ * reset (debug bench): all of it is new.
  */
 export function renderDelta(
   current: ReadonlyMap<string, number>,
@@ -362,7 +415,7 @@ export function renderDelta(
   return out;
 }
 
-/** A shifted node, said as its tag and first class: no text of the chat. */
+/** A shifted node as tag and first class: no chat text. */
 function describeNode(node: unknown): string {
   const element = node as { tagName?: string; classList?: { item(index: number): string | null } } | null;
   if (!element?.tagName) return "";
@@ -372,7 +425,7 @@ function describeNode(node: unknown): string {
 
 type Observe = (type: string, onEntries: (entries: PerformanceEntry[]) => void) => (() => void) | undefined;
 
-/** The engine's observer for `type`, or undefined where it has none. */
+/** The engine's observer for `type`, or undefined if none. */
 const observeEngine: Observe = (type, onEntries) => {
   const Observer = (globalThis as { PerformanceObserver?: typeof PerformanceObserver }).PerformanceObserver;
   if (!Observer?.supportedEntryTypes?.includes(type)) return undefined;
@@ -423,7 +476,7 @@ type Switch = { visible: number; firstFrame?: number; quiet: number; frames: num
 
 /** The page's reporter; one per page (`perfReporter`). */
 export class PerfReporter {
-  /** Whether the daemon said the watch is on (and so this page measures and reports). */
+  /** Whether the daemon said the watch is on. */
   on = false;
   /** The page's name in the daemon's notes. */
   page = "chat";
@@ -438,6 +491,7 @@ export class PerfReporter {
   private wasEnabled = false;
   private lastRenders = new Map<string, number>();
   private lastWireSeq = 0;
+  private lastTyping = 0;
   private lastReportAt = 0;
   private frames: number[] = [];
   private shifts: LayoutShiftReport[] = [];
@@ -458,8 +512,8 @@ export class PerfReporter {
   constructor(private readonly env: PerfReporterEnv = browserEnv()) {}
 
   /**
-   * The page's client connected: `send` reaches the daemon from now on. The first call asks the
-   * daemon once whether the watch is on; off, nothing else runs.
+   * The client connected: `send` reaches the daemon. The first call asks once whether the watch is
+   * on; off, nothing else runs.
    */
   attach(send: PerfSend): void {
     this.send = send;
@@ -479,7 +533,7 @@ export class PerfReporter {
     );
   }
 
-  /** Whether the watch is on, as the daemon last said (the Perf tab's switch, a report's answer). */
+  /** Whether the watch is on, as the daemon last said (Perf tab switch, report answer). */
   setOn(on: boolean): void {
     if (on === this.on) return;
     if (on) this.start();
@@ -497,18 +551,19 @@ export class PerfReporter {
     if (this.on) this.disturbed = true;
   }
 
-  /** A long frame the flicker log's frame watch timed (flickerLog.ts), when the engine reports none. */
+  /** A long frame from flickerLog.ts's frame watch, used when the engine reports none. */
   longFrame(ms: number): void {
     if (this.on && !this.ownFrames) this.hold(this.frames, Math.round(ms));
   }
 
-  /** The report due now, or undefined when nothing happened since the last one. */
+  /** The report due now, or undefined if nothing happened since the last. */
   buildReport(): PerfReport | undefined {
     const { perf, wire, now } = this.env;
     const at = now();
     const windowMs = Math.max(1, Math.round(at - this.lastReportAt));
     this.lastReportAt = at;
     this.collectPageLoad();
+    this.collectTyping();
     const renders = renderDelta(perf.renders, this.lastRenders);
     this.lastRenders = new Map(perf.renders);
     const entries = wire.entries();
@@ -536,7 +591,7 @@ export class PerfReporter {
     return empty ? undefined : report;
   }
 
-  /** An empty report: it says nothing, and its answer tells a quiet page that the watch went off. */
+  /** An empty report: says nothing; its answer tells a quiet page the watch went off. */
   private heartbeat(): PerfReport {
     return {
       op: "report",
@@ -550,7 +605,7 @@ export class PerfReporter {
     };
   }
 
-  /** One report; skipped while the last one is still out (its items wait for the next). */
+  /** One report; skipped while the last is still out (items wait for the next). */
   tick(): void {
     if (!this.on) return;
     this.flushSends();
@@ -585,6 +640,7 @@ export class PerfReporter {
     perf.switchListener = (sessionId, at, transport) => this.chatSwitched(sessionId, at, transport);
     this.lastRenders = new Map(perf.renders);
     this.lastWireSeq = wire.entries().at(-1)?.seq ?? 0;
+    this.lastTyping = perf.typingPushed;
     this.lastReportAt = now();
     this.lastSentAt = now();
     this.failures = 0;
@@ -637,6 +693,25 @@ export class PerfReporter {
     this.hold(this.spans, span);
   }
 
+  /// Keys typed since the last report, up to the first whose frame-after mark is still due.
+  private collectTyping(): void {
+    const { perf, wall } = this.env;
+    const fresh = perf.typingAfter(this.lastTyping);
+    if (!fresh.length) return;
+    const now = wall();
+    let ready = 0;
+    while (
+      ready < fresh.length &&
+      (fresh[ready]!.next_frame_ms !== undefined ||
+        now - (fresh[ready]!.paint_epoch_ms ?? Number.NEGATIVE_INFINITY) >= KEY_NEXT_FRAME_WAIT_MS)
+    )
+      ready += 1;
+    // Keys the ring dropped before this report are skipped, not waited for.
+    this.lastTyping = perf.typingPushed - (fresh.length - ready);
+    const span = keyPaintSpan(fresh.slice(0, ready));
+    if (span) this.hold(this.spans, span);
+  }
+
   private collectPageLoad(): void {
     if (this.pageLoadDone) return;
     const timeline = this.env.perf.launchTimeline();
@@ -678,12 +753,12 @@ export class PerfReporter {
     }
   }
 
-  /// The page was shown or hidden (flickerLog.ts's `visibilitychange`, the page's one listener). Shown
-  /// again (a workspace or tab with this chat came forward): time it to its first
-  /// frame and to the first SETTLED_FRAMES frames in a row with no transcript replace and no shift.
+  /// Page shown or hidden (flickerLog.ts's `visibilitychange`, the page's one listener). Shown
+  /// again: time it to its first frame and to the first SETTLED_FRAMES frames in a row with no
+  /// transcript replace or shift.
   visibilityChanged(visible: boolean): void {
     if (!this.on) {
-      // Off here: the watch may have been turned on by another client since; ask again, at most every RECHECK_EVERY_MS.
+      // Off: another client may have turned it on; ask again, at most every RECHECK_EVERY_MS.
       if (visible && this.checked && this.env.now() - this.lastStatusAt >= RECHECK_EVERY_MS) this.askStatus();
       return;
     }
@@ -714,7 +789,7 @@ export class PerfReporter {
     state.handle = this.env.frame(step);
   }
 
-  /// A send started (perf.ts `markSend`): time its rows' first paint frame by frame, its first token and its shifts.
+  /// A send started (perf.ts `markSend`): time its rows' first paint per frame, first token and shifts.
   sendStarted(mark: PerfSendMark): void {
     if (!this.on) return;
     if (this.sends.length >= SENDS_CAP) this.emitSend(this.sends.shift()!);
@@ -729,7 +804,7 @@ export class PerfReporter {
     this.watchSendFrames();
   }
 
-  /// Agent text came (perf.ts `markToken`): each send still waiting for its first token gets it, as painted.
+  /// Agent text came (perf.ts `markToken`): each send awaiting a first token gets it, as painted.
   tokenCame(at: number): void {
     const waiting = this.sends.filter((send) => !send.tokenSeen && send.start <= at);
     if (!waiting.length) return;
@@ -792,7 +867,7 @@ export class PerfReporter {
     }
   }
 
-  /// Sends whose span is whole (first token painted and its shift window past, or past SEND_TOKEN_MAX_MS) go out.
+  /// Sends with a whole span (first token painted and shift window past, or past SEND_TOKEN_MAX_MS) go out.
   flushSends(): void {
     if (!this.sends.length) return;
     const now = this.env.now();
@@ -816,8 +891,8 @@ export class PerfReporter {
     this.sends = [];
   }
 
-  /// Another chat was picked in this page (perf.ts `markChatSwitch`): time it to the first frame that
-  /// draws none of the rows drawn at the pick, after its paint, then to two quiet frames.
+  /// Another chat picked in this page (perf.ts `markChatSwitch`): time it to the first frame after
+  /// paint drawing none of the rows drawn at the pick, then to two quiet frames.
   chatSwitched(sessionId: string, at: number, transport: () => PerfTransport): void {
     if (!this.on) return;
     const probe = this.env.probe;

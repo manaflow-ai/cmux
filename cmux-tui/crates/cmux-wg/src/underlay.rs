@@ -119,6 +119,16 @@ pub trait Underlay: Send + 'static {
         self.send(datagram);
     }
 
+    /// Send one data datagram of a class Braid duplicates
+    /// (`cmux_braid_class::Class::duplicates`, RFD 0164 class 0): a carrier
+    /// with several live paths sends one copy on each of the best two, and
+    /// the far end keeps the first (WireGuard's replay window drops the
+    /// other). Repair data never comes here, only the datagram itself. The
+    /// default sends it once, as [`send_classified`](Underlay::send_classified).
+    fn send_duplicated(&mut self, datagram: &[u8], priority: Priority) {
+        self.send_classified(datagram, priority);
+    }
+
     /// Send one liveness datagram (`WgDatagramSocket::send_liveness`): a
     /// single datagram, in the interactive class, never repaired or
     /// replayed (its sender resends it). `answer`: it answers the peer's
@@ -188,6 +198,28 @@ pub trait Underlay: Send + 'static {
     /// the tunnel's TCP resend what was in flight at once, instead of waiting
     /// out a timer that backed off while the old route lost it.
     fn take_path_change(&mut self) -> bool {
+        false
+    }
+
+    /// Asked right after [`Underlay::take_path_change`] answered true:
+    /// whether that change put the session on a route unlike the old one (a
+    /// LAN left for a relay), so the tunnel's TCP also forgets what the old
+    /// route taught it: its round trip, its congestion model and its delay
+    /// window start over as a new connection's do. False keeps them, and the
+    /// report only has TCP resend at once: the answer for a silence that
+    /// ended on the same route, and for every carrier that does not say.
+    /// The iPhone link's carrier says; no other carrier does.
+    fn moved_to_new_route(&self) -> bool {
+        false
+    }
+
+    /// Whether small datagrams overtake queued large ones on this carrier's
+    /// routes (a relay's send classes, a copy sent on a second route). Auto
+    /// repair then stops reading every gap as a loss once it has seen a gap
+    /// fill late ([`crate::ultra_auto`]). A carrier that does not ask has
+    /// every gap read as before. The iPhone link's carrier asks; no other
+    /// carrier does.
+    fn reorders(&self) -> bool {
         false
     }
 }

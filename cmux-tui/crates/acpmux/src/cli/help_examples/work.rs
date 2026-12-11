@@ -1,5 +1,5 @@
 //! Help examples for the work groups: `task`, `process`, `worktree`, `briefs`, `bead`, `inbox`,
-//! `forum`, `watch`, `chats`, `hand`, `router` (see `help_examples/mod.rs`).
+//! `forum`, `watch`, `chats`, `hand`, `router`, `exec-router` (see `help_examples/mod.rs`).
 
 use super::Example;
 
@@ -286,6 +286,20 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("List worktrees a cleanup would touch", "acpmux worktree list"),
             ("See what a cleanup would do without doing it", "acpmux worktree clean --dry-run"),
             ("Put a reclaimed worktree back", "acpmux worktree restore lane/fix-27310"),
+        ],
+    ),
+    (
+        "worktree add",
+        &[
+            (
+                "Make a worktree on its own branch, dependencies shared",
+                "acpmux worktree add fix-27310",
+            ),
+            ("Start the branch at another ref", "acpmux worktree add fix-27310 --base origin/main"),
+            (
+                "Make a bare checkout that shares nothing",
+                "acpmux worktree add fix-27310 --no-share",
+            ),
         ],
     ),
     (
@@ -644,6 +658,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "chats export",
+        &[
+            ("Export every chat on this device", "acpmux chats export --all -o chats.json"),
+            ("Export one chat to stdout", "acpmux chats export codex:019a2b3c"),
+        ],
+    ),
+    (
         "chats open",
         &[
             ("Open a chat again", "acpmux chats open claude-code:5f0c2a9e"),
@@ -665,32 +686,6 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Bring back one chat's", "acpmux chats warm --chat 019a3f9c"),
         ],
     ),
-    (
-        "hand",
-        &[
-            ("Show this hand's id, API and roots", "acpmux hand status"),
-            (
-                "Pair this machine with a Cloud Chief",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-        ],
-    ),
-    (
-        "hand pair",
-        &[
-            (
-                "Pair this machine as a sandbox hand",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev",
-            ),
-            (
-                "Pair a Mac limited to one folder",
-                "acpmux hand pair 4KQ7-X9PL --api https://cloud-api.cmux.dev --profile mac \
-                 --root ~/Projects",
-            ),
-        ],
-    ),
-    ("hand run", &[("Connect and serve Cloud requests in the foreground", "acpmux hand run")]),
-    ("hand status", &[("Show this hand's id, API, profile and roots", "acpmux hand status")]),
     (
         "share-host",
         &[
@@ -746,6 +741,36 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Ask for full control instead of view-only", "acpmux share-host link --control"),
         ],
     ),
-    ("router", &[("Start the local CodeRouter", "acpmux router serve")]),
-    ("router serve", &[("Start the local router listeners", "acpmux router serve")]),
+    (
+        "vm-usage",
+        &[(
+            "Your AutoCloud RAM, machines and disk against your plan's caps, as JSON",
+            "acpmux vm-usage",
+        )],
+    ),
+    (
+        "exec-router",
+        &[
+            ("Show where the last heavy commands ran, and why", "acpmux exec-router trace"),
+            ("Prove local and routed give identical results", "acpmux exec-router conformance"),
+        ],
+    ),
+    (
+        "exec-router trace",
+        &[
+            ("Show the last 20 routing decisions", "acpmux exec-router trace"),
+            ("The last 100, as JSON rows", "acpmux --json exec-router trace --last 100"),
+        ],
+    ),
+    (
+        "exec-router conformance",
+        &[
+            ("Run every case here and routed, and compare", "acpmux exec-router conformance"),
+            ("One JSON row per case, then the summary", "acpmux --json exec-router conformance"),
+            (
+                "Only two cases, keeping the work copies",
+                "acpmux exec-router conformance --case failing-exit --case cargo-build-test --keep",
+            ),
+        ],
+    ),
 ];

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Fetch the browsers xbench.py compares, as vendor-signed copies in a worker cache.
 
-  fetch_browsers.py [--cache DIR] NAME...   NAME: chrome edge helium ardia dia slack claude codex t3code zed cmux-nightly
+  fetch_browsers.py [--cache DIR] NAME...   NAME: chrome edge helium ardia dia slack claude codex chatgpt t3code zed cmux-nightly
 
 Prints one `NAME=BUNDLE` line per browser it has. Each copy comes from the
 vendor's own DMG (Chrome: Google's universal DMG; Edge: Microsoft's stable universal DMG; Helium and Ardia: their
 latest GitHub release; Dia: diabrowser.com; cmux-nightly: the nightly-next
 appcast's DMG). The agent apps rivals.py compares come the same way: Slack's universal DMG (slack.com),
-Claude's universal zip (its RELEASES.json feed), Codex's DMG (OpenAI's download), T3 Code's arm64 DMG (its
+Claude's universal zip (its RELEASES.json feed), Codex's DMG and the ChatGPT desktop app's DMG (OpenAI's downloads), T3 Code's arm64 DMG (its
 latest GitHub release), Zed's arm64 DMG (its latest stable GitHub release; previews are pre-releases). Each must pass `codesign --verify --deep --strict` and is made
 read-only, so an updater cannot replace it mid-run. Never the installed apps.
 """
@@ -27,7 +27,8 @@ import tempfile
 import time
 import urllib.request
 
-UA = {"User-Agent": "cmux-perf-bench (+https://github.com/manaflow-ai/cmux)"}
+# A generic agent: a vendor feed learns nothing of who runs the bench.
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
 
 
 def get(url: str, timeout: float = 60) -> bytes:
@@ -74,6 +75,8 @@ def source(name: str) -> tuple[str, str]:
         raise RuntimeError(f"claude: RELEASES.json names no release {current}")
     if name == "codex":
         return time.strftime("%Y-%m-%d"), "https://persistent.oaistatic.com/codex-app-prod/Codex.dmg"
+    if name == "chatgpt":
+        return time.strftime("%Y-%m-%d"), "https://persistent.oaistatic.com/sidekick/public/ChatGPT.dmg"
     if name == "t3code":
         return github_dmg("pingdotgg/t3code", r"-arm64\.dmg$")
     if name == "zed":
@@ -89,7 +92,7 @@ def install(name: str, url: str, dest: str):
     work = tempfile.mkdtemp(prefix=f"xbench-{name}-")
     try:
         dmg = os.path.join(work, "app.dmg")
-        subprocess.run(["curl", "-fsSL", "--connect-timeout", "20", "--retry", "5", "--retry-all-errors", "--retry-delay", "5",
+        subprocess.run(["curl", "-fsSL", "-A", UA["User-Agent"], "--connect-timeout", "20", "--retry", "5", "--retry-all-errors", "--retry-delay", "5",
                         "-C", "-", "-o", dmg, url], check=True, timeout=1800)
         with open(dmg, "rb") as handle:
             magic = handle.read(4)
@@ -178,6 +181,33 @@ def runs_here(bundle: str) -> bool:
     return platform.machine() in archs
 
 
+# A cached version another step used within this long stays: the cache is the account's, shared by every step
+# on the Mac, and pruning a bundle a running step launched pulled its Info.plist out from under it (cpu-duress on
+# cmux17, 2026-11-30 19:5xZ: fetched, then FileNotFoundError on Contents/Info.plist seconds later). Each use
+# touches its version folder, so only versions unused for this long go.
+PRUNE_UNUSED_S = 6 * 3600
+
+
+def prune_unused(parent: str, keep: str, now: float | None = None) -> list[str]:
+    """Removes the version folders under PARENT, other than KEEP, that no fetch used in PRUNE_UNUSED_S; returns them."""
+    if not os.path.isdir(parent):
+        return []
+    now = time.time() if now is None else now
+    gone = []
+    for old in sorted(os.listdir(parent)):
+        path = os.path.join(parent, old)
+        try:
+            used = os.stat(path).st_mtime
+        except OSError:
+            continue
+        if old == keep or now - used < PRUNE_UNUSED_S:
+            continue
+        subprocess.run(["chmod", "-R", "u+w", path], capture_output=True)  # the bundles are kept read-only
+        shutil.rmtree(path, ignore_errors=True)
+        gone.append(old)
+    return gone
+
+
 def bundle_in(dest: str) -> str | None:
     if not os.path.isdir(dest):
         return None
@@ -207,15 +237,12 @@ def main():
                 shutil.rmtree(dest, ignore_errors=True)
             if bundle is None:
                 print(f"fetch_browsers: {name} {version} from {url}", file=sys.stderr)
-                parent = os.path.dirname(dest)
-                if os.path.isdir(parent):  # older versions: writable again, then gone
-                    subprocess.run(["chmod", "-R", "u+w", parent], capture_output=True)
-                    for old in os.listdir(parent):
-                        shutil.rmtree(os.path.join(parent, old), ignore_errors=True)
+                prune_unused(os.path.dirname(dest), keep=os.path.basename(dest))
                 install(name, url, dest)
                 bundle = bundle_in(dest)
                 if bundle is None or not runs_here(bundle):
                     raise RuntimeError(f"no {platform.machine()} slice in the downloaded app ({url})")
+            os.utime(dest)  # in use now: a concurrent fetch of a newer version leaves it alone (prune_unused)
             print(f"{name}={bundle}", flush=True)
         except Exception as error:  # noqa: BLE001 - one missing browser skips its column, not the run
             print(f"fetch_browsers: {name} unavailable: {error}", file=sys.stderr)

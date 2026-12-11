@@ -26,9 +26,9 @@ mod usage_limits;
 // What a Claude chat spent and holds, read from its transcript, which shares these helpers too.
 #[path = "usage_stats.rs"]
 mod usage_stats;
-// Claude's todo list as an ACP plan, which shares these helpers too.
-#[path = "todo_plan.rs"]
-mod todo_plan;
+// Claude's todo list, dropped, which shares these helpers too.
+#[path = "todo_dropped.rs"]
+mod todo_dropped;
 // Claude's background shells ending, which share these helpers too.
 #[path = "background_task.rs"]
 mod background_task;
@@ -56,6 +56,10 @@ mod codex_processes;
 #[cfg(unix)]
 #[path = "codex_usage_limits.rs"]
 mod codex_usage_limits;
+// A Codex turn whose app-server exited goes on by itself (the same fake app-server).
+#[cfg(unix)]
+#[path = "codex_exit_resume.rs"]
+mod codex_exit_resume;
 // Claude's skills in the slash command list, which share these helpers too.
 #[path = "claude_skill_commands.rs"]
 mod claude_skill_commands;

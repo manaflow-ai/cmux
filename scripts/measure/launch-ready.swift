@@ -158,6 +158,10 @@ var environment: [String: String] = [
 if typesFirstKey { environment["CMUX_NEXT_LAUNCH_TYPE_PROBE"] = "1" }
 // `plain`: an app that is not cmux gets only the home, the temp folder and the shell basics.
 if plainApp { environment = environment.filter { !$0.key.hasPrefix("CMUX_") } }
+if plainApp, modes.contains("hello-floor") {
+    environment["HELLO_FLOOR_OUT"] = tmp.appendingPathComponent("hello-floor-\(label).json").path
+    if modes.contains("early-window") { environment["HELLO_FLOOR_EARLY_WINDOW"] = "1" }
+}
 if let user = ProcessInfo.processInfo.environment["USER"] { environment["USER"] = user; environment["LOGNAME"] = user }
 // A side with its own settings (launch-ready.sh engines=): the app reads HOME_ROOT/cmux-next.json, not the account's.
 let sideConfig = homeRoot.appendingPathComponent("cmux-next.json").path
@@ -526,8 +530,9 @@ func rel(_ value: Double?) -> Any { guard let value, let start else { return NSN
 extension Double { func rounded(toPlaces places: Int) -> Double { let p = pow(10, Double(places)); return (self * p).rounded() / p } }
 let keep = ["stub_main", "main_start", "main.warmup_started", "main.environment", "main.state_folder", "main.reads_started", "main.crash_handlers",
             "main.nsapp_made", "main.delegate_made", "main.nsapp", "main.run", "app.did_finish_launching_entry", "did_finish_launching_start",
-            "dfl.settings_read", "dfl.theme", "services.crash_reporting", "dfl.services", "dfl.bind", "dfl.menu", "dfl.home_history",
-            "launch_snapshot_shown", "first_window_flushed", "did_finish_launching_end", "first_window_frame_committed", "home.first_page", "reveal.home",
+            "dfl.settings_read", "dfl.theme", "services.crash_reporting", "dfl.services", "dfl.app_actions", "dfl.bind", "dfl.menu", "dfl.home_history",
+            "launch_snapshot_shown", "window.ordered_front", "frame.commit_start", "first_window_flushed", "did_finish_launching_end", "first_window_frame_committed",
+            "window.display_done", "window.flush_done", "frame.loop_1", "frame.loop_2", "frame.loop_3", "frame.loop_4", "after_open.menu_start", "after_open.menu_done", "home.first_page", "reveal.home",
             "deferred_windows_restored",
             // The live tree applied and the restore began: from launch_snapshot_shown to here the window shows what the
             // snapshot drew, so a stale snapshot was visible this long before the late check (hq#12660).
@@ -554,6 +559,7 @@ let launchStages: [(stage: String, marks: [String])] = [
     ("first_page_dom_content_loaded", ["first_page.dom_content_loaded"]),
     ("first_page_contentful_paint", ["first_page.first_contentful_paint"]),
     ("first_chat_paint", ["agent_pane.painted", "agent_pane.newtab_painted", "home.saved_page_shown", "home.first_page"]),
+    ("first_browser_paint", ["browser_pane.first_paint"]),
     ("first_interaction", ["terminal_echo", "agent_pane.input_echoed", "window_usable"]),
 ]
 var stages: [String: Double] = [:]

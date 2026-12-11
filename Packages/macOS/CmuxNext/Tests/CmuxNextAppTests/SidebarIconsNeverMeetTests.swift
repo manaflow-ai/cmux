@@ -6,7 +6,7 @@ import CmuxTheme
 import Foundation
 import Testing
 
-/// Leo 2026-11-22T21:56Z, on a tree parent's chevron with the blue dot drawn over the ⋮ beside it: "this too. fucking
+/// Leo 2026-11-22T21:56Z, on a tree parent's chevron with the blue dot drawn over the ⋮ beside it: "this too.
 /// overlapping icons. over 24 hours ago." No two icons in a sidebar row share a box: at the sidebar's narrowest width
 /// and a few steps above, at rest, selected and hovered, pinned or not, with the unread dot, an unread count, the error
 /// mark or the spinner, every close spot and badge style, on a tree parent (its chevron) and a plain row. The check is
@@ -76,7 +76,7 @@ struct SidebarIconsNeverMeetTests {
             ("treeFold", row.treeFoldSlot.made), ("audio", row.audioSlot.made), ("drive", row.driveIndicator),
             ("rowBadge", row.rowBadge), ("unread", row.badge), ("activity", row.activity),
             ("agentMark", row.agentMarkVariant == .besideTitle ? nil : row.agentMark), ("keycap", row.keycap),
-            ("pullRequests", row.pullRequests), ("rollUp", row.rollUp), ("pinMark", row.pinMark), ("muted", row.mutedMark), ("cloud", row.cloudMark),
+            ("pullRequests", row.pullRequests), ("rollUp", row.rollUp), ("pinMark", row.pinMark), ("muted", row.mutedMark),
             ("presence", row.presenceDots), ("tabCount", row.tabCount),
         ]
         return icons.compactMap { name, view in
@@ -175,8 +175,8 @@ struct SidebarIconsNeverMeetTests {
         #expect(offenders.isEmpty, "\(offenders.count) overlaps: \(offenders.prefix(12).joined(separator: "; "))")
     }
 
-    /// A pinned workspace's tile (Pinned, a band row): its ⋮ and Unpin never share a box with the dot, the spinner, the
-    /// count or the task count, at rest or revealed, at every width.
+    /// A pinned workspace's tile (Pinned, a band row): its ⋮ and Unpin never share a box with the dot, the spinner or
+    /// the count, at rest or revealed, at every width.
     @Test(arguments: [false, true])
     func aTilesIconsNeverMeet(_ unreadDot: Bool) throws {
         for width in Self.widths {
@@ -185,7 +185,6 @@ struct SidebarIconsNeverMeetTests {
             info.workspace = CmuxNextSidebar.WorkspaceID("ws")
             info.unreadDot = unreadDot
             info.activity = .working(progress: nil)
-            info.taskProgress = SidebarTaskProgress(done: 2, total: 9)
             view.onMore = {}
             view.onUnpin = {}
             view.isPinned = { true }
@@ -195,7 +194,7 @@ struct SidebarIconsNeverMeetTests {
                 view.needsLayout = true
                 view.layoutSubtreeIfNeeded()
                 let icons: [(String, NSView?)] = [("more", view.hoverMore), ("unpin", view.hoverUnpin), ("rowBadge", view.rowBadge),
-                                                  ("unread", view.badge), ("activity", view.activity), ("taskCount", view.taskCount)]
+                                                  ("unread", view.badge), ("activity", view.activity)]
                 let drawn: [(String, CGRect)] = icons.compactMap { name, v in
                     guard let v, !v.isHidden, v.frame.width > 0, v.alphaValue > 0.01 else { return nil }
                     return (name, v.frame.insetBy(dx: 0.5, dy: 0.5))

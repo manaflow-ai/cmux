@@ -95,6 +95,44 @@ fn plans_whole_files_and_windows_with_labels() {
     assert_eq!(p.tokens, text.len().div_ceil(4));
 }
 
+#[cfg(unix)]
+#[test]
+fn skips_inline_executable_commands_and_keeps_file_references() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = dir();
+    let path = d.path().join("src/tool");
+    std::fs::write(&path, format!("#!/bin/sh\n{}", "# example implementation line\n".repeat(399)))
+        .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(d.path().join("src/input.txt"), "sample input\n").unwrap();
+
+    let run = "`./src/tool src/input.txt`";
+    let planned = |prompt: &str| plan(prompt, d.path(), None, true).unwrap();
+    let p = planned(run);
+    eprintln!("inline command prefetch: {} files, {} estimated tokens", p.files.len(), p.tokens);
+    assert_eq!(p.files.len(), 1);
+    assert!(p.files[0].path.ends_with("src/input.txt"));
+    assert_eq!(p.tokens, planned("src/input.txt").tokens);
+
+    for prompt in [
+        format!("{run}. Inspect `./src/tool`"),
+        format!("{run} and @./src/tool"),
+        format!("{run}. Read {run}"),
+        "`./src/input.txt src/input.txt` and ./src/tool".to_string(),
+        "``./src/tool src/input.txt``".to_string(),
+    ] {
+        let p = planned(&prompt);
+        assert_eq!(p.files.len(), 2, "{prompt}");
+        assert!(p.files.iter().any(|file| file.path.ends_with("src/tool")), "{prompt}");
+    }
+    let p = planned(&format!("{run}; ./src/tool:200"));
+    assert_eq!(p.files[0].ranges, vec![(120, 280)]);
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(planned(run).files.len(), 2);
+}
+
 #[test]
 fn budgets_hold_and_later_prompts_take_only_cued() {
     let d = dir();
@@ -137,16 +175,36 @@ fn counts_rereads_of_prefetched_files() {
     t.observe(&read);
     // Codex's shell read by a relative name.
     t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "s1", "kind": "execute", "rawInput": {"command": ["bash", "-lc", "sed -n 1,3p b.md"]}}));
-    // An edit is not a read; another file is not prefetched.
+    // An edit is not a read, but it is a hit; another file is not prefetched.
     t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "e1", "kind": "edit", "rawInput": {"file_path": canon("c.md")}}));
     t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "r2", "kind": "read", "rawInput": {"file_path": "/elsewhere/z.md"}}));
     let c = t.counters();
     assert_eq!(c["harnessMagic.prefetch.files"], 3);
     assert_eq!(c["harnessMagic.prefetch.rereadAnyway"], 2);
     assert_eq!(c["harnessMagic.prefetch.neverRead"], 1);
+    assert_eq!(c["harnessMagic.prefetch.hits"], 3);
     assert_eq!(c["harnessMagic.prefetch.tokens"], p.tokens);
     // 3 * 0.239 - 2 < 0: nothing saved.
     assert_eq!(c["harnessMagic.prefetch.estRequestsSaved"], 0.0);
     let untouched = PrefetchTurn::new("t2", &p).counters();
+    assert_eq!(untouched["harnessMagic.prefetch.hits"], 0);
     assert_eq!(untouched["harnessMagic.prefetch.estRequestsSaved"], 0.72);
+}
+
+#[test]
+fn an_edit_of_a_prefetched_file_is_a_hit_once() {
+    let d = dir();
+    std::fs::write(d.path().join("a.md"), lines(3)).unwrap();
+    std::fs::write(d.path().join("b.md"), lines(3)).unwrap();
+    let p = plan("read a.md and b.md", d.path(), None, true).unwrap();
+    let canon = |n: &str| std::fs::canonicalize(d.path().join(n)).unwrap().display().to_string();
+    let mut t = PrefetchTurn::new("t1", &p);
+    // Codex's apply_patch names its file in locations; a read then an edit of it is one hit.
+    t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "r1", "kind": "read", "rawInput": {"file_path": canon("a.md")}}));
+    t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "p1", "kind": "edit", "title": "apply_patch", "locations": [{"path": canon("a.md")}]}));
+    t.observe(&json!({"sessionUpdate": "tool_call", "toolCallId": "w1", "title": "Write a.md", "rawInput": {"file_path": canon("a.md")}}));
+    let c = t.counters();
+    assert_eq!(c["harnessMagic.prefetch.hits"], 1);
+    assert_eq!(c["harnessMagic.prefetch.rereadAnyway"], 1);
+    assert_eq!(c["harnessMagic.prefetch.neverRead"], 1);
 }

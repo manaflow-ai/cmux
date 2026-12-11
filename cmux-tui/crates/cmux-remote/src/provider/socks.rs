@@ -27,6 +27,7 @@ pub(crate) const REPLY_NOT_ALLOWED: u8 = 0x02;
 pub(crate) const REPLY_NETWORK_UNREACHABLE: u8 = 0x03;
 pub(crate) const REPLY_HOST_UNREACHABLE: u8 = 0x04;
 pub(crate) const REPLY_CONNECTION_REFUSED: u8 = 0x05;
+pub(crate) const REPLY_TTL_EXPIRED: u8 = 0x06;
 pub(crate) const REPLY_COMMAND_NOT_SUPPORTED: u8 = 0x07;
 pub(crate) const REPLY_ADDRESS_TYPE_NOT_SUPPORTED: u8 = 0x08;
 
@@ -48,10 +49,22 @@ pub(crate) fn reply_description(code: u8) -> &'static str {
         REPLY_NETWORK_UNREACHABLE => "network unreachable",
         REPLY_HOST_UNREACHABLE => "host unreachable",
         REPLY_CONNECTION_REFUSED => "connection refused",
-        0x06 => "TTL expired",
+        REPLY_TTL_EXPIRED => "TTL expired",
         REPLY_COMMAND_NOT_SUPPORTED => "command not supported",
         REPLY_ADDRESS_TYPE_NOT_SUPPORTED => "address type not supported",
         _ => "unassigned reply code",
+    }
+}
+
+/// What a reply means coming from the cmux WireGuard hub
+/// (`wireguard_hub::connect_timeout_reply`), which gives two codes its own
+/// sense: the words `cmux wg dial` prints, so ssh's stderr (and the carrier's
+/// `ssh=` why code, `carrier/contract.rs`) says which hop failed.
+pub(crate) fn hub_reply_reason(code: u8) -> Option<&'static str> {
+    match code {
+        REPLY_HOST_UNREACHABLE => Some("no WireGuard handshake with the VM"),
+        REPLY_TTL_EXPIRED => Some("TCP connect timed out after the WireGuard handshake"),
+        _ => None,
     }
 }
 

@@ -9,12 +9,12 @@
     "tab.create_browser": {
       "source": "local",
       "class": "mutation",
-      "digest": "9099e3fac44c637c"
+      "digest": "a887dd5714892a4b"
     },
     "tab.create_terminal": {
       "source": "local",
       "class": "mutation",
-      "digest": "713d22dc6da4c7a3"
+      "digest": "e21b4d1ab093dc5f"
     },
     "tab.focus": {
       "source": "local",

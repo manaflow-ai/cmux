@@ -128,6 +128,15 @@ extension SidebarListView {
         if SidebarPerfCounters.timed({ patchRowsNow(patched) }) { spliceBase = nil; showModelChange(animates: !model.sections.contains(where: \.hasProvisionalRows)) }
     }
 
+    /// Whether the model's last set only closed or moved one loose row of section `id` and the list has yet to show it
+    /// (`spliceRemoval`): the list's copy of that section is the one the splice starts from, so a row patch that comes
+    /// before the reload leaves it as drawn. The splice writes the section as the model has it, the patch included.
+    func awaitsRemovalSplice(in id: SectionID) -> Bool {
+        guard let removal = model.rowRemoval, removal.to == model.sectionsRevision, removal.content == model.contentRevision,
+              spliceBase?.revision == removal.from else { return false }
+        return removal.section.id == id || removal.insertion?.section.id == id
+    }
+
     /// Patches each row in place; true when one row's height changed.
     func patchRowsNow(_ patched: [SidebarWorkspace]) -> Bool {
         spacePages.cachesTookChange(at: model.structureRevision)
@@ -151,7 +160,7 @@ extension SidebarListView {
                 let nodeID = modelRows[path.section].nodes[path.node].id
                 if sections[sectionID].map({ SidebarRowIndex.lists(ws.id, in: nodeID, node: path.node, member: path.member, in: $0.nodes) }) == true {
                     sections[sectionID]?.setRow(listed, node: path.node, member: path.member)
-                } else {
+                } else if !awaitsRemovalSplice(in: sectionID) {
                     sections[sectionID] = modelRows[path.section] // another arrangement than the shown one: as the model has it
                 }
                 // A group header draws its members' activity and unread total when
@@ -173,7 +182,7 @@ extension SidebarListView {
             if cardChanged, shownCard == ws.id { hoverCards.contentChanged(WorkspaceHoverCardController.targetID(ws.id)) }
             // An agent-started session that began or stopped waiting on the person shows or hides again
             // (`SidebarSessionTreeState.hidesStarted`): the list lays out, whether it draws the row now or not.
-            if SidebarSessionTree.shared.drawn(keeping: model.selection)?.patchChangesHidden(from: previous, to: ws) == true {
+            if SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)?.patchChangesHidden(from: previous, to: ws) == true {
                 heightChanged = true
                 continue
             }
@@ -201,6 +210,7 @@ extension SidebarListView {
             }
             pendingHeights?.rows[row.key] = nil // back to the height it shows: nothing left to move for it
             displayed.setContent(content, for: row.key)
+            keepPatch(content, for: row.key) // a held drag's look keeps it (`SidebarListView+HeldDragChange`)
             reconfigure(row.key)
         }
         return heightChanged
@@ -246,7 +256,7 @@ nonisolated extension SidebarLayout {
     /// group (``SidebarSection/drawsAsGroup``) has its group bar instead. The one rule for every header kind.
     static func keepsHeaderInOneList(_ section: SidebarSection) -> Bool {
         // A Cloud machine has no header of its own (2026-11-10: a Cloud chat's workspace is an ordinary row
-        // with a cloud mark by its name; the machine's name is never shown): only a remote group a person made.
+        // with no cloud mark, cmux#55668; the machine's name is never shown): only a remote group a person made.
         section.isHostGroup && !section.drawsAsGroup
     }
 
@@ -257,7 +267,7 @@ nonisolated extension SidebarLayout {
     static func machineLabel(_ section: SidebarSection, options o: SidebarLayoutOptions) -> String? {
         guard o.flattensMachines, let machine = section.machine, machine.kind != .local
         else { return nil }
-        // A Cloud row never names its machine: its cloud mark says where it runs, and only a status the person must act on is said.
+        // A Cloud row never names its machine (its chat's tab wears the cloud): only a status the person must act on is said.
         if machine.kind == .cloud { return o.machineStatusLabels[machine.id] }
         return o.machineStatusLabels[machine.id].map { machine.name + WorkspaceRowContent.separator + $0 } ?? machine.name
     }

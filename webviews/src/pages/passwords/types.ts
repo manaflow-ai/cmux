@@ -36,8 +36,6 @@ export interface Profile {
   name: string;
 }
 
-export type SectionName = "passwords" | "passkeys" | "exceptions";
-
 export interface Sections {
   passwords: boolean;
   passkeys: boolean;

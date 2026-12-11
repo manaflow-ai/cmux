@@ -77,18 +77,15 @@ struct SidebarAgentRowPresentationTests {
         #expect(turns.lastMessage(for: ref) == nil)
     }
 
-    @Test func aPromptDerivedLaneStepUsesActivityOrPlanStep() throws {
+    @Test func aPromptDerivedLaneStepUsesActivity() throws {
         let prompt = String(repeating: "Implement the adapter and report the result.\n", count: 8)
         let foldedPrompt = prompt.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         let summary: [String: Any] = ["sessionId": Self.laneSession, "name": "demo-lane",
             "lane": ["state": "working", "step": String(foldedPrompt.prefix(240)) + "…"],
-            "turn": ["prompt": prompt, "activity": "Running tests", "planStep": "Verify output"]]
+            "turn": ["prompt": prompt, "activity": "Running tests"]]
         let lane = try #require(AgentActivityLane.of(summary: summary))
         #expect(lane.turnPrompt == prompt)
         #expect(SidebarLaneStatus.step([lane]) == "Running tests")
-        let planOnly = summary.merging(["turn": ["prompt": prompt, "activity": NSNull(), "planStep": "Verify output"]]) { _, new in new }
-        let planLane = try #require(AgentActivityLane.of(summary: planOnly))
-        #expect(SidebarLaneStatus.step([planLane]) == "Verify output")
         let folded = summary.merging(["turn": ["prompt": prompt]]) { _, new in new }
         let foldedLane = try #require(AgentActivityLane.of(summary: folded))
         #expect(SidebarLaneStatus.step([foldedLane]) == nil)
@@ -182,6 +179,51 @@ struct SidebarAgentRowPresentationTests {
         launched["titleSource"] = "named"
         #expect(!AgentTurnStates.isRenamed(launched))
         #expect(AgentTurnStates.title(launched, includingPrompt: false) == nil)
+    }
+
+    /// The readback of c6ff1246: `agents chat new --name "readback attach idle 3"` pinned the workspace to the chat's
+    /// name (user, revision 1); `rename mango` reached the tab and left the sidebar row, window title and workspace
+    /// list on the old name (Leo, 2026-11-22: "RENAMES NEED TO BE PROPAGATED TO THE VISIBLE AREAS AND IT SHOULD
+    /// ALL BE REFLECTED"). Every surface follows the rename; the same pin still holds before any rename.
+    @Test func aRenamedChatRenamesTheWorkspaceItsNamePinned() throws {
+        let turns = AgentTurnStateStore()
+        turns.localHost = "install:sidebar-title-fixture"
+        let feed = AgentTurnStateFeed(socketPath: "/nonexistent-sidebar-pinned-rename", turns: turns, lanes: AgentLaneStore())
+        func handle(_ object: [String: Any]) throws {
+            let message = try #require(AgentTurnStateFeed.Message(line: JSONSerialization.data(withJSONObject: object)))
+            feed.handle(message)
+        }
+        let launched: [String: Any] = ["sessionId": Self.laneSession, "name": "readback attach idle 3", "harness": "claude",
+                                       "title": "Identifying contents of an image", "titleSource": "generated"]
+        try handle(["id": 2, "result": ["sessions": [launched]]])
+        let workspace = try fixture(name: "readback attach idle 3", nameSource: .user, nameRevision: 1, freeFormPrompt: true)
+        let names = WorkspaceAutoNameReader(enabled: { true }, isNewTabPage: { _ in false }, livePage: { _ in nil },
+            incognitoTitle: { _ in nil },
+            terminal: { .init(kind: .terminal, userName: $0.name, title: $0.titleText, pageTitle: nil, url: nil, cwd: $0.cwd) },
+            turns: turns, hold: WorkspaceAutoNameHold())
+        func sidebarTitle() -> String {
+            SidebarMapping.shared.row(workspace, machine: .local, selectedTab: { _ in nil }, newTabPages: [],
+                pageFace: { workspace, tab, work in .init(title: names.label(workspace, front: tab, work: work)) }).title
+        }
+        let tab = try #require(workspace.screens.first?.panes.first?.tabs.first { $0.agentSession != nil })
+        var tabs = TabTitleResolver()
+        tabs.chatTitle = { AgentChatTabTitle.untitled($0.agentSession, turns: turns) }
+        #expect(sidebarTitle() == "readback attach idle 3", "the pinned name never yields to the chat's first title")
+
+        var renamed = launched
+        renamed["name"] = "mango"
+        renamed["title"] = "Mango"
+        renamed["titleSource"] = "named"
+        renamed["formerNames"] = ["readback attach idle 3"]
+        try handle(["method": "_acpmux/session_changed", "params": ["sessionId": Self.laneSession, "session": renamed]])
+        #expect(tabs.title(tab).lowercased() == "mango", "tab: \(tabs.title(tab))")
+        #expect(sidebarTitle() == "Mango", "the sidebar row kept the chat's old name after its rename")
+        #expect(names.titlebarName(workspace, selectedTab: { _ in nil }) == "Mango", "the window title kept the old name")
+
+        // acpmux keeps few former names: once it drops this one, the row still follows the chat.
+        renamed["formerNames"] = ["older-1", "older-2"]
+        try handle(["method": "_acpmux/session_changed", "params": ["sessionId": Self.laneSession, "session": renamed]])
+        #expect(sidebarTitle() == "Mango")
     }
 
     @Test func aNamedChatTitleWinsOverItsSessionName() {

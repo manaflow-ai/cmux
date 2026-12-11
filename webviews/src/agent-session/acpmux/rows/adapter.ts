@@ -9,7 +9,7 @@ import { permissionFromMessage } from "../permissionMessage";
 import { mergeToolItem, textFromContent } from "../toolActivity";
 import { harnessModeName } from "../harnessModes";
 import { translate } from "../i18n";
-import type { AcpmuxRow, QueuedPrompt } from "../model";
+import type { AcpmuxActivity, AcpmuxRow, QueuedPrompt } from "../model";
 import { answeredBy } from "../multiplayer/participants";
 import { DECISION_TEXT, PERMISSION_RECORD, type PermissionDecision } from "../permissions/record";
 import type { IncomingContext } from "../conversation/incomingMessage";
@@ -66,7 +66,8 @@ export class ChatAdapter {
       for (const entry of entries) {
         const row = entry.row;
         if (!row) continue;
-        const group = row.kind === "notice" && row.group ? held.get(row.group) : undefined;
+        // A turn's end and its replies read their group row (the turn header): its time, calls, start.
+        const group = (row.kind === "notice" || row.kind === "text") && row.group ? held.get(row.group) : undefined;
         let made = this.#made.get(row);
         if (!made || made.group !== group) {
           made = { group, rows: adaptRow(entry, held, this.context) };
@@ -115,7 +116,15 @@ export function adaptRow(
         },
       ];
     case "text":
-      return [{ ...head, kind: "assistant", text: String(body.text ?? ""), streaming: row.open }];
+      return [
+        {
+          ...head,
+          kind: "assistant",
+          text: String(body.text ?? ""),
+          streaming: row.open,
+          ...turnStart(row.group ? held.get(row.group) : undefined),
+        },
+      ];
     case "thinking":
       return [
         {
@@ -127,7 +136,10 @@ export function adaptRow(
         },
       ];
     case "tool": {
-      const item = mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content));
+      const item = timed(
+        mergeToolItem(undefined, body, String(body.callId ?? ""), textFromContent(body.content)),
+        body,
+      );
       return [
         {
           ...head,
@@ -150,6 +162,27 @@ export function adaptRow(
   }
 }
 
+/// A tool call with its row's times: the daemon dated the call's start and end (acpmux-book
+/// translate/calls.rs), so the page works neither out.
+function timed(item: AcpmuxActivity, body: Record<string, unknown>): AcpmuxActivity {
+  const { startedAt, endedAt } = body;
+  if (!item.tool || (typeof startedAt !== "number" && typeof endedAt !== "number")) return item;
+  return {
+    ...item,
+    tool: {
+      ...item.tool,
+      ...(typeof startedAt === "number" ? { startedAt } : {}),
+      ...(typeof endedAt === "number" ? { endedAt } : {}),
+    },
+  };
+}
+
+/// The turn's start from its group row, the turn header (`startMs`, set when the daemon bore it).
+function turnStart(group?: ChatRow): { turnStartedAtMs?: number } {
+  const start = (group?.body as { startMs?: unknown } | undefined)?.startMs;
+  return typeof start === "number" ? { turnStartedAtMs: start } : {};
+}
+
 /// The turn-end notice: its own fields, and the turn's time and calls from its group row (home b).
 /// A record with no `status` ended its turn: the page reads it `completed`, as v1 does.
 function turnSummary(
@@ -161,14 +194,18 @@ function turnSummary(
   return {
     ...head,
     kind: "turnSummary",
+    ...turnStart(group),
     ...(typeof body.seq === "number" ? { seq: body.seq } : {}),
     ...(typeof turn.ms === "number" ? { durationMs: turn.ms } : {}),
     ...(typeof turn.calls === "number" ? { toolCount: turn.calls } : {}),
     ...(body.tokens ? { tokens: body.tokens } : {}),
     status: typeof body.status === "string" ? body.status : "completed",
     ...(body.continued ? { continued: true } : {}),
+    // The daemon's translator decides it (acpmux-book `end_turn`); the page only draws it.
+    ...(body.failedAgain ? { failedAgain: true as const } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
+    ...(typeof body.harness === "string" && body.harness ? { harness: body.harness } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
     ...(body.stopForced ? { stopForced: true as const } : {}),
   };

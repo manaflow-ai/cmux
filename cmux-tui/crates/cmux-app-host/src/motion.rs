@@ -26,7 +26,8 @@ pub const MOTION_TOKENS: &[&str] =
     &["smooth", "snappy", "none", "move", "appear", "disappear", "fade", "bouncy"];
 /// Timed curves (`{duration, curve}`); the first is the default.
 pub const CURVES: &[&str] = &["easeOut", "easeInOut", "linear"];
-/// `transition` values: in when a render adds the node after the first frame, out when it removes it.
+/// `transition` kinds: in when a render adds the node after the first frame, out when it removes it.
+/// A transition is a bare kind (the renderer's own timing) or `{kind, motion}` ([`Transition`]).
 pub const TRANSITIONS: &[&str] = &["opacity", "slide", "scale", "move", "pop"];
 /// `contentTransition` values on Text.
 pub const CONTENT_TRANSITIONS: &[&str] = &["numericText", "opacity"];
@@ -147,6 +148,47 @@ impl Loop {
     }
 }
 
+/// An enter and exit transition: a kind from [`TRANSITIONS`], timed by `motion` when it has one
+/// (`{kind, motion}`), else by the renderer's own springs (the bare kind, as before).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transition {
+    /// One of [`TRANSITIONS`].
+    pub kind: &'static str,
+    /// The timing of the move and the fade; `None` keeps the renderer's default.
+    pub motion: Option<Motion>,
+}
+
+impl Transition {
+    /// Reads a `transition` value: a kind, or `{kind, motion?}`; `Err` names what is wrong.
+    pub fn parse(value: &Value) -> Result<Self, String> {
+        let kind = |name: &str| {
+            known(TRANSITIONS, name).ok_or_else(|| {
+                format!("unknown transition {name:?} (one of {})", TRANSITIONS.join(" "))
+            })
+        };
+        if let Some(name) = value.as_str() {
+            return Ok(Self { kind: kind(name)?, motion: None });
+        }
+        let fields = value.as_object().ok_or("a transition is a kind or {kind, motion}")?;
+        only_keys(fields, &["kind", "motion"])?;
+        let name =
+            fields.get("kind").and_then(Value::as_str).ok_or("transition.kind is a string")?;
+        let motion = match fields.get("motion") {
+            None | Some(Value::Null) => None,
+            Some(m) => Some(Motion::parse(m).map_err(|e| format!("transition.motion: {e}"))?),
+        };
+        Ok(Self { kind: kind(name)?, motion })
+    }
+
+    /// The canonical wire value: the bare kind without a motion, else `{kind, motion}`.
+    pub fn to_value(&self) -> Value {
+        match &self.motion {
+            None => json!(self.kind),
+            Some(motion) => json!({"kind": self.kind, "motion": motion.to_value()}),
+        }
+    }
+}
+
 /// Checks one motion prop by name and returns its canonical value; `Ok(None)` for a prop this
 /// contract does not own.
 pub fn normalize_prop(key: &str, value: &Value) -> Option<Result<Value, String>> {
@@ -157,7 +199,7 @@ pub fn normalize_prop(key: &str, value: &Value) -> Option<Result<Value, String>>
     Some(match key {
         "animation" => Motion::parse(value).map(|m| m.to_value()),
         "loop" => Loop::parse(value).map(|l| l.to_value()),
-        "transition" => token(TRANSITIONS),
+        "transition" => Transition::parse(value).map(|t| t.to_value()),
         "contentTransition" => token(CONTENT_TRANSITIONS),
         _ => return None,
     })
@@ -215,122 +257,5 @@ fn only_keys(map: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn canonical(key: &str, value: Value) -> Result<Value, String> {
-        normalize_prop(key, &value).expect("a motion prop")
-    }
-
-    #[test]
-    fn tokens_pass_through() {
-        for token in MOTION_TOKENS {
-            assert_eq!(canonical("animation", json!(token)), Ok(json!(token)));
-        }
-        assert!(canonical("animation", json!("wobbly")).is_err());
-    }
-
-    #[test]
-    fn spring_fills_damping_and_clamps() {
-        assert_eq!(
-            canonical("animation", json!({"spring": {"response": 0.3}})),
-            Ok(json!({"spring": {"response": 0.3, "dampingFraction": 1.0}}))
-        );
-        assert_eq!(
-            canonical("animation", json!({"spring": {"response": 99, "dampingFraction": 0}})),
-            Ok(json!({"spring": {"response": 10.0, "dampingFraction": 0.3}}))
-        );
-        assert!(canonical("animation", json!({"spring": {}})).is_err());
-        assert!(canonical("animation", json!({"spring": {"response": 0.3, "mass": 1}})).is_err());
-    }
-
-    #[test]
-    fn timed_curve_defaults_and_refuses_unknown() {
-        assert_eq!(
-            canonical("animation", json!({"duration": 0.2})),
-            Ok(json!({"duration": 0.2, "curve": "easeOut"}))
-        );
-        assert_eq!(
-            canonical("animation", json!({"duration": 0, "curve": "linear"})),
-            Ok(json!({"duration": 0.05, "curve": "linear"}))
-        );
-        assert!(canonical("animation", json!({"duration": 0.2, "curve": "bezier"})).is_err());
-        assert!(canonical("animation", json!({"duration": "fast"})).is_err());
-    }
-
-    #[test]
-    fn loop_fills_period_and_clamps_amount() {
-        assert_eq!(
-            canonical("loop", json!({"effect": "pulse"})),
-            Ok(json!({"effect": "pulse", "period": 1.2, "amount": 1.0}))
-        );
-        assert_eq!(
-            canonical("loop", json!({"effect": "spin", "period": 1000, "amount": -50})),
-            Ok(json!({"effect": "spin", "period": 60.0, "amount": -10.0}))
-        );
-        assert!(canonical("loop", json!({"effect": "explode"})).is_err());
-    }
-
-    #[test]
-    fn transitions_are_tokens() {
-        for t in TRANSITIONS {
-            assert_eq!(canonical("transition", json!(t)), Ok(json!(t)));
-        }
-        assert!(canonical("transition", json!("zoom")).is_err());
-        assert!(canonical("contentTransition", json!("numericText")).is_ok());
-        assert!(normalize_prop("opacity", &json!(1)).is_none());
-    }
-
-    #[test]
-    fn batch_rewrites_in_place_and_keeps_deletes() {
-        let mut ops = json!([
-            {"op": "create", "id": "a", "type": "Text", "props": {
-                "text": "hi", "animation": {"spring": {"response": 0.2}}, "transition": "zoom"}},
-            {"op": "update", "id": "b", "props": {"loop": null, "animation": "move"}},
-            {"op": "remove", "id": "c"}
-        ]);
-        let refused = sanitize_scene_ops(&mut ops);
-        assert_eq!(refused.len(), 1);
-        assert!(refused[0].contains("node a: transition"), "{refused:?}");
-        assert_eq!(
-            ops[0]["props"]["animation"],
-            json!({"spring": {"response": 0.2, "dampingFraction": 1.0}})
-        );
-        assert_eq!(ops[0]["props"]["transition"], Value::Null);
-        assert_eq!(ops[0]["props"]["text"], json!("hi"));
-        assert_eq!(ops[1]["props"]["loop"], Value::Null);
-        assert_eq!(ops[1]["props"]["animation"], json!("move"));
-    }
-
-    /// The SDK's TypeScript types (js/src/view.ts) list the same vocabulary as these tables.
-    #[test]
-    fn typescript_types_match() {
-        let view = include_str!("../js/src/view.ts");
-        let union = |name: &str| -> Vec<String> {
-            let start = view
-                .find(&format!("export type {name} ="))
-                .unwrap_or_else(|| panic!("{name} in view.ts"));
-            let line = &view[start..];
-            let line = &line[..line.find('\n').unwrap_or(line.len())];
-            line.split('"').skip(1).step_by(2).map(str::to_string).collect()
-        };
-        let effects: Vec<String> = LOOP_EFFECTS.iter().map(|(e, _)| e.to_string()).collect();
-        assert_eq!(union("LoopEffect"), effects);
-        assert_eq!(
-            union("Transition"),
-            TRANSITIONS.iter().map(|t| t.to_string()).collect::<Vec<_>>()
-        );
-        let motion_start = view.find("export type Motion =").expect("Motion in view.ts");
-        let motion = &view[motion_start
-            ..motion_start + view[motion_start..].find("export type Offset").expect("Offset")];
-        let tokens: Vec<&str> = motion
-            .lines()
-            .filter(|l| l.trim_start().starts_with("| \""))
-            .flat_map(|l| l.split('"').skip(1).step_by(2))
-            .collect();
-        assert_eq!(tokens, MOTION_TOKENS);
-        for curve in CURVES {
-            assert!(motion.contains(&format!("\"{curve}\"")), "{curve} in Motion");
-        }
-    }
-}
+#[path = "motion_tests.rs"]
+mod tests;

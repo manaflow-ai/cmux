@@ -71,10 +71,11 @@ cmux ext dev --once --json   # one round, for an agent's loop
 | Name | What it is |
 | --- | --- |
 | `section(render)`, `pane(render)` | A sidebar section (`cmux.section/1`) and a pane (`cmux.pane/1`). Export the result under the manifest's `export` name. |
+| `sidebar(render)` | The whole workspace list (`cmux.sidebar/1`), drawn in place of the built-in one once the person names the extension in `sidebar.workspaceListApp`. The built-in list is the fallback. [`examples/extensions/workspace-list`](../../../examples/extensions/workspace-list) is the built-in list rebuilt on this SDK. |
 | `newTab(render)` | A New Tab view (`cmux.newtab/1`): the scene draws in a slot over cmux's composer, never in its place. It shows only once the person runs `cmux settings set tabs.newTabApp <your id>`; unset, or when the extension is hidden, disabled or fails, cmux draws its own page. Render gets `{ surface: "newTab", cwd? }`. Draws on the web New Tab page, not the native one (`tabs.nativeNewTabPage`). |
 | `widget(render)` | A widget (`cmux.widget/1`): a glanceable tile the person places on the New Tab page or in the sidebar from Edit Widgets > Add Widget, as many copies as they like. The manifest's `options` name `sizes` (`small` 1x1, `medium` 2x1, `large` 2x2 tiles; the sidebar takes small and medium), `defaultSize`, `refresh.everySeconds` (at least 60) and `places` (`newtab`, `sidebar`; missing means both). Render gets `{ surface: "widget", place, size, instance, settings, refresh, now(), preview? }`; a view that reads `ctx.now()` redraws on each host tick, which comes on the wall-clock boundary and only while the tile is shown. A resize remounts at the new size. cmux ships no widgets of its own. |
 | `WidgetFrame`, `WidgetTitle`, `BigNumber`, `Headline`, `Caption`, `Footnote`, `WidgetSymbol`, `Gauge`, `RowList`, `WidgetEmpty`, `bySize`, `WIDGET_TYPE`, `WIDGET_INSET`, `WIDGET_TILES` | Layout for widgets on Apple's widget type scale and 16 pt inset (12 in the sidebar): a frame, a tinted header, the big glanceable value, secondary lines, a gauge, a compact list with tinted bars or round checkboxes (`ListItem.check`, struck through when `done`, with a `menu`), an empty state, and a pick by size. `cmux ext new NAME --kind widget` starts from them. |
-| `TYPE_ROLES`, `TextIn`, `Heading`, `Label`, `Body`, `SPACE`, `Space` | The type roles (numeral, heading, title, label, body, caption, footnote) and the spacing scale (0 2 4 6 8 12 16 20 24 32 48) the helpers use. Text goes through a role and gaps through `SPACE`; `cmux ext dev` warns on a size or gap off them, a raw or unknown color, more than two accents, low contrast, and in a widget more than four type roles or text with no line limit, each with its fix. `cmux ext design FILE` runs the same check on recorded scenes. |
+| `TYPE_ROLES`, `TextIn`, `Heading`, `Label`, `Body`, `SPACE`, `Space`, `RADIUS`, `DURATION` | The type roles (numeral, heading, title, label, body, caption, footnote), the spacing scale (0 2 4 6 8 12 16 20 24 32 48) the helpers use, the corner radii and the motion durations (ms). Each is generated from the app's own scales (`schemas/design-scale/scene-scale.json`, `scripts/cmux-next/gen-type-scale.py`), so an extension draws on the app's steps. Text goes through a role and gaps through `SPACE`; `cmux ext dev` warns on a size or gap off them, a raw or unknown color, more than two accents, low contrast, and in a widget more than four type roles or text with no line limit, each with its fix. `cmux ext design FILE` runs the same check on recorded scenes. |
 | `chatWidget(render)` | A chat widget (`cmux.chat.widget/1`): a card under each agent tool call whose name matches the manifest's `options.tools` (`*` matches any run of characters), and for widget parts an agent sends naming the extension. Render gets `{ surface: "chatWidget", widget: { key }, tool?: { name, title?, status?, input?, output? }, props? }`. cmux ships no widgets of its own; a missing, hidden or failing extension leaves the call as it was. Export the same render with `section(...)` to show it in the sidebar too. |
 | `command(run)` | A command an extension declares in `catalog.json`; runs from the palette, the CLI or another extension. |
 | `workspaces()`, `agents()`, `chats()` | Live lists: call one for the latest value; `.loading()`, `.error()`, `.refresh()`. One read however many views use it; re-read on the matching event. |
@@ -97,13 +98,15 @@ cmux ext dev --once --json   # one round, for an agent's loop
 | `Particles({choreography, trigger?, phase?, size?})` | A glyph of dots that plays a `cmux.particles/1` document frame by frame (`ParticleChoreography`; app-host `js/ABI.md` "Particles choreography"): `trigger` is an acpmux tool kind or session state (`ChoreographyTrigger`) that picks the phases, `phase` loops one phase. cmux validates the document and draws nothing for one it refuses (the app log says why). |
 | `SDK_VERSION`, `API_VERSION`, `RUNTIME_VERSION` | Versions (below). |
 
-Events (from `cmux-app-host/schema/v2/events.json`; each is an invalidation with no payload):
+Events (from `cmux-app-host/schema/v2/events.json`; each `.changed` is an invalidation with no payload):
 
 | Stream | Scope | Fires when |
 | --- | --- | --- |
 | `workspace.changed` | `workspace:read` | a workspace is created, closed, renamed, reordered, selected or restyled |
 | `screen.changed`, `pane.changed`, `tab.changed` | `workspace:read` | a layout, pane or tab changes |
 | `terminal.changed` | `terminal:read` | a terminal starts, ends or changes its title or folder |
+| `window_record.changed` | `window_record:read` | an app window's record changes: its shown workspace and screen, selected tab per pane, focused pane or order. The focused tab is the front open record's `selected_tabs[focused_pane]` (the window's own selection, not the daemon's shared default) |
+| `terminal.input` | `terminal_typing:read` | the person types, pastes or sends keys into a terminal (from its window, the phone or a TUI); body `{terminal, count}` (inputs since its last event, never the keys), at most once per terminal every 50 ms, never for input an extension sends or an agent or script sends without attaching to the terminal. `onTerminalInput(fn)` hands you the body |
 | `agent.changed` | `agent:read` | an agent's state changes |
 | `agent_chat.changed` | `agent_chat:read` | a chat is added, closed, renamed, read or changes state |
 | `chat.changed` | `chat:read` | a listed field of a chat changes (`chat.list`; not `updated_ms` alone) |
@@ -111,6 +114,23 @@ Events (from `cmux-app-host/schema/v2/events.json`; each is an invalidation with
 | `settings.changed` | `settings:read` | a cmux setting changes (the file, a managed layer, Settings, the CLI); names no keys, carries no values |
 | `theme.changed` | `settings:read` | the theme, app theme, theme file or edits, accent, hue, saturation or highlight color changes |
 | `github.changed` | `integration:github:read` | a pull request, review, check run or suite, or commit status changes on a repository a GitHub connection covers (the Cloud's GitHub App webhooks, within seconds); its body is `{"live": bool}` when the push channel goes up or down, and a new subscriber hears that first. `cmux.watch("github.pulls")` already re-reads on it |
+
+Streams: an op that opens a stream (`terminal.attach`) takes an item callback and resolves once
+the stream is open, with `{value, ended, close()}`. Items arrive in order, at your pace (cmux
+holds at most 4 you have not finished handling); `ended` resolves with the end, or `{reason:
+"canceled"}` after `close()`. Leaving the view that opened it, or `options.signal`, closes it.
+An extension holds at most 8 open streams, and all extensions together 16.
+
+```ts
+const attach = await cmux.terminal.attach({ terminal }, (item) => {
+  // snapshot first, then patch and scroll items; render.cursor has x and y
+  if (item.kind !== "scroll") moveTo(item.render.cursor)
+})
+// later: attach.close()
+```
+
+`terminal.attach` from an extension only reads (scope `terminal:execute`): it never resizes the
+terminal and takes no input lease, so `cols`, `rows` and `read_only` change nothing.
 
 ## Test it
 
@@ -243,3 +263,7 @@ imports them; the crate's `build.rs` turns them into constants. `tools/gen-cmux-
 each stream's `reads` op and scope against the catalog, and the daemon's test
 `every_stream_the_daemon_publishes_is_in_the_sdks_event_table` fails when cmux sends a stream the
 table does not list. Publishing either package bundles these files into it.
+
+The samples in `examples/extensions/` bundle this SDK. A push that changes `typescript/src/` or the
+runtime files it reads rebuilds them and publishes them to the `extension-examples` branch
+(`publish-extension-examples.yml`), where their GitHub links install from.

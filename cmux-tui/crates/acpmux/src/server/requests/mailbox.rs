@@ -232,7 +232,7 @@ fn current_identity(hub: &Hub, requested: &str) -> Result<SessionReceipt, RpcErr
     Ok(SessionReceipt::new(
         LOCAL_HOST_ID,
         session.id.clone(),
-        session.meta().agent_session_id,
+        session.read_meta(|m| m.agent_session_id.clone()),
         hub.started_at,
     ))
 }
@@ -277,6 +277,6 @@ fn map_error(error: MailboxError) -> RpcError {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "mailbox_tests.rs"]
 mod tests;

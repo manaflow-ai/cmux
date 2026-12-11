@@ -144,7 +144,7 @@ async fn rm_deletes_then_reads_the_trigger_back_disabled() {
 async fn rm_that_still_reads_enabled_is_a_retryable_failure() {
     let (origin, _) = server(vec![(200, json!({"removed": true})), (200, trigger(true))]).await;
     let e = client(&origin).remove(ID).await.unwrap_err();
-    let app = crate::cli::errors::classify(&e);
+    let app = crate::errors::classify(&e);
     assert!(app.retryable, "{}", app.message);
 }
 
@@ -153,13 +153,13 @@ async fn a_platform_with_triggers_off_names_the_flag() {
     let body = json!({"_tag": "TriggerNotFound", "code": "trigger.not_found", "message": "no such trigger"});
     let (origin, _) = server(vec![(404, body)]).await;
     let e = client(&origin).get(ID).await.unwrap_err();
-    let app = crate::cli::errors::classify(&e);
+    let app = crate::errors::classify(&e);
     assert_eq!(app.detail, "trigger.not_found");
     assert!(app.message.contains("CLOUD_TRIGGERS"), "{}", app.message);
     let forbidden = json!({"code": "trigger.forbidden", "message": "an agent cannot register a trigger; a person does"});
     let (origin, _) = server(vec![(403, forbidden)]).await;
     let e = client(&origin).create(&create_body(&args()).unwrap()).await.unwrap_err();
-    assert!(crate::cli::errors::classify(&e).message.contains("a person does"));
+    assert!(crate::errors::classify(&e).message.contains("a person does"));
 }
 
 #[test]

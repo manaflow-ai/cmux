@@ -4,6 +4,7 @@
 //! length-prefixed (AVCC) form to Annex-B with SPS/PPS before every IDR.
 
 use crate::frame_guard::{FrameGuard, keyframe_max_bytes, next_keyframe_floor};
+use crate::spend_ceiling::SpendCeiling;
 use crate::{H264Encoder, I420, Res};
 
 mod surface;
@@ -41,6 +42,17 @@ struct CMTime {
 const K_CM_TIME_FLAGS_VALID: u32 = 1;
 const INVALID_TIME: CMTime = CMTime { value: 0, timescale: 0, flags: 0, epoch: 0 };
 const CODEC_H264: u32 = u32::from_be_bytes(*b"avc1");
+const CODEC_HEVC: u32 = u32::from_be_bytes(*b"hvc1");
+
+/// HEVC instead of H.264, for a measurement only (`CMUX_RD_VT_CODEC=hevc`, read once): the
+/// encode self-test's cost of the other codec on the same hardware. Unset (or anything else)
+/// keeps H.264, the only codec the viewer decodes.
+fn hevc_requested() -> bool {
+    static HEVC: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HEVC.get_or_init(|| {
+        std::env::var("CMUX_RD_VT_CODEC").is_ok_and(|v| v.trim().eq_ignore_ascii_case("hevc"))
+    })
+}
 const PIXEL_420V: u32 = u32::from_be_bytes(*b"420v");
 const CF_NUMBER_SINT32: c_long = 3;
 const CF_NUMBER_FLOAT64: c_long = 6;
@@ -55,10 +67,6 @@ struct CFDictionaryKeyCallBacks {
 struct CFDictionaryValueCallBacks {
     _p: [u8; 0],
 }
-#[repr(C)]
-struct CFArrayCallBacks {
-    _p: [u8; 0],
-}
 
 type OutputCallback = extern "C" fn(*mut c_void, *mut c_void, OSStatus, u32, CMSampleBufferRef);
 
@@ -68,12 +76,14 @@ crate::framework! {
         static kCFBooleanFalse: CFBooleanRef;
         ref kCFTypeDictionaryKeyCallBacks: CFDictionaryKeyCallBacks;
         ref kCFTypeDictionaryValueCallBacks: CFDictionaryValueCallBacks;
-        ref kCFTypeArrayCallBacks: CFArrayCallBacks;
-        fn CFArrayCreate(a: CFAllocatorRef, values: *const CFTypeRef, n: c_long, cb: *const CFArrayCallBacks) -> CFArrayRef;
+        ref kCFTypeArrayCallBacks: c_void;
         fn CFDictionaryCreate(a: CFAllocatorRef, keys: *const CFTypeRef, values: *const CFTypeRef, n: c_long, kcb: *const CFDictionaryKeyCallBacks, vcb: *const CFDictionaryValueCallBacks) -> CFDictionaryRef;
         fn CFNumberCreate(a: CFAllocatorRef, t: c_long, v: *const c_void) -> CFNumberRef;
         fn CFArrayGetCount(a: CFArrayRef) -> c_long;
         fn CFArrayGetValueAtIndex(a: CFArrayRef, i: c_long) -> CFTypeRef;
+        fn CFArrayCreate(a: CFAllocatorRef, values: *const CFTypeRef, n: c_long, callbacks: *const c_void) -> CFArrayRef;
+        fn CFDictionaryGetValue(d: CFDictionaryRef, k: CFTypeRef) -> CFTypeRef;
+        fn CFNumberGetValue(n: CFNumberRef, t: c_long, out: *mut c_void) -> u8;
         fn CFDictionaryContainsKey(d: CFDictionaryRef, k: CFTypeRef) -> u8;
         fn CFRelease(v: CFTypeRef);
     }
@@ -119,6 +129,14 @@ crate::framework! {
 }
 use cm_sys::*;
 
+// HEVC's parameter sets, bound apart from `cm_sys` so an OS without the call keeps H.264 as
+// before; only a `CMUX_RD_VT_CODEC=hevc` measurement uses it.
+crate::framework! {
+    mod cm_hevc_sys = "/System/Library/Frameworks/CoreMedia.framework/CoreMedia" {
+        fn CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(d: CMFormatDescriptionRef, i: usize, ptr: *mut *const u8, size: *mut usize, count: *mut usize, nal_header_len: *mut c_int) -> OSStatus;
+    }
+}
+
 crate::framework! {
     mod vt_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
         static kVTVideoEncoderSpecification_EnableLowLatencyRateControl: CFStringRef;
@@ -144,6 +162,15 @@ crate::framework! {
         fn VTCompressionSessionInvalidate(s: VTCompressionSessionRef);
     }
 }
+
+crate::framework! {
+    mod vt_ltr_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
+        static kVTCompressionPropertyKey_EnableLTR: CFStringRef;
+        static kVTEncodeFrameOptionKey_AcknowledgedLTRTokens: CFStringRef;
+        static kVTEncodeFrameOptionKey_ForceLTRRefresh: CFStringRef;
+        static kVTSampleAttachmentKey_RequireLTRAcknowledgementToken: CFStringRef;
+    }
+}
 use vt_sys::*;
 
 // Speed keys bound apart from `vt_sys`: one missing on an older macOS (PrioritizeEncodingSpeed-
@@ -152,6 +179,14 @@ crate::framework! {
     mod vt_speed_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
         static kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: CFStringRef;
         static kVTCompressionPropertyKey_MaxFrameDelayCount: CFStringRef;
+    }
+}
+
+// The power-efficiency key (macOS 14+), bound apart like the speed keys: without it the session
+// keeps VideoToolbox's default.
+crate::framework! {
+    mod vt_power_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
+        static kVTCompressionPropertyKey_MaximizePowerEfficiency: CFStringRef;
     }
 }
 
@@ -168,6 +203,14 @@ crate::framework! {
 crate::framework! {
     mod vt_qp_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
         static kVTCompressionPropertyKey_MaxAllowedFrameQP: CFStringRef;
+    }
+}
+
+// The quality hint, bound apart like the speed keys: only an ultra measurement
+// (`CMUX_RD_VT_ULTRA_QUALITY`) sets it, and without it that session is built as before.
+crate::framework! {
+    mod vt_quality_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
+        static kVTCompressionPropertyKey_Quality: CFStringRef;
     }
 }
 
@@ -249,8 +292,87 @@ fn floor_under_ceiling(floor: i32, ceiling: Option<u8>) -> i32 {
 }
 
 /// Whether a profile runs the frame-size guard: on unless its env var says `off` (a sweep).
+/// The power-efficiency hint `CMUX_RD_VT_POWER_EFFICIENT` asks for: `1` on, `0` off, anything
+/// else (or unset) none, which leaves VideoToolbox's default.
+fn power_efficiency(env: Option<&str>) -> Option<bool> {
+    match env.map(str::trim) {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
+}
+
+/// How many throwaway frames `CMUX_RD_VT_KEEPWARM` asks [`VideoToolbox::prepare`] to encode:
+/// `1` the default warm-up, a number that many (capped), anything else (or unset) none.
+fn keepwarm_frames(env: Option<&str>) -> u32 {
+    match env.map(str::trim) {
+        Some("1") => KEEPWARM_FRAMES,
+        Some(n) => n.parse::<u32>().map_or(0, |n| n.min(KEEPWARM_MAX_FRAMES)),
+        None => 0,
+    }
+}
+
+/// The idle threshold `CMUX_RD_VT_REWARM_IDLE_MS` asks [`H264Encoder::rewarm_if_idle`] to keep
+/// (ms, 1 to [`REWARM_IDLE_MAX_MS`]); anything else (or unset) none, which leaves it off.
+fn rewarm_idle_ms(env: Option<&str>) -> Option<u32> {
+    env.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|ms| (1..=REWARM_IDLE_MAX_MS).contains(ms))
+}
+
+const REWARM_IDLE_MAX_MS: u32 = 10_000;
+
+/// The warm-up's length: the r12 pair runs settled about 10 frames after a keyframe.
+const KEEPWARM_FRAMES: u32 = 12;
+const KEEPWARM_MAX_FRAMES: u32 = 60;
+
 fn guard_enabled(env: Option<&str>) -> bool {
     env.map(str::trim) != Some("off")
+}
+
+/// Ultra settings a measurement may change, each read once when the encoder is made; unset,
+/// the ultra session is built as before. They ask why the regular encoder spends about a sixth
+/// of ultra's frame budget on churn (the ultra loopback runs of 2026-12-10 encoded about 20
+/// Mbps against 68-130 Mbps targets, guard on or off).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct UltraKnobs {
+    /// `CMUX_RD_VT_ULTRA_MAX_QP`: a QP ceiling (MaxAllowedFrameQP) on the ultra session.
+    max_qp: Option<u8>,
+    /// `CMUX_RD_VT_ULTRA_SPEED`: `Some(false)` builds the ultra session without
+    /// PrioritizeEncodingSpeedOverQuality.
+    speed: Option<bool>,
+    /// `CMUX_RD_VT_ULTRA_QUALITY`: the session's Quality hint (0.0-1.0).
+    quality: Option<f64>,
+}
+
+impl UltraKnobs {
+    fn from_env() -> Self {
+        let var = |k: &str| std::env::var(k).ok();
+        Self {
+            max_qp: ultra_max_qp(var("CMUX_RD_VT_ULTRA_MAX_QP").as_deref()),
+            speed: power_efficiency(var("CMUX_RD_VT_ULTRA_SPEED").as_deref()),
+            quality: ultra_quality(var("CMUX_RD_VT_ULTRA_QUALITY").as_deref()),
+        }
+    }
+}
+
+/// Ultra's QP ceiling `CMUX_RD_VT_ULTRA_MAX_QP` asks for: a QP in 1-51, anything else (or
+/// unset) none.
+fn ultra_max_qp(env: Option<&str>) -> Option<u8> {
+    env.and_then(|v| v.trim().parse::<u8>().ok()).filter(|qp| (1..=H264_MAX_QP).contains(qp))
+}
+
+/// The Quality hint `CMUX_RD_VT_ULTRA_QUALITY` asks for: a number in 0.0-1.0, anything else
+/// (or unset) none.
+fn ultra_quality(env: Option<&str>) -> Option<f64> {
+    env.and_then(|v| v.trim().parse::<f64>().ok()).filter(|q| (0.0..=1.0).contains(q))
+}
+
+/// The lower of two QP ceilings (`None`: no ceiling).
+fn lower_ceiling(a: Option<u8>, b: Option<u8>) -> Option<u8> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// Loads the frameworks the encoder binds at run time (crate::dynlib); an error says which
@@ -274,6 +396,7 @@ struct Output {
     status: OSStatus,
     /// The callback ran for the current frame.
     produced: bool,
+    ltr_token: Option<u64>,
 }
 
 pub struct VideoToolbox {
@@ -287,6 +410,9 @@ pub struct VideoToolbox {
     height: usize,
     fps: u32,
     baseline: bool,
+    /// Long-term references on (`with_ltr`): the session enables LTR and each frame carries the
+    /// viewer's acknowledged tokens. Off, the session is a plain IDR-recovery encoder.
+    ltr: bool,
     kbps: u32,
     /// The color tag the session carries (surface path); `None` until set.
     color: Option<ColorTag>,
@@ -301,10 +427,15 @@ pub struct VideoToolbox {
     /// The encoder refused the QP ceiling once: not asked again.
     max_qp_refused: bool,
     name: String,
+    acknowledged_ltr_tokens: Vec<u64>,
+    ltr_token: Option<u64>,
+    force_ltr_refresh: bool,
     /// The ultra profile: frame rate first ([`VideoToolbox::set_ultra`]).
     ultra: bool,
     /// Ultra's QP floor ([`ULTRA_MIN_QP`] or its override).
     ultra_min_qp: i32,
+    /// Ultra settings a measurement changed ([`UltraKnobs`]); all unset by default.
+    ultra_knobs: UltraKnobs,
     /// The next frame is ultra's refinement of a still screen ([`ULTRA_REFINE_BUDGETS`]).
     refine_next: bool,
     /// The frame-size guard, both profiles: each frame's QP floor from its damage and budget.
@@ -313,6 +444,13 @@ pub struct VideoToolbox {
     changed_next: Option<u64>,
     /// Ultra runs the frame-size guard (`CMUX_RD_VT_ULTRA_GUARD=off` turns it off for a sweep).
     ultra_guard_on: bool,
+    /// Ultra's spend ceiling: a QP ceiling that follows the rate so the encoder spends toward
+    /// its frame budget ([`SpendCeiling`]). On unless `CMUX_RD_VT_ULTRA_SPEND=off` (a sweep) or a
+    /// fixed `CMUX_RD_VT_ULTRA_MAX_QP` pins the ceiling.
+    spend: SpendCeiling,
+    ultra_spend_on: bool,
+    /// Why the session was last started over: "resize", or "spend" for a new spend ceiling.
+    rebuild_cause: &'static str,
     /// Standard runs the frame-size guard (`CMUX_RD_VT_STANDARD_GUARD=off` turns it off for a
     /// sweep).
     standard_guard_on: bool,
@@ -329,6 +467,16 @@ pub struct VideoToolbox {
     session_low_latency: bool,
     /// Why the last frame was an IDR nobody asked for (see [`H264Encoder::idr_cause`]).
     idr_cause: Option<&'static str>,
+    /// The warm-up in [`VideoToolbox::prepare`] encoded frames nobody saw: the next real frame
+    /// is an IDR, so the viewer's stream starts on a keyframe as before.
+    idr_after_warmup: bool,
+    /// Re-warm after an idle gap (`CMUX_RD_VT_REWARM_IDLE_MS`): the threshold, `None` off.
+    rewarm_idle: Option<std::time::Duration>,
+    /// When the last frame was encoded and its pts, for [`H264Encoder::rewarm_if_idle`].
+    last_encode: Option<(std::time::Instant, i64)>,
+    /// The last frame came from `pixel_buffer` (the I420 path), so a repeat of it is the same
+    /// picture; a surface frame's picture is not kept, so it is not repeated.
+    last_from_pixel_buffer: bool,
 }
 
 // SAFETY: the session and buffer are used from one thread at a time (the media loop).
@@ -376,8 +524,14 @@ fn ultra_frame_budget(kbps: u32, fps: u32, pixels: usize, budgets: u64) -> (i32,
 /// frame budget for ultra) and the fixed settings.
 fn session_name(baseline: bool, ultra: bool) -> String {
     format!(
-        "videotoolbox h264 {} {} realtime no-reordering gop=inf{}",
-        if baseline { "constrained-baseline" } else { "high" },
+        "videotoolbox {} {} realtime no-reordering gop=inf{}",
+        if hevc_requested() {
+            "hevc main"
+        } else if baseline {
+            "h264 constrained-baseline"
+        } else {
+            "h264 high"
+        },
         if ultra { "frame-budget-rc" } else { "low-latency-rc" },
         if ultra { " ultra" } else { "" },
     )
@@ -388,6 +542,10 @@ fn session_name(baseline: bool, ultra: bool) -> String {
 /// re-plan its rate control.
 fn bitrate_change_applies(current: u32, next: u32) -> bool {
     next < current || u64::from(next - current) * 20 >= u64::from(current)
+}
+
+fn number_i64(v: i64) -> CFNumberRef {
+    unsafe { CFNumberCreate(null(), 4, (&v as *const i64).cast()) }
 }
 
 fn dict(pairs: &[(CFStringRef, CFTypeRef)]) -> CFDictionaryRef {
@@ -432,6 +590,22 @@ extern "C" fn on_output(
                 kCMSampleAttachmentKey_NotSync(),
             ) != 0;
         out.keyframe = !not_sync;
+        if vt_ltr_sys::available().is_ok()
+            && !attachments.is_null()
+            && CFArrayGetCount(attachments) > 0
+        {
+            let attachment = CFArrayGetValueAtIndex(attachments, 0);
+            let value = CFDictionaryGetValue(
+                attachment,
+                vt_ltr_sys::kVTSampleAttachmentKey_RequireLTRAcknowledgementToken(),
+            );
+            if !value.is_null() {
+                let mut token = 0i64;
+                if CFNumberGetValue(value as CFNumberRef, 4, (&mut token as *mut i64).cast()) != 0 {
+                    out.ltr_token = Some(token as u64);
+                }
+            }
+        }
         if out.keyframe {
             let desc = CMSampleBufferGetFormatDescription(sb);
             let mut count = 0usize;
@@ -440,15 +614,26 @@ extern "C" fn on_output(
             loop {
                 let mut ptr: *const u8 = null();
                 let mut size = 0usize;
-                if CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                    desc,
-                    i,
-                    &mut ptr,
-                    &mut size,
-                    &mut count,
-                    &mut header,
-                ) != 0
-                {
+                let got = if hevc_requested() && cm_hevc_sys::available().is_ok() {
+                    cm_hevc_sys::CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                } else {
+                    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                        desc,
+                        i,
+                        &mut ptr,
+                        &mut size,
+                        &mut count,
+                        &mut header,
+                    )
+                };
+                if got != 0 {
                     break;
                 }
                 out.annexb.extend_from_slice(&[0, 0, 0, 1]);
@@ -485,15 +670,20 @@ extern "C" fn on_output(
 /// A hardware H.264 session at `width` x `height` whose output callback writes into `out`
 /// (which must outlive the session). `low_latency`: VideoToolbox's low-latency rate control
 /// (standard); off, the regular hardware encoder, which honors DataRateLimits (ultra).
+/// `ultra_knobs`: an ultra measurement's settings ([`UltraKnobs`]), `None` on standard.
+#[allow(clippy::too_many_arguments)]
 fn create_session(
     width: usize,
     height: usize,
     fps: u32,
     baseline: bool,
+    ltr: bool,
     low_latency: bool,
+    ultra_knobs: Option<UltraKnobs>,
     out: &Mutex<Output>,
 ) -> Res<VTCompressionSessionRef> {
     let mut session: VTCompressionSessionRef = null_mut();
+    let hevc = hevc_requested() && cm_hevc_sys::available().is_ok();
     // SAFETY: CF statics from the frameworks; the dictionary is released after use.
     let status = unsafe {
         let low_latency = if low_latency { kCFBooleanTrue() } else { kCFBooleanFalse() };
@@ -508,7 +698,7 @@ fn create_session(
             null(),
             width as i32,
             height as i32,
-            CODEC_H264,
+            if hevc { CODEC_HEVC } else { CODEC_H264 },
             spec,
             null(),
             null(),
@@ -525,14 +715,20 @@ fn create_session(
     // SAFETY: setting properties on our live session with CF values we release.
     unsafe {
         let set = |k: CFStringRef, v: CFTypeRef| VTSessionSetProperty(session, k, v);
+        if ltr && vt_ltr_sys::available().is_ok() {
+            set(vt_ltr_sys::kVTCompressionPropertyKey_EnableLTR(), kCFBooleanTrue());
+        }
         set(kVTCompressionPropertyKey_RealTime(), kCFBooleanTrue());
         set(kVTCompressionPropertyKey_AllowFrameReordering(), kCFBooleanFalse());
-        let profile = if baseline {
-            kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
-        } else {
-            kVTProfileLevel_H264_High_AutoLevel()
-        };
-        set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        // HEVC (a measurement) keeps VideoToolbox's default profile, Main.
+        if !hevc {
+            let profile = if baseline {
+                kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel()
+            } else {
+                kVTProfileLevel_H264_High_AutoLevel()
+            };
+            set(kVTCompressionPropertyKey_ProfileLevel(), profile);
+        }
         let gop = number_i32(i32::MAX);
         set(kVTCompressionPropertyKey_MaxKeyFrameInterval(), gop);
         CFRelease(gop);
@@ -542,14 +738,35 @@ fn create_session(
         // Lower latency per frame: speed over quality (as the app's SurfaceFrameEncoder sets),
         // and no frame held back inside the encoder. Optional: an OS without the keys, or an
         // encoder that refuses one, keeps the session as built above.
+        // An ultra measurement may ask for the session without it (`CMUX_RD_VT_ULTRA_SPEED=0`).
+        let knobs = ultra_knobs.unwrap_or_default();
         if vt_speed_sys::available().is_ok() {
-            set(
-                vt_speed_sys::kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(),
-                kCFBooleanTrue(),
-            );
+            if knobs.speed != Some(false) {
+                set(
+                    vt_speed_sys::kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(),
+                    kCFBooleanTrue(),
+                );
+            }
             let no_delay = number_i32(0);
             set(vt_speed_sys::kVTCompressionPropertyKey_MaxFrameDelayCount(), no_delay);
             CFRelease(no_delay);
+        }
+        // Power efficiency, for a measurement only: CMUX_RD_VT_POWER_EFFICIENT=1 asks for it, 0
+        // asks against it, unset leaves VideoToolbox's default (the session as before). A screen
+        // share encodes a frame per change, often hundreds of ms apart, so the encoder idles
+        // between frames; the encode self-test's gap-ms measures what each setting costs then.
+        let power = power_efficiency(std::env::var("CMUX_RD_VT_POWER_EFFICIENT").ok().as_deref());
+        if let Some(efficient) = power.filter(|_| vt_power_sys::available().is_ok()) {
+            set(
+                vt_power_sys::kVTCompressionPropertyKey_MaximizePowerEfficiency(),
+                if efficient { kCFBooleanTrue() } else { kCFBooleanFalse() },
+            );
+        }
+        // The Quality hint, for an ultra measurement only (`CMUX_RD_VT_ULTRA_QUALITY`).
+        if let Some(quality) = knobs.quality.filter(|_| vt_quality_sys::available().is_ok()) {
+            let q = number_f64(quality);
+            set(vt_quality_sys::kVTCompressionPropertyKey_Quality(), q);
+            CFRelease(q);
         }
     }
     Ok(session)
@@ -557,10 +774,25 @@ fn create_session(
 
 impl VideoToolbox {
     /// `baseline`: constrained baseline (for openh264-decoded checks); otherwise High.
+    /// Long-term references stay off; see [`VideoToolbox::with_ltr`].
     pub fn new(width: u32, height: u32, fps: u32, kbps: u32, baseline: bool) -> Res<Self> {
+        Self::with_ltr(width, height, fps, kbps, baseline, false)
+    }
+
+    /// [`VideoToolbox::new`] with long-term references on when `ltr` is true and this macOS has
+    /// them: only for a session whose viewer negotiated the `video.ltr` cap.
+    pub fn with_ltr(
+        width: u32,
+        height: u32,
+        fps: u32,
+        kbps: u32,
+        baseline: bool,
+        ltr: bool,
+    ) -> Res<Self> {
         frameworks()?;
         let out: Box<Mutex<Output>> = Box::default();
-        let session = create_session(width as usize, height as usize, fps, baseline, true, &out)?;
+        let session =
+            create_session(width as usize, height as usize, fps, baseline, ltr, true, None, &out)?;
         let mut pixel_buffer: CVPixelBufferRef = null_mut();
         // SAFETY: creating an IOSurface-backed 420v buffer; attrs released after use.
         let pb_status = unsafe {
@@ -595,6 +827,7 @@ impl VideoToolbox {
             height: height as usize,
             fps,
             baseline,
+            ltr,
             kbps: kbps.max(100),
             color: None,
             picture: None,
@@ -606,31 +839,59 @@ impl VideoToolbox {
             name: session_name(baseline, false),
             ultra: false,
             ultra_min_qp: ultra_min_qp(std::env::var("CMUX_RD_VT_ULTRA_MIN_QP").ok().as_deref()),
+            ultra_knobs: UltraKnobs::from_env(),
             refine_next: false,
             guard: FrameGuard::default(),
             changed_next: None,
             idr_floor: ULTRA_IDR_MIN_QP,
             ultra_guard_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_GUARD").ok().as_deref()),
+            spend: SpendCeiling::default(),
+            ultra_spend_on: guard_enabled(std::env::var("CMUX_RD_VT_ULTRA_SPEND").ok().as_deref()),
+            rebuild_cause: "resize",
             standard_guard_on: guard_enabled(
                 std::env::var("CMUX_RD_VT_STANDARD_GUARD").ok().as_deref(),
             ),
+            acknowledged_ltr_tokens: Vec::new(),
+            ltr_token: None,
+            force_ltr_refresh: false,
             applied_min_qp: NO_MIN_QP,
             last_guarded_pts: None,
             session_low_latency: true,
+            idr_after_warmup: false,
+            rewarm_idle: rewarm_idle_ms(std::env::var("CMUX_RD_VT_REWARM_IDLE_MS").ok().as_deref())
+                .map(|ms| std::time::Duration::from_millis(u64::from(ms))),
+            last_encode: None,
+            last_from_pixel_buffer: false,
         };
         this.apply_bitrate(this.kbps);
         Ok(this)
     }
 
     /// Makes the session encode `width` x `height` with the profile's rate control, recreating
-    /// it on a change. Returns true when it was recreated (the next frame must be an IDR).
+    /// it on a change, and for ultra's changed spend ceiling once it is due (the encoder takes
+    /// a QP ceiling only when its session starts, [`SpendCeiling`]). Returns true when it was
+    /// recreated (the next frame must be an IDR); [`Self::rebuild_cause`] says why.
     fn ensure_session(&mut self, width: usize, height: usize) -> Res<bool> {
         let low_latency = !self.ultra;
-        if self.session_size == (width, height) && self.session_low_latency == low_latency {
+        let same = self.session_size == (width, height) && self.session_low_latency == low_latency;
+        let spend_due = self.spend_active() && self.spend.due();
+        if same && !spend_due {
             return Ok(false);
         }
-        let session =
-            create_session(width, height, self.fps, self.baseline, low_latency, &self.out)?;
+        self.rebuild_cause = if same { "spend" } else { "resize" };
+        // The new session starts with the spend ceiling decided on, and settles before it is
+        // measured again.
+        self.spend.rebuilt();
+        let session = create_session(
+            width,
+            height,
+            self.fps,
+            self.baseline,
+            self.ltr,
+            low_latency,
+            (!low_latency).then_some(self.ultra_knobs),
+            &self.out,
+        )?;
         // SAFETY: invalidating and releasing our previous session once.
         unsafe {
             VTCompressionSessionInvalidate(self.session);
@@ -660,7 +921,32 @@ impl VideoToolbox {
         self.ensure_session(self.width, self.height)?;
         // SAFETY: preparing our live session; it has no frame in flight.
         let _ = unsafe { VTCompressionSessionPrepareToEncodeFrames(self.session) };
+        self.warm_up(keepwarm_frames(std::env::var("CMUX_RD_VT_KEEPWARM").ok().as_deref()));
         Ok(())
+    }
+
+    /// Keep-warm, for a measurement only (`CMUX_RD_VT_KEEPWARM`): encodes `frames` throwaway
+    /// frames, a keyframe and the frames after it, before the viewer's first frame, and drops
+    /// their output. The r12 pair runs' encode tail is the ~10 frames after a keyframe (10-11 ms
+    /// against 6-7 ms); this pays that settling during the handshake instead of on the first key
+    /// presses. The next real frame is an IDR. It moves the settling off the presses, it does not
+    /// remove it: a keyframe the viewer asks for mid-stream still settles.
+    fn warm_up(&mut self, frames: u32) {
+        if frames == 0 {
+            return;
+        }
+        let interval_us = 1_000_000 / i64::from(self.fps.max(1));
+        let pb = self.pixel_buffer;
+        let mut scratch = Vec::new();
+        for i in 0..frames {
+            // Before any capture time (µs since boot), so the real frames' pts stay increasing.
+            let pts = i64::from(i) * interval_us;
+            if self.encode_buffer_at(pb, i == 0, pts, &mut scratch).is_err() {
+                break;
+            }
+        }
+        self.ltr_token = None;
+        self.idr_after_warmup = true;
     }
 
     /// Encodes captured surfaces scaled down to `size` (the resolution ladder's picture,
@@ -695,8 +981,35 @@ impl VideoToolbox {
         self.max_qp_refused
     }
 
+    /// The ceiling the session should have: the one asked for, under ultra's measurement
+    /// ceiling (`CMUX_RD_VT_ULTRA_MAX_QP`) on an ultra session. Every floor is held under it
+    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included. Under both, ultra's spend
+    /// ceiling the session was started with ([`SpendCeiling::on_session`]).
+    fn wanted_max_qp(&self) -> Option<u8> {
+        let fixed = lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra));
+        let spend = self.spend.on_session().filter(|_| self.spend_active());
+        lower_ceiling(fixed, spend)
+    }
+
+    /// Why the session was last started over: "resize" or "spend".
+    fn rebuild_cause(&self) -> &'static str {
+        self.rebuild_cause
+    }
+
+    /// Ultra's spend ceiling runs: an ultra session, not turned off, no fixed ceiling pinned.
+    fn spend_active(&self) -> bool {
+        self.ultra && self.ultra_spend_on && self.ultra_knobs.max_qp.is_none()
+    }
+
+    /// Ultra's spend ceiling on the session now ([`SpendCeiling`]), `None` when there is none
+    /// or it is off.
+    pub fn spend_ceiling(&self) -> Option<u8> {
+        self.spend.on_session().filter(|_| self.spend_active())
+    }
+
     fn apply_max_qp(&mut self) {
-        if self.max_qp_refused || self.max_qp_on_session == self.max_qp {
+        let wanted = self.wanted_max_qp();
+        if self.max_qp_refused || self.max_qp_on_session == wanted {
             return;
         }
         if vt_qp_sys::available().is_err() {
@@ -705,14 +1018,14 @@ impl VideoToolbox {
         }
         // A floor already on the session comes down to the new ceiling first: a ceiling under
         // the floor is refused, and the floor over it fails every frame (-12902).
-        if let Some(ceiling) = self.max_qp {
+        if let Some(ceiling) = wanted {
             let floor = floor_under_ceiling(self.applied_min_qp, Some(ceiling));
             if floor != self.applied_min_qp {
                 self.apply_min_qp(floor);
             }
         }
         // H.264's largest QP lifts a ceiling the session already has.
-        let qp = number_i32(i32::from(self.max_qp.unwrap_or(H264_MAX_QP)));
+        let qp = number_i32(i32::from(wanted.unwrap_or(H264_MAX_QP)));
         // SAFETY: our live session and a CF number released after use (the session keeps
         // its own value).
         let status = unsafe {
@@ -728,7 +1041,7 @@ impl VideoToolbox {
             self.max_qp_refused = true;
             return;
         }
-        self.max_qp_on_session = self.max_qp;
+        self.max_qp_on_session = wanted;
     }
 
     /// Turns the ultra profile on or off from the next frame, which recreates the session (and
@@ -741,6 +1054,7 @@ impl VideoToolbox {
         self.ultra = on;
         self.refine_next = false;
         self.guard = FrameGuard::default();
+        self.spend.reset();
         self.last_guarded_pts = None;
         self.idr_floor = ULTRA_IDR_MIN_QP;
         self.name = session_name(self.baseline, on);
@@ -939,8 +1253,30 @@ impl H264Encoder for VideoToolbox {
         self.apply_color(ColorTag::Srgb);
         self.fill(pic)?;
         let pb = self.pixel_buffer;
-        self.idr_cause = (resized && !force_idr).then_some("resize");
-        self.encode_buffer(pb, force_idr || resized, pts, out)
+        self.idr_cause = (resized && !force_idr).then_some(self.rebuild_cause());
+        let r = self.encode_buffer(pb, force_idr || resized, pts, out);
+        self.last_from_pixel_buffer = true;
+        r
+    }
+
+    /// The idle-gap tail (r12k: 3024x1964 at a 150 ms gap, p95 47 ms unset, 24 ms with the
+    /// keep-warm, against 14 ms back to back) is the encoder idling between presses. This keeps
+    /// it from idling: while no picture comes, a repeat of the last picture every threshold, no
+    /// damage, so it is a small P-frame the caller sends. The press then lands on an encoder that
+    /// encoded within the threshold.
+    fn rewarm_if_idle(&mut self, out: &mut Vec<u8>) -> Res<bool> {
+        let (Some(idle), Some((at, pts))) = (self.rewarm_idle, self.last_encode) else {
+            return Ok(false);
+        };
+        if !self.last_from_pixel_buffer || at.elapsed() < idle {
+            return Ok(false);
+        }
+        // Just after the last frame, so the next real frame's pts stays increasing.
+        let pb = self.pixel_buffer;
+        self.changed_next = Some(0);
+        self.encode_buffer(pb, false, pts + 1, out)?;
+        self.idr_cause = None;
+        Ok(!out.is_empty())
     }
 
     fn set_bitrate(&mut self, kbps: u32) {
@@ -958,6 +1294,19 @@ impl H264Encoder for VideoToolbox {
         self.name.clone()
     }
 
+    fn set_acknowledged_ltr_tokens(&mut self, tokens: &[u64]) {
+        self.acknowledged_ltr_tokens.clear();
+        self.acknowledged_ltr_tokens.extend_from_slice(tokens);
+    }
+
+    fn set_force_ltr_refresh(&mut self, refresh: bool) {
+        self.force_ltr_refresh = refresh;
+    }
+
+    fn ltr_token(&self) -> Option<u64> {
+        self.ltr_token
+    }
+
     fn idr_cause(&self) -> Option<&'static str> {
         self.idr_cause
     }
@@ -973,8 +1322,14 @@ impl VideoToolbox {
         pts: i64,
         out: &mut Vec<u8>,
     ) -> Res<bool> {
+        self.ltr_token = None;
         if let Ok(mut o) = self.out.lock() {
             *o = Output::default();
+        }
+        // The first real frame after a keep-warm warm-up is the viewer's keyframe.
+        if std::mem::take(&mut self.idr_after_warmup) && !force_idr {
+            self.idr_cause = Some("warmup");
+            return self.encode_buffer(pixel_buffer, true, pts, out);
         }
         // Ultra's keyframe: this frame alone with a high floor, then back. VideoToolbox does not
         // hold an IDR to DataRateLimits (the fleet sweep's 1080p keyframes ran 2.4 MB on text and
@@ -1020,13 +1375,25 @@ impl VideoToolbox {
             // on standard, as before the guard).
             self.configured_min_qp()
         };
+        self.apply_max_qp();
         // Never above the session's QP ceiling (the resolution ladder's): VideoToolbox fails a
         // frame whose MinAllowedFrameQP passes its MaxAllowedFrameQP (-12902, kVTParameterErr).
         let floor = floor_under_ceiling(floor, self.max_qp_on_session);
         if floor != self.applied_min_qp {
             self.apply_min_qp(floor);
         }
+        let started = std::time::Instant::now();
         let result = self.encode_buffer_at(pixel_buffer, force_idr, pts, out);
+        if result.is_ok() {
+            self.last_encode = Some((std::time::Instant::now(), pts));
+        }
+        // The spend ceiling learns from motion frames only: a keyframe and a refinement have
+        // their own budgets and floors.
+        if self.spend_active() && !idr && !refine && result.is_ok() && !out.is_empty() {
+            let interval = std::time::Duration::from_micros(1_000_000 / u64::from(self.fps.max(1)));
+            let budget = ultra_frame_budget(self.kbps, self.fps, pixels, 1).0 as usize;
+            self.spend.observe(out.len(), budget, started.elapsed() > interval);
+        }
         if refine {
             self.apply_bitrate(self.kbps);
         }
@@ -1053,11 +1420,37 @@ impl VideoToolbox {
         // SAFETY: encoding our pixel buffer on our session; CompleteFrames runs the output
         // callback before it returns, so the result is ready afterwards.
         let status = unsafe {
-            let props = if force_idr {
-                dict(&[(kVTEncodeFrameOptionKey_ForceKeyFrame(), kCFBooleanTrue())])
-            } else {
-                null()
-            };
+            let mut owned_arrays = Vec::new();
+            let mut pairs = Vec::new();
+            if force_idr {
+                pairs.push((kVTEncodeFrameOptionKey_ForceKeyFrame(), kCFBooleanTrue()));
+            }
+            if self.ltr && vt_ltr_sys::available().is_ok() {
+                if !self.acknowledged_ltr_tokens.is_empty() {
+                    let values: Vec<CFTypeRef> = self
+                        .acknowledged_ltr_tokens
+                        .iter()
+                        .map(|token| number_i64(*token as i64) as CFTypeRef)
+                        .collect();
+                    let array = CFArrayCreate(
+                        null(),
+                        values.as_ptr(),
+                        values.len() as c_long,
+                        kCFTypeArrayCallBacks(),
+                    );
+                    owned_arrays.push((array, values));
+                    pairs
+                        .push((vt_ltr_sys::kVTEncodeFrameOptionKey_AcknowledgedLTRTokens(), array));
+                }
+                if self.force_ltr_refresh && !force_idr && !self.acknowledged_ltr_tokens.is_empty()
+                {
+                    pairs.push((
+                        vt_ltr_sys::kVTEncodeFrameOptionKey_ForceLTRRefresh(),
+                        kCFBooleanTrue(),
+                    ));
+                }
+            }
+            let props = if pairs.is_empty() { null() } else { dict(&pairs) };
             let mut info = 0u32;
             let s = VTCompressionSessionEncodeFrame(
                 self.session,
@@ -1070,6 +1463,12 @@ impl VideoToolbox {
             );
             if !props.is_null() {
                 CFRelease(props);
+            }
+            for (array, values) in owned_arrays {
+                CFRelease(array as CFTypeRef);
+                for value in values {
+                    CFRelease(value);
+                }
             }
             if s == 0 { VTCompressionSessionCompleteFrames(self.session, INVALID_TIME) } else { s }
         };
@@ -1087,6 +1486,7 @@ impl VideoToolbox {
         }
         out.clear();
         out.extend_from_slice(&result.annexb);
+        self.ltr_token = result.ltr_token;
         Ok(result.keyframe && !out.is_empty())
     }
 }
@@ -1103,85 +1503,5 @@ impl Drop for VideoToolbox {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_budget_is_one_frame_intervals_share_of_the_rate() {
-        assert_eq!(frame_budget(8_000, 60), (16_666, 1.0 / 60.0));
-        assert_eq!(frame_budget(1_000, 30).0, 4_166);
-        assert_eq!(frame_budget(100, 0), (12_500, 1.0), "fps 0 counts as 1");
-        assert!(frame_budget(u32::MAX, 1).0 > 0, "clamped, never negative");
-    }
-
-    #[test]
-    fn the_ladders_budget_is_twice_the_rate_over_one_second() {
-        assert_eq!(loose_budget(8_000), (2_000_000, 1.0));
-        assert!(loose_budget(8_000).0 > frame_budget(8_000, 60).0 * 60, "looser than a frame's");
-        assert!(loose_budget(u32::MAX).0 > 0, "clamped, never negative");
-    }
-
-    #[test]
-    fn ultra_holds_frame_rate_first_within_a_per_pixel_ceiling() {
-        const P1080: usize = 1920 * 1080;
-        // 150 Mbps at 120 fps: one frame interval's share, as standard.
-        assert_eq!(ultra_frame_budget(150_000, 120, P1080, 1), frame_budget(150_000, 120));
-        assert_eq!(ultra_frame_budget(150_000, 120, P1080, 1).0, 156_250);
-        // An uncapped target (the sweep's 770 Mbps) stops at 3 bits per pixel: under 1 MB.
-        assert_eq!(ultra_frame_budget(770_000, 120, P1080, 1), (777_600, 1.0 / 120.0));
-        assert_eq!(ultra_frame_budget(u32::MAX, 1, P1080, 1).0, 777_600);
-        // The refinement gets four budgets, still within the ceiling.
-        assert_eq!(ultra_frame_budget(150_000, 120, P1080, 4).0, 625_000);
-        assert_eq!(ultra_frame_budget(400_000, 120, P1080, 4).0, 777_600);
-        assert!(ultra_frame_budget(100, 120, 0, 1).0 > 0, "never zero");
-    }
-
-    #[test]
-    fn a_qp_floor_never_passes_the_ladders_ceiling() {
-        // The guard's 51 on a 2 KB budget under the ladder's 40: 40, not a -12902 frame.
-        assert_eq!(floor_under_ceiling(51, Some(40)), 40);
-        assert_eq!(floor_under_ceiling(30, Some(40)), 30);
-        assert_eq!(floor_under_ceiling(0, Some(40)), 0, "no floor stays none");
-        assert_eq!(floor_under_ceiling(51, None), 51, "no ceiling, no clamp");
-    }
-
-    #[test]
-    fn the_frame_guard_is_on_unless_a_sweep_says_off() {
-        assert!(guard_enabled(None));
-        assert!(guard_enabled(Some("on")));
-        assert!(guard_enabled(Some("")));
-        assert!(!guard_enabled(Some("off")));
-        assert!(!guard_enabled(Some(" off\n")));
-    }
-
-    #[test]
-    fn ultras_qp_floor_defaults_and_overrides() {
-        assert_eq!(ultra_min_qp(None), NO_MIN_QP, "no floor by default");
-        assert_eq!(ultra_min_qp(Some("20")), 20);
-        assert_eq!(ultra_min_qp(Some(" 22 ")), 22);
-        assert_eq!(ultra_min_qp(Some("0")), NO_MIN_QP, "0 is out of range");
-        assert_eq!(ultra_min_qp(Some("52")), NO_MIN_QP, "past H.264's range");
-        assert_eq!(ultra_min_qp(Some("x")), NO_MIN_QP);
-    }
-
-    #[test]
-    fn the_name_says_which_rate_control_runs() {
-        assert_eq!(
-            session_name(false, false),
-            "videotoolbox h264 high low-latency-rc realtime no-reordering gop=inf"
-        );
-        assert_eq!(
-            session_name(true, true),
-            "videotoolbox h264 constrained-baseline frame-budget-rc realtime no-reordering gop=inf ultra"
-        );
-    }
-
-    #[test]
-    fn a_bitrate_cut_applies_at_once_and_a_small_rise_waits() {
-        assert!(bitrate_change_applies(10_000, 9_900), "a 1% cut");
-        assert!(bitrate_change_applies(10_000, 5_000));
-        assert!(!bitrate_change_applies(10_000, 10_400), "a 4% rise");
-        assert!(bitrate_change_applies(10_000, 10_500), "a 5% rise");
-        assert!(!bitrate_change_applies(10_000, 10_000));
-    }
-}
+#[path = "videotoolbox_tests.rs"]
+mod tests;
