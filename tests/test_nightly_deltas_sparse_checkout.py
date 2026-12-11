@@ -59,7 +59,7 @@ class DeltasSparseCheckoutTests(unittest.TestCase):
                 commands = "\n".join(line for line in step.get("run", "").splitlines()
                                      if not line.lstrip().startswith("#"))
                 for path in REPO_PATH.findall(commands):
-                    if path == OPTIONAL_PIN and "[ -f "$pin" ] ||" in commands:
+                    if path == OPTIONAL_PIN and '[ -f "$pin" ] ||' in commands:
                         continue  # the shared ci-infra overlay step skips itself when the pin is not checked out
                     with self.subTest(job=job, step=step.get("name"), path=path):
                         self.assertTrue(any(path.startswith(f"{d}/") for d in sparse), path)
