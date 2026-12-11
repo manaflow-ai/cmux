@@ -210,9 +210,9 @@ jobs:
     needs: [gate]
     if: needs.gate.outputs.revision != ''
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
-    # Export VM 5-14 min, then the streamed unpack, mkfs and qcow2 as root (fakeroot ran past 70 min, run
-    # 48813537043). Inside the 240-minute life of qcow2-grant's token and presigned URLs.
-    timeout-minutes: 120
+    # 180 until the streamed, root-built export (cmux-infra) shows its real time; inside the 240-minute life of
+    # qcow2-grant's token and presigned URLs.
+    timeout-minutes: 180
     # The dev account, as the bake: the candidate snapshot lives there. feat-cmux-next only.
     environment:
       name: cmux-next-vm-image-dev
