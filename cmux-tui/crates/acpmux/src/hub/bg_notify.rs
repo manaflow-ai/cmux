@@ -125,6 +125,31 @@ impl Hub {
         });
     }
 
+    /// Shares the task's existing liveness watch with a bounded output request.
+    pub(crate) async fn bg_wait_for_output(
+        self: &Arc<Self>,
+        session: &Session,
+        id: &str,
+        bound: std::time::Duration,
+    ) -> Result<(), crate::rpc::RpcError> {
+        let (dir, record) = self.bg_record(session, id)?;
+        if record.ended_at.is_some() || super::bg_tasks::bg_gone(&dir, id) {
+            return Ok(());
+        }
+        let path = bg_run::lock_path(&dir, id);
+        let owner = Arc::as_ptr(self) as usize;
+        let receiver = watcher().subscribe(&path, owner).or_else(|| {
+            // The daemon may have just adopted the task, before its startup pass watches it.
+            self.bg_watch(&dir, &record);
+            watcher().subscribe(&path, owner)
+        });
+        if let Some(mut receiver) = receiver {
+            // Removing the watch on exit, purge or daemon shutdown closes the channel.
+            let _ = tokio::time::timeout(bound, receiver.changed()).await;
+        }
+        Ok(())
+    }
+
     /// Stops watching the tasks of chat `session_id` (it is purged): their ends go nowhere, and
     /// a runner that outlives the purge holds no watch.
     pub(super) fn bg_unwatch_session(&self, session_id: &str) {
@@ -689,6 +714,8 @@ struct Watch {
     /// Whether the hub that watched still runs (not dropped, not stopping).
     alive: Box<dyn Fn() -> bool + Send>,
     end: Box<dyn FnOnce() + Send>,
+    /// Created only for a task with a waiting tool call. Dropped when its watch ends.
+    completion: Option<tokio::sync::watch::Sender<()>>,
     /// Its close watch; none: the thread probes it each tick.
     #[cfg(target_os = "linux")]
     close: Option<inotify::WatchDescriptor>,
@@ -789,6 +816,12 @@ fn wait_for_close(
 }
 
 impl Watcher {
+    fn subscribe(&self, path: &Path, owner: usize) -> Option<tokio::sync::watch::Receiver<()>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let watch = state.watches.get_mut(path).filter(|watch| watch.owner == owner)?;
+        Some(watch.completion.get_or_insert_with(|| tokio::sync::watch::channel(()).0).subscribe())
+    }
+
     /// Calls `end` once nothing holds the lock at `path` (a missing file holds nothing: at once).
     fn watch(
         &self,
@@ -830,6 +863,7 @@ impl Watcher {
                 session,
                 alive: Box::new(alive),
                 end: Box::new(end),
+                completion: None,
                 #[cfg(target_os = "linux")]
                 close,
             };
