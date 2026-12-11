@@ -127,7 +127,7 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
         String(localized: "classicImport.preview.hostsConnect", defaultValue: "SSH hosts connect", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var chatsResume: String {
-        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent chats resume", table: "ImportSuggestions", bundle: .localizedModule)
+        String(localized: "classicImport.preview.chatsResume", defaultValue: "agent terminal sessions resume", table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var stillOpen: String {
         String(localized: "classicImport.preview.stillOpen",
