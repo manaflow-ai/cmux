@@ -58,6 +58,4 @@ ubuntu-latest
 windows-2025
 # Namespace (tests/ci_label_providers.json serves nscloud-*): hosted, a fresh VM per job; the re-run spill of the
 # cmux-need-secret jobs (#80167) and the gate fallbacks (#77433) name these.
-nscloud-ubuntu-24.04-amd64-2x4
-nscloud-ubuntu-24.04-amd64-4x16
 nscloud-ubuntu-24.04-amd64-32x64
