@@ -52,7 +52,7 @@ class UserAgentTest(unittest.TestCase):
     def setUp(self) -> None:
         Handler.seen = []
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
 
     def tearDown(self) -> None:

@@ -4453,11 +4453,81 @@ def test_compile_base_verdict(repo: str, base: str, sha: str, name: str, workflo
                   "this PR does not change")
 
 
+# A PR-only job of a workflow this PR changes (2026-12-11, hq#54852 and hq#54543): other PRs' heads are no witness for
+# it (other_pr_peer_verdict: the PR's own edit may be what turned it red), so every such red was refused "its red is
+# its own", though hq#54852 only edited .github/workflows/blob-size-check.yml (a path skills-tests.yml names) and its
+# 'Fleet rule lints' failed tools/test_unbounded_calls_lint.py's ratchet, red on main too. Its verdict is the same
+# job's tests at the PR's merge-base, which no base run gives (the base skips the job): workflow_edit_base_verdict
+# reads the Python tests the red names (merge_base_tests.failed_tests: unittest's FAIL and ERROR headers with their
+# workspace frames), runs those at the merge-base on cmux-ci (merge_base_tests.read: a receipt keyed by repo,
+# merge-base and command; the read with none starts the run and the next check reads it), and decides:
+# - the PR changes a failed test's file: its own (the refusal stands; the merge-base runs another test);
+# - the merge-base passes them: its own (refused, naming the run);
+# - the merge-base fails every test the head failed: the base's (excused);
+# - the merge-base fails fewer: the rest are its own (refused);
+# - no failed Python test named, no merge-base, no receipt yet: no verdict here, and the refusal stands with why.
+# Never an excuse without the merge-base's own red. Detector: tests/test_base_red_excuse_workflow_edit_merge_base.py.
+_MERGE_BASE_TESTS = None
+
+
+def merge_base_tests_module():
+    """merge_base_tests.py beside this script, loaded once."""
+    global _MERGE_BASE_TESTS
+    if _MERGE_BASE_TESTS is None:
+        spec = importlib.util.spec_from_file_location("merge_base_tests",
+                                                      Path(__file__).with_name("merge_base_tests.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _MERGE_BASE_TESTS = module
+    return _MERGE_BASE_TESTS
+
+
+def workflow_edit_base_verdict(repo: str, name: str, sha: str, changed, text: str | None,
+                               evidence: "Evidence | None", edited: str, read=None) -> tuple[bool, str]:
+    """(True, the audit line) when red NAME at SHA, whose workflow this PR changes (EDITED: the refusal that says so),
+    failed only Python tests its merge-base fails too on cmux-ci (the rule above); (False, EDITED and why) when the rule
+    has no verdict; raises Refused when the merge-base shows the red is the PR's own. CHANGED: the PR's paths; TEXT:
+    the failed step's lines; READ: merge_base_tests.read (a test's fake)."""
+    try:
+        module = merge_base_tests_module()
+    except (OSError, ImportError, SyntaxError) as why:
+        return False, f"{edited}; merge_base_tests.py could not be loaded ({why})"
+    tests = module.failed_tests(text or "")
+    if not tests:
+        return False, f"{edited}; its log names no failed Python test to run at the merge-base"
+    if mine := sorted(set(tests) & set(changed or ())):
+        return False, f"{edited}; it changes {', '.join(mine)[:200]}, the failing test itself"
+    merge_base = evidence.merge_base(sha) if evidence is not None else None
+    if not re.fullmatch(r"[0-9a-f]{40}", merge_base or ""):
+        return False, f"{edited}; no merge-base of {sha[:12]} to run its failed tests at"
+    named = "; ".join(f"{path}: {', '.join(names)}" for path, names in tests.items())[:400]
+    word, why, theirs = (read or module.read)(repo, merge_base, tests)
+    if word == "pass":
+        raise Refused(f"'{name}': this PR changes its workflow, and the tests it failed ({named}) pass at the "
+                      f"merge-base {merge_base[:12]} on cmux-ci ({why}), so the red is its own")
+    if word != "fail":
+        return False, (f"{edited}; its failed tests ({named}) at the merge-base {merge_base[:12]} have no cmux-ci "
+                       f"verdict yet ({why[:200]}); the next check reads it")
+    base_failed = {(module_name, test) for module_name, names in (theirs or {}).items() for test in names}
+    head_failed = {(Path(path).stem, test) for path, names in tests.items() for test in names}
+    if not base_failed:
+        return False, (f"{edited}; the merge-base {merge_base[:12]} fails on cmux-ci ({why}) but names no failed "
+                       "test to compare")
+    if own := sorted(head_failed - base_failed):
+        raise Refused(f"'{name}': this PR changes its workflow, and {', '.join(f'{m}.{t}' for m, t in own)[:300]} "
+                      f"pass(es) at the merge-base {merge_base[:12]} on cmux-ci ({why}), so the red is its own")
+    return True, (f"excused '{name}': the base's: this PR changes its workflow, and every test it failed ({named}) "
+                  f"fails at the merge-base {merge_base[:12]} on cmux-ci too ({why})")
+
+
 def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_info: dict, workflow: int,
-                          github, seen: dict | None = None) -> tuple[bool, str]:
+                          github, seen: dict | None = None, *, text: str | None = None,
+                          evidence: "Evidence | None" = None, read=None) -> tuple[bool, str]:
     """(True, the audit line) for red head JOB (NAME), whose workflow (WORKFLOW, its run WORKFLOW_INFO) has no BASE
     verdict, when it failed at the same first failed step on PR_ONLY_PEERS other PRs' heads that change none of the
-    workflow's files, and this PR changes none either (the rule above); else (False, why not)."""
+    workflow's files, and this PR changes none either (the rule above); else (False, why not). A PR that changes one
+    is read against the same failed tests at its merge-base instead (workflow_edit_base_verdict: TEXT, the failed
+    step's lines; EVIDENCE, the judgement's base; READ, merge_base_tests.read or a test's fake)."""
     path = str(workflow_info.get("path") or "").split("@", 1)[0]
     sha = str(job.get("head_sha") or workflow_info.get("head_sha") or "")
     if not path or not re.fullmatch(r"[0-9a-f]{40}", sha):
@@ -4472,8 +4542,9 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
         return False, f"its changed files and commits against {base} could not be read in full"
     changed, own_commits = own
     if mine := workflow_file_hits(changed, owned):
-        return False, (f"this PR changes the workflow's files ({', '.join(mine)[:300]}), so its red is its own: it "
-                       "must be green on it")
+        edited = (f"this PR changes the workflow's files ({', '.join(mine)[:300]}), so its red is its own: it must be "
+                  "green on it")
+        return workflow_edit_base_verdict(repo, name, sha, changed, text, evidence, edited, read)
     step = first_red_step(job)
     said = f"at step '{step}'" if step is not None else "at no step"
     branch = workflow_info.get("head_branch")
@@ -11924,8 +11995,9 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             if shared:
                 audit.append(why_not)  # a setup red other PRs share (other_pr_setup_verdict)
                 continue
-            peers, why_not_peers = other_pr_peer_verdict(repo, base, name, job, workflow_info, workflow, github,
-                                                         run_reads)
+            peers, why_not_peers = other_pr_peer_verdict(
+                repo, base, name, job, workflow_info, workflow, github, run_reads,
+                text=view_text(view) if isinstance(view, FailedView) else None, evidence=evidence)
             if peers:
                 audit.append(why_not_peers)  # the workflow's red on other PRs' heads (other_pr_peer_verdict)
                 continue

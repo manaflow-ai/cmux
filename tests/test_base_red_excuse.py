@@ -12044,7 +12044,7 @@ class ArtifactReadByRange(unittest.TestCase):
                 self.send_error(404)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        _threading.Thread(target=server.serve_forever, daemon=True).start()
+        _threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"

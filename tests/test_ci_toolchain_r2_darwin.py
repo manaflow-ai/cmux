@@ -101,7 +101,7 @@ class DarwinRestore(unittest.TestCase):
         handler = lambda *a, **k: _Quiet(*a, directory=str(cls.bucket), **k)  # noqa: E731
         cls.server = socketserver.TCPServer(("127.0.0.1", 0), handler)
         cls.port = cls.server.server_address[1]
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     @classmethod
     def put(cls, name: str, namespace: str, content: Path | None = None):

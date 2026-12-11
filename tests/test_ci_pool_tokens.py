@@ -77,7 +77,7 @@ class Mint(unittest.TestCase):
             out = subprocess.run(["openssl", "genrsa", "2048"], capture_output=True, text=True, check=True).stdout
             cls.keys.append(out)
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGitHub)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls) -> None:

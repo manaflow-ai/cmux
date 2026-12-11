@@ -297,7 +297,7 @@ class Reach(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Manifest)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.shutdown)
         done, out = self.fake.run("reach", CONTROLLER=f"http://127.0.0.1:{server.server_port}")
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -336,7 +336,7 @@ def capabilities_server(test, body, code=200):
             pass
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Caps)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     test.addCleanup(server.shutdown)
     return f"http://127.0.0.1:{server.server_port}"
 
