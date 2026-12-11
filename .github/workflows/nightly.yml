@@ -1200,12 +1200,27 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           persist-credentials: false
 
+      - name: Record exact nightly inputs mirror hit
+        id: inputs-mirror-verified
+        shell: bash
+        env:
+          MIRROR_SERVED: ${{ steps.inputs-source-mirror.outputs.served }}
+          MIRROR_SHA: ${{ steps.inputs-source-mirror.outputs.sha }}
+          BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+        run: |
+          set -euo pipefail
+          # Job-local marker is set only for a checkout independently verified at the selected SHA.
+          if [[ "$MIRROR_SERVED" == true && "$MIRROR_SHA" == "$BUILD_SHA" && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             [[ "$(GIT_NO_LAZY_FETCH=1 git -C "$GITHUB_WORKSPACE" rev-parse --verify HEAD 2>/dev/null)" == "$BUILD_SHA" ]]; then
+            echo 'CMUX_NIGHTLY_INPUTS_EXACT_MIRROR=1' >> "$GITHUB_ENV"
+          fi
+
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
       - &nightly-source-download-first
         name: Download the build source
         id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: (steps.inputs-source-mirror.outputs.served != 'true' || steps.inputs-source-mirror.outputs.sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha) && env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
+        if: env.CMUX_NIGHTLY_INPUTS_EXACT_MIRROR != '1' && env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1233,7 +1248,7 @@ jobs:
       - &checkout-build-ref
         name: Checkout build ref
         id: checkout-build-ref
-        if: (steps.inputs-source-mirror.outputs.served != 'true' || steps.inputs-source-mirror.outputs.sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha) && steps.nightly-source.outputs.ok != 'true'
+        if: env.CMUX_NIGHTLY_INPUTS_EXACT_MIRROR != '1' && steps.nightly-source.outputs.ok != 'true'
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-failed-checkout-gets-one-clean-retry-b-l1141.md
         continue-on-error: true
         uses: *a-checkout
