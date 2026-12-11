@@ -412,8 +412,7 @@ import Testing
         let shownTurn = AcpmuxSessionSource.shownTurnID(promptID)
         await settle { mac.prompts.count == 1 }
         #expect(store.startLabels[shownTurn] == nil)
-        try await Task.sleep(for: .milliseconds(400))
-        await settle { store.startLabels[shownTurn] != nil }
+        try await waitUntil("the working row says it waits for the Mac") { store.startLabels[shownTurn] != nil }
         #expect(store.startLabels[shownTurn] == "Waiting for mini…")
         #expect(store.turns.map(\.prompt) == ["anyone there"], "still in the transcript")
         #expect(store.returnedDraft == nil, "not taken back: the Mac may only be slow")
