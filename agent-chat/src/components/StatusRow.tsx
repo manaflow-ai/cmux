@@ -475,6 +475,10 @@ export function HarnessModelPicker({
                     </div>
                   ) : null}
                   <div className="model-picker-main">
+                    <div className="model-picker-family" aria-live="polite">
+                      {activeProvider ? <ProviderIcon provider={activeProvider} /> : null}
+                      <span>{activeProvider?.label ?? "Models"}</span>
+                    </div>
                     <div className="model-picker-search">
                       <SearchIcon />
                       <input
@@ -521,7 +525,6 @@ export function HarnessModelPicker({
                             onMouseEnter={() => setActiveIndex(i)}
                             onClick={() => choose(item)}
                           >
-                            <ProviderIcon provider={item.provider} />
                             <span className="model-row-main">
                               <span className="model-row-name">{item.label}</span>
                               <span className="model-row-subtitle">
