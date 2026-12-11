@@ -63,6 +63,7 @@ PROGRAM_FETCH_BASELINE: dict[str, int] = {
     "scripts/ci/compile_preflight.py": 2,
     "scripts/ci/dev_landing_place.py": 1,
     "scripts/ci/fast_tier_current_base.py": 1,
+    "scripts/ci/head_tier.py": 2,
     "scripts/ci/ios_internal_builder.py": 2,
     "scripts/ci/ios_internal_notes.py": 1,
     "scripts/ci/ios_internal_yolo.py": 1,
