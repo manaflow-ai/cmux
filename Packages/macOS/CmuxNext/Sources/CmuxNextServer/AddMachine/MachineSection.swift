@@ -154,4 +154,26 @@ extension MachineSectionRow {
         MachineSectionRow(id: "fixture-ssh-2", name: "build-host", isConnected: false, isLocal: false, kind: .ssh),
         MachineSectionRow(id: "fixture-server-1", name: "studio", isConnected: true, isLocal: false, kind: .server),
     ]
+
+    /// This Mac's host name (`gethostname`, the name acpmux gives a sign-in join), read once.
+    public static let localHostName: String? = {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count) == 0 else { return nil }
+        let name = String(cString: buffer)
+        return name.isEmpty ? nil : name
+    }()
+
+    /// 100 machines joined by DEV builds of the Mac named `host` (`<host>-<build tag>`, as acpmux
+    /// `enroll_name` names them), the first two online (`machines.section.devBuildsFixture`).
+    public static func devBuildFixtures(shown: Bool, host: String? = localHostName) -> [MachineSectionRow] {
+        guard shown else { return [] }
+        let label = (host ?? "mac").split(separator: ".").first.map { $0.lowercased() } ?? "mac"
+        let tags = ["nat", "onboarding", "sum", "sidebar-fold", "composer-chips", "chief-avatar", "cloud-pause", "hosts-gallery"]
+        return (0..<100).map { index in
+            let tag = index < tags.count ? tags[index] : "lane-\(index)"
+            let joined = JoinedMachine(id: "m_devbuild_\(index)", name: "\(label)-\(tag)", state: index < 2 ? .online : .offline,
+                                       platform: "macos", hostname: host)
+            return MachineSectionRow.joined(joined, health: nil)
+        }
+    }
 }

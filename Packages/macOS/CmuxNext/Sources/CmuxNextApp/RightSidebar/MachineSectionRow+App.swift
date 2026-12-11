@@ -47,6 +47,6 @@ extension MachineSectionRow {
         let opened = Set(signedIn.filter { known.contains($0.key) }.values)
         let mesh = all.filter { ($0.meshPeerId.map { !known.contains($0) } ?? true) && !opened.contains($0.id) }
             .map { MachineSectionRow.joined($0, health: health.reports[JoinedMachine.healthID($0.id)]) }
-        return (ServerTunables.machinesFixture.value ? live + fixtures : live) + mesh
+        return (ServerTunables.machinesFixture.value ? live + fixtures : live) + mesh + devBuildFixtures(shown: ServerTunables.machinesDevBuildsFixture.value)
     }
 }

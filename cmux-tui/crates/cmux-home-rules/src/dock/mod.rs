@@ -10,6 +10,7 @@ pub mod chief_sidebar;
 pub mod chief_tab_key;
 pub mod direct_messages;
 pub mod home_dock;
+pub mod hosts_sidebar;
 pub mod launch_cache;
 pub mod pins;
 pub mod teleport_chip;
@@ -67,6 +68,8 @@ pub const OPS: &[Op] = &[
     op("chief_dm_request", Derived),
     op("chief_dm_records", Derived),
     op("chief_dm_missing", Derived),
+    // HostsSidebar.swift
+    op("hosts_sidebar_plan", Derived),
 ];
 
 #[derive(Deserialize)]
@@ -356,6 +359,10 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "chief_sidebar_home_dot" => {
             let req: HomeDotReq = ops::parse(request)?;
             ops::reply(&chief_sidebar::home_unread_dot(req.home_unread))
+        }
+        "hosts_sidebar_plan" => {
+            let req: hosts_sidebar::HostsRequest = ops::parse(request)?;
+            ops::reply(&hosts_sidebar::plan(&req))
         }
         "chief_sidebar_link_plan" => {
             let req: chief_sidebar::LinkRequest = ops::parse(request)?;
