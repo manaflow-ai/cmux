@@ -732,11 +732,11 @@ class WorkflowTest(unittest.TestCase):
                            if not str(s.get("name", "")).startswith("Lay ci-stable ")]
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
-        self.assertEqual(runner["steps"][1]["id"], "plan")
-        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][1]["run"])
+        plan_index = next(i for i, step in enumerate(runner["steps"]) if step.get("id") == "plan")
+        self.assertIn("scripts/ci/ios_fast_verdict.py plan", runner["steps"][plan_index]["run"])
         pick = next(s for s in runner["steps"] if s.get("id") == "pool")
         # The token mints and the pick; the markers after it follow the pick's own outputs.
-        for step in runner["steps"][2:runner["steps"].index(pick) + 1]:
+        for step in runner["steps"][plan_index + 1:runner["steps"].index(pick) + 1]:
             with self.subTest(step=step["name"]):
                 self.assertIn("steps.plan.outputs.run == 'true'", step.get("if", ""))
         for step in runner["steps"][runner["steps"].index(pick) + 1:]:

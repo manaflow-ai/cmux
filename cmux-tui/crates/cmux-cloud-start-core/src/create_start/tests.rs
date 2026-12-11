@@ -3,7 +3,7 @@
 //! choice (a size, an environment, the person's "ask me first") changes it.
 
 use super::*;
-use crate::create_flow::{BOOT_OP, CreateInput, PLACE_OP, create_params};
+use crate::create_flow::{BOOT_OP, CREATE_OP, CreateInput, create_params};
 use serde_json::{Value, json};
 
 /// What an entry point hands the create: who started it, and the machine it asks for.
@@ -36,7 +36,7 @@ fn gesture() -> Starter {
 }
 
 /// A run over the socket (the CLI, MCP, an agent's chat) under the default settings: the person lets
-/// such starts run without asking (`cloud.agentsStartWithoutAsking`), so `starts_as_person` is true.
+/// such starts run without asking, so `starts_as_person` is true.
 fn delegated() -> Starter {
     Starter { started_by_person: crate::moves::wait::starts_as_person(false, true), ..socket() }
 }
@@ -45,7 +45,7 @@ fn delegated() -> Starter {
 /// 20 GB: the size a warm spare has, so the server's placement claims one), placed by the server,
 /// direct.
 fn the_one_request() -> (&'static str, Value, Route) {
-    (PLACE_OP, json!({"size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 20480}}), Route::Direct)
+    (CREATE_OP, json!({"size": {"cpu": 2, "memory_mb": 4096, "disk_mb": 20480}}), Route::Direct)
 }
 
 /// The entry point's machine: unnamed here, so the requests compare (each entry point names its own).
@@ -53,8 +53,7 @@ fn machine() -> CreateInput {
     CreateInput::default()
 }
 
-// The composer's Send with Cloud picked, and New Cloud Chat, whose tab's composer sends the same way:
-// `CloudStartChat.machine(for:)`, CloudStartChat+Machine.swift.
+// A person-started composer or New Cloud Chat request follows the same create contract.
 #[test]
 fn the_composers_send_and_new_cloud_chat() {
     assert_eq!(sent(&Asked { starter: gesture(), create: machine() }), the_one_request());
@@ -67,55 +66,51 @@ fn cloud_options_left_at_their_defaults() {
     assert_eq!(sent(&Asked { starter: gesture(), create: machine() }), the_one_request());
 }
 
-// `cmux chat --on vm:new` (and `--on cloud`, `--on vm` with no machine, Auto's Cloud pick): chat_start.rs
-// runs cloud_start_chat.rs, whose step 3 is `cloud start-session --name NEW`.
+// `cmux chat --on vm:new` (and the equivalent Cloud selectors) uses the same start contract.
 #[test]
 fn cmux_chat_on_a_new_vm() {
     assert_eq!(sent(&Asked { starter: delegated(), create: machine() }), the_one_request());
 }
 
-// `cmux cloud start-chat`: the same run under its old name (cloud_start_chat.rs `run_if_requested`).
+// `cmux cloud start-chat` keeps the same create contract under its compatibility spelling.
 #[test]
 fn cmux_cloud_start_chat() {
     assert_eq!(sent(&Asked { starter: delegated(), create: machine() }), the_one_request());
 }
 
-// `cmux cloud start-session --name NEW`: `CloudStartSession.machine`, CloudStartSession.swift.
+// `cmux cloud start-session --name NEW` uses the same create contract.
 #[test]
 fn cmux_cloud_start_session() {
     assert_eq!(sent(&Asked { starter: delegated(), create: machine() }), the_one_request());
 }
 
-// `cmux cloud new-machine` and New Cloud Machine: `CloudHandlers.creationFlow`,
-// CloudHandlers+Account.swift. A socket run is not the person's gesture, and no policy asks.
+// `cmux cloud new-machine` and the app's New Cloud Machine action use the same create contract.
 #[test]
 fn cmux_cloud_new_machine() {
     assert_eq!(sent(&Asked { starter: socket(), create: machine() }), the_one_request());
     assert_eq!(sent(&Asked { starter: gesture(), create: machine() }), the_one_request());
 }
 
-// `cmux vm new` with the app running: vm.rs runs `cloud new-machine`.
+// `cmux vm new` with the app running reaches the same create contract.
 #[test]
 fn cmux_vm_new() {
     assert_eq!(sent(&Asked { starter: socket(), create: machine() }), the_one_request());
 }
 
-// The MCP tools (`cloud_start_chat`, `cloud_start_session`, `cloud_new_machine`): mcp/cloud_tools.rs runs
-// the same app actions with the `mcp` origin.
+// The MCP tools (`cloud_start_chat`, `cloud_start_session`, `cloud_new_machine`) use the same contract.
 #[test]
 fn the_mcp_tools() {
     assert_eq!(sent(&Asked { starter: delegated(), create: machine() }), the_one_request());
 }
 
-// An agent's own start from its chat: `CloudStartSession.agentAsk` runs it as the person once they let
-// agents start without asking, or once they click Start on its card.
+// An agent's own start from its chat is direct only after delegation or a person-started gesture.
 #[test]
 fn an_agents_own_start() {
     assert_eq!(sent(&Asked { starter: delegated(), create: machine() }), the_one_request());
     assert_eq!(sent(&Asked { starter: gesture(), create: machine() }), the_one_request());
 }
 
-// Settings > Models' machine for a Claude login: `createSettingsClaudeMachine`, AppServices+Cloud.swift.
+// A settings-triggered sign-in machine uses the same create contract.
 #[test]
 fn the_settings_sign_in_machine() {
     assert_eq!(sent(&Asked { starter: gesture(), create: machine() }), the_one_request());
@@ -125,7 +120,7 @@ fn the_settings_sign_in_machine() {
 
 #[test]
 fn a_person_who_asked_to_be_asked_first_keeps_the_relays_hold() {
-    // `cloud.agentsStartWithoutAsking` off: a socket run does not start as the person, and the policy asks.
+    // With the ask-first policy, a socket run does not start as the person.
     let asks = Starter {
         started_by_person: crate::moves::wait::starts_as_person(false, false),
         policy_asks_first: true,
@@ -134,7 +129,7 @@ fn a_person_who_asked_to_be_asked_first_keeps_the_relays_hold() {
     assert!(asks_first(&asks));
     let (op, args, route) = sent(&Asked { starter: asks, create: machine() });
     assert_eq!(route, Route::Relay);
-    assert_eq!((op, args), (PLACE_OP, the_one_request().1), "the same machine either way");
+    assert_eq!((op, args), (CREATE_OP, the_one_request().1), "the same machine either way");
     // Their own gesture asks nothing, whatever the policy.
     let own = Starter { policy_asks_first: true, ..gesture() };
     assert!(!asks_first(&own));
@@ -151,7 +146,7 @@ fn an_explicit_size_changes_only_the_size() {
     };
     for starter in [gesture(), delegated()] {
         let (op, args, route) = sent(&Asked { starter, create: create.clone() });
-        assert_eq!((op, route), (PLACE_OP, Route::Direct));
+        assert_eq!((op, route), (CREATE_OP, Route::Direct));
         assert_eq!(args, json!({"size": {"cpu": 8, "memory_mb": 16384, "disk_mb": 20480}}));
     }
 }

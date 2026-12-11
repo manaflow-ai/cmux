@@ -1844,3 +1844,44 @@ class ReachAdmissionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemotePutVerifiesSizeTest(unittest.TestCase):
+    """The relay once dropped stdin (12-11): the harness landed as a 0-byte file and the run died
+    later in the clock probe. put lands a copy only at its full size and retries a short one."""
+
+    def put_with(self, drop_first):
+        vs = load_vs()
+        r = vs.Remote("local-mac", "local")
+        calls = []
+        real = r.argv
+
+        def argv(cmd):
+            calls.append(cmd)
+            if len(calls) <= drop_first:
+                return ["/bin/bash", "-c", f"exec < /dev/null; {cmd}"]
+            return real(cmd)
+        r.argv = argv
+        vs.time.sleep = lambda s: None
+        with tempfile.TemporaryDirectory() as d:
+            src, dst = os.path.join(d, "src.py"), os.path.join(d, "sub", "dst.py")
+            with open(src, "wb") as f:
+                f.write(b"x" * 5000)
+            try:
+                r.put(src, dst)
+            except RuntimeError as e:
+                self.assertEqual(os.listdir(os.path.dirname(dst)), [])
+                return calls, None, str(e)
+            with open(dst, "rb") as f:
+                return calls, f.read(), None
+
+    def test_short_copy_retries_then_lands(self):
+        calls, got, err = self.put_with(drop_first=1)
+        self.assertIsNone(err)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(got, b"x" * 5000)
+
+    def test_always_short_raises_and_leaves_no_file(self):
+        calls, got, err = self.put_with(drop_first=3)
+        self.assertEqual(len(calls), 3)
+        self.assertIn("short copy: 0 of 5000 bytes", err)

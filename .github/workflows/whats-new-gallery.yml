@@ -70,14 +70,18 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
-          # The plan reads each highlight's first commit (its age).
-          fetch-depth: 0
+          # The plan reads each highlight's first commit (its age). Fetch the recent branch history below.
+          fetch-depth: 1
           filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
           persist-credentials: false
+
+      - name: Fetch recent branch history for the gallery plan
+        timeout-minutes: 5
+        run: git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none --shallow-since="8 days ago" origin "+refs/heads/${GITHUB_REF_NAME}:refs/remotes/origin/${GITHUB_REF_NAME}"
 
       - name: Plan the states to render
         id: plan
