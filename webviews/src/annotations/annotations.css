@@ -33,6 +33,13 @@
   width: max-content;
   pointer-events: none;
 }
+/* Anchored in the scroller of the selected words (AnnotationOverlay's toolbarLayer), as markers are:
+   the compositor moves it with the selection while it scrolls (Leo, 2026-12-10: "the post-highlight Add
+   to chat thing it needs to also follow"). */
+.cv-annotation-toolbar-anchor.cv-annotation-toolbar-anchor--anchored {
+  position: absolute;
+  user-select: none;
+}
 /* The layer's scope outranks the surface's own padding: the button fills the toolbar. */
 .cv-annotation-layer .cv-annotation-toolbar {
   flex-direction: row;
@@ -74,6 +81,17 @@
   inset: 0 auto auto 0;
   z-index: var(--layer-overlay);
   pointer-events: none;
+}
+/* Markers anchored in the scroller of their words (AnnotationOverlay's useScrollerLayers): a layer at the
+   scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
+   script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
+   drawn under what sits over it (the composer dock). */
+.cv-annotation-markers.cv-annotation-markers--anchored {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: var(--layer-raised);
 }
 .cv-annotation-marker {
   position: absolute;

@@ -9,7 +9,7 @@
 //! run instead), and the message ends with that command, as the daemon's refusals do
 //! (`server/remote_guard/hint.rs`). A flag no command takes keeps clap's own error.
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 use crate::harness_health::channel::quote;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use serde_json::json;

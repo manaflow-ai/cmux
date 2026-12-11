@@ -164,7 +164,11 @@ echoes the token),
 `conflict` (409, 0.14.0: a mailbox item id reused with another blob),
 `build_space.invalid` (400), `build_space.not_allowed` (403) and
 `build_space.device_conflict` (409) ("Build spaces", 0.16.0), `store.schema_outdated` (503, 0.16.0: the
-Worker was deployed before its database migration; the message names it), `membership_unavailable` / `invite_failed` / `hub_unavailable` (502; `hub_unavailable` since 0.10.0 when the caller's hub refuses a signaling socket for an internal reason).
+Worker was deployed before its database migration; the message names it), `membership_unavailable` (502: Stack could not say which teams the caller is in after 3 tries within 9 s;
+2026-12-10: each request asks for itself, and with the Worker variable `MEMBERSHIP_STALE_OK_MS` set, unset by
+default, Stack's last "member" answer for the same user and team stands in for that long past its 60 s while
+Stack is unavailable, never for a user or team with no such answer and never when Stack refuses the token) /
+`invite_failed` / `hub_unavailable` (502; `hub_unavailable` since 0.10.0 when the caller's hub refuses a signaling socket for an internal reason).
 
 | Method + path | Body / result |
 | --- | --- |
@@ -482,6 +486,17 @@ without waking, so this costs nothing per ping.
   changes its registration, never per ping. So `quietMs` in a frame is its
   age at send time; it says nothing about later silence. The phone reads a
   fresh listing (the next `hello` or Mac route) to learn it again.
+- **Offline grace (2026-12-10, backward compatible).** A Mac whose signaling
+  socket closes without a `going_offline` is still listed `online: true`, in
+  frames and in every Mac route, for `OFFLINE_GRACE_MS` (8 s by default, a
+  Worker variable, at most 30 s; 0 turns it off): one that reconnects within
+  it is never announced offline. Only then is the `presence` frame with
+  `online: false` sent, with `lastSeenAt` the time its socket closed. A Mac
+  that said `going_offline` is announced at once. Signals are not held: a
+  signal to a Mac inside its grace is still refused `offline`, so a dial
+  fails fast and the client's retry finds the new socket. Measured on one
+  Mac's host logs (1,780 signaling reconnects, 2026-10-21 to 2026-12-10):
+  half under 1.8 s, 91% under 5 s, 95% under 8 s.
 - The hub's `online` and its rules for closing sockets do not change.
 
 ### Mac liveness (API 0.21.0, `mac-liveness-v1`, backward compatible)
@@ -1207,7 +1222,13 @@ channel its own SCTP stream:
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
-  Output, attach streams, `acpmux` and `file` stay bulk.
+  The Workspaces list's pages (`list-workspaces` with `after` or `snapshot`)
+  are read on a `daemon` channel of their own opened on the input lane
+  (`WorkspaceListLane`): on the main stream each page waited behind what the
+  chat, the browser and the terminals had queued, and over a relay the list
+  never arrived (2026-12-09). The channel that subscribes stays on the main
+  stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
+  stay bulk.
 - **Probe.** A side that asks whether the link is alive (the app's
   heartbeat, `Link::probe`) pings on the main stream. When that pong is
   500 ms late (a quarter of a shorter timeout) and the link has the lane, it
@@ -1585,6 +1606,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     ("only http, https and about:blank load") and drops other `rb.navigate`
     without an answer. The phone's address bar sends `file:` URLs, Mac paths
     and the other schemes as typed.
+  **Page background** (2026-12-06, backward compatible): `rb.page` carries
+  `background`, the page's own background color as `#rrggbb` (lowercase,
+  opaque sRGB), read by the host from the page's properties at load and when
+  they change, never from video frames: `<html>`'s `background-color`, else
+  `<body>`'s when `<html>` has no background image (CSS Backgrounds 3
+  §2.11.2), else the page's `theme-color`, else its color scheme's canvas
+  color (white, or `#121212` dark); a translucent color is blended over that
+  last one. A host that reads it sends the key in every `rb.page`: `null`
+  means supported but not reported yet, and a navigation keeps the last value
+  until the new document reports its own. A host without it leaves the key
+  out, and the phone falls back to its own fill; an older phone ignores the
+  key. hostd forwards it unchanged (remote-tab-protocol.md, `rb.page`).
   **Keyboard** (2026-10-21): the phone types into the page with rb input events on
   the input lane: text as `ime_commit`, Return, Tab, Backspace, Escape and arrows
   as `key` down/up, and shortcuts as `key` with `modifiers` (Command = 8) and the
@@ -1755,17 +1788,6 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   the chosen probe's round trip) and `last_total_ms` (the newest sample's total) and without
   `phone` (2026-11-23). A phone that wants it (the DEBUG paint-latency overlay) reads one
   line after its report, for at most 2 s; one that does not closes, and the answer is dropped.
-- `try-pr` (`try-pr-v1`, 2026-11-23): cmux Dev's Try a pull request picker (Settings >
-  Developer, DEBUG builds). hostd (`try_pr.rs`) runs `cmux-next-ios/scripts/try.sh` from a
-  checkout on the Mac, found at `$CMUX_MOBILE_TRY_SH` or `~/.config/cmux/try.sh`, through the
-  person's login shell; with neither the capability is not listed. Arguments: `{"op":"list"}`
-  answers one frame, `try.sh list`'s JSON (`{"schema":"cmux.ios-try.list.v1","prs":[{"number",
-  "title", "author", "head", "updated_at", "draft", "build": "ahead"|"building"|"failed"|"cached"|"none"}],
-  "error"?}`); `{"op":"install","pr":"N"}` runs `try.sh N` (or joins the run for N; `busy` while
-  another PR installs), sends `{"line"}` frames as it prints and `{"done":true,"pr","exit"}`.
-  Installing replaces cmux Dev on the phones attached to the Mac, so the channel usually ends
-  with the app; the install runs on, and `{"op":"status"}` answers `{"run":{"pr","started_ms",
-  "lines","exit"?}|null}`, the last one. Phones only.
 - `tabs` (`tab-snapshots-v1`, 2026-11-22): the tab overview's cards for every tab of this
   Mac (title, kind, favicon, thumbnail or terminal screen text), with deltas and
   content-addressed blobs. No open args; machines need the View grant. Both ways the
@@ -2000,7 +2022,6 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
-| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed while the Mac's Share Cookies and Site Data on iPhone switch is on (on by default since T45). |
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
 | `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone lists the folders the Mac's cmux app can read (SECURITY.md `folders`; before T45 only a phone the person allowed); listed only while the person's Let iPhones Browse Folders is on (the default). |
@@ -2059,6 +2080,24 @@ phone's `bundleId` and `appBuild` in memory per device and logs one `phone app`
 line at each `auth` open (device, variant `appstore`/`testflight`/`dev`/`other`/
 `unknown`, bundle, build, link path). It refuses nothing on them; an older phone
 sends none.
+
+### Held or asked (`pending` frames, added 2026-12-09)
+
+While hostd waits on the app's answer, it sends the phone `{"pending":true,"asked":false}` once
+(held: the app decides, and may let the phone in by itself, as for a paired phone while the app's
+list loads after a relaunch, a tagged dev build's own phone, or Approve Phone Requests
+Automatically), then `{"pending":true,"asked":true}` once the app puts the request before its
+person. The app says which requests those are, the whole set on every change, on stdin:
+
+```json
+{"type":"pair_asking","requests":[{"id":"<uuid>","identity_key":"04…","approval_key":"04…","kind":"phone"}]}
+```
+
+A request matches on its device id, both keys and kind (`kind` absent: a phone; a machine has an
+empty `approval_key`). The phone says "Approve this iPhone on <Mac>" only when asked; held, it keeps
+its loading state and waits as long. A phone that reads a plain `{"pending":true}` (an older hostd)
+treats it as asked; an older phone treats either as asked. An app that sends no `pair_asking` leaves
+every waiting phone held. The `link_socket` CLI passes on only asked frames.
 
 ### Mac identity (trust on first use)
 

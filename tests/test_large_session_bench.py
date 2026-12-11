@@ -42,6 +42,49 @@ class Verdict(unittest.TestCase):
         rows = bench.count_rows({"new_tab": {"counts": {"rows_made": 10}}}, {"new_tab": {"counts": {"rows_made": 37}}})
         self.assertFalse(rows[0]["ok"])
 
+    def test_a_switch_that_leaves_the_view_is_allowed_one_measured_window_of_rows(self):
+        small = {"switch": {"counts": {"row_configures": 6.3, "ffi_calls": 12.6}}}
+        source = "debug.sidebar_rows after the switch row: 46 of the window's 1529 rows have a view"
+        large = lambda configures: {"switch": {"counts": {"row_configures": configures, "ffi_calls": 20.0},  # noqa: E731
+                                               "window_rows": 46, "window_rows_source": source}}
+        row = lambda rows, counter="row_configures": next(r for r in rows if r["counter"] == counter)  # noqa: E731
+        before = row(bench.count_rows(small, large(344.3), far_switch=True))
+        self.assertEqual((before["allowed"], before["ok"], before["window_rows"], before["window_rows_source"]), (74.6, False, 46.0, source))
+        after = row(bench.count_rows(small, large(33.0), far_switch=True))
+        self.assertEqual((after["allowed"], after["ok"]), (74.6, True))
+        # Every other counter of the switch, and large against huge (two far switches), keep the plain bound.
+        calls = row(bench.count_rows(small, large(33.0), far_switch=True), "ffi_calls")
+        self.assertEqual((calls["allowed"], calls["ok"]), (41.2, True))
+        self.assertNotIn("window_rows", calls)
+        flat = row(bench.count_rows(small, large(33.0)))
+        self.assertEqual((flat["allowed"], flat["ok"]), (28.6, False))
+        self.assertNotIn("window_rows", flat)
+        other = bench.count_rows({"rename": {"counts": {"row_configures": 1}}}, {"rename": {"counts": {"row_configures": 30}, "window_rows": 46}}, far_switch=True)
+        self.assertEqual((other[0]["allowed"], other[0]["ok"]), (18.0, False))
+
+    def test_a_window_of_rows_that_was_not_measured_keeps_the_plain_bound_and_says_why(self):
+        small = {"switch": {"counts": {"row_configures": 6.3}}}
+        why = "debug.sidebar_rows listed no rows: unknown method"
+        rows = bench.count_rows(small, {"switch": {"counts": {"row_configures": 33.0}, "window_rows": None, "window_rows_source": why}}, far_switch=True)
+        self.assertEqual((rows[0]["allowed"], rows[0]["ok"], rows[0]["window_rows"], rows[0]["window_rows_source"]), (28.6, False, None, why))
+        rows = bench.count_rows(small, {"switch": {"counts": {"row_configures": 33.0}}}, far_switch=True)
+        self.assertEqual((rows[0]["allowed"], rows[0]["window_rows"]), (28.6, None))
+        self.assertIn("did not measure", rows[0]["window_rows_source"])
+
+    def test_the_window_of_rows_is_the_rows_the_sidebar_holds_views_for(self):
+        rows = [{"key": f"ws_{i}", "view_frame": [0, i * 28, 240, 28] if i < 46 else None, "in_list": i < 46} for i in range(1529)]
+        rows.append({"key": "ws_pooled", "view_frame": [0, 0, 240, 28], "in_list": False})  # a view kept for reuse, not in the list
+        held = bench.window_rows({"windows": [{"rows": rows}, {"rows": rows}]})
+        self.assertEqual(held["window_rows"], 46)
+        self.assertIn("46 of the window's 1530 rows have a view", held["window_rows_source"])
+        none = bench.window_rows({"windows": [{"rows": [{"key": "a", "view_frame": None, "in_list": False}]}]})
+        self.assertIsNone(none["window_rows"])
+        self.assertIn("none of the window's 1 rows has a view", none["window_rows_source"])
+        gone = bench.window_rows({"error": {"code": "unknown_method", "message": "no such method"}})
+        self.assertIsNone(gone["window_rows"])
+        self.assertIn("no such method", gone["window_rows_source"])
+        self.assertIsNone(bench.window_rows(None)["window_rows"])
+
     def test_no_finished_turn_is_blind_never_a_pass(self):
         large = arm(workspaces=1500, wanted=1500, died=range(60), seen_max=100)
         large["churn"] = {"turns": {"turns": 0, "failed": 12}}
@@ -71,10 +114,199 @@ class Verdict(unittest.TestCase):
         self.assertEqual(bench.verdict({"crashed": "app crashed at launch"})[:2], ("crashed", 1))
 
 
+class FakeSeeder:
+    """What `Arm.seed_mock` needs of an arm: the app's CLI (each call written down) and the groups the app lists."""
+
+    def __init__(self, agents=200, replies=None, groups_after=None):
+        import types
+        self.agents, self.mock, self.calls = agents, "/mock", []
+        self.bench = types.SimpleNamespace(tag="t1")
+        self.opts = types.SimpleNamespace(approval_timeout=5, mock_pool=False, seed_timeout=60)
+        self.replies = list(replies or [])
+        # The names the app lists after each seeder call: one group a chat after the first, as asked.
+        self.groups_after = groups_after or [[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)]]
+
+    def cli(self, *args, timeout=0):
+        self.calls.append(args)
+        return self.replies.pop(0) if self.replies else {"ok": True, "chats": int(args[args.index("--count") + 1]), "terminals": 0, "made": 0, "failed": 0}
+
+    def topo(self):
+        names = self.groups_after[min(len(self.calls), len(self.groups_after)) - 1] if self.calls else []
+        return {"workspace_groups": [{"id": f"grp_{i}", "name": name} for i, name in enumerate(names)]}
+
+
+class Seed(unittest.TestCase):
+    """Every side is seeded into the same session: one chat a group first, then the rest."""
+
+    def flag(self, call, name):
+        return call[call.index(name) + 1]
+
+    def test_the_first_call_makes_one_chat_a_group_and_nothing_else(self):
+        fake = FakeSeeder()
+        out = bench.Arm.seed_mock(fake)
+        first, second = fake.calls
+        self.assertEqual((self.flag(first, "--count"), self.flag(first, "--terminals"), self.flag(first, "--groups")), ("8", "0", "8"))
+        self.assertEqual((self.flag(second, "--count"), self.flag(second, "--terminals"), self.flag(second, "--groups")), ("200", "66", "8"))
+        self.assertEqual((out["ok"], out["failed"], out["groups"], out["groups_named_twice"]), (True, 0, 8, 0))
+        self.assertEqual((out["first"]["chats"], out["first"]["groups_listed"]), (8, 8))
+
+    def test_a_session_with_no_more_chats_than_groups_is_one_call(self):
+        fake = FakeSeeder(agents=4, groups_after=[["Stress 0", "Stress 1", "Stress 2", "Stress 3"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((len(fake.calls), out["first"], out["ok"]), (1, None, True))
+
+    def test_a_step_that_failed_is_not_ok_whatever_the_seeder_says(self):
+        fake = FakeSeeder(replies=[{"ok": True, "chats": 8, "failed": 0},
+                                   {"ok": True, "chats": 200, "terminals": 51, "made": 251, "failed": 15, "firstFailure": "workspace group Stress Hotel add: selector.ambiguous"}],
+                          groups_after=[[f"Stress {n}" for n in range(8)], [f"Stress {n}" for n in range(8)] + ["Stress 7"]])
+        out = bench.Arm.seed_mock(fake)
+        self.assertEqual((out["ok"], out["seeder_ok"], out["failed"], out["groups"], out["groups_named_twice"]), (False, True, 15, 9, 1))
+        failures = bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}})
+        self.assertEqual(len(failures), 1)
+        self.assertIn("large: seed: 15 fixture steps failed and 1 group names are listed twice", failures[0])
+        self.assertIn("selector.ambiguous", failures[0])
+
+    def test_a_failure_of_the_first_call_counts_too(self):
+        out = bench.seed_outcome({"ok": True, "failed": 0}, {"chats": 7, "failed": 1}, ["a", "b"], 3.0)
+        self.assertEqual((out["ok"], out["failed"]), (False, 1))
+
+    def test_a_clean_seed_is_no_harness_failure_and_the_run_is_not_blind_for_it(self):
+        out = bench.seed_outcome({"ok": True, "chats": 200, "failed": 0}, {"chats": 8, "failed": 0}, [f"g{n}" for n in range(8)], 16.0)
+        self.assertEqual(bench.harness_failures({"arms": {"large": {"seed": {"mock": out}}}}), [])
+        small, large = arm(), arm(rows_made=2, tasks=5, workspaces=1500, wanted=1500)
+        large["seed"]["mock"] = dict(out)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "pass")
+        large["seed"]["mock"] = bench.seed_outcome({"ok": True, "chats": 200, "failed": 7}, None, ["g", "g"], 16.0)
+        self.assertEqual(bench.verdict({"arms": {"small": small, "large": large}})[0], "blind")
+
+
+def procargs(arguments, env, path="/Apps/cmux DEV x.app/Contents/MacOS/cmux"):
+    """One KERN_PROCARGS2 block as the system lays it out: argc, the executable, padding, the arguments, the environment."""
+    block = len(arguments).to_bytes(4, sys.byteorder, signed=True) + path.encode() + b"\0\0\0\0"
+    block += b"".join(a.encode() + b"\0" for a in arguments)
+    block += b"".join(f"{k}={v}".encode() + b"\0" for k, v in env.items())
+    return block + b"\0" + b"executable_path=" + path.encode() + b"\0ptr_munge=\0"
+
+
+class AppEnv(unittest.TestCase):
+    """--app-env: one side of a switch pair. The same app, a switch off on one side and on on the other; the side is
+    what the running app was started with, read from the process, never what the command line asked for."""
+
+    def test_pairs_become_one_dict_and_a_value_may_hold_an_equals_sign(self):
+        self.assertEqual(bench.parse_app_env(["CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO=1", "X_Y=a=b", "EMPTY="]),
+                         {"CMUX_NEXT_SIDEBAR_ROW_CHIP_MEMO": "1", "X_Y": "a=b", "EMPTY": ""})
+        self.assertEqual(bench.parse_app_env(None), {})
+        self.assertEqual(bench.parse_app_env(["A=1", "A=1"]), {"A": "1"})
+
+    def test_what_is_no_switch_is_refused_with_the_reason(self):
+        for bad, word in (("NOVALUE", "NAME=VALUE"), ("=1", "NAME=VALUE"), ("1A=1", "NAME=VALUE"), ("A B=1", "NAME=VALUE"),
+                          ("HOME=/tmp", "sets this one itself"), ("CMUX_NEXT_NO_ACTIVATE=0", "sets this one itself"),
+                          ("ACPMUX_AGENT_LAUNCH=allow", "sets this one itself")):
+            with self.assertRaises(ValueError) as raised:
+                bench.parse_app_env([bad])
+            self.assertIn(word, str(raised.exception), bad)
+        with self.assertRaises(ValueError) as raised:
+            bench.parse_app_env(["A=0", "A=1"])
+        self.assertIn("given twice", str(raised.exception))
+
+    def test_the_environment_is_read_after_the_arguments_and_before_the_systems_own_strings(self):
+        block = procargs(["cmux", "--flag", "A=not-the-environment"], {"HOME": "/Users/x", "SWITCH": "1", "PATHS": "a b=c"})
+        self.assertEqual(bench.procargs_env(block), {"HOME": "/Users/x", "SWITCH": "1", "PATHS": "a b=c"})
+
+    def test_a_block_with_no_environment_says_nothing(self):
+        # The system keeps a system binary's environment to itself: the block ends after the arguments.
+        self.assertIsNone(bench.procargs_env(procargs(["sleep", "6"], {})))
+        self.assertIsNone(bench.procargs_env(b""))
+        self.assertIsNone(bench.procargs_env(b"\x02\0\0\0no-terminator"))
+
+    def test_a_side_is_what_the_app_was_started_with(self):
+        asked = {"SWITCH": "1", "OTHER": "0"}
+        self.assertEqual(bench.app_env_seen(asked, {"SWITCH": "1", "OTHER": "0", "HOME": "/x"}),
+                         {"asked": asked, "in_process": {"OTHER": "0", "SWITCH": "1"}, "ok": True, "wrong": []})
+        off = bench.app_env_seen(asked, {"SWITCH": "0", "HOME": "/x"})
+        self.assertIs(off["ok"], False)
+        self.assertEqual(off["in_process"], {"OTHER": None, "SWITCH": "0"})
+        self.assertEqual(off["wrong"], ["OTHER: asked '0', the app was started with None", "SWITCH: asked '1', the app was started with '0'"])
+
+    def test_an_environment_the_system_did_not_give_claims_nothing(self):
+        self.assertEqual(bench.app_env_seen({"SWITCH": "1"}, None), {"asked": {"SWITCH": "1"}, "in_process": None, "ok": None, "wrong": []})
+
+    def test_a_switch_the_app_was_not_started_with_makes_the_run_blind(self):
+        wrong = bench.app_env_seen({"SWITCH": "1"}, {"SWITCH": "0"})
+        report = {"arms": {"small": arm(), "large": dict(arm(workspaces=1500, wanted=1500), app_env={"fresh": wrong})}}
+        self.assertEqual(bench.harness_failures(report),
+                         ["large: app environment (fresh launch): SWITCH: asked '1', the app was started with '0'"])
+        self.assertEqual(bench.verdict(report)[0], "blind")
+        right = bench.app_env_seen({"SWITCH": "1"}, {"SWITCH": "1"})
+        unread = bench.app_env_seen({"SWITCH": "1"}, None)
+        report = {"arms": {"small": arm(), "large": dict(arm(workspaces=1500, wanted=1500), app_env={"fresh": right, "relaunch": unread})}}
+        self.assertEqual(bench.harness_failures(report), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "kern.procargs2 is macOS's")
+    def test_this_process_reads_the_environment_of_one_it_started(self):
+        import subprocess
+        child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+                                 env=dict(os.environ, LARGE_SESSION_TEST_SWITCH="on 1"))
+        try:
+            seen = bench.process_env(child.pid)
+        finally:
+            child.stdin.close()
+            child.wait(timeout=30)
+        if seen is None:
+            self.skipTest("this Mac does not give the environment of this Python (a system binary)")
+        self.assertEqual(seen.get("LARGE_SESSION_TEST_SWITCH"), "on 1")
+        self.assertIsNone(bench.process_env(None))
+
+
 class Reductions(unittest.TestCase):
     def test_per_action_divides_by_the_rounds_and_keeps_counts_only(self):
         counts = bench.per_action({"rows_made": 10, "main_ns": 5_000_000, "rows_made@a.swift:3": 10, "ffi_calls": True}, 5)
         self.assertEqual(counts, {"rows_made": 2.0})
+
+    def test_a_row_keeps_the_reported_counters_and_every_key_with_a_known_prefix(self):
+        counters = {"list_reloads": 10, "layout_seeds": 5, "layout_rows_sent": 40, "layout_rows_read": 3, "main_ns": 7_000_000,
+                    "list_reloads@SidebarView+Observation.swift:90": 6, "rebuilds@SidebarBridge.swift:12": 9,
+                    "reload_full@structure": 4, "reload_full@a_reason_the_app_adds_later": 2}
+        self.assertEqual(bench.per_action(counters, 5),
+                         {"list_reloads": 2.0, "layout_seeds": 1.0, "layout_rows_sent": 8.0, "list_reloads@SidebarView+Observation.swift:90": 1.2,
+                          "reload_full@structure": 0.8, "reload_full@a_reason_the_app_adds_later": 0.4})
+        # An app that has none of them: the row is what it was.
+        self.assertEqual(bench.per_action({"list_reloads": 10, "rows_made": 5}, 5), {"list_reloads": 2.0, "rows_made": 1.0})
+
+    def test_a_reported_counter_gates_nothing(self):
+        reported = {"layout_seeds": 1.0, "layout_rows_sent": 2.0, "reload_full@structure": 0.0, "list_reloads@SidebarView+Observation.swift:90": 0.0}
+        grown = {"layout_seeds": 40.0, "layout_rows_sent": 9000.0, "reload_full@structure": 500.0, "list_reloads@SidebarView+Observation.swift:90": 500.0}
+        rows = bench.count_rows({"new_tab": {"counts": {"rows_made": 1.0, **reported}}}, {"new_tab": {"counts": {"rows_made": 1.0, **grown}}})
+        self.assertEqual([(row["counter"], row["ok"]) for row in rows], [("rows_made", True)])
+        small, large = arm(), arm(rows_made=2, tasks=5, workspaces=1500, wanted=1500)
+        small["actions"]["new_tab"]["counts"].update(reported)
+        large["actions"]["new_tab"]["counts"].update(grown)
+        report = {"arms": {"small": small, "large": large}}
+        self.assertEqual(bench.verdict(report)[:2], ("pass", 0))
+        self.assertEqual({row["counter"] for row in report["count_rows"]}, {"rows_made", "main_task_runs"})
+        # The judged names are the ones judged before these were kept.
+        self.assertFalse(set(bench.REPORTED_COUNTERS) & set(bench.COUNTERS))
+        self.assertFalse([key for key in bench.COUNTERS if key.startswith(bench.REPORTED_PREFIXES)])
+
+    def test_the_seed_reports_the_sidebar_work_per_workspace_it_made(self):
+        counters = {"list_reloads": 2184, "layout_rows": 300000, "layout_rows_sent": 4500, "layout_seeds": 3, "rows_made": 99,
+                    "reload_full@structure": 2100, "list_reloads@SidebarView+Observation.swift:90": 2000, "main_ns": 9_000_000}
+        work = bench.seed_work(counters, 1500, {"list_reloads": 12, "layout_seeds": 1, "rebuilds": 4})
+        self.assertEqual(work["workspaces"], 1500)
+        self.assertEqual(work["totals"], {"list_reloads": 2184.0, "layout_rows": 300000.0, "layout_rows_sent": 4500.0, "layout_seeds": 3.0,
+                                          "list_reloads@SidebarView+Observation.swift:90": 2000.0, "reload_full@structure": 2100.0})
+        self.assertEqual(work["per_workspace"], {"list_reloads": 1.456, "layout_rows": 200.0, "layout_rows_sent": 3.0, "layout_seeds": 0.002,
+                                                 "list_reloads@SidebarView+Observation.swift:90": 1.3333, "reload_full@structure": 1.4})
+        self.assertEqual(work["launch_totals"], {"list_reloads": 12.0, "layout_seeds": 1.0})
+
+    def test_a_seed_whose_counters_were_refused_reports_the_refusal_and_no_number(self):
+        work = bench.seed_work({"error": {"code": "unknown_method", "message": "no such method"}}, 30)
+        self.assertEqual(list(work), ["error"])
+        self.assertIn("no such method", work["error"])
+        # An app without the newer counters, a seed that made nothing, a launch read that failed: what there is, no more.
+        old = bench.seed_work({"list_reloads": 60, "layout_rows": 900}, 0, {"error": "debug.sidebar_perf: timed out"})
+        self.assertEqual((old["workspaces"], old["per_workspace"]), (1, {"list_reloads": 60.0, "layout_rows": 900.0}))
+        self.assertNotIn("launch_totals", old)
 
     def test_main_task_runs_by_owner(self):
         record = {"spans": [{"name": "stall.main_task", "detail": "owner=A.swift:130", "count": 7},
@@ -216,6 +448,94 @@ class Effects(unittest.TestCase):
         self.assertEqual((name, code), ("blind", 2))
         self.assertEqual(len(report["harness_failures"]), 2)
         self.assertIn("burst keys: 4 steps refused", " ".join(reasons))
+
+
+def stage_row(**more):
+    """A stage row as action_stages.summary writes it: five rounds that all ran and reached every stage."""
+    return dict({"rounds": 5, "ran": 5, "missed": [], "timed_out": 0, "stages_ms": {"commit": {"p50": 6.0, "p95": 7.0, "n": 5}},
+                 "target": {"ok": True, "why": []}}, **more)
+
+
+class LaneFailures(unittest.TestCase):
+    """A lane row that did not measure what it names makes the run blind, and the line names where it is."""
+
+    def lines(self, lanes):
+        return bench.lane_failures("large", lanes)
+
+    def test_a_clean_stage_lane_and_a_clean_tab_content_lane_add_nothing(self):
+        lanes = {"stages": {"quiet": {"split_right": stage_row()}, "streaming": {"split_right": stage_row()}, "turns": {"turns": 12},
+                            "misses": [], "target": {"main_ms": 20.0, "frames": 2}, "seconds": 190.1,
+                            "after_relaunch": {"launch_split_right": stage_row(timeline=[[4.0, 1.0, 6.0, 14.0]]), "turns": None, "misses": []}},
+                 "tab_content": {"rows": {"browser_new:light": {"mark": "content", "rounds": 5, "chromium": {"p50": 90.0}, "chrome": {"p50": 80.0}},
+                                          "chat_new": {"rounds": 5, "cmux": {}, "timed_out": 0, "stand_ins": 0},
+                                          "markdown_new": {"rounds": 5, "cmux": {"painted": {"p50": 40.0, "n": 5}}, "prepainted": 0, "reused": 0},
+                                          "new_tab_page_new": {"rounds": 5, "cmux": {"content": {"p50": 12.0, "n": 5}}, "timed_out": 0}},
+                                 "pairs": {"chat_new": [{"round": 0, "cmux": {"loading_left": 300.0}}]},
+                                 "not_measured": {"Ghostty": "not installed"}, "seconds": 400.0}}
+        self.assertEqual(self.lines(lanes), [])
+        self.assertEqual(self.lines({}), [])
+        self.assertEqual(self.lines({"stages": {"error": "RuntimeError: x", "seconds": 1.0}}), [])  # nothing claims a measurement
+
+    def test_added_rows_a_build_could_not_attempt_are_no_failure(self):
+        why = "this build's debug.action_stages has no `read`: expect and one of run, key are required"
+        lanes = {"stages": {"quiet": {"split_right": stage_row()}, "streaming": {"split_right": stage_row()},
+                            "new_rows": {"rows": [], "misses": [], "group_seconds": {}, "seconds": {}, "not_run": {"quiet": why, "streaming": why}}}}
+        self.assertEqual(self.lines(lanes), [])
+
+    def test_a_stage_row_that_did_not_run_names_its_arm_lane_phase_and_row(self):
+        lanes = {"stages": {"quiet": {"split_right": stage_row(),
+                                      "chromium_split_right": {"rounds": 0, "ran": 0, "error": "the focused pane shows terminal, not a Chromium page"}}}}
+        self.assertEqual(self.lines(lanes), ["large: stages quiet chromium_split_right: did not run: the focused pane shows terminal, not a Chromium page"])
+
+    def test_a_setup_error_beside_numbers_is_a_failure(self):
+        row = stage_row(setup_error={"code": "invalid_params", "message": "splitBrowserRight has no argument 'url'"})
+        lines = self.lines({"stages": {"streaming": {"chromium_close_split": row}}})
+        self.assertEqual(len(lines), 1)
+        self.assertIn("large: stages streaming chromium_close_split: setup failed:", lines[0])
+        self.assertIn("splitBrowserRight has no argument 'url'", lines[0])
+
+    def test_rounds_that_timed_out_or_were_refused_are_one_line_for_their_row(self):
+        late = stage_row(timed_out=2, missed=["content", "focus"])
+        refused = stage_row(ran=3, refused=2, first_failure="{'id': 'focus_pane', 'refused': True}")
+        lines = self.lines({"stages": {"quiet": {"new_tab": late}, "after_relaunch": {"launch_new_tab": refused, "turns": None, "misses": []}}})
+        self.assertEqual(lines[0], "large: stages quiet new_tab: 2 of 5 rounds timed out (never reached: content, focus)")
+        self.assertIn("large: stages after_relaunch launch_new_tab: 2 of 5 rounds did not run, first:", lines[1])
+        self.assertEqual(len(lines), 2)
+
+    def test_a_phase_that_ended_early_is_a_line_beside_its_rows(self):
+        lines = self.lines({"stages": {"quiet": {"split_right": stage_row(), "error": "KeyError: 'panes'"},
+                                       "streaming": {"error": "this build has no debug.action_stages: {}"}}})
+        self.assertEqual(lines, ["large: stages quiet: ended early: KeyError: 'panes'"])
+
+    def test_a_tab_content_row_whose_calls_timed_out_is_a_failure(self):
+        rows = {"new_tab_page_new": {"rounds": 5, "cmux": {"call_ms": {"p50": 15401.0}}, "timed_out": 5, "stand_ins": 0},
+                "browser_new:heavy_js": {"mark": "content", "rounds": 5, "chromium": {"p50": 200.0}, "chrome": None, "missed": {"chrome": 2, "webkit": 1}},
+                "diff_new": {"rounds": 5, "cmux": {"painted": {"p50": 80.0, "n": 3}}, "prepainted": 0, "reused": 0},
+                "browser_restore_after_launch:heavy_js": {"mark": "content", "rounds": 1, "chromium": None, "missed": {"chromium": 1}}}
+        lines = self.lines({"tab_content": {"rows": rows, "pairs": {}}})
+        self.assertEqual(lines, ["large: tab_content run new_tab_page_new: 5 of 5 rounds timed out",
+                                 "large: tab_content run browser_new:heavy_js: chrome had no content in 2 of 5 rounds; webkit had no content in 1 of 5 rounds",
+                                 "large: tab_content run diff_new: the page painted in 3 of 5 rounds",
+                                 "large: tab_content after_relaunch browser_restore_after_launch:heavy_js: chromium had no content in 1 of 1 rounds"])
+
+    def test_a_tab_content_rows_error_and_a_rounds_error_are_failures(self):
+        rows = {"new_tab_page_new": {"rounds": 2, "cmux": {}, "timed_out": 2, "error": "the page did not report ready within 15000 ms in any of 2 rounds"},
+                "chat_new": {"rounds": 2, "cmux": {}, "timed_out": 0, "stand_ins": 0}}
+        pairs = {"chat_new": [{"round": 0, "cmux": {"error": "unavailable: no agent", "call_ms": 3.0}}, {"round": 1, "cmux": {"loading_left": 280.0}}]}
+        lines = self.lines({"tab_content": {"rows": rows, "pairs": pairs, "error": "OSError: socket closed", "restore_error": "KeyError: 'x'"}})
+        self.assertEqual(lines[0], "large: tab_content run: ended early: OSError: socket closed")
+        self.assertEqual(lines[1], "large: tab_content after_relaunch: KeyError: 'x'")
+        self.assertIn("large: tab_content run new_tab_page_new: the page did not report ready within 15000 ms in any of 2 rounds; 2 of 2 rounds timed out", lines[2])
+        self.assertEqual(lines[3], "large: tab_content run chat_new: 1 rounds carried an error, first: unavailable: no agent")
+
+    def test_a_lane_row_failure_makes_the_run_blind(self):
+        large = arm(workspaces=1500, wanted=1500)
+        large["competitors"] = {"stages": {"quiet": {"chromium_split_right": {"rounds": 0, "ran": 0, "error": "openBrowser.chromium: unavailable"}}}}
+        report = {"arms": {"small": arm(), "large": large}}
+        name, code, reasons = bench.verdict(report)
+        self.assertEqual((name, code), ("blind", 2))
+        self.assertEqual(report["harness_failures"], ["large: stages quiet chromium_split_right: did not run: openBrowser.chromium: unavailable"])
+        self.assertEqual(reasons, report["harness_failures"])
 
 
 class Perfect(unittest.TestCase):

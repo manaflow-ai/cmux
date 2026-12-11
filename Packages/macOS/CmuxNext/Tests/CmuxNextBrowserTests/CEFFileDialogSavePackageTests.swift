@@ -253,15 +253,15 @@ private nonisolated enum SaveShimLog {
         let version: @convention(c) () -> Int32 = { 39 }
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, _, _ in 1 }
         let answer: @convention(c) (Int32, Int32, UnsafePointer<CChar>?) -> Int32 = { dialogID, multiple, paths in
-            fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
+            SaveShimLog.fileDialogAnswers.append(.init(dialogID: dialogID, multiple: multiple, paths: paths.map { String(cString: $0) } ?? ""))
             return 1
         }
         let pageCommand: @convention(c) (Int32, Int32) -> Int32 = { browser, command in
-            pageCommands.append(.init(browser: browser, command: command))
+            SaveShimLog.pageCommands.append(.init(browser: browser, command: command))
             return 1
         }
         let contextMenuDone: @convention(c) (Int32, Int32, Int32) -> Void = { token, command, _ in
-            contextMenuResults.append(.init(token: token, command: command))
+            SaveShimLog.contextMenuResults.append(.init(token: token, command: command))
         }
         let nothing: @convention(c) () -> Int = { 0 }
         return try CEFShimLibrary.resolving { name in

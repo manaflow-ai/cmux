@@ -83,7 +83,7 @@ impl WritePolicy {
                                 for f in filters {
                                     match f {
                                         Filter::Subpath(p) | Filter::Literal(p) => {
-                                            out.reads.push(p)
+                                            out.reads.push(p);
                                         }
                                         Filter::Regex(_) => return Err(ParseError(text.into())),
                                     }
@@ -128,6 +128,14 @@ impl WritePolicy {
 /// Non-file operations belong to other layers, but never skip executable Scheme
 /// expressions: a nested expression could itself install a file rule.
 fn skipped(op: &str, filters: &[Expr<'_>], allow: bool) -> bool {
+    // An unreported Mach denial (`(with no-report)`): Mach is macOS-only.
+    if !allow
+        && op == "mach-lookup"
+        && matches!(filters, [Expr::List(v)]
+            if matches!(v.as_slice(), [Expr::Atom("with"), Expr::Atom("no-report")]))
+    {
+        return true;
+    }
     if !allow && filters.is_empty() {
         return matches!(
             op,

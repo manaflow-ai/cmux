@@ -10,6 +10,7 @@
 // (billing.ts), the agents are `optchat-chief usage` (store.ts). The page formats and draws them.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { useLasting } from "../../ui/lasting";
 import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
@@ -56,9 +57,16 @@ export function UsageBillingPage({
     void billing.load();
     void chief.refresh();
   };
-  const plan = <PlanSection billing={billing} strings={strings} />;
+  // Parts behind a release flag that is off are left out: the plan (pricing) and Cloud's time (cmux Cloud).
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const tabs = (["plan", "models", "cloud"] as const).filter(
+    (option) => (option !== "plan" || pricingOn) && (option !== "cloud" || cloudOn),
+  );
+  const shownTab = tabs.includes(tab) ? tab : "models";
+  const plan = pricingOn ? <PlanSection billing={billing} strings={strings} /> : null;
   const models = <ModelSection billing={billing} chief={chief} strings={strings} />;
-  const cloud = <CloudSection billing={billing} strings={strings} />;
+  const cloud = cloudOn ? <CloudSection billing={billing} strings={strings} /> : null;
 
   return (
     <div className="cu ub" data-usage-layout={layout} aria-busy={snapshot.loading || chiefSnapshot.loading}>
@@ -67,16 +75,17 @@ export function UsageBillingPage({
         <div className="cu-controls">
           {layout === "tabs" && (
             <fieldset className="cu-segmented" aria-label={strings.t("usage.page.title")}>
-              {(["plan", "models", "cloud"] as const).map((option) => (
-                <button
+              {tabs.map((option) => (
+                <Button
+                  bare
                   key={option}
                   type="button"
-                  aria-pressed={option === tab}
-                  className={option === tab ? "cu-segment-button is-selected" : "cu-segment-button"}
+                  aria-pressed={option === shownTab}
+                  className={option === shownTab ? "cu-segment-button is-selected" : "cu-segment-button"}
                   onClick={() => setTab(option)}
                 >
                   {strings.t(`usage.${option}.title`)}
-                </button>
+                </Button>
               ))}
             </fieldset>
           )}
@@ -87,9 +96,9 @@ export function UsageBillingPage({
       </header>
       {layout === "overview" && <OverviewTiles billing={billing} chief={chief} strings={strings} />}
       {layout === "tabs" ? (
-        tab === "plan" ? (
+        shownTab === "plan" ? (
           plan
-        ) : tab === "models" ? (
+        ) : shownTab === "models" ? (
           models
         ) : (
           cloud
@@ -245,14 +254,14 @@ function ModelSection({
   strings: Strings;
 }) {
   const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
-  const meters = summary?.meters.filter((meter) => MODEL_METERS.has(meter.id)) ?? [];
-  const credits = creditBalance(summary?.account_usage);
-  const missing = summary?.missing.includes("models") ?? false;
+  // Included models (Particle) and their credits are left out while their release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const meters = (particleOn && summary?.meters.filter((meter) => MODEL_METERS.has(meter.id))) || [];
+  const credits = particleOn ? creditBalance(summary?.account_usage) : null;
   return (
     <Part id="models" title={strings.t("usage.models.title")}>
-      {(meters.length > 0 || credits !== null || missing) && (
+      {(meters.length > 0 || credits !== null) && (
         <div className="ub-card">
-          {missing && <ReadFailedRow billing={billing} strings={strings} section="models" />}
           {meters.map((meter) => (
             <MeterRow key={meter.id} meter={meter} strings={strings} />
           ))}
@@ -314,19 +323,25 @@ function OverviewTiles({
   const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
   const chiefSummary = useSyncExternalStore(chief.subscribe, chief.getSnapshot, chief.getSnapshot).summary;
   const meter = (id: BillingMeter["id"]) => summary?.meters.find((m) => m.id === id);
+  // Tiles behind a release flag that is off are left out: plan (pricing), included models (Particle), Cloud time.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const cloudOn = useReleaseFlag("cloudRelease");
   const tiles = [
-    { key: "plan", label: strings.t("usage.plan.title"), value: planLabel(summary, strings) },
+    pricingOn && { key: "plan", label: strings.t("usage.plan.title"), value: planLabel(summary, strings) },
     chiefSummary && {
       key: "agents",
       label: strings.t("usage.models.local"),
       value: amount("usd", chiefSummary.totals.usd, strings),
     },
-    meter("ai_models") && {
+    particleOn &&
+      meter("ai_models") && {
       key: "models",
       label: strings.t("usage.meter.aiModels"),
       value: figure(meter("ai_models")!, strings),
     },
-    meter("machine_hours") && {
+    cloudOn &&
+      meter("machine_hours") && {
       key: "cloud",
       label: strings.t("usage.meter.machineHours"),
       value: figure(meter("machine_hours")!, strings),

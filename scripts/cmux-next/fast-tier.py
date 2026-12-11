@@ -16,6 +16,8 @@ runs no test fails.
 feeds two CI jobs: cmux-next.yml's `fast-tier-cargo` job runs
 `--kind cargo --kind script` and the Mac `fast-tier` job runs `--kind swift`.
 A --kind that selects no entry is a bad registry (exit 2), never an empty pass.
+--build-only compiles the selected packages without listing or running tests.
+The fast-tier cache seed uses it to warm the same build products as testing jobs.
 
 --changed-files PATH (NUL- or newline-separated paths, a pull request's diff)
 runs only the entries the change reaches and builds only their packages:
@@ -447,7 +449,7 @@ def swift_build_tests(package):
     return ["swift", "build", "--build-tests", "--package-path", package]
 
 
-def build_packages(root, entries, dry_run, timing):
+def build_packages(root, entries, dry_run, timing, *, build_only=False):
     """Builds every Swift package and cargo test binary once, outside the entries' time cap.
 
     The Swift builds and the cargo builds share no outputs, so the two groups run
@@ -459,11 +461,12 @@ def build_packages(root, entries, dry_run, timing):
     # `swift test --skip-build` sat in "Planning build" past 60 s and timed out
     # before any test ran, and a killed plan is planned again by the next entry
     # (runs 41537871686, 41546766492).
-    swift = [step
-             for package in dict.fromkeys(e["package"] for e in entries if e["kind"] == "swift")
-             for step in ((swift_build_tests(package), ".", package),
-                          (["swift", "test", "--skip-build", "--list-tests", "--package-path", package], ".",
-                           f"{package} test plan"))]
+    swift = []
+    for package in dict.fromkeys(e["package"] for e in entries if e["kind"] == "swift"):
+        swift.append((swift_build_tests(package), ".", package))
+        if not build_only:
+            swift.append((["swift", "test", "--skip-build", "--list-tests", "--package-path", package], ".",
+                          f"{package} test plan"))
     # One build per cargo package, the same `-p` its entry runs with: one build of
     # `-p cmux-tui-core -p cmux-layout-reducer` unifies the two packages' dependency
     # features, so the reducer entry's own `cargo test -p cmux-layout-reducer`
@@ -606,6 +609,7 @@ def main():
                         help="run only the entries of this kind (repeatable)")
     parser.add_argument("--repeat", type=int, default=0, help="admission: run each entry N times, no classify rerun")
     parser.add_argument("--dry-run", action="store_true", help="print the build and test commands only")
+    parser.add_argument("--build-only", action="store_true", help="compile without listing or running tests")
     parser.add_argument("--receipt", help="write a JSON timing receipt at this path")
     parser.add_argument("--changed-files",
                         help="a pull request's changed paths (NUL- or newline-separated): run only the entries "
@@ -624,7 +628,9 @@ def main():
     build_entries, skipped, registered = entries, {}, {e["name"]: e for e in entries}
     if args.changed_files:
         entries, build_entries, skipped = scope(root, entries, read_changed(args.changed_files), event_labels())
-    held = quarantined(args.quarantine)
+    if args.build_only:
+        entries = []
+    held = set() if args.build_only else quarantined(args.quarantine)
     started = time.monotonic()
     started_wall = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     builds = []
@@ -634,11 +640,11 @@ def main():
         print(line("SKIP", entry, 0.0, why), flush=True)
         skips.append(("SKIP", entry, 0.0))
     if args.dry_run:
-        build_packages(root, build_entries, True, builds)
+        build_packages(root, build_entries, True, builds, build_only=args.build_only)
         for entry in entries:
             print(f"RUN {entry['name']}: " + describe(*command(entry)))
         return 0
-    if not build_packages(root, build_entries, False, builds):
+    if not build_packages(root, build_entries, False, builds, build_only=args.build_only):
         write_receipt(args.receipt, status="fail", started_wall=started_wall, builds=builds, results=[],
                       total_seconds=time.monotonic() - started, kinds=args.kind)
         return 1
