@@ -370,7 +370,7 @@ public struct AgentChatDriveControl: Sendable {
         }
         static var noTarget: String { String(localized: "agentPane.chatDrive.noTarget", defaultValue: "That chat shows no such element.", bundle: .localizedModule) }
         static var targetCovered: String {
-            String(localized: "agentPane.chatDrive.targetCovered", defaultValue: "Something covers that element, so the pointer can't reach it.", bundle: .localizedModule)
+            String(localized: "agentPane.chatDrive.targetCovered", defaultValue: "Something covers that element, so the pointer can't click it.", bundle: .localizedModule)
         }
         static var draftNotEmpty: String {
             String(localized: "agentPane.chatDrive.draftNotEmpty", defaultValue: "Clear the composer's draft, or pass allow_draft.", bundle: .localizedModule)

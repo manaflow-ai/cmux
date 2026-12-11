@@ -46502,7 +46502,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Something covers that element, so the pointer can't reach it."
+            "value": "Something covers that element, so the pointer can't click it."
           }
         },
         "ja": {
