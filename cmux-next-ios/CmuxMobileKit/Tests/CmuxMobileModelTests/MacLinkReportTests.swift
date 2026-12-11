@@ -52,6 +52,41 @@ import Testing
         #expect(unechoed.overlayLine.hasSuffix("Echo –"))
     }
 
+    /// What a transport change should move shows only once the link measured it: a fresh link, and a
+    /// link that never moved, uploaded or needed repair, say nothing rather than a row of zeros.
+    @Test func proofLinesAppearOnlyWithSomethingToSay() {
+        let fresh = MacLinkReport(transport: "wireguard", path: .directLAN).proof
+        #expect(fresh == MacLinkReport.Proof())
+        #expect(fresh.checksLine == nil && fresh.heldUploadLine == nil && fresh.peakLine == nil && fresh.repairLine == nil)
+        #expect(fresh.inputRoundTrip.samples == 0 && fresh.busyRoundTrip.samples == 0 && fresh.afterPathChange.samples == 0)
+
+        // A quiet LAN link: keys and checks, no path change, no held-back upload, repair never on.
+        let lan = MacLinkReport.demo(.directLAN).proof
+        #expect(lan.inputRoundTrip.samples > 0 && lan.busyRoundTrip.samples == 0 && lan.afterPathChange.samples == 0)
+        #expect(lan.checksLine != nil && lan.peakLine != nil)
+        #expect(lan.heldUploadLine == nil && lan.repairLine == nil)
+
+        // A relayed link that moved, uploaded and repaired: every line, with its numbers.
+        let turn = MacLinkReport.demo(.turn).proof
+        let checks = turn.checksLine ?? ""
+        #expect(["24", "3", "2", "1"].allSatisfy { checks.contains($0) })
+        #expect(checks.contains("slow") && checks.contains("on input") && checks.contains("failed"))
+        #expect(turn.heldUploadLine == MacLinkReport.Proof.rate(2_267_000))
+        let peak = turn.peakLine ?? ""
+        #expect(peak.contains(MacLinkReport.Proof.rate(2_300_000)) && peak.contains(MacLinkReport.Proof.rate(9_318_000)))
+        #expect(peak.contains("up") && peak.contains("down"))
+        let repair = turn.repairLine ?? ""
+        #expect(repair.contains("2") && repair.contains("40"))
+        #expect(turn.afterPathChange.millis == 81 && turn.busyRoundTrip.p50Millis == 110)
+        // A rate reads in bytes per second, never a bare number.
+        #expect(MacLinkReport.Proof.rate(2_267_000).hasSuffix("/s"))
+        #expect(MacLinkReport.Proof.rate(0).hasSuffix("/s"))
+        // Traffic one way only still has a peak; repair that turned on with nothing rebuilt still shows.
+        #expect(MacLinkReport.Proof(peakReceiveBytesPerSecond: 9).peakLine != nil)
+        #expect(MacLinkReport.Proof(repairTurnOns: 1, repairRebuilt: 0).repairLine != nil)
+        #expect(MacLinkReport.Proof(repairTurnOns: nil, repairRebuilt: 4).repairLine == nil)
+    }
+
     @Test func overlaySwitchIsInTheCatalogOffByDefault() throws {
         let entry = try #require(DevSwitches.named(MacLinkReport.overlaySwitchName))
         #expect(entry.key == "devswitch.debug.linkOverlay")

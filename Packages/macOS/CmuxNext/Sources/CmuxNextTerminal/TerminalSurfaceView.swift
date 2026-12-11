@@ -56,6 +56,9 @@ public final class TerminalSurfaceView: NSView {
         let coalescer = gridReports.coalescer
         guard let dropped = coalescer.pending else { return }
         coalescer.cancel()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.dropped()
+        #endif
         if dropped != coalescer.lastSent { resendsShownGrid = true }
     }
 
@@ -487,8 +490,8 @@ public final class TerminalSurfaceView: NSView {
     ///   spring (a tab switch mid-hold) the grid of these bounds then waits for the refresh, and the layout's grid replaces it;
     ///   sent at once (RESIZE P0 7's first grid of a refresh), it reached the PTY as a grid its pane never showed (RESIZE P0
     ///   8, item 0: a tab switch mid-hold sent 99x34, then 80x44).
-    /// - Parameter drawingAhead: The call gives Ghostty a size drawn ahead (``applyAhead()``): the shown frame did not
-    ///   change, so the copy-mode cursor box stays.
+    /// - Parameter drawingAhead: The call gives Ghostty a size drawn ahead (``applyAhead(unshown:)``): the shown frame did
+    ///   not change, so the copy-mode cursor box stays.
     /// - Parameter replacingAhead: That size replaces a size drawn ahead whose frame will not show (a key press retargeted
     ///   the spring): its grid goes at once (``TerminalGridReporter/coalesced(_:waitsForRefresh:replacesUnshown:)``).
     @discardableResult
@@ -508,6 +511,9 @@ public final class TerminalSurfaceView: NSView {
         defer { if !drawingAhead { copyMode.syncCursor() } }
         setSurfacePixels(pixels, on: surface)
         let size = ghostty_surface_size(surface)
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.asked(frameOwnership.inFlight ?? frameOwnership.ahead ?? bounds.size, grid: Self.grid(fitting: size))
+        #endif
         let keyResize = followsKeyResize
         let coalescedLive = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
         let sizeFitsWanted = frameOwnership.inFlight == nil || frameOwnership.inFlight == frameOwnership.wanted?.size
@@ -524,6 +530,7 @@ public final class TerminalSurfaceView: NSView {
             if !coalescedLive { gridReports.flush() }
             return true
         }
+        gridGoes(report)
         if forceReport || !coalescedLive {
             gridReports.now(report)
         } else {

@@ -116,6 +116,10 @@
       "kind": "publish",
       "why": "dispatches full-tier suites on merged commits and reports failures to their owners"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "saves the base commit's live code DerivedData seed to the NEXT cache bucket (scripts/live-code/seed.sh); a publish to a live store, no verdict on a change"
+    },
     "pinned-files-mirror.yml": {
       "kind": "publish",
       "why": "publishes the pinned file blobs to the download mirror"
@@ -180,6 +184,10 @@
       "kind": "publish",
       "why": "starts the DEV build for a landing"
     },
+    "cmux-next-live-code-seed.yml": {
+      "kind": "publish",
+      "why": "publishes the live code DerivedData seed of the base tip to R2 (next-cache-writer), at most once per 60 min window; a cache seed, not a verdict"
+    },
     "cmux-next-fast-tier-seed.yml": {
       "kind": "publish",
       "why": "seeds the fast tier's cache from the base"
@@ -223,10 +231,6 @@
     "cmux-rd-release.yml": {
       "kind": "publish",
       "why": "publishes the cmux-rd GitHub release (tag, archive, checksums, attestation) when the base's cmux-rd-host version changes; a publish, not a verdict on a change"
-    },
-    "cmux-rd-windows.yml": {
-      "kind": "check",
-      "why": "cmux-rd Windows build on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
     },
     "cmux-tui-artifacts.yml": {
       "kind": "publish",
@@ -288,6 +292,10 @@
       "kind": "publish",
       "why": "puts the Stripe test key and reported teams on the cmux-platform Workers; a deploy of secrets, no verdict about a change"
     },
+    "pq-crypto-watch.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only post-quantum deadline and pin watch (#78427); its job skips, and pull requests run its no-new-classical check in ci-guards.yml"
+    },
     "punch-pair-staging.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only punch measurement against live staging (#69598); its job skips"
@@ -295,6 +303,10 @@
     "screen-share-remote-commands-timing.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only timing of a pull request's app against live staging (#67817); every job skips"
+    },
+    "source-cas-cache.yml": {
+      "kind": "publish",
+      "why": "fills the source CAS cache bucket from the base (scripts/ci/source-cas-cache-bucket.py): a publish to a live store, no verdict on a change"
     },
     "vm-image-rootfs-export.yml": {
       "kind": "publish",
@@ -388,10 +400,6 @@
       "kind": "publish",
       "why": "a push only registers this dispatch-only log reader; its job skips"
     },
-    "cmux-next-ios-try-ahead.yml": {
-      "kind": "publish",
-      "why": "a push of its own file only keeps this dispatch-only workflow registered; its job runs on pull_request only, so it skips"
-    },
     "rivals-nightly.yml": {
       "kind": "publish",
       "why": "benches shipped rival apps on a fleet Mac, a probe of live systems"
@@ -419,6 +427,10 @@
     "cloud-move-matrix.yml": {
       "kind": "publish",
       "why": "a push of its own file only registers this dispatch-only signed-in Cloud move matrix (#74997), so a dispatch of it does not answer 404; its job skips a push"
+    },
+    "mac-move-matrix.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only stub Mac to Mac move matrix (#78527), as cloud-move-matrix.yml, so a dispatch of it does not answer 404; its job skips a push"
     },
     "cmux-next-objc-probe-heal.yml": {
       "kind": "publish",

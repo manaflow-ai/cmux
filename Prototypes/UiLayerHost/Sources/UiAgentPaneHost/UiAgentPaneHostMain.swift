@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextAgentPane
+import UiAgentPaneScenes
 import Foundation
 import UiShellShootKit
 
@@ -12,11 +12,5 @@ import UiShellShootKit
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show)]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiAgentPaneScenes.all() }
 }
