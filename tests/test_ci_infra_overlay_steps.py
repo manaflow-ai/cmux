@@ -61,6 +61,9 @@ EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nigh
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
 EXEMPT_JOBS = {("cmux-tui-artifacts.yml", "keep-feat-channel")}
+# The pool-token helper is checked out from the base into a separate directory. It must not reset the overlay state
+# for the workflow's source checkout, and its own pinned scripts/ci copy does not take the source checkout's overlay.
+AUXILIARY_CHECKOUTS = {".ci-pool-mint"}
 
 
 def readers() -> set[str]:
@@ -138,8 +141,11 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
             if cmux_tree(step):
-                tree, laid = True, False
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
+                if checkout in AUXILIARY_CHECKOUTS:
+                    checkout_paths.add(checkout)
+                    continue
+                tree, laid = True, False
                 if checkout not in ("", "."):
                     checkout_paths.add(checkout)
                 destinations.discard(checkout + "/scripts/ci")
@@ -147,13 +153,19 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             cwd = (step.get("working-directory") or
                    ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
                    ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
+            step_text = str(step)
+            reads_from_auxiliary_checkout = any(
+                path in AUXILIARY_CHECKOUTS and
+                (f"{path}/scripts/ci" in step_text or f"{path}/scripts/ci" in str(cwd))
+                for path in checkout_paths
+            )
             if (tree and laid and any(p in cwd for p in checkout_paths) and
                     re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
                     cwd.rstrip("/") + "/scripts/ci" not in destinations):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            if tree and not laid and not reads_from_auxiliary_checkout and any(r in step_text for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -219,6 +231,38 @@ jobs:
                 self.assertIn("but lays it at", findings("w.yml", wf, {"scripts/ci"})[0])
                 corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
+
+    def test_the_guard_allows_scripts_ci_from_a_second_checkout(self) -> None:
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the checked-in helper from the pinned checkout
+        run: python3 .ci-pool-mint/scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+
+    def test_the_pool_token_checkout_does_not_reset_the_source_overlay(self) -> None:
+        wf = """on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - uses: actions/checkout@abc
+        with:
+          path: .ci-pool-mint
+      - name: Run the source checkout helper
+        run: python3 scripts/ci/check.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
 
 
 if __name__ == "__main__":
