@@ -4103,6 +4103,9 @@ function shapeLiveTurn(
 /// earlier rows referentially stable, so the only prefix that can change is the previous tail.
 function liveTurnChangedAt(previous: readonly AcpmuxRow[] | undefined, next: readonly AcpmuxRow[]): number {
   if (!previous) return 0;
+  // Retention can shed the front of a long turn. The cached indexes and shaped prefix then refer
+  // to different rows, so rebuild from the new head instead of reusing stale prefix objects.
+  if (next.length < previous.length || next[0] !== previous[0]) return 0;
   if (next.length > previous.length && next[previous.length - 1] === previous[previous.length - 1]) return previous.length;
   if (next.length === previous.length && next[next.length - 1] === previous[previous.length - 1]) return next.length;
   return Math.max(0, Math.min(previous.length, next.length) - 1);
