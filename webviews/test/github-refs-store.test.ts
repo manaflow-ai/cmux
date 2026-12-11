@@ -60,9 +60,10 @@ test('"like this became cmux instead of cmuxterm-hq": only the chat\'s evidence 
   observeText("other", "cmux#52790 and https://github.com/manaflow-ai/cmux/pull/52822");
   expect(drawn("coord", reply)).toEqual([]);
   observeText("coord", "hq main Skills red: hq#52790, hq#52509, https://github.com/manaflow-ai/cmuxterm-hq/pull/52822");
-  expect(drawn("coord", reply).map(([text, href]) => `${text} ${href}`)).toEqual([
-    `#52790 ${pr("cmuxterm-hq", 52790)}`,
-    `#52509 ${pr("cmuxterm-hq", 52509)}`,
-    `#52822 ${pr("cmuxterm-hq", 52822)}`,
-  ]);
+  // The list's other numbers are the one repository this chat named its numbers with (Leo,
+  // 2026-12-10: "this is weird that a lot of numbers weren't linked"); the other chat's cmux never
+  // binds them.
+  expect(drawn("coord", reply).map(([text, href]) => `${text} ${href}`)).toEqual(
+    [52790, 52509, 52867, 52822, 52773, 52290].map((n) => `#${n} ${pr("cmuxterm-hq", n)}`),
+  );
 });

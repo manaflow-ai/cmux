@@ -95,9 +95,10 @@ const ID_KINDS: readonly IdKind[] = [
   },
 ];
 
-/// `HOST/NAME` (acpmux session_name.rs's charset) or a UUID, not glued to a word, path or URL.
+/// `HOST/NAME` (acpmux session_name.rs's charset) or a UUID, not glued to a word, path, URL or a
+/// file's extension (`src/app.ts` stops before `.ts`, so the extension rule below misses it).
 const AGENT_NAME =
-  /(?<![\w./:@#&-])(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_:-]*[A-Za-z0-9]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w/-])/g;
+  /(?<![\w./:@#&-])(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_:-]*[A-Za-z0-9]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w/-]|\.\w)/g;
 /// A file's extension (`src/app.ts`): a path, not a session.
 const FILE_EXT = /\.[A-Za-z][A-Za-z0-9]{0,11}$/;
 
