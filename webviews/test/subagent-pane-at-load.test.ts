@@ -205,7 +205,8 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
   const revealAndWatch = async (page: Page) => {
     await installPaintedFrames(page);
     await page.waitForFunction(
-      () => Boolean((window as unknown as { cmuxAcpmuxBridge?: { revealTurn?: unknown } }).cmuxAcpmuxBridge?.revealTurn),
+      () =>
+        Boolean((window as unknown as { cmuxAcpmuxBridge?: { revealTurn?: unknown } }).cmuxAcpmuxBridge?.revealTurn),
       undefined,
       { timeout: 60_000 },
     );
@@ -255,7 +256,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     const before = knobs.attaches;
     dropSockets();
     await page.waitForFunction(
-      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      (target) =>
+        fetch("/__test/state")
+          .then((response) => response.json())
+          .then((state) => state.attaches > target),
       before,
       { timeout: 20_000 },
     );
@@ -273,7 +277,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     const before = knobs.attaches;
     dropSockets();
     await page.waitForFunction(
-      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches >= target + 2),
+      (target) =>
+        fetch("/__test/state")
+          .then((response) => response.json())
+          .then((state) => state.attaches >= target + 2),
       before,
       { timeout: 20_000 },
     );
@@ -290,7 +297,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     const before = knobs.attaches;
     dropSockets();
     await page.waitForFunction(
-      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      (target) =>
+        fetch("/__test/state")
+          .then((response) => response.json())
+          .then((state) => state.attaches > target),
       before,
       { timeout: 20_000 },
     );
@@ -302,7 +312,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
         JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
       );
     await page.waitForFunction(
-      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      (target) =>
+        fetch("/__test/state")
+          .then((response) => response.json())
+          .then((state) => state.attaches > target),
       missingTimeAttaches,
       { timeout: 20_000 },
     );
