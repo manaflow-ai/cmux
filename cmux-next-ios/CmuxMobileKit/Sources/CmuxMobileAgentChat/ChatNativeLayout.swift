@@ -545,7 +545,7 @@ final class ChatNativeLayouts {
         return entry.layout?.height
     }
 
-    /// The row's layout if it is made (never made here: `ChatRowLookup.pictureJob`).
+    /// The row's layout if it is made (never made here: `ChatRowLookup.pictureWindow`).
     func made(_ id: String) -> ChatNativeLayout? { entries[id]?.layout }
 
     /// The row's layout, made here if missing (nil: SwiftUI, or no environment yet).

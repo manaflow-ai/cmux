@@ -42,9 +42,9 @@ enum ChatRowText {
         }
     }
 
-    /// The largest picture drawn ahead for one text run, in pixels (about a screen and a half of
-    /// text at 3x), and the largest a label draws on the spot: a taller run shows that much of itself.
-    static let pictureLimit = 4_500_000
+    /// The largest picture drawn ahead for one text run, in pixels (about three screens of text at
+    /// 3x), and the largest a label draws on the spot: a taller run shows that much of itself.
+    static let pictureLimit = 9_000_000
     static let spotLimit = 16_000_000
 
     /// What a picture's colors depend on: light or dark, the contrast setting, the elevation.
@@ -206,6 +206,8 @@ final class ChatPictureLabel: UILabel {
         shownLook = look
         ChatPerfSignal.count("chat.textSpot")
         ChatPerfSignal.count("chat.textSpotMs", (CACurrentMediaTime() - began) * 1000)
+        // Why no picture was ready: over the limit, still on its way, never asked for, or drawn for another size.
+        ChatPerfSignal.count("chat.textSpot" + (ref.map { $0.pictures.missing($0.key, index) } ?? "NoRow"))
         #if DEBUG
         ChatRowCost.add(costKind, "draw", ChatRowCost.cpuSeconds() - cpu)
         #endif
@@ -358,15 +360,23 @@ final class ChatRowPictures {
         var used: Int
     }
 
-    /// The most the pictures kept may take (their pixels' bytes): about five screens of text at 3x.
-    static let budget = 64 << 20
+    /// The most the pictures kept may take (their pixels' bytes): about eight screens of text at 3x.
+    static let budget = 96 << 20
+
+    /// What the picture of a text run of `size` takes (0: over the limit, drawn on the spot).
+    nonisolated static func bytes(_ size: CGSize, scale: CGFloat) -> Int {
+        let pixels = Int(size.width * scale) * Int(size.height * scale)
+        return pixels > 0 && pixels <= ChatRowText.pictureLimit ? pixels * 4 : 0
+    }
 
     private var entries: [Key: Entry] = [:]
     /// Rows wanted and not drawn yet, nearest the reader first, and the ones being drawn now.
     private var queue: [Job] = []
     private var queued: Set<Key> = []
-    private var drawing: Set<Key> = []
+    private var drawing: [Key: Int] = [:]
     private var working = false
+    /// The rows around the reader and how near each is (0: nearest), as last asked (`want`).
+    private var rank: [Key: Int] = [:]
     private var bytes = 0
     private var clock = 0
 
@@ -380,12 +390,25 @@ final class ChatRowPictures {
         return entry.pictures[index]
     }
 
-    func has(_ key: Key) -> Bool { entries[key] != nil || drawing.contains(key) }
+    func has(_ key: Key) -> Bool { entries[key] != nil || drawing[key] != nil }
+
+    /// What row `key`'s pictures take, when they are drawn or being drawn (nil: neither).
+    func bytes(_ key: Key) -> Int? { entries[key]?.bytes ?? drawing[key] }
+
+    /// Why text run `index` of row `key` has no picture to show (the bench's `textSpot…` counts).
+    func missing(_ key: Key, _ index: Int) -> String {
+        if let entry = entries[key] { return index < entry.pictures.count && entry.pictures[index] == nil ? "Big" : "Misfit" }
+        if drawing[key] != nil { return "Drawing" }
+        return queued.contains(key) ? "Queued" : "Unasked"
+    }
 
     /// `jobs` are the rows wanted now, nearest the reader first: those not drawn yet are drawn off
     /// the main thread in that order, a few at a time, and rows asked for before and no longer
-    /// wanted are let go.
-    func want(_ jobs: [Job]) {
+    /// wanted are let go. `window`: every row around the reader, nearest first (drawn or not): what
+    /// is kept when the pictures are over their budget.
+    func want(_ jobs: [Job], window: [Key]) {
+        rank = [:]
+        for (index, key) in window.enumerated() where rank[key] == nil { rank[key] = index }
         queue = jobs.filter { !has($0.key) }
         queued = Set(queue.map(\.key))
         guard !working, !queue.isEmpty else { return }
@@ -410,9 +433,10 @@ final class ChatRowPictures {
             queue.removeFirst()
             queued.remove(job.key)
             guard !has(job.key) else { continue }
-            drawing.insert(job.key)
+            let bytes = job.texts.reduce(0) { $0 + Self.bytes($1.frame.size, scale: job.scale) }
+            drawing[job.key] = bytes
             batch.append(job)
-            pixels += job.texts.reduce(0) { $0 + Double($1.frame.width * $1.frame.height * job.scale * job.scale) }
+            pixels += Double(bytes / 4)
         }
         return batch.isEmpty ? nil : batch
     }
@@ -421,8 +445,7 @@ final class ChatRowPictures {
         var total = 0
         let began = CACurrentMediaTime()
         let pictures = job.texts.map { text -> ChatTextPicture? in
-            let pixels = text.frame.width * text.frame.height * job.scale * job.scale
-            guard pixels >= 1, pixels <= CGFloat(ChatRowText.pictureLimit) else { return nil }
+            guard ChatRowPictures.bytes(text.frame.size, scale: job.scale) > 0 else { return nil }
             let picture = ChatRowText.draw(text.text, size: text.frame.size, labelHeight: text.frame.height, scale: job.scale, traits: job.traits)
             total += picture?.bytes ?? 0
             return picture
@@ -432,19 +455,29 @@ final class ChatRowPictures {
 
     private func land(_ made: [Made]) {
         for item in made {
-            drawing.remove(item.key)
+            drawing[item.key] = nil
             clock += 1
             bytes += item.bytes - (entries[item.key]?.bytes ?? 0)
             entries[item.key] = Entry(pictures: item.pictures, bytes: item.bytes, used: clock)
         }
         ChatPerfSignal.count("chat.textPicturesMade", Double(made.count))
         ChatPerfSignal.count("chat.textPicturesOffMainMs", made.reduce(0) { $0 + $1.seconds } * 1000)
-        // Over the budget: the pictures used longest ago go first.
+        // Over the budget: rows no longer around the reader go first (the ones used longest ago
+        // before the rest), then the farthest of those around it, and those only down to the budget.
         if bytes > Self.budget {
-            for (key, entry) in entries.sorted(by: { $0.value.used < $1.value.used }) {
+            let far = entries.filter { rank[$0.key] == nil }.sorted { $0.value.used < $1.value.used }
+            for (key, entry) in far {
                 guard bytes > Self.budget * 3 / 4 else { break }
                 bytes -= entry.bytes
                 entries[key] = nil
+            }
+            if bytes > Self.budget {
+                for (key, entry) in entries.sorted(by: { (rank[$0.key] ?? 0) > (rank[$1.key] ?? 0) }) {
+                    guard bytes > Self.budget else { break }
+                    bytes -= entry.bytes
+                    entries[key] = nil
+                    ChatPerfSignal.count("chat.textPicturesDroppedNear")
+                }
             }
         }
         ChatPerfSignal.gauge("chat.textPictureMB", Double(bytes) / Double(1 << 20))
