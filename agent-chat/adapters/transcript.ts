@@ -497,6 +497,9 @@ export class TranscriptTail {
   private stopped = false;
   private inflight: { generation: number; promise: Promise<void> } | null = null;
   private decoder = new TextDecoder();
+  // The first stat establishes the history snapshot boundary. Appends that
+  // race with the initial read are delivered on the next poll as live events.
+  private initialRead = true;
 
   constructor(
     readonly path: string,
@@ -591,10 +594,12 @@ export class TranscriptTail {
       }
       if (reset) this.opts.onReset?.();
       if (!this.ownsRead(generation)) return;
-      if (info.size === this.offset) return;
+      const readLimit = this.initialRead ? Math.min(probe.size, info.size) : info.size;
+      this.initialRead = false;
+      if (readLimit === this.offset) return;
       const buf = new Uint8Array(TRANSCRIPT_READ_CHUNK);
-      while (this.ownsRead(generation) && this.offset < info.size) {
-        const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, info.size - this.offset), this.offset);
+      while (this.ownsRead(generation) && this.offset < readLimit) {
+        const { bytesRead } = await handle.read(buf, 0, Math.min(buf.length, readLimit - this.offset), this.offset);
         if (!this.ownsRead(generation) || bytesRead <= 0) break;
         this.offset += bytesRead;
         this.pending += this.decoder.decode(buf.subarray(0, bytesRead), { stream: true });
