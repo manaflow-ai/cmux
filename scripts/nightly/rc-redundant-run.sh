@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Moved out of .github/workflows/nightly.yml to keep the workflow under the size line.
-# Step: decide / Skip purely redundant RC build (id rc-redundant). Env: GH_TOKEN, HEAD_SHA.
-# Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
 raw=$(curl -fsS --max-time 15 -G -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
   --data-urlencode "branch=$GITHUB_REF_NAME" --data-urlencode "head_sha=$HEAD_SHA" --data-urlencode "per_page=20" \
   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs") || { echo "::warning::RC redundant-run check unread; building"; exit 0; }
