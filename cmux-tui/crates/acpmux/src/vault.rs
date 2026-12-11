@@ -514,7 +514,7 @@ pub async fn start_worker() {
         return;
     }
     // A machine that is not joined never touches the store.
-    let joined = matches!(crate::cli::cloud_join::machine_credential(), Ok(Some(_)));
+    let joined = matches!(crate::machine_record::machine_credential(), Ok(Some(_)));
     let mut failures = 0u32;
     // The refusal last explained in the log: a standing one is said once, with its next step.
     let mut said: Option<String> = None;
@@ -624,7 +624,7 @@ pub fn backoff(failures: u32) -> Duration {
 }
 
 async fn run_once() -> Result<&'static str, String> {
-    match crate::cli::cloud_join::machine_credential() {
+    match crate::machine_record::machine_credential() {
         Ok(Some(_)) => {}
         Ok(None) => return Ok("not_joined"),
         Err(_) => return Err("vault.credential_unreadable".to_owned()),
