@@ -75,5 +75,13 @@ extension DevSwitches {
         .chatOpenWarm,
         .chatComposerLayout,
         .shellTabBarApply,
+        .workspacesScopeRead,
+        .workspacesCoveredPause,
+        .clockTick,
+        .chiefTapbackRender,
+        .workspacesPageReads,
+        .resourcesDiskRead,
+        .tabsOverviewRest,
+        .tabsStillsAtRest,
     ]
 }

@@ -435,13 +435,16 @@ struct WorkspaceHostBar: ViewModifier {
     @Binding var requestsCloseAll: Bool
 
     func body(content: Content) -> some View {
+        #if DEBUG
+        let _ = WorkspacePageProbe.note("ws.hostbar.body")
+        #endif
         if shown {
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
                 // a principal item) in the bar's middle is a control of the bar that took the strip's
                 // touches. The grid shows the workspace and its Mac line there. The title still names
                 // the page for VoiceOver and the back menu.
-                .navigationTitle(source.workspace?.title ?? "")
+                .navigationTitle(source.titledWorkspace?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(removing: showsGrid ? nil : .title)
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
@@ -499,7 +502,7 @@ struct WorkspaceGridTitle: View {
 
     var body: some View {
         VStack(spacing: 1) {
-            Text(source.workspace?.title ?? "").font(.headline)
+            Text(source.titledWorkspace?.title ?? "").font(.headline)
                 .accessibilityIdentifier("workspace.grid.title")
             Text(WorkspaceGridHeader.macLine(source)).font(.footnote).foregroundStyle(theme.colors.label2.color)
         }
@@ -602,5 +605,56 @@ struct WorkspaceGridHeader: View {
         return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
+
+extension WorkspaceTabsSource {
+    /// `devswitch.workspaces.pageReads` at `listed` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=page` or `all`).
+    static let readsListed = RestFix.on(.workspacesPageReads, "listed", forced: "page")
+
+    /// The workspace a bar or header names. `workspace` looks it up among the store's workspaces,
+    /// so a body that reads it re-runs on every row any Mac changes: the bar over an open page was
+    /// evaluated again, with its title and toolbar items, each time a Mac said anything (a chat at
+    /// rest on a real phone: a pass of the tabs screen every 5 s, 12 to 20 ms each, 2026-12-11).
+    /// At `listed` it is the workspace as the tabs screen lists it, which changes only with this
+    /// workspace's own title, Mac, folder, branch or screens (`listedWorkspace`).
+    var titledWorkspace: Workspace? { Self.readsListed ? listedWorkspace : workspace }
+}
+
+#if DEBUG
+/// The rest bench hears the tabs screen's body passes through the list probe's counts.
+public enum WorkspacePageProbe {
+    @MainActor public static func install() {
+        TabsKitBodyProbe.onBody = { note("tabs.body.\($0)") }
+    }
+
+    /// The tabs an open workspace shows changed: which tab (the one on screen or another) and which
+    /// of its fields, by name only, as an event on the performance dashboard's timeline. A phone's
+    /// samples then say what the Mac changed in the second the tabs screen ran its bodies.
+    @MainActor static func changed(from old: [TabsKitTab], to new: [TabsKitTab], active: String?) {
+        var parts: [String] = []
+        if old.map(\.id) != new.map(\.id) { parts.append("list \(old.count)>\(new.count)") }
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for tab in new {
+            guard let was = before[tab.id], was != tab else { continue }
+            var fields: [String] = []
+            if was.title != tab.title { fields.append("title") }
+            if was.subtitle != tab.subtitle { fields.append("subtitle") }
+            if was.systemImage != tab.systemImage { fields.append("image") }
+            if fields.isEmpty { fields.append("other") }
+            parts.append("\(tab.id == active ? "active" : "other"): \(fields.joined(separator: ","))")
+        }
+        note("tabs.changed")
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil,
+                                        userInfo: ["name": "tabs.changed", "detail": parts.prefix(4).joined(separator: "; ")])
+    }
+
+    /// A body pass, for the list probe's counts (a bench) and the performance dashboard's (a phone's
+    /// samples say which second the tabs screen ran its bodies in while nothing on it changed).
+    @MainActor static func note(_ name: String) {
+        ListApplyProbe.shared.count(name)
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": 1.0])
+    }
+}
+#endif
 
 #endif

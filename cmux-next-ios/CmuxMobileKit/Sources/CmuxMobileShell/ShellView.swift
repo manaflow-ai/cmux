@@ -264,6 +264,10 @@ struct ShellView: View {
             ChatBenchLaunch.openIfRequested(shell)
             // `CMUX_MOBILE_CHAT_OPEN_BENCH=N`: the stress chats open and close by themselves (the chat open bench).
             ChatOpenBenchLaunch.runIfRequested(shell)
+            // The tabs screen's body passes, as counts in the performance dashboard's samples.
+            WorkspacePageProbe.install()
+            // `CMUX_MOBILE_REST_BENCH=all|only:PHASE`: what the main thread runs while nothing on screen changes.
+            RestBench.runIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
