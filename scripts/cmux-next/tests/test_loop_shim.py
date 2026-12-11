@@ -62,7 +62,7 @@ class ShimRefreshedOnPush(unittest.TestCase):
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: [("M", "Sources/App.swift")]
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"  # #79933: overlap=CARGO_OVERLAP
         loop.remake_side = lambda *a, **k: None
         loop.wait_healthy = lambda *a, **k: {"ok": True}
         loop.host_idle = lambda state: False
