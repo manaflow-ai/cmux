@@ -434,6 +434,13 @@ public actor StressCodexMac {
     private func startNext(_ sessionID: String) {
         guard sessions[sessionID]?.turn == nil, let next = sessions[sessionID]?.queue.first, !turns.isEmpty else { return }
         sessions[sessionID]?.queue.removeFirst()
+        // The scroll bench's own message names its turn (`bench:7 ...`: the recorded turn 7; `bench:4k ...`:
+        // the 4,000-word answer), so each run answers with the same one.
+        if next.text.hasPrefix("bench:") {
+            let name = next.text.dropFirst(6).prefix { !$0.isWhitespace }
+            let turn = name == "4k" ? Self.fourKAnswer(burst: false) : turns[(Int(name) ?? 0) % turns.count]
+            return start(turn, text: next.text, promptID: next.promptID, reply: next.reply, in: sessionID)
+        }
         // A person's message gets any turn; failures are rarer than in the mock's own mix.
         var turn = turns[rng.below(turns.count)]
         if turn.result["status"]?.stringValue == "failed", rng.chance(60) { turn = turns[rng.below(turns.count)] }

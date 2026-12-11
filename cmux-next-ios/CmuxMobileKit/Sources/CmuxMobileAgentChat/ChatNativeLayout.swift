@@ -593,14 +593,18 @@ final class ChatNativeLayouts {
     /// Lays one row out off the main thread and hands the layout to `done` without keeping it: the
     /// streaming answer's last block, whose row shows the text it was last laid out with until
     /// `install` makes this one the row's. False: no environment yet, nothing was started.
-    func makeAside(_ kind: ChatRow.Kind, id: String, expanded: Bool,
-                   done: @escaping @MainActor (ChatNativeLayout?, ChatNativeEnvironment) -> Void) -> Bool {
+    /// `draw` (`devswitch.chat.tailPicture` at `ahead`): its text is drawn there too, for the labels
+    /// that show pictures (`ChatRowPictures`), and handed over with it.
+    func makeAside(_ kind: ChatRow.Kind, id: String, expanded: Bool, draw: ChatRowPictures.Look? = nil,
+                   done: @escaping @MainActor (ChatNativeLayout?, ChatNativeEnvironment, [ChatTextPicture?]?) -> Void) -> Bool {
         guard let environment else { return false }
         Task {
-            let layout = await Task.detached(priority: .userInitiated) {
-                ChatNativeLayout.make(kind, id: id, expanded: expanded, environment: environment)
+            let made = await Task.detached(priority: .userInitiated) { () -> (ChatNativeLayout?, [ChatTextPicture?]?) in
+                let layout = ChatNativeLayout.make(kind, id: id, expanded: expanded, environment: environment)
+                guard let draw, let layout else { return (layout, nil) }
+                return (layout, ChatRowPictures.draw(layout.pictureTexts, for: draw))
             }.value
-            done(layout, environment)
+            done(made.0, environment, made.1)
         }
         return true
     }
