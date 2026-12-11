@@ -226,6 +226,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private let keptBytes: ChiefAttachmentBytes
         /// Step timestamps of this connection (``ChiefTimeline``).
         let timeline = ChiefTimeline()
+        private var markedBytesChannel = false
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
         /// What one read of a message's attachment asks for at a time. The owner answers a
@@ -285,6 +286,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// `call` over the bytes channel. A request that fails there closes it, so the next opens a new one.
         func bytesCall(_ cmd: String, _ params: sending [String: Any]) async throws -> [String: Any] {
             let bytes = await bytesClient()
+            if !markedBytesChannel {
+                markedBytesChannel = true
+                timeline.mark("bytes-channel \(bytes === client ? "shared-with-conversation" : "own")")
+            }
             do {
                 return try Self.data(try await bytes.request(cmd, params: params), cmd: cmd)
             } catch {
