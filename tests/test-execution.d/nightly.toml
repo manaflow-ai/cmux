@@ -519,3 +519,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_sim_scenarios.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_verify_final_dmg_staple_modes.py"
+lane = "linux-guard"
