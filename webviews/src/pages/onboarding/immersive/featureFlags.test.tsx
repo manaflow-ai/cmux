@@ -35,7 +35,6 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: false,
-    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 1000, height: 600 },
     memberName: "EXPLORER",
@@ -105,17 +104,33 @@ test("StepDots dynamically toggles gated onboarding stages on and off via featur
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(4);
 });
 
-test("renders MobileQR and upgraded PricingWall stages and sends expected actions", async () => {
-  const qr = await mount(
+test("renders MobileQR with default TestFlight URL, custom cloud-flagged URL, and PricingWall actions", async () => {
+  const defaultQr = await mount(
     makePayload({
       stage: "iPhone",
       stageIndex: 7,
       featureFlags: { pricingWall: false, mobileQR: true, cloud: false },
       mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
-      mobileQRURL: "https://cmux.com/ios",
+    }),
+  );
+  expect(defaultQr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/FFa4a52f");
+
+  const qr = await mount(
+    makePayload({
+      stage: "iPhone",
+      stageIndex: 7,
+      featureFlags: {
+        pricingWall: false,
+        mobileQR: true,
+        cloud: false,
+        mobileQRURL: "https://testflight.apple.com/join/Custom99",
+      },
+      mobileQRDataURI: "data:image/png;base64,iVBORw0KGgo=",
+      mobileQRURL: "https://testflight.apple.com/join/Custom99",
     }),
   );
   expect(qr.root.querySelector(".imm-card-title")?.textContent).toBe("cmux on iPhone");
+  expect(qr.root.querySelector(".imm-row-detail")?.textContent).toBe("testflight.apple.com/join/Custom99");
   expect(qr.root.querySelector<HTMLImageElement>(".imm-qr-img")?.src).toContain("data:image/png;base64");
   await act(async () => qr.root.querySelector<HTMLButtonElement>(".imm-primary-full")?.click());
   expect(qr.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);

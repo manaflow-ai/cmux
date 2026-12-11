@@ -42,7 +42,7 @@ piece in its `gallery` field, and ui-goto's test reads `cmux-ui-gallery --list`.
 ## CI
 
 `ui shells build` (`.github/workflows/cmux-next-ui-shells.yml`): `build-fleet` builds every host and the gallery;
-`gallery-shots` shoots every state in light and dark on a display Mac (`scripts/ci/ui-shell-shoot.sh --gallery`). A
+`gallery-shots-fleet` shoots every state in light and dark on a display Mac (`scripts/ci/ui-shell-shoot.sh --gallery`). A
 push to feat-cmux-next keeps its shots as the `ui-gallery-shots` artifact; a pull request diffs its shots against the
 newest base shots (`scripts/ci/ui-gallery-diff.py`) and lists each changed state in the job summary, with head, base
 and diff PNGs in the `ui-gallery-diff` artifact. The same job records the gallery cycling through every state (`tour.mp4` in `ui-gallery-shots`). A visual change is not a red; a gallery that draws nothing is. One

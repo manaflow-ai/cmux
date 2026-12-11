@@ -38,10 +38,15 @@ jobs:
     with:
       name: nightly-next-tick
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   request:
     if: github.repository == 'manaflow-ai/cmux'
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # RFD 0021 route by need: attempt 1 takes the nightly's reserved label (no PR job may ask for it), a rerun cmux-linux.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-xl' || github.event_name != 'pull_request' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Thirty minutes (it waits for nightly-next's ref to move after the promote dispatch), and its gh calls wait at most four of them for a rate limit (env below).
@@ -102,7 +107,7 @@ jobs:
       # GH_BUDGET_WAIT_MAX_SECONDS (the job's env) in all, each wait logged. The first refusal also logs GitHub's message and the
       # token's /rate_limit headers then, to name the limiter.
       - name: Wait through GitHub API rate limits in this job's gh calls
-        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 10
+        run: bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install --job-minutes 30
 
       # The tick's GitHub calls (tip read, run reads, the promote dispatch, the ref checks) go on the cmux-bot
       # App's own rate budget, not github.token's: the repository's installation budget is shared by every
