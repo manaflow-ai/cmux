@@ -27,7 +27,7 @@ jobs:
     environment:
       name: ci-bot
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 3
     env:
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}

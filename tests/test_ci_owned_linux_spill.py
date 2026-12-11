@@ -40,6 +40,24 @@ def release(job: dict) -> bool:
                 or spill.keeps_owned(job))
 
 
+def frozen(path, job_id: str) -> bool:
+    """The job's runs-on line says `# frozen-label`: a credentialed job, kept on its owned label on every attempt.
+
+    tests/test_ci_overflow_holds_no_secret.py refuses a Namespace label on such a line (cmux#80591, 2026-12-11: secrets
+    stay off overflow), so the cmux-linux rung (cmux-infra#4866) skips it, as it skips a release job.
+    """
+    lines = path.read_text().splitlines()
+    head = next((i for i, line in enumerate(lines) if re.match(rf"^  {re.escape(job_id)}:\s*(?:#.*)?$", line)), None)
+    if head is None:
+        return False
+    for line in lines[head + 1:]:
+        if re.match(r"^  \S", line):
+            return False
+        if re.match(r"^    runs-on:", line):
+            return "# frozen-label" in line
+    return False
+
+
 def pull_request_jobs():
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         document = yaml.safe_load(path.read_text())
@@ -51,7 +69,8 @@ def pull_request_jobs():
             continue
         for job_id, job in (document.get("jobs") or {}).items():
             if isinstance(job, dict) and isinstance(job.get("runs-on"), str):
-                yield path.name, job_id, job
+                if not frozen(path, job_id):
+                    yield path.name, job_id, job
 
 
 class OwnedLinuxSpill(unittest.TestCase):
@@ -82,11 +101,12 @@ class OwnedLinuxSpill(unittest.TestCase):
         self.assertEqual(spilled, [])
 
     def test_the_class_and_the_rung(self) -> None:
+        # cmux-linux joined the class on cmux-infra#4866 (Leo, 2026-12-10: "overflow on namespace too").
         for label in ("cmux-need-gate", "cmux-need-secret", "cmux-need-gate-control", "cmux-need-new-role",
-                      "cmux-gcp-secret-jit-x64"):
+                      "cmux-gcp-secret-jit-x64", "cmux-linux"):
             self.assertTrue(spill.one_job(label), label)
         for label in ("cmux-need-xl", "cmux-need-l", "cmux-need-build-l", "cmux-need-build-highmem",
-                      "cmux-need-quiet-m", "cmux-linux", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404",
+                      "cmux-need-quiet-m", "cmux-linux-4vcpu", "blacksmith-4vcpu-ubuntu-2404",
                       # nightly, deploy, release and signing labels keep their jobs owned on every attempt
                       "cmux-need-secret-nightly", "cmux-need-secret-deploy", "cmux-gcp-nightly-jit-x64"):
             self.assertFalse(spill.one_job(label), label)

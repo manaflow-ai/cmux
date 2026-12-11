@@ -343,6 +343,10 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet": {
+      "class": "macos-runtime-tests",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-car-guards.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -543,9 +547,6 @@
     "nightly.yml#await-release-surface-ack": {
       "class": "portable-checks"
     },
-    "nightly.yml#retry-nightly-next": {
-      "class": "portable-checks"
-    },
     "nightly.yml#close-nightly-failure-issue": {
       "class": "portable-checks"
     },
@@ -651,7 +652,7 @@
     },
     "stable-next.yml#smoke-26": {
       "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
+      "picker_followup": "Kept in the maintainers' notes."
     },
     "stable-next.yml#smoke-27": {
       "class": "apple-gui",
@@ -853,8 +854,13 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#nightly-next-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
+      "class": "apple-signing-release"
+    },
+    "nightly.yml#nightly-handoff-gate": {
+      "class": "portable-checks"
+    },
+    "nightly.yml#supersede-queued-nightly-next": {
+      "class": "portable-checks"
     },
     "nightly.yml#published-build": {
       "class": "portable-checks"
