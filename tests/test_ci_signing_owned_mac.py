@@ -128,7 +128,11 @@ SIGNING_JOBS, UNRESOLVED_SIGNING_JOBS, ABSENT_PENDING_JOBS = picker_signing_jobs
 # GlaedaExclusiveClassTests holds the gate, the claim script and the secret order for the extra entry, and the
 # keychain guard's rule 7a reads this list: a job glaeda holds the whole mini for may fall back to an owned route.
 # promote-nightly-next-acked (retired, if: false) takes promote-nightly-next's route and claim the same way.
-GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
+# nightly-next-hedge (glaeda NIGHTLY_NEXT_HEDGE) left signing_runner.SIGNING_JOBS on 2026-12-09 (it signs nothing and
+# holds no secret), but nightly.yml still routes it to glaeda-trusted-next-signing behind the claim gate and the
+# publication-tooling claim, and glaeda still gives it the whole mini; GlaedaExclusiveClassTests holds it to that.
+GLAEDA_EXCLUSIVE_JOBS = SIGNING_JOBS | {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
+                                        ("nightly.yml", "nightly-next-hedge")}
 OWNED_PICKER = "scripts/ci/signing_runner.py"
 BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # nightly-next-one's signer pick (docs/ci/nightly-workflow-notes.md#note-33): a pin of the signer label plus one signer
@@ -137,6 +141,10 @@ SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
 CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
 CLAIM_GATE_ID = "claim-gate"
+# The claim script's refusal and hold lines. cmux-infra's ci-stable copy (what CI runs, RFD 0284) says "its signing
+# slot" where this tree's copy says "the whole mini"; both name the refusal and the exclusive claim, nothing weaker.
+CLAIM_REFUSED = r"did not give the job (?:the whole mini|its signing slot)\b"
+CLAIM_HELD = r"holds the (?:whole mini|signing slot) \(GLAEDA_JOB_CLAIM=exclusive\)"
 # The first step of an owned-routed signing job, word for word: it needs no checkout.
 CLAIM_GATE = f"""owned=""
 case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
@@ -189,7 +197,9 @@ DYNAMIC_INDEX = re.compile(r"\b(?:secrets|needs|outputs)\s*\[")
 REF_CONDITION = re.compile(r"\bgithub\.ref(?:_name)?\b")
 AFTER_STEP = re.compile(r"^\s*steps\.([\w-]+)\.outcome\s*==\s*'failure'\s*$")
 RUNS_AFTER_FAILURE = keychain_guard.runs_after_failure
-AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*!=\s*'skipped'")
+# `== 'success'` is the stricter form of `!= 'skipped'`: step X ran and passed (nightly-next-one's release of the source
+# reservation runs only after its adoption, which runs only after the publication-tooling claim).
+AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*(?:!=\s*'skipped'|==\s*'success')")
 # A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...),
 # as a secret name tests/workflow_jobs.py reads in any form.
 SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
@@ -552,6 +562,16 @@ EXCLUSIVE_EXEMPT: dict[tuple[str, str], str] = {
 # signer's pin, and glaeda admits only signing jobs on a signing mini, so it was refused and no recovered build ever
 # published (ask-2f54cdc7fc, run 43224144950). A secret-free job reads the verify pick, never a signer's pin.
 OWNED_PICK_EXEMPT: dict[tuple[str, str], str] = {}
+# Steps that name the claim script but are not the claim, word for word (cmux#79019): nightly-next-one's early claim
+# runs before any checkout, so on an owned Mac the script is not on disk and it only echoes; the claim gate (step 1)
+# already holds the Mac and the publication-tooling claim (a CLAIM_COMMANDS line) runs the script before any secret.
+# It never satisfies rule 7a (runs_the_claim_script stays false).
+NOT_A_CLAIM: dict[tuple[str, str], str] = {
+    ("nightly.yml", "nightly-next-one"):
+        'if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh\n'
+        'else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs '
+        'the script"; fi',
+}
 def owned_pick_reads(jobs: dict, runs_on: str) -> list[str]:
     """Each needs.<picker>.outputs.<x> in runs_on that is OWNED_PICKER's owned output (an owned mini's pin)."""
     reads = []
@@ -1328,7 +1348,8 @@ class GlaedaExclusiveClassTests(unittest.TestCase):
     neither, so signing_job() skips it there; these cases hold its claim gate, its claim script before the
     release App key and its empty job env, which is what the keychain guard's rule 7a relies on."""
 
-    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
+    EXTRA = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked"),
+             ("nightly.yml", "nightly-next-hedge")}
 
     def test_the_list_is_the_picker_jobs_plus_the_promote_job(self) -> None:
         self.assertEqual(SIGNING_JOBS - GLAEDA_EXCLUSIVE_JOBS, set())
@@ -1572,7 +1593,9 @@ class ClaimInvocationTests(unittest.TestCase):
         """Every `run:` in the tree that names the script is one of the accepted commands.
 
         So the exact-text contract breaks no call site, and a new one is a reviewed addition to
-        CLAIM_COMMANDS rather than something a looser pattern would wave through."""
+        CLAIM_COMMANDS rather than something a looser pattern would wave through. The one other form is
+        NOT_A_CLAIM, word for word: a step that never counts as the claim, in a job that still runs a
+        CLAIM_COMMANDS line before its first secret (rule 7a, SigningOwnedMacTests)."""
         sites = 0
         for workflow, document in workflows().items():
             for name, job in ((document.get("jobs") or {})).items():
@@ -1583,6 +1606,16 @@ class ClaimInvocationTests(unittest.TestCase):
                         continue
                     sites += 1
                     with self.subTest(job=f"{workflow} {name}"):
+                        if NOT_A_CLAIM.get((workflow, name)) == str(step.get("run", "")).strip():
+                            self.assertFalse(keychain_guard.runs_the_claim_script(step))
+                            steps = keychain_guard.inline_step_scripts(job).get("steps") or []
+                            later = steps[steps.index(step) + 1:]
+                            claim = next((i for i, s in enumerate(later) if keychain_guard.runs_the_claim_script(s, job)), None)
+                            first_secret = next((i for i, s in enumerate(later) if reads_any_secret(s)), None)
+                            self.assertIsNotNone(claim, f"{workflow} {name}: NOT_A_CLAIM step with no real claim after it")
+                            self.assertTrue(first_secret is None or first_secret > claim,
+                                            f"{workflow} {name}: a secret before the real claim")
+                            continue
                         self.assertTrue(keychain_guard.runs_the_claim_script(step),
                                         f"{workflow} {name} names {CLAIM} in a form CLAIM_COMMANDS rejects: "
                                         f"{str(step.get('run', '')).strip()!r}")
@@ -1882,7 +1915,7 @@ class ClaimScriptTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertRegex(refused.stdout, CLAIM_REFUSED)
             # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
             linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
             self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
@@ -1900,7 +1933,7 @@ class ClaimScriptTests(unittest.TestCase):
             legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
-            self.assertIn("holds the whole mini", claimed.stdout)
+            self.assertRegex(claimed.stdout, CLAIM_HELD)
             self.assertIn("kept build.keychain: it is recent", claimed.stdout)
             self.assertTrue(legacy.exists())
             # The shared legacy name is safe to clean only after every signing job using it has ended.
@@ -2161,7 +2194,7 @@ class ClaimGateTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = gate(**env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertRegex(refused.stdout, CLAIM_REFUSED)
                     self.assertEqual(output.read_text(), "", "a refused owned attempt leaves claim empty: the twin signs")
             # A new glaeda hook release never fails a signing job: whichever hook wrote the exclusive claim, it passes.
             owned = {"RUNNER_NAME": "host72-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}

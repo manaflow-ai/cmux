@@ -152,7 +152,7 @@ DIRECT_GITHUB = {
     "ffi_build_supersede.py": 1,
     "github_release_asset.py": 1,
     "head_fail_fast.py": 1,
-    "head_tier.py": 3,
+    "head_tier.py": 2,
     "ios_gate_screen_diff.py": 1,
     "ios_macos_leg.py": 1,
     "nightly_next_signer_pick.py": 1,
