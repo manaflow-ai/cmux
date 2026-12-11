@@ -154,6 +154,13 @@ final class ChatScrollBench: NSObject {
         /// The stress Mac streams one answer of about 4,000 words and no turn after it
         /// (`StressCodexMac.Stream.fourK`; `burst`: 2,000 characters a delta): waits for it to start.
         case streamFourK(burst: Bool)
+        /// Older pages are read, one after another, until the list holds `rows` rows or the chat has
+        /// no more (`CMUX_MOBILE_CHAT_BENCH_ROWS`): the passes after it run in a list that long.
+        case grow(rows: Int)
+        /// The page before the oldest turn held is asked for once, and the step ends when it is in the list.
+        case page
+        /// The newest finished turn's first fold ("Worked for") is opened, or closed again.
+        case fold
         /// Nothing moves the offset until the store has that answer's part `index` of ten (the sizes
         /// its prompt lists), or the step's time is up.
         case part(Int)
@@ -465,6 +472,7 @@ final class ChatScrollBench: NSObject {
     private var lastRowMove: CGFloat = 0
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
+    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -634,6 +642,10 @@ final class ChatScrollBench: NSObject {
             emit("{\"openTrace\":\"" + detail + "\"}")
         }
         if name == "chat.openHold" { emit("{\"openHold\":\"" + detail + "\"}") }
+        if name == "chat.mismatchDetail" {
+            let step = stepIndex >= 0 && stepIndex < steps.count ? steps[stepIndex].pass + "/" + steps[stepIndex].name : ""
+            emit("{\"mismatchDetail\":\"" + detail + "\",\"step\":\"" + step + "\"}")
+        }
         if name == "chat.shift" {
             let step = stepIndex >= 0 && stepIndex < steps.count ? steps[stepIndex].name : ""
             emit("{\"shift\":\"" + detail + "\",\"step\":\"" + step + "\"}")
@@ -659,9 +671,11 @@ final class ChatScrollBench: NSObject {
         if trace != nil, name.contains(".body"), (trace?.bodies.count ?? 0) < 2000 {
             trace?.bodies.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), name])
         }
-        if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
-            || name.hasPrefix("chat.late") || name.hasPrefix("chat.near") || name == "chat.forcedIn" || name == "chat.opens"
-            || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
+        // The run's own counts, the steps that print no line included: the list's seed, sizing and
+        // shift counters, and the reload check's (a new prompt arrives in such a step).
+        if Self.runCounted.contains(name) || name.hasPrefix("chat.mismatch.") || name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized")
+            || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.") || name.hasPrefix("chat.late") || name.hasPrefix("chat.near")
+            || name == "chat.forcedIn" || name == "chat.opens" || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
         switch name {
@@ -683,6 +697,12 @@ final class ChatScrollBench: NSObject {
     }
 
     private func plan(screen: CGFloat) {
+        if let rows = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_ROWS"] ?? ""), rows > 0 {
+            steps += [
+                Step(pass: "grow", name: "growList", drive: .grow(rows: rows), seconds: 300),
+                Step(pass: "grow", name: "grown", drive: .rest, seconds: 3),
+            ]
+        }
         for (index, name) in passes.enumerated() {
             func quiet(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds, quiet: true) }
             let toNewest = [quiet("toBottom", .jump(toTop: false), 8), quiet("settle", .rest, 1)]
@@ -821,6 +841,44 @@ final class ChatScrollBench: NSObject {
                     for part in 0..<10 { steps.append(Step(pass: name, name: "follow-p\(part + 1)", drive: .part(part), seconds: 40)) }
                     steps.append(Step(pass: name, name: "turnEnd", drive: .rest, seconds: 3))
                 }
+                continue
+            }
+            if name == "streamedits" {
+                // The stress Mac's recorded turns one after another, followed: they edit files, so each
+                // ends with its edited-files card and the diff that fills it in (the 4,000-word answer
+                // of the other stream passes edits nothing).
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "followEdits1", drive: .rest, seconds: 30),
+                    Step(pass: name, name: "followEdits2", drive: .rest, seconds: 30),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                    Step(pass: name, name: "afterEdits", drive: .rest, seconds: 8),
+                ]
+                continue
+            }
+            if name == "streammix" {
+                // The 4,000-word answer with what else happens to a list while one streams: an older
+                // page lands, a fold opens and closes, the reader jumps to the top and back, the turn
+                // ends (`ChatTranscriptList.reloadsTail`'s check: `counts.reloadMismatch`).
+                steps += [
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "settle", drive: .rest, seconds: 1.5, quiet: true),
+                    Step(pass: name, name: "fourKOn", drive: .streamFourK(burst: false), seconds: 20, quiet: true),
+                    Step(pass: name, name: "mix-p1", drive: .part(0), seconds: 40),
+                    Step(pass: name, name: "pageLands", drive: .page, seconds: 5),
+                    Step(pass: name, name: "mix-p2", drive: .part(1), seconds: 40),
+                    Step(pass: name, name: "foldOpens", drive: .fold, seconds: 1.5),
+                    Step(pass: name, name: "mix-p3", drive: .part(2), seconds: 40),
+                    Step(pass: name, name: "foldCloses", drive: .fold, seconds: 1.5),
+                    Step(pass: name, name: "mix-p4", drive: .part(3), seconds: 40),
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 6),
+                    Step(pass: name, name: "mix-p5", drive: .part(4), seconds: 40),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "pageLands2", drive: .page, seconds: 5),
+                ]
+                for part in 5..<10 { steps.append(Step(pass: name, name: "mix-p\(part + 1)", drive: .part(part), seconds: 40)) }
+                steps.append(Step(pass: name, name: "turnEndMix", drive: .rest, seconds: 3))
                 continue
             }
             if name == "sendturn" {
@@ -1504,6 +1562,31 @@ final class ChatScrollBench: NSObject {
                 // The one answer is under way: no turn follows it.
                 NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
                 done = true
+            }
+        case .grow(let rows):
+            checksAnchors = false
+            let more = store.hasEarlierHistory || store.turnsOnDisk > 0 || store.isLoadingEarlier || list.steadyWaitingTurns > 0
+            if list.layout.items.count >= rows || !more {
+                done = true
+            } else if !store.isLoadingEarlier, list.steadyWaitingTurns == 0 {
+                store.loadEarlier()
+            }
+        case .page:
+            checksAnchors = false
+            if stepFrames == 0 {
+                store.loadEarlier()
+                stats.counts["chat.benchPages", default: 0] += 1
+            }
+            if stepFrames > 30, !store.isLoadingEarlier, list.steadyWaitingTurns == 0 { done = true }
+        case .fold:
+            checksAnchors = false
+            if stepFrames == 0 {
+                for turn in store.turns.dropLast().reversed() {
+                    guard let key = MacTurnFold.keys(turn).first else { continue }
+                    surface.disclosures.set(key, !(surface.disclosures.isOpen(key) ?? false))
+                    stats.counts["chat.benchFolds", default: 0] += 1
+                    break
+                }
             }
         case .part(let index):
             if let marks = Self.partMarks(store), index < marks.count {
@@ -2439,6 +2522,7 @@ final class ChatScrollBench: NSObject {
         port.scrollView?.benchDecelerating = false
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
+        if runCounts["reloadTail"] != nil || runCounts["reloadChecked"] != nil { summary["reloadCheck"] = runCounts.mapValues { num($0, 0) } }
         if let error { summary["error"] = error }
         for name in passes {
             let lines = results.filter { $0["pass"] as? String == name }

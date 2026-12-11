@@ -81,6 +81,10 @@ final class ChatStreamPace {
     }
 
     private var tracked: Tracked?
+    #if DEBUG
+    /// What the last `presentLast` let go behind a newer answer (the reload check's log).
+    private(set) var lastRelease: String?
+    #endif
     /// The shown prefix as a string, made once per reveal.
     private var prefix: (shown: Int, text: String)?
     private var token: FrameClock.Token?
@@ -99,10 +103,22 @@ final class ChatStreamPace {
     /// `turns` as the transcript shows them now. `instant`: nothing trails (Reduce Motion, a
     /// replayed batch, history loading, the first reload, a held transcript).
     func present(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
-        let out = paced(turns, instant: instant)
+        guard let shown = presentLast(turns.last, instant: instant) else { return turns }
+        var out = turns
+        out[out.count - 1] = shown
+        return out
+    }
+
+    /// `present` for a caller that needs the newest turn alone (`last`): that turn as the
+    /// transcript shows it now, or nil when it shows as it is.
+    func presentLast(_ last: AgentTurn?, instant: Bool) -> AgentTurn? {
+        #if DEBUG
+        lastRelease = nil
+        #endif
+        let shown = pacedLast(last, instant: instant)
         #if DEBUG
         // An answer shown shorter than the reload before showed it: text that was on screen went away.
-        if let turn = out.last, case .message(let id, let text)? = turn.items.last {
+        if let turn = shown ?? last, case .message(let id, let text)? = turn.items.last {
             let bytes = text.utf8.count
             if let lastShown, lastShown.id == id, bytes < lastShown.bytes {
                 ChatPerfSignal.count("chat.paceCutBack")
@@ -111,7 +127,7 @@ final class ChatStreamPace {
             lastShown = (id, bytes)
         }
         #endif
-        return out
+        return shown
     }
 
     #if DEBUG
@@ -129,10 +145,10 @@ final class ChatStreamPace {
     private static let benchHandoff = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PACE_HANDOFF"]
     #endif
 
-    private func paced(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
-        guard Self.isOn, let last = turns.last else {
+    private func pacedLast(_ last: AgentTurn?, instant: Bool) -> AgentTurn? {
+        guard Self.isOn, let last else {
             reset()
-            return turns
+            return nil
         }
         var index: Int?
         if let tracked, tracked.turnID == last.id {
@@ -141,12 +157,12 @@ final class ChatStreamPace {
         if index == nil {
             // Nothing followed: the answer at the end of the running turn, if there is one.
             reset()
-            guard last.status == .running, case .message(let id, let text)? = last.items.last else { return turns }
+            guard last.status == .running, case .message(let id, let text)? = last.items.last else { return nil }
             let count = text.utf8.count
             tracked = Tracked(turnID: last.id, messageID: id, shown: instant || count > Self.freshLimit ? count : 0, received: count, text: text)
             index = last.items.count - 1
         }
-        guard let index, var state = tracked, case .message(let id, let text) = last.items[index] else { return turns }
+        guard let index, var state = tracked, case .message(let id, let text) = last.items[index] else { return nil }
         state.received = text.utf8.count
         state.text = text
         if instant || state.received < state.shown || state.received - state.shown > Self.maxBacklog { state.shown = state.received }
@@ -154,6 +170,17 @@ final class ChatStreamPace {
         if state.shown == 0 { state.shown = Self.advance(text, from: 0, budget: Self.longWord).shown }
         let isTail = last.status == .running && index == last.items.count - 1
         guard state.shown < state.received else {
+            #if DEBUG
+            // The answer is all out behind something newer and is let go. When the turn's last item is
+            // another answer, a second call with the same turn starts that one: what it would show.
+            if !isTail, last.status == .running, case .message(let nextID, let nextText)? = last.items.last {
+                let count = nextText.utf8.count
+                let fresh = instant || count > Self.freshLimit ? count : Self.advance(nextText, from: 0, budget: Self.longWord).shown
+                ChatPerfSignal.count("chat.paceReleased")
+                if fresh < count { ChatPerfSignal.count("chat.paceTwiceDiffers") }
+                lastRelease = "let go \(id.suffix(12)) all \(state.received) out behind \(nextID.suffix(12)); asked again it shows \(fresh) of \(count)"
+            }
+            #endif
             // All of it is out: keep following an answer that can still grow.
             tracked = isTail ? state : nil
             drainBy = nil
@@ -165,9 +192,9 @@ final class ChatStreamPace {
                 #if DEBUG
                 ChatPerfSignal.count("chat.paceHandoff")
                 #endif
-                return paced(turns, instant: instant)
+                return pacedLast(last, instant: instant)
             }
-            return turns
+            return nil
         }
         tracked = state
         if isTail {
@@ -183,9 +210,7 @@ final class ChatStreamPace {
             turn.items.removeSubrange((index + 1)...)
             turn.status = .running
         }
-        var out = turns
-        out[out.count - 1] = turn
-        return out
+        return turn
     }
 
     private func shownText(_ state: Tracked) -> String {
