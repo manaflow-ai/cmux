@@ -58,6 +58,22 @@ class RcIntelDryRunMovesNoRef(unittest.TestCase):
             self.assertIn("display_title", cond, job)
         self.assertIn("display_title", str(self.doc["concurrency"]["group"]))
 
+    def test_dry_completion_groups_preserve_source_run_and_attempt(self) -> None:
+        concurrency = self.doc["concurrency"]
+        group = str(concurrency["group"])
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        self.assertIn(
+            "(startsWith(github.event.workflow_run.head_branch, 'rc-dry/') || "
+            "contains(github.event.workflow_run.display_title, 'RC Intel dry run')) && "
+            "format('rc-intel-dry-run-{0}-dry-{1}-{2}', github.event.workflow_run.name, "
+            "github.event.workflow_run.id, github.event.workflow_run.run_attempt) || "
+            "format('rc-intel-dry-run-{0}-other', github.event.workflow_run.name)",
+            group,
+        )
+        self.assertIn("inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id)", group)
+        self.assertTrue(group.endswith("|| 'rc-intel-dry-run' }}"))
+
+
 
 if __name__ == "__main__":
     unittest.main()
