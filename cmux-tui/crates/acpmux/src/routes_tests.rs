@@ -373,3 +373,35 @@ fn cross_device_error_detection_and_unused_account_home_cleanup() {
     cleanup_unused_account_home(Some(&dir), &outside_route, Some(&accounts_root));
     assert!(outside.exists());
 }
+
+#[test]
+fn fork_route_inheritance_keeps_an_explicit_child_choice() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("state");
+    // A chat without a binding must not write a bindings file for its fork.
+    copy_chat_binding(&home, "unbound", "child").unwrap();
+    assert!(!bindings_path(&home).exists());
+
+    set_binding(&home, "chat:parent", Some("work:instance-a")).unwrap();
+    copy_chat_binding(&home, "parent", "child").unwrap();
+    assert_eq!(
+        bindings(&home).chats.get("child").map(String::as_str),
+        Some("work:instance-a")
+    );
+
+    // A late inheritance step must not undo the account picked on the child.
+    set_binding(&home, "chat:child", Some("personal")).unwrap();
+    copy_chat_binding(&home, "parent", "child").unwrap();
+    copy_chat_binding(&home, "child", "grandchild").unwrap();
+    copy_chat_binding(&home, "parent", "sibling").unwrap();
+
+    let saved = bindings(&home);
+    for (id, expected) in [
+        ("parent", "work:instance-a"),
+        ("sibling", "work:instance-a"),
+        ("child", "personal"),
+        ("grandchild", "personal"),
+    ] {
+        assert_eq!(saved.chats.get(id).map(String::as_str), Some(expected), "{id}");
+    }
+}
