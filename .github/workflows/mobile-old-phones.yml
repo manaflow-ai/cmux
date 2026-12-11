@@ -38,6 +38,14 @@ on:
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
+      # The read pool tokens the phone-list read takes by headroom (#79219). A called workflow reads only the secrets
+      # it declares, so before these lines actionlint refused the file and pr-router posted no cmux/ios-fast (#80820).
+      CI_POOL_TOKEN_1:
+        required: false
+      CI_POOL_TOKEN_2:
+        required: false
+      CI_READ_POOL_TOKEN_1:
+        required: false
       CMUX_BOT_APP_KEY:
         description: The bot App's key; its token reads the phone list on the App's own quota
         required: false
