@@ -2108,7 +2108,8 @@ jobs:
         working-directory: webviews
         run: |
           bun install --frozen-lockfile
-          "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
+          # bash: the laid ci-stable artifact drops the executable bit (run 48829066328: Permission denied).
+          bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
 
       - name: The wasm client against the daemon in Chromium
         if: ${{ steps.tree.outputs.hit != 'true' }}
