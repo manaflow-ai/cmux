@@ -166,4 +166,16 @@ import Testing
             ) == nil
         )
     }
+
+    /// A phone split that comes back with its sidebar already shown can open
+    /// with the sidebar over the detail: after an iPhone Duo folds and unfolds
+    /// upright, UIKit lays the 380 pt sidebar over the 669 pt window's detail,
+    /// hiding its title and controls. Reopening from `.automatic`, the way a
+    /// launch does, puts the columns side by side.
+    @Test func foldedPhoneSplitReopensLikeALaunch() {
+        typealias Policy = MobileWorkspaceShellLayoutPolicy
+        #expect(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: true) == .automatic)
+        #expect(Policy.splitColumnVisibilityWhileCompactStack(.all, isPhoneIdiom: false) == .all)
+        #expect(Policy.splitColumnVisibilityWhileCompactStack(.doubleColumn, isPhoneIdiom: false) == .doubleColumn)
+    }
 }

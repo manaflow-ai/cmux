@@ -803,6 +803,12 @@ struct WorkspaceShellView: View {
                 isCompact: isCompact,
                 hostsDestinationsInSidebar: hostsSplitDestinationsInSidebar
             )
+            if isCompact {
+                splitColumnVisibility = MobileWorkspaceShellLayoutPolicy.splitColumnVisibilityWhileCompactStack(
+                    splitColumnVisibility,
+                    isPhoneIdiom: UIDevice.current.userInterfaceIdiom == .phone
+                )
+            }
             #endif
             guard isCompact,
                   let carriedWorkspaceID = MobileWorkspaceShellLayoutPolicy.workspaceCarriedIntoCompactStack(

@@ -135,6 +135,20 @@ public struct MobileWorkspaceShellLayoutPolicy {
         return sceneOpenWorkspaceID
     }
 
+    /// The column visibility the split keeps while the shell shows the
+    /// compact stack (a folded iPhone Duo).
+    ///
+    /// - Parameters:
+    ///   - visibility: The split's current column visibility.
+    ///   - isPhoneIdiom: Whether the device is a phone.
+    /// - Returns: The visibility the split reopens from.
+    public static func splitColumnVisibilityWhileCompactStack(
+        _ visibility: NavigationSplitViewVisibility,
+        isPhoneIdiom: Bool
+    ) -> NavigationSplitViewVisibility {
+        visibility
+    }
+
     /// Whether a column visibility hides the phone split sidebar.
     ///
     /// The split opens on an explicit visibility (see
