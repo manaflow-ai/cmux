@@ -394,7 +394,7 @@ jobs:
       nightly_fast: ${{ inputs.fast && 'true' || 'false' }}
 
   decide:
-    # Read-only metadata can be collected while runner-preflight checks the routes; both wait for the handoff gate.
+    # Metadata and runner-preflight share the handoff gate.
     needs: nightly-handoff-gate
     environment:
       name: ci-routing-agent
@@ -2965,7 +2965,7 @@ jobs:
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
-      # Why: nightly 47451759537 (2026-12-05): this job's checkout died on a loaded runner ("unable to write new index file", unpack timeout); one clean retry is cheap.
+      # Why: nightly 47451759537: retry checkout once after a loaded-runner write/unpack failure.
       - name: Checkout build ref
         id: shelf-checkout
         if: steps.nightly-source.outputs.ok != 'true'
