@@ -181,9 +181,26 @@ def not_checked_out(job: dict):
                     break
 
 
+def job_outputs(job: dict, root: Path) -> set[str]:
+    """A job's outputs; a local reusable-workflow call's are its workflow_call outputs (run 48810296423:
+    needs.build.outputs.fixit_nofix of cmux-tui-build-package.yml read as undeclared)."""
+    names = set(job.get("outputs") or {})
+    uses = job.get("uses")
+    if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+        try:
+            called = sim.load_yaml(root / uses[2:].split("@", 1)[0]) or {}
+        except Exception:
+            return names
+        on = called.get("on", called.get(True)) or {}
+        call = on.get("workflow_call") if isinstance(on, dict) else None
+        names |= set((call or {}).get("outputs") or {}) if isinstance(call, dict) else set()
+    return names
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
+    outputs = {k: job_outputs(v, root) for k, v in jobs.items()}
 
     def add(rule, job, message):
         findings.append({"rule": rule, "job": job, "message": message})
@@ -203,7 +220,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 if x not in needs:
                     add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x} "
                                                   "(GitHub's needs context has direct needs only: always null)")
-                elif y and y not in (jobs[x].get("outputs") or {}):
+                elif y and y not in outputs[x]:
                     add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
             if where.startswith(f"{name}.outputs"):
                 for m in STEPS_REF.finditer(text):
@@ -218,7 +235,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                     x, y = m.group(1), m.group(2)
                     if x not in needs:
                         add("needs-not-direct", name, f"{where}: reads needs.{x} but {name} does not need {x}")
-                    elif y and y not in (jobs[x].get("outputs") or {}):
+                    elif y and y not in outputs[x]:
                         add("output-undefined", name, f"{where}: needs.{x}.outputs.{y}: {x} declares no output {y}")
                 for m in STEPS_REF.finditer(text):
                     if m.group(1) not in seen:

@@ -1110,9 +1110,14 @@ _INVOKE = re.compile(
 )
 
 
+# Text no shell runs: a comment line, and the quoted message of an echo or printf (its `$(` aside). Run 48810296423
+# (cmux#80645): "(scripts/release/cut-rc.sh makes one)" in a comment and in an ::error message read as starts.
+_INERT = re.compile(r"^[ \t]*#[^\n]*|\b(?:echo|printf)[ \t]+(?:-\w+[ \t]+)*\"(?:[^\"\\$]|\\.|\$(?!\())*\"", re.M)
+
+
 def scripts_invoked(text: str):
     """(path, exit code when missing, guarded) for each script a run: block starts."""
-    for m in _INVOKE.finditer(text):
+    for m in _INVOKE.finditer(_INERT.sub(lambda c: " " * len(c.group(0)), text)):
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
             # `scripts/x.sh` at command position runs it; anything else (an argument) is not a start.

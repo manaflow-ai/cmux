@@ -114,6 +114,28 @@ def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
     assert not bad, bad
 
 
+def test_comment_and_echo_message_are_no_script_start():
+    # Run 48810296423 (cmux#80645): cmux-tui-artifacts.yml tree-preflight names cut-rc.sh only in text.
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
+           {"name": "R", "run": "# An RC head is its own commit (scripts/ci/x.sh makes one)\n"
+                                "echo \"::error::cut it (scripts/ci/x.sh ${REF}) first\"\nexit 1"})
+    assert "script-not-checked-out" not in rules(w)
+    w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}},
+           {"name": "R", "run": "echo \"$(bash scripts/ci/x.sh)\"; (scripts/ci/y.sh)"})
+    assert rules(w).count("script-not-checked-out") >= 1
+
+
+def test_reusable_workflow_outputs_count_as_declared():
+    w = {"jobs": {"build": {"uses": "./.github/workflows/cmux-tui-build-package.yml"},
+                  "after": {"needs": ["build"], "if": "needs.build.outputs.fixit_nofix == 'true'",
+                            "runs-on": "x", "steps": [{"run": "true"}]},
+                  "bad": {"needs": ["build"], "if": "needs.build.outputs.no_such_output == 'true'",
+                          "runs-on": "x", "steps": [{"run": "true"}]}}}
+    found = [(f["rule"], f["job"]) for f in lint.lint(w, ROOT, None)]
+    assert ("output-undefined", "after") not in found, found
+    assert ("output-undefined", "bad") in found, found
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
