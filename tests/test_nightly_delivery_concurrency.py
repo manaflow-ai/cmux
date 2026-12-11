@@ -129,6 +129,7 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     prefix, _first, dash, _rest = gh.EXPRESSION.split(top)[:4]
     assert (prefix, dash) == ("nightly-build-", "-"), top
     assert re.match(r" (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+                    r"(inputs\.rc_dry == 'intel' && format\('rc-dry-\{0\}', github\.run_id\) \|\| )?"
                     r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
                     r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "

@@ -7521,6 +7521,7 @@ jobs:
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
         run: python3 "$PUBLISH_TOOLING/ci/refuse_stray_processes.py"
+      # Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
       - name: Build, sign, notarize and upload the pre-warming .pkg
         id: one-pkg
         if: "steps.one-pkg-fence.outcome == 'success'"

@@ -262,9 +262,14 @@ class NightlyNextOneJobTests(unittest.TestCase):
             condition = one_line(self.jobs[name].get("if"))
             if condition.startswith("${{") and condition.endswith("}}"):
                 condition = condition[3:-2].strip()
-            self.assertEqual(condition.count(f" && {GATE_OFF}"), 1, f"{name} if has no && {GATE_OFF}")
+            gate = (
+                f"({GATE_OFF} || vars.NIGHTLY_NEXT_PREBUILD == 'on')"
+                if name == "pick-nightly-build-runner"
+                else GATE_OFF
+            )
+            self.assertEqual(condition.count(f" && {gate}"), 1, f"{name} if has no && {gate}")
             # Unchanged with the variable unset: the gate is the only mention, one top-level conjunct.
-            before = condition.replace(f" && {GATE_OFF}", "")
+            before = condition.replace(f" && {gate}", "")
             self.assertNotIn("one_job", before)
             self.assertNotIn("||", re.sub(r"\([^()]*\)", "", re.sub(r"\([^()]*\)", "", before)),
                              f"{name}: an `||` outside parentheses would bind looser than the appended gate")
@@ -448,7 +453,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
         )
-        self.assertIn("deltas-dmg-from-r2.sh", run_body(steps[read_r2]))
+        self.assertIn("deltas-dmg-from-r2.sh", str(steps[read_r2].get("run") or ""))
         self.assertEqual((steps[read_r2].get("env") or {}).get("DMG_SHA256"),
                          "${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}")
         self.assertIs(steps[read_r2].get("continue-on-error"), True)

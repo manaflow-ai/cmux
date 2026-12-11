@@ -215,7 +215,7 @@ class SigningOnCmux15Test(unittest.TestCase):
         # mac-std pool, never the signer (tests/test_nightly_rc_dry_publishes_nothing.py guards that). The signer
         # arm (CI_NIGHTLY_SIGN_RUNNER on nightly-next pushes) and the mac-nightly fallback are unchanged.
         self.assertEqual(manaflow_route("promote-nightly-next").strip(),
-                         "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && "
+                         "${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && "
                          "'mac-std' ||  github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                          "vars.CI_NIGHTLY_SIGN_RUNNER || "
                          "'mac-nightly' }}")
