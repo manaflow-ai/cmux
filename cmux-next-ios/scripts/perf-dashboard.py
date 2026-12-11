@@ -96,7 +96,7 @@ def clean_stalls(raw):
     for stall in raw[:8] if isinstance(raw, list) else []:
         if not isinstance(stall, dict) or number(stall.get("ms")) is None:
             continue
-        item = {key: stall[key] for key in ("t", "ms", "cpuMs", "stacks") if number(stall.get(key)) is not None}
+        item = {key: stall[key] for key in ("t", "ms", "cpuMs", "stacks", "gapMs") if number(stall.get(key)) is not None}
         if isinstance(stall.get("tracking"), bool):
             item["tracking"] = stall["tracking"]
         if isinstance(stall.get("screen"), str) and SCREEN.match(stall["screen"]):

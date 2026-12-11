@@ -147,7 +147,7 @@ class PerfDashboardCollector(unittest.TestCase):
             "holds": {"n": 3, "ms": 160.5, "cpuMs": 139.0, "maxMs": 120.3, "n25": 1, "n100": 1},
             "causes": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "n": 1}, {"c": 7, "ms": 1}, "no"],
             "roots": [{"c": "FrameClock.tick(_:)", "ms": 120.3}],
-            "stalls": [{"t": now, "ms": 120.3, "cpuMs": 118.0, "stacks": 28, "tracking": True, "screen": "chat",
+            "stalls": [{"t": now, "ms": 120.3, "cpuMs": 118.0, "stacks": 28, "gapMs": 4.6, "tracking": True, "screen": "chat",
                         "parts": [{"c": "ChatTranscriptList.reload()", "ms": 120.3, "stack": "f ← g ← " + "x" * 5000, "more": {"no": 1}}],
                         "roots": [{"c": "FrameClock.tick(_:)", "ms": 120.3}], "title": "not a field"},
                        {"ms": "long"}],
@@ -159,7 +159,7 @@ class PerfDashboardCollector(unittest.TestCase):
         self.assertEqual(len(first["stalls"]), 1, "a stall with no length is dropped")
         stall = first["stalls"][0]
         self.assertEqual((stall["ms"], stall["cpuMs"], stall["stacks"], stall["tracking"], stall["screen"]), (120.3, 118.0, 28, True, "chat"))
-        self.assertEqual(sorted(stall), ["cpuMs", "ms", "parts", "roots", "screen", "stacks", "t", "tracking"], "only the known fields")
+        self.assertEqual(sorted(stall), ["cpuMs", "gapMs", "ms", "parts", "roots", "screen", "stacks", "t", "tracking"], "only the known fields")
         self.assertEqual(sorted(stall["parts"][0]), ["c", "ms", "stack"])
         self.assertEqual(len(stall["parts"][0]["stack"]), 2400, "a stack is cut to its bound")
         self.assertNotIn("screen", after, "a screen is one of the app's fixed words, never free text")

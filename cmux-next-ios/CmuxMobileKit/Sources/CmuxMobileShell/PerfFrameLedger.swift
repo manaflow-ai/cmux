@@ -208,15 +208,16 @@ final class PerfFrameMeter {
 ///
 /// The lists are found by their classes' names, so nothing in them knows of the probe: `chat`
 /// (an agent chat's transcript), `workspaces` (the Workspaces list), `chief` (a Chief
-/// conversation), else `other`. A page mounted beside the one on screen (the tabs keep their
-/// neighbours) is not on screen. The list found is kept while it stays on screen; the windows are
-/// walked again when it leaves, and at most every `walkEvery` while none is found.
+/// conversation), else `other`. The windows' views are walked front to back and the first list
+/// that fills a quarter of its window or more is the answer, so a list left mounted under
+/// another page is not it, and neither is a page mounted beside the one on screen (the tabs keep
+/// their neighbours). A list's own rows are not walked. Read once a second; the walk reads
+/// properties only, and its cost is in the sample (`ledger.meterMs`).
 @MainActor
 struct PerfScreenProbe {
     nonisolated static let other = "other"
-    nonisolated static let walkEvery: CFTimeInterval = 3
     /// The most views one walk reads.
-    nonisolated static let walkLimit = 6000
+    nonisolated static let walkLimit = 3000
     /// A list's class name ends in one of these (after its module's name).
     private static let lists: [(suffix: String, label: String)] = [
         (".ChatTranscriptCollectionView", "chat"),
@@ -224,35 +225,20 @@ struct PerfScreenProbe {
         (".TranscriptCollectionView", "chief"),
     ]
 
-    private weak var found: UIView?
-    private var label = PerfScreenProbe.other
-    private var walkedAt: CFTimeInterval = -.infinity
-
-    /// The word for the list on screen now. `now` is the display link's clock.
-    mutating func read(now: CFTimeInterval) -> String {
-        if let found, Self.shown(found) > 0 { return label }
-        if found != nil {
-            // The list that was on screen left it: look again now.
-            found = nil
-            label = Self.other
-        } else if now - walkedAt < Self.walkEvery {
-            return label
-        }
-        walkedAt = now
-        var best: (view: UIView, label: String, area: CGFloat)?
+    /// The word for the list on screen now.
+    func read() -> String {
         var left = Self.walkLimit
         for scene in UIApplication.shared.connectedScenes {
             guard let scene = scene as? UIWindowScene, scene.activationState == .foregroundActive else { continue }
-            for window in scene.windows where !window.isHidden {
+            // The windows front to back, and in each the later of two siblings first: it is drawn over the earlier.
+            for window in scene.windows.reversed() where !window.isHidden {
                 var stack: [UIView] = [window]
                 while let view = stack.popLast(), left > 0 {
                     left -= 1
                     if view is UIScrollView {
                         let name = NSStringFromClass(type(of: view))
                         if let list = Self.lists.first(where: { name.hasSuffix($0.suffix) }) {
-                            let area = Self.shown(view)
-                            if area > (best?.area ?? 0) { best = (view, list.label, area) }
-                            // A list's own rows hold no other list.
+                            if Self.fillsItsWindow(view) { return list.label }
                             continue
                         }
                     }
@@ -260,19 +246,16 @@ struct PerfScreenProbe {
                 }
             }
         }
-        found = best?.view
-        label = best?.label ?? Self.other
-        return label
+        return Self.other
     }
 
-    /// The area of `view` inside its window (0: off screen, hidden, or in no window).
-    private static func shown(_ view: UIView) -> CGFloat {
-        guard let window = view.window, !view.isHidden, view.alpha > 0.01 else { return 0 }
+    /// Whether `view` shows over a quarter of its window or more (a page beside the one on screen
+    /// during a swipe shows a strip).
+    private static func fillsItsWindow(_ view: UIView) -> Bool {
+        guard let window = view.window, !view.isHidden, view.alpha > 0.01 else { return false }
         let visible = view.convert(view.bounds, to: nil).intersection(window.bounds)
-        guard !visible.isNull, visible.width > 1, visible.height > 1 else { return 0 }
-        // A page beside the one on screen during a swipe shows a strip: under a quarter is not the screen.
-        let area = visible.width * visible.height
-        return area * 4 >= window.bounds.width * window.bounds.height ? area : 0
+        guard !visible.isNull, visible.width > 1, visible.height > 1 else { return false }
+        return visible.width * visible.height * 4 >= window.bounds.width * window.bounds.height
     }
 }
 

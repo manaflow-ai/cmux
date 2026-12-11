@@ -95,6 +95,10 @@ final class PerfStallSampler: Sendable {
         /// (`notRunning`) is one the main thread never took the signal in: it was not running.
         var endedAt: Double = 0
         var stacks = 0
+        /// The longest the sampler's own thread went without running during the hold (ms). It
+        /// wakes every few milliseconds: a long gap says the process was not run at all (the app
+        /// suspended, or a host with no core to give), which is not the main thread's work.
+        var gapMs: Double = 0
     }
 
     /// The cause of a hold no stack was taken of: the main thread took no signal for as long as
@@ -195,7 +199,12 @@ final class PerfStallSampler: Sendable {
             let cpuBefore = PerfReader.threadSeconds(Self.mainPort)
             DispatchQueue.main.async { answered.signal() }
             var stacks: [[UnsafeMutableRawPointer]] = []
+            var woke = sent
+            var gap: UInt64 = 0
             while answered.wait(timeout: .now() + Self.sampleEvery) == .timedOut {
+                let now = DispatchTime.now().uptimeNanoseconds
+                gap = max(gap, now &- woke)
+                woke = now
                 guard stacks.count < Self.samplesKept, let main = Self.mainThread else { continue }
                 Self.captured = 0
                 pthread_kill(main, SIGUSR1)
@@ -208,7 +217,9 @@ final class PerfStallSampler: Sendable {
                 let addresses = (0..<Int(Self.captured)).compactMap { Self.frames[$0] }
                 if !addresses.isEmpty { stacks.append(addresses) }
             }
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - sent) / 1_000_000
+            let ended = DispatchTime.now().uptimeNanoseconds
+            gap = max(gap, ended &- woke)
+            let ms = Double(ended - sent) / 1_000_000
             if ms >= Self.bar * 1000, ms < Self.ceiling {
                 let cpuMs = max(0, PerfReader.threadSeconds(Self.mainPort) - cpuBefore) * 1000
                 let endedAt = Date().timeIntervalSince1970
@@ -225,7 +236,7 @@ final class PerfStallSampler: Sendable {
                     return (Self.line(frames), Self.cause(frames))
                 }
                 var hold = Hold(ms: ms, cpuMs: min(cpuMs, ms), parts: Self.parts(described, ms: ms), roots: Self.parts(began, ms: ms),
-                                endedAt: endedAt, stacks: stacks.count)
+                                endedAt: endedAt, stacks: stacks.count, gapMs: Double(gap) / 1_000_000)
                 if stacks.isEmpty {
                     hold.parts = [Part(cause: Self.notRunning, ms: ms, stack: "no stack")]
                     hold.roots = [Part(cause: Self.notRunning, ms: ms, stack: "")]

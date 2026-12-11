@@ -69,7 +69,7 @@ public final class PerfDashboardSampler {
     private var mainThreadPort: thread_act_t?
     private var deviceReadAt: CFTimeInterval = 0
     private var meter: PerfFrameMeter?
-    private var screen = PerfScreenProbe()
+    private let screen = PerfScreenProbe()
     private var screenNow = PerfScreenProbe.other
     private var holdToken: Int?
     /// `CMUX_MOBILE_PERF_DASHBOARD_STALLS=0` in the launch environment, or the switch
@@ -239,7 +239,7 @@ public final class PerfDashboardSampler {
         core.device(battery: Double(device.batteryLevel), charging: charging,
                     active: UIApplication.shared.applicationState == .active)
         if let meter {
-            screenNow = meter.counted { screen.read(now: timestamp) }
+            screenNow = meter.counted { screen.read() }
             core.screen(screenNow, meterMs: meter.takeSelfMs())
         }
     }
@@ -387,12 +387,19 @@ final class PerfDashboardCore: Sendable {
         var over100 = 0
         var over250 = 0
         var noStack = 0
+        /// Holds left out of everything above: the sampler's own thread did not run for `watcherGap`
+        /// or longer in them, so the app was suspended (or the system ran neither thread).
+        var notRun = 0
         var causes: [String: (ms: Double, count: Int)] = [:]
         var roots: [String: Double] = [:]
     }
 
     /// A hold this long goes to the collector whole, with its stacks: a frame and a half at 60 Hz.
     static let stallBar: Double = 25
+    /// The sampler's own thread wakes every few milliseconds while the main thread is held. A hold
+    /// in which it did not run for this long (ms) is not the main thread's work: the app was in
+    /// the background, suspended, or the system gave the process no core. It is counted, not kept.
+    static let watcherGap: Double = 150
     /// Holds kept whole from one second (the longest), the causes of one (the largest), and the
     /// length of one stack as text (its innermost frames, then the app's own up to the one that
     /// began the work): a second's stalls stay near 20 KB at the most.
@@ -511,6 +518,10 @@ final class PerfDashboardCore: Sendable {
     /// when it is among the second's longest of `stallBar` or more.
     func hold(_ hold: PerfStallSampler.Hold, tracking: Bool, screen: String) {
         state.withLock { state in
+            guard hold.gapMs < Self.watcherGap else {
+                state.holds.notRun += 1
+                return
+            }
             state.holds.count += 1
             state.holds.ms += hold.ms
             state.holds.cpuMs += hold.cpuMs
@@ -675,12 +686,12 @@ final class PerfDashboardCore: Sendable {
             sample["ledger"] = ledger
         }
         if !window.screen.isEmpty { sample["screen"] = window.screen }
-        if window.holds.count > 0 {
+        if window.holds.count > 0 || window.holds.notRun > 0 {
             let holds = window.holds
             sample["holds"] = [
                 "n": Double(holds.count), "ms": round2(holds.ms), "cpuMs": round2(holds.cpuMs), "maxMs": round2(holds.maxMs),
                 "n25": Double(holds.over25), "n50": Double(holds.over50), "n100": Double(holds.over100), "n250": Double(holds.over250),
-                "noStack": Double(holds.noStack),
+                "noStack": Double(holds.noStack), "notRun": Double(holds.notRun),
             ] as [String: Double]
             var causes: [[String: Any]] = []
             let byTime = holds.causes.sorted { first, second in
@@ -716,6 +727,7 @@ final class PerfDashboardCore: Sendable {
                 one["ms"] = round2(stall.hold.ms)
                 one["cpuMs"] = round2(stall.hold.cpuMs)
                 one["stacks"] = stall.hold.stacks
+                one["gapMs"] = round2(stall.hold.gapMs)
                 one["tracking"] = stall.tracking
                 one["screen"] = stall.screen
                 one["parts"] = parts
