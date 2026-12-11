@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48870188615",
+  "recorded_at": "2026-12-11T20:50:11Z",
+  "reason": "cmux-tui 4796004471fb changes the image's cmux-tui (pinned 04eb56525f73)",
+  "dry_run": false,
+  "cmux_tui": "4796004471fb4dda042fd0c27cd43ac0c43f7bfa",
+  "fixes": [
+    {
+      "sha": "4796004471fb4dda042fd0c27cd43ac0c43f7bfa",
+      "mergedAt": "2026-12-11T11:51:46-08:00",
+      "subject": "Fix Chief default Claude wrapper admission (#80491)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T20:50:11Z",
+    "snapshot_id": "sh-104bff5b8ab24d2fb8eb33310183b1d6",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48870188615): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "90165bca69e5748c4e9b886409d2fc5563dda6aa",
+    "image": "cloud-native-auto-47960044-48870188615-1",
+    "revision": "ci-48870188615-1",
+    "at": "2026-12-11T20:50:11Z"
+  },
+  "rolled_back": false
+}
