@@ -215,6 +215,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_risk_tier_never_red.py
 
+      - name: Validate no workflow edits a pull request or issue with gh pr/issue edit
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_no_gh_pr_edit.py
+
       # No polling loops in scripts or workflows: waits go through one
       # glaeda-gh wait (or a single gh run watch --interval 300). A loop that
       # must stay needs an allowlist entry with its reason.
