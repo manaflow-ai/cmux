@@ -598,6 +598,20 @@ final class ChatScrollBench: NSObject {
                 }
                 continue
             }
+            if name == "streamedits" {
+                // The stress Mac's recorded turns one after another, followed: they edit files, so each
+                // ends with its edited-files card and the diff that fills it in (the 4,000-word answer
+                // of the other stream passes edits nothing).
+                steps += [
+                    Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true),
+                    Step(pass: name, name: "toBottom", drive: .jump(toTop: false), seconds: 8, quiet: true),
+                    Step(pass: name, name: "followEdits1", drive: .rest, seconds: 30),
+                    Step(pass: name, name: "followEdits2", drive: .rest, seconds: 30),
+                    Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true),
+                    Step(pass: name, name: "afterEdits", drive: .rest, seconds: 8),
+                ]
+                continue
+            }
             if name == "streammix" {
                 // The 4,000-word answer with what else happens to a list while one streams: an older
                 // page lands, a fold opens and closes, the reader jumps to the top and back, the turn
