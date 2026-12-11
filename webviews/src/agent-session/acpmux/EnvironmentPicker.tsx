@@ -109,8 +109,8 @@ export type SavedEnvironmentRows = {
 /// A started chat lists only where it runs and its move (`offload`).
 /// A new chat with `runMode` (hq#3367) also offers Sandboxed as Cloud's other face, with no row: shown while ⌥ is held or it is picked.
 /// With cmux Cloud off by release flag (`cloudRelease`) the picker is This Mac and the person's own machines: no Cloud
-/// or Sandboxed run, no Cloud machines, sign-in, Move to Cloud or saved Environments. The machine a started chat
-/// already runs on stays listed, so that chat still reads where it runs.
+/// or Sandboxed run, no Cloud machines, sign-in, either transfer direction or saved Environments. The machine a started
+/// chat already runs on stays listed, so that chat still reads where it runs.
 export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows>[0]) {
   const cloudOn = useReleaseFlag("cloudRelease");
   if (cloudOn) return <EnvironmentPickerRows {...props} />;
@@ -118,13 +118,15 @@ export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows
   return (
     <EnvironmentPickerRows
       {...props}
-      environments={props.environments.filter((environment) => environment.kind !== "cloud" || environment.id === props.current)}
+      environments={props.environments.filter(
+        (environment) => environment.kind !== "cloud" || environment.id === props.current,
+      )}
       onConnect={onConnect ? (kind) => (CLOUD_CONNECT_KINDS.has(kind) ? undefined : onConnect(kind)) : undefined}
       cloudSignedIn={undefined}
       saved={undefined}
       runMode={undefined}
-      offload={props.offload === "move" ? undefined : props.offload}
-      moveTargets={props.moveTargets?.filter((target) => target.kind !== "cloud")}
+      offload={undefined}
+      moveTargets={undefined}
       cloudDevices={false}
       cloudLastSeenAt={undefined}
       cloudOff

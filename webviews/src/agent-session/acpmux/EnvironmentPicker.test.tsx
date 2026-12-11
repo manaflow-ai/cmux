@@ -9,6 +9,7 @@ import { EnvironmentPicker } from "./EnvironmentPicker";
 import type { RunMode } from "./sandboxRun";
 import { translate } from "./i18n";
 import { setCloudPlanForTest } from "./cloudMachines";
+import { setExperimentSwitches } from "../../experiments/switches";
 import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
@@ -64,6 +65,7 @@ afterEach(async () => {
     else scope[key] = value;
   }
   saved.clear();
+  setExperimentSwitches({});
 });
 
 async function settle() {
@@ -370,6 +372,38 @@ async function renderDevices(
   });
   return { container, picks, connects };
 }
+
+test("Cloud off by release flag hides both transfer directions", async () => {
+  setExperimentSwitches({ cloudRelease: false });
+  const local = await renderDevices(DEVICES.slice(0, 1), {
+    otherDevices: false,
+    offload: "move",
+    moveTargets: [{ id: "vm-1", label: "vm-1", kind: "cloud" }],
+    onOffload: () => undefined,
+    onMoveTo: () => undefined,
+  });
+  await open(local.container);
+  const localMenu = document.querySelector<HTMLElement>(".acpmux-env-popover")!;
+  expect(localMenu.textContent).not.toContain(translate("composer.moveToCloud"));
+  expect(localMenu.textContent).not.toContain(translate("composer.moveToMenu"));
+
+  await act(async () => {
+    root!.unmount();
+  });
+  root = undefined;
+  const cloud = await renderDevices([{ id: "vm-1", label: "vm-1", kind: "cloud", connected: true }], {
+    current: "vm-1",
+    otherDevices: false,
+    offload: "bringBack",
+    moveTargets: [{ id: "local", label: "This Mac", kind: "local" }],
+    onOffload: () => undefined,
+    onMoveTo: () => undefined,
+  });
+  await open(cloud.container);
+  const cloudMenu = document.querySelector<HTMLElement>(".acpmux-env-popover")!;
+  expect(cloudMenu.textContent).not.toContain(translate("composer.bringBackLocal"));
+  expect(cloudMenu.textContent).not.toContain(translate("composer.moveToMenu"));
+});
 
 const optionRows = () =>
   [...document.querySelectorAll<HTMLElement>('.acpmux-env-popover [role="option"]')].filter(
