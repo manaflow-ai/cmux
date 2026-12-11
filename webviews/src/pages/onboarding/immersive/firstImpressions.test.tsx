@@ -52,7 +52,7 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
     densities: [],
     backgrounds: [],
     cues: [],
-    featureFlags: { pricingWall: false, mobileQR: false, cloud: false },
+    featureFlags: { pricingWall: false, mobileQR: false },
     ...overrides,
   };
 }
@@ -122,11 +122,9 @@ test("the last card waits for its Continue: no walk ends on a timer", async () =
   }
 });
 
-test("Agents: no Cloud line while Cloud is off, row buttons name their agent, the switch its row", async () => {
+test("Agents: no Cloud line (the Cloud stage is gone), row buttons name their agent, the switch its row", async () => {
   const empty = await mount(makePayload({}));
   expect(empty.root.textContent).not.toContain("Cloud");
-  const cloudOn = await mount(makePayload({ featureFlags: { pricingWall: false, mobileQR: false, cloud: true } }));
-  expect(cloudOn.root.textContent).toContain("Cloud agents");
 
   const rows = await mount(
     makePayload({
@@ -155,7 +153,7 @@ test("Permissions: each Allow names its row and the card has no helper line", as
 
 test("iPhone has one way on, Continue, and no helper line", async () => {
   const { root } = await mount(
-    makePayload({ stage: "iPhone", stageIndex: 7, featureFlags: { pricingWall: false, mobileQR: true, cloud: false } }),
+    makePayload({ stage: "iPhone", stageIndex: 7, featureFlags: { pricingWall: false, mobileQR: true } }),
   );
   expect(buttonNamed(root, "Not Now")).toBeUndefined();
   expect(buttonNamed(root, "Continue↵")).toBeDefined();

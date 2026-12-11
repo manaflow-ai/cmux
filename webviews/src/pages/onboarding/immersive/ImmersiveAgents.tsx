@@ -31,8 +31,6 @@ export interface ImmersiveAgentsState {
   agents: ImmersiveAgentItem[];
   signInAccounts?: OnboardingState["signInAccounts"];
   signInReadiness?: OnboardingState["signInReadiness"];
-  /** The walk's flags: the empty list names Cloud agents only while Cloud is on. */
-  featureFlags?: { cloud?: boolean };
 }
 
 const HIDDEN_AGENT_IDS = new Set([
@@ -183,13 +181,7 @@ export function ImmersiveAgentsList({
             {tr(strings, "onboarding.imm.agents.noneTitle", "No local agent CLIs detected yet")}
           </span>
           <span className="imm-row-detail">
-            {state.featureFlags?.cloud
-              ? tr(
-                  strings,
-                  "onboarding.imm.agents.noneDetail",
-                  "You can use Cloud agents or install Claude Code and Codex anytime.",
-                )
-              : tr(strings, "onboarding.imm.agents.noneDetailLocal", "You can install Claude Code and Codex anytime.")}
+            {tr(strings, "onboarding.imm.agents.noneDetailLocal", "You can install Claude Code and Codex anytime.")}
           </span>
         </div>
       ) : (
