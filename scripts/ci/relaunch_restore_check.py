@@ -39,8 +39,7 @@ Two halves, one file:
   drops `debug.*`), the shown page must also report a live event (`liveEvent`, as bench_relaunch_reconnect.py
   reads it). A `chat` round also records `page_painted_ms`: when the page's own app drew the chat
   (`agent_pane.page_painted`, ms since the process started), not its inert saved copy; not budgeted. `first-run` (the #36274 case) stays out of the default until cmux#36306 (its fix) lands. Each round prints
-  `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_marks: the quit's own `quit.*` marks, ms after
-  quit.requested, when this check launched the quitting app; quit_to_usable_ms: quit asked to the end of the
+  `L5-ROUND {json}` (quit_ms: quit asked to process gone; quit_to_usable_ms: quit asked to the end of the
   poll that found it usable, the budgeted number; ready_ms: to the start of that poll, a lower bound), and the
   run prints `L5 {json}` with the verdict. Exit 0 only when every round restored everything within budget.
 
@@ -404,42 +403,6 @@ def daemon_diagnosis(home: str, out: Path, ps_before: list[str], ps_after: list[
 
 # ---- the check ------------------------------------------------------------------------------
 
-# The launch-marks pipe of each app this check started, by pid, kept open past its launch: the app streams its
-# quit's marks (`quit.requested` through `quit.replied`, QuitCoordinator) to the same pipe, read after it exits.
-MARKS_FDS: dict[int, int] = {}
-
-
-def quit_marks(text: str) -> dict[str, int]:
-    """The `quit.*` marks in a marks stream (`<name> <ms>` lines), in ms after `quit.requested`, in order;
-    empty without that mark."""
-    marks: dict[str, float] = {}
-    for line in text.splitlines():
-        name, _, ms = line.rpartition(" ")
-        if name.startswith("quit."):
-            try:
-                marks.setdefault(name, float(ms))
-            except ValueError:
-                pass
-    start = marks.get("quit.requested")
-    return {} if start is None else {k: round(v - start) for k, v in sorted(marks.items(), key=lambda kv: kv[1])}
-
-
-def read_ended(fd: int | None) -> str:
-    """What an ended app wrote to its marks pipe and nobody read yet; closes the pipe."""
-    if fd is None:
-        return ""
-    text = b""
-    try:
-        os.set_blocking(fd, True)  # the writer is gone: read to the end
-        while chunk := os.read(fd, 1 << 16):
-            text += chunk
-    except OSError:
-        pass
-    finally:
-        os.close(fd)
-    return text.decode(errors="replace")
-
-
 def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, int]:
     """The app with the run's environment and a fresh launch-marks pipe, as fresh_home_launch_smoke.run starts it."""
     import fresh_home_launch_smoke as smoke
@@ -452,7 +415,6 @@ def launch(app: Path, env: dict, out_log: Path) -> tuple[subprocess.Popen, int, 
                                    stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
     os.close(marks_write)
     os.set_blocking(marks_read, False)
-    MARKS_FDS[process.pid] = marks_read
     return process, marks_read, marks_write
 
 
@@ -740,7 +702,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         safe_print("L5-ROUND " + json.dumps(row, default=str), flush=True)
         return row, process
     ps_before = app_processes(app)
-    quitting_fd = MARKS_FDS.pop(process.pid, None)
     asked = time.monotonic()
     reply = call(inst.sock, "action.run", {"action": "quitKeepSessions"}, timeout=10)
     row["quit_reply"] = reply.get("error") or "ok"
@@ -754,10 +715,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
     gone = time.monotonic()
     row.setdefault("quit_ms", round((gone - asked) * 1000))
     ps_after = app_processes(app)
-    # Where the quit went, for an app this check started: each `quit.*` mark, ms after quit.requested.
-    # No `quit.engines_stopped` means the quit deadline ended the process inside CefShutdown.
-    if marks_of_quit := quit_marks(read_ended(quitting_fd)):
-        row["quit_marks"] = marks_of_quit
     # The daemon must have kept the terminal's process through the quit.
     try:
         os.kill(made["terminal_pid"], 0)
@@ -815,7 +772,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             row["ready_ms"] = round((polled - asked) * 1000)
             break
         time.sleep(POLL_S)
-    drain()  # the pipe stays open (MARKS_FDS): the next round reads this process's quit marks from it
+    drain()
     # The chat drawn live: the page's own app painted it (`agent_pane.page_painted`), not the inert saved copy that
     # `agent_pane.painted` also counts (a usable round can come ~500 ms before it, bench fc27ac4f, 2026-11-23). Not
     # budgeted; a build without the mark reads None after PAGE_PAINT_WAIT_S.
@@ -824,6 +781,7 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         while PAGE_PAINTED_MARK not in marks and time.monotonic() < until and process.poll() is None:
             time.sleep(POLL_S)
             drain()
+    os.close(marks_read)
     row["marks"] = marks
     if process.poll() is None:
         row["stalls"] = launch_stalls(inst, spawned_ns, app=app, kept=SHORT_STALLS_KEPT if args.stall_ms else STALLS_KEPT)
