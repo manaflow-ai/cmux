@@ -1317,10 +1317,28 @@ async function kernelFilesystems(): Promise<string> {
 }
 
 type ExecRoot = (cmd: string[]) => Promise<{ code: number; out: string }>;
-type Server = { count: { ops: number; faults: number; fids: number }; stop(): void };
+type Server = { port?: number; count: { ops: number; faults: number; fids: number }; stop(): void };
 type Mounted = { server: Server; tree: ProjectedTree; dest: string; lower: string; transport: FolderTransport; execRoot: ExecRoot };
 const mounted = new Map<string, Mounted>();
 const stops = new Map<string, () => void>();
+
+/** Loopback TCP ports of this process's projection servers. */
+export function projectionPorts(): number[] {
+  const ports: number[] = [];
+  for (const m of mounted.values()) {
+    const port = m.server.port;
+    if (typeof port === "number" && port > 0) ports.push(port);
+  }
+  return ports;
+}
+
+/** Whether `path` lies at or under any currently mounted projected folder. */
+export function isProjectedPath(path: string): boolean {
+  for (const m of mounted.values()) {
+    if (path === m.dest || path.startsWith(`${m.dest}/`)) return true;
+  }
+  return false;
+}
 
 /** The person's computer said something changed in the projected folder `id`: ask what. */
 export function projectionChanged(id: unknown): void {
