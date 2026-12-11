@@ -1202,8 +1202,14 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
-# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+# touch_live_units' times, one line per marked build, newest last: budget_profile never drops an entry written at or
+# after the oldest kept line, so the units of the last LIVE_BUILDS cargo builds survive, not only the last one's. A
+# slot alternates trees (keep-warm's tip, then a pushed PR on an older base, then the tip again): with one mark, the
+# push's build left the tip's units unmarked and the next build's budget dropped them (a warm Mac 2026-12-10:
+# 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
+# bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
@@ -1240,7 +1246,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                 except OSError:
                     pass
     try:
-        (prof / LIVE_STAMP).write_text(f"{now}\n")
+        marks = [*live_marks(prof), now][-LIVE_BUILDS:]
+        (prof / LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
     except OSError:
         pass
     return touched
@@ -1292,12 +1299,26 @@ def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[
     return res, marks
 
 
-def live_since(prof: Path) -> float | None:
-    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+def live_marks(prof: Path) -> list[float]:
+    """touch_live_units' kept marks, oldest first (a one-line stamp from before LIVE_BUILDS reads as one mark)."""
     try:
-        return float((prof / LIVE_STAMP).read_text().strip())
-    except (OSError, ValueError):
-        return None
+        text = (prof / LIVE_STAMP).read_text()
+    except OSError:
+        return []
+    marks = []
+    for line in text.split():
+        try:
+            marks.append(float(line))
+        except ValueError:
+            continue
+    return sorted(marks)[-LIVE_BUILDS:]
+
+
+def live_since(prof: Path) -> float | None:
+    """The oldest kept mark of the last LIVE_BUILDS marked builds: every unit one of them used was written at or
+    after it. None before the first marked build."""
+    marks = live_marks(prof)
+    return marks[0] if marks else None
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
@@ -2221,7 +2242,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    app execs) are never touched, nor any unit the last LIVE_BUILDS builds used (touch_live_units' LIVE_STAMP): one build's live
     set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
     units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
@@ -2278,7 +2299,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
