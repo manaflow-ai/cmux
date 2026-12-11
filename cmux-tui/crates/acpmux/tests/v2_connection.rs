@@ -573,10 +573,9 @@ fn v2_pr09_listen_start() {
             for _ in 0..SAMPLES {
                 let daemon = daemon_env::ReadyDaemon::start(home.path(), &[]);
                 samples.push(daemon.startup.as_nanos());
-                let read = runtime.block_on(tokio::time::timeout(
-                    Duration::from_secs(30),
-                    after_ready(&daemon.socket),
-                ));
+                let read = runtime.block_on(async {
+                    tokio::time::timeout(Duration::from_secs(30), after_ready(&daemon.socket)).await
+                });
                 phases[side] = Some(read.expect("after-ready reads timed out"));
                 forced += usize::from(daemon.stop());
             }
