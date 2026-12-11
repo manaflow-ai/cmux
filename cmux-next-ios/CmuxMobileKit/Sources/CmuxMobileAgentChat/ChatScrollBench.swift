@@ -194,6 +194,12 @@ final class ChatScrollBench: NSObject {
         var stepAtMs = -1.0
         var why = ""
         var find = ""
+        /// The cells under the row as the step began, each followed as a view (a row taken out of
+        /// the list gives its place in the list to another the same frame): the largest step one
+        /// of them was drawn to take in a frame.
+        var cells: [(cell: UICollectionViewCell, last: CGFloat)] = []
+        var cellStep: CGFloat = 0
+        var cellStepAtMs = -1.0
     }
 
     private struct Step {
@@ -1586,7 +1592,10 @@ final class ChatScrollBench: NSObject {
         var watched = Watch(id: row.id, y0: row.frame.minY - offset - base, aboveID: above?.id, aboveY0: (above?.frame.minY ?? 0) - offset - base,
                             kind: kind, height0: row.frame.height, following0: following)
         watched.lastDrawn = watched.y0
-        for other in rows where other.frame.minY > row.frame.minY { watched.lastBelow[other.id] = other.frame.minY - offset - base }
+        for other in rows where other.frame.minY > row.frame.minY {
+            watched.lastBelow[other.id] = other.frame.minY - offset - base
+            if let cell = port.list?.cell(for: other.id) { watched.cells.append((cell, other.frame.minY - offset - base)) }
+        }
         watched.find = lastFind
         lastFind = ""
         watch = watched
@@ -1631,6 +1640,17 @@ final class ChatScrollBench: NSObject {
             }
         }
         watched.lastBelow = below
+        // A cell let go (its row was taken out and fades, or it left the screen) is followed no more.
+        watched.cells.removeAll { $0.cell.superview == nil || $0.cell.isHidden || $0.cell.alpha < 0.5 }
+        for at in watched.cells.indices {
+            let now = drawn(watched.cells[at].cell)
+            let moved = abs(now - watched.cells[at].last)
+            if moved > watched.cellStep {
+                watched.cellStep = moved
+                watched.cellStepAtMs = (CACurrentMediaTime() - stepStart) * 1000
+            }
+            watched.cells[at].last = now
+        }
         if step > 20, step >= max(watched.lineStep, watched.belowStep) - 0.01 {
             watched.stepAtMs = (CACurrentMediaTime() - stepStart) * 1000
             watched.why = ChatShiftRecorder.recentCauses()
@@ -2074,6 +2094,8 @@ final class ChatScrollBench: NSObject {
                     seen["why"] = String(watched.why.prefix(220))
                 }
                 if !watched.find.isEmpty { seen["find"] = watched.find }
+                seen["cellStepPt"] = num(Double(watched.cellStep), 1)
+                seen["cellStepAtMs"] = num(watched.cellStepAtMs, 0)
             }
             if watch == nil, !lastFind.isEmpty { seen["find"] = lastFind }
             if case .rotate = step.drive, let refused = Self.rotateRefused { seen["refused"] = String(refused.prefix(160)) }
