@@ -7,6 +7,10 @@ public final class BrowserEntry {
     public let tab: any BrowserTab
     public let state = BrowserChromeTabState()
     @MainActor public var chrome: BrowserChromeView? { state.chrome }
+    /// The id of the tab this page shows, as the daemon, the focus model and the tab cache name it: the
+    /// cache's key (`state.tabKey`), not the page's own id, which a person's new tab keeps from its stand-in
+    /// (`pending_tab_…`) after it moves to the daemon tab, and an adopted popup's page never shares.
+    @MainActor public var key: String { state.tabKey ?? tab.id.rawValue }
     /// Owns the chrome's (weak) Extensions menu handler.
     public var extensionMenuHandler: (any ExtensionMenuHandling)?
 
@@ -24,6 +28,19 @@ public final class BrowserEntry {
         // finished when installed (a restored one, marked by the cache right after) is not a new visit (as before).
         state.loads.follow(tab)
         state.history = history
+    }
+
+    /// The state this entry's omnibar shows now: its held waking address while a woken or recreated page
+    /// still reports none, else the page's current state.
+    @MainActor public var effectiveState: BrowserTabState {
+        let live = tab.state
+        let held = chrome != nil ? chrome?.wakingAddress : state.wakingAddress
+        return BrowserWakingAddress.shownState(for: live, holding: held)
+    }
+
+    /// The address this entry shows now (`BrowserChromeView.omnibarURL(for: effectiveState)`).
+    @MainActor public var effectiveURL: URL? {
+        BrowserChromeView.omnibarURL(for: effectiveState)
     }
 
     /// A window's focus moved: `focusedTab` is the key of the browser tab that has its keyboard (nil when a

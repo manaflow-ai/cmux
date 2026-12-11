@@ -60,7 +60,7 @@ answers workspace_id and tab_id from `cmux chat`. Exit codes: 0 ok, 1 refused or
 failed, 2 bad arguments or the agent waits on a permission, 3 --timeout passed
 (chat.wait_timeout, details.answer.timed_out true).
 
-A chat here, by its session id (a UUID or acp:…), or `last`:
+A chat here or on a Cloud VM, by its session id (a UUID or acp:…), or `last`:
   cmux chat read SESSION|last [--after ID] [--limit N]   Its transcript (`cmux agents chat read`)
   cmux chat wait SESSION|last [--timeout DURATION]        Wait for its turn to end, print the reply
   (`cmux chat wait HOST/NAME` waits for a chat on another machine too.)
@@ -73,8 +73,8 @@ A chat here, by its session id (a UUID or acp:…), or `last`:
 const WAIT_USAGE: &str = "\
 usage: cmux chat wait SESSION|HOST/NAME|last [--timeout DURATION] [--json]
 
-Waits until the chat SESSION here (a UUID or acp:…), HOST/NAME on another machine (what
-`cmux chat --on MACHINE` answered), or `last` (the last chat this terminal started or sent to)
+Waits until the chat SESSION here or on a Cloud VM (a UUID or acp:…), HOST/NAME on another machine
+(what `cmux chat --on MACHINE` answered), or `last` (the last chat this terminal started or sent to)
 stops working and prints the reply of its
 last turn, as `cmux chat send SESSION TEXT --wait` does. --timeout defaults to 900 seconds.
 Exit codes: 0 ok, 1 refused or the turn failed, 2 bad arguments or the agent waits on a
@@ -139,6 +139,11 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         if send.on.is_none() {
             send.on = last.vm.map(|vm| format!("vm:{vm}"));
         }
+    }
+    if send.wait
+        && let Some(code) = ends_on_signal()
+    {
+        return Some(code);
     }
     let place = locate_with(
         &send.session,
@@ -244,25 +249,27 @@ pub(super) fn parse_wait(words: &[String]) -> Result<Option<(String, Duration)>,
 /// `chat read SESSION …` (`agents chat read`) or `chat wait SESSION …` (agents/turn.rs); `last`
 /// is the last chat this terminal used (last_chat.rs).
 fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
+    if verb == "wait"
+        && let Some(code) = ends_on_signal()
+    {
+        return code;
+    }
     let mut words = words.to_vec();
     if words.first().map(String::as_str) == Some(super::last_chat::LAST) {
         let Some(last) = super::last_chat::recall() else {
             return super::wire::print_local_error(&super::last_chat::none_yet(), global.output, 1);
         };
-        if let Some(vm) = last.vm {
-            let error = refusal(
-                "chat_target.vm_chat",
-                format!(
-                    "the last chat ({}) runs on vm:{vm}; chat {verb} reads a chat here",
-                    last.session
-                ),
-                "cmux chat send -w 'TEXT' sends to it and prints the reply",
-                json!({"session_id": last.session, "vm": vm}),
-            );
-            return super::wire::print_local_error(&error, global.output, 1);
-        }
         if let Some(first) = words.first_mut() {
             *first = last.session;
+        }
+        // Its VM, as recorded: no lookup in the app's topology.
+        if let Some(vm) = last.vm {
+            let words = cloud_start_chat::lift_output_of(
+                &words,
+                &mut global.output,
+                &["--timeout", "--after", "--limit"],
+            );
+            return on_vm(global, verb, &vm, &words);
         }
     }
     let words = cloud_start_chat::lift_output_of(
@@ -270,6 +277,13 @@ fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
         &mut global.output,
         &["--timeout", "--after", "--limit"],
     );
+    // A chat a Cloud VM's workspace shows is read and waited on there, as `chat send` sends there.
+    if let Some(session) = words.first().filter(|word| is_session_id(word))
+        && let Ok(Place::Vm(vm)) =
+            locate(session, None, || topology(global), || cloud_start_chat::app_machines(global))
+    {
+        return on_vm(global, verb, &vm, &words);
+    }
     if verb == "read" {
         let mut agents = chat_start::global_words(global);
         agents.extend(["agents", "chat", "read"].map(str::to_owned));
@@ -282,6 +296,42 @@ fn read_or_wait(global: &mut GlobalArgs, verb: &str, words: &[String]) -> i32 {
             turn::report(&joined::wait(&session, None, timeout), global.output)
         }
         Ok(Some((session, timeout))) => turn::run(global, &Begin::Wait { session }, timeout),
+        Ok(None) => {
+            print!("{WAIT_USAGE}");
+            0
+        }
+        Err(error) => super::app::failure(
+            "usage.invalid",
+            &format!("cmux: {}\n{WAIT_USAGE}", error.0),
+            global.output,
+            2,
+        ),
+    }
+}
+
+/// `chat read|wait SESSION …` for a chat on Cloud VM `vm`: the same flags as here, read on the VM
+/// (cloud_start_chat.rs `read_existing`, `wait_existing`).
+fn on_vm(global: &GlobalArgs, verb: &str, vm: &str, words: &[String]) -> i32 {
+    if verb == "read" {
+        let mut read = vec!["read"];
+        read.extend(words.iter().map(String::as_str));
+        return match super::agents::chat::parse(&read) {
+            Ok(super::agents::chat::ChatCommand::Read { target, after, limit }) => {
+                cloud_start_chat::read_existing(global, vm, &target, after, limit)
+            }
+            Ok(_) => 2,
+            Err(error) => super::app::failure(
+                "usage.invalid",
+                &format!("cmux: {}\n{USAGE}", error.0),
+                global.output,
+                2,
+            ),
+        };
+    }
+    match parse_wait(words) {
+        Ok(Some((session, timeout))) => {
+            cloud_start_chat::wait_existing(global, vm, &session, timeout)
+        }
         Ok(None) => {
             print!("{WAIT_USAGE}");
             0
@@ -544,7 +594,7 @@ where
 }
 
 /// The `machine` of the workspace whose tab shows chat `session`.
-fn machine_of(session: &str, topology: &Value) -> Option<String> {
+pub(super) fn machine_of(session: &str, topology: &Value) -> Option<String> {
     fn shows(value: &Value, session: &str) -> bool {
         match value {
             Value::Object(object) => {
@@ -570,7 +620,7 @@ fn machine_of(session: &str, topology: &Value) -> Option<String> {
 }
 
 /// Whether `machine` is a Cloud VM: its session's transport says `cloud`.
-fn is_cloud(machine: &str, topology: &Value) -> bool {
+pub(super) fn is_cloud(machine: &str, topology: &Value) -> bool {
     sessions(topology).iter().any(|row| {
         row.get("machine").and_then(Value::as_str) == Some(machine)
             && row.get("transport").and_then(Value::as_str) == Some("cloud")
@@ -652,6 +702,19 @@ fn refusal(code: &str, message: String, next: &str, mut details: Value) -> Value
     }
     json!({"code": code, "message": format!("{message}; {next}"), "details": details,
            "retryable": false})
+}
+
+/// Gives SIGTERM, SIGINT and SIGHUP their default action for a wait on a chat's turn, so `timeout N
+/// cmux chat send --wait` and Ctrl-C end it. The process-wide handler (main.rs) only sets a flag,
+/// and these waits block in reads that never look at it: on 2026-12-07 `timeout 150` left
+/// a `chat send --wait` running for its whole 900 s. Ending the wait leaves the turn running; the
+/// chat's daemon owns it. Some(130) when a signal already came.
+fn ends_on_signal() -> Option<i32> {
+    #[cfg(unix)]
+    if crate::restore_default_termination_signals().is_err() {
+        return Some(130);
+    }
+    None
 }
 
 fn usage_failure(error: &UsageError, output: OutputMode) -> i32 {

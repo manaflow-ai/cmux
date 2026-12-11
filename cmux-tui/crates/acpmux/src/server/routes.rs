@@ -9,6 +9,7 @@
 //! local app may read (`list`, `show`), `test` and pick a route
 //! (`default.set`, `chat/route.set`). Web and peer may call none of them.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
@@ -47,6 +48,152 @@ fn params_of(file: &routes::RouteFile) -> Value {
     v
 }
 
+fn is_builtin_route_id(id: &str) -> bool {
+    id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
+}
+
+fn enrich_route_view(
+    route: &routes::Route,
+    state: &Path,
+    family: Option<&str>,
+    now_secs: u64,
+) -> Value {
+    let mut view = route.view();
+    let Some(obj) = view.as_object_mut() else {
+        return view;
+    };
+    if let Some(family) = family {
+        obj.insert("serves".into(), json!(route.serves(family)));
+    }
+    match route.file.kind {
+        routes::RouteKind::DirectSubscription => {
+            if let Some(home) = route.file.account_home.as_deref() {
+                let path = Path::new(home);
+                let login = if route.serves("codex") && !route.serves("claude") {
+                    Some(super::accounts::codex_login(path))
+                } else if route.serves("claude") && !route.serves("codex") {
+                    Some(super::accounts::claude_login(Some(path)))
+                } else {
+                    None
+                };
+                if let Some(login) = login {
+                    obj.insert("signedIn".into(), json!(login.signed_in));
+                    if let Some(email) = login.email {
+                        obj.insert("email".into(), json!(email));
+                    }
+                    if let Some(plan) = login.plan {
+                        obj.insert("plan".into(), json!(plan));
+                    }
+                }
+            }
+        }
+        routes::RouteKind::ChatgptPlan => {
+            if let Some(meta) = crate::chatgpt::store::metadata(state, &route.id) {
+                obj.insert("signedIn".into(), json!(meta.signed_in()));
+                if let Some(email) = meta.email {
+                    obj.insert("email".into(), json!(email));
+                }
+                if let Some(plan) = meta.plan {
+                    obj.insert("plan".into(), json!(plan));
+                }
+            } else {
+                obj.insert("signedIn".into(), json!(false));
+            }
+        }
+        routes::RouteKind::ClaudeToken => {
+            let signed_in = route.file.secret.is_some()
+                && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp);
+            obj.insert("signedIn".into(), json!(signed_in));
+        }
+        routes::RouteKind::DirectApiKey => {
+            obj.insert("signedIn".into(), json!(route.file.secret.is_some()));
+        }
+        routes::RouteKind::GrokPlan
+        | routes::RouteKind::CopilotPlan
+        | routes::RouteKind::KimiPlan => {
+            if let Some(provider) = crate::subscriptions::Provider::for_kind(route.file.kind) {
+                obj.insert("signedIn".into(), json!(provider.signed_in(state, &route.id)));
+                if let Some(login) = provider.login(state, &route.id) {
+                    obj.insert("email".into(), json!(login));
+                }
+            }
+        }
+        _ => {}
+    }
+    view
+}
+
+fn builtin_metadata(dir: Option<&Path>, bindings: &routes::Bindings) -> Value {
+    let mut map = serde_json::Map::new();
+    if let Ok(codex_route) = routes::find(dir, routes::CODEX_LOGIN_ROUTE_ID) {
+        let folder = codex_route
+            .file
+            .account_home
+            .as_deref()
+            .map(PathBuf::from)
+            .or_else(crate::route_shadow::codex_base);
+        let login = folder.as_deref().map(super::accounts::codex_login).unwrap_or_default();
+        let mut entry = serde_json::Map::new();
+        entry.insert("enabled".into(), json!(!codex_route.file.disabled));
+        entry.insert("signedIn".into(), json!(login.signed_in));
+        if let Some(email) = login.email {
+            entry.insert("email".into(), json!(email));
+        }
+        if let Some(plan) = login.plan {
+            entry.insert("plan".into(), json!(plan));
+        }
+        map.insert("codex".into(), Value::Object(entry));
+    }
+    let claude = super::accounts::claude_login(None);
+    let mut entry = serde_json::Map::new();
+    entry.insert("enabled".into(), json!(super::accounts::claude_login_enabled(bindings)));
+    entry.insert("signedIn".into(), json!(claude.signed_in));
+    if let Some(email) = claude.email {
+        entry.insert("email".into(), json!(email));
+    }
+    if let Some(plan) = claude.plan {
+        entry.insert("plan".into(), json!(plan));
+    }
+    map.insert("claude".into(), Value::Object(entry));
+    Value::Object(map)
+}
+
+fn list_response(
+    dir: Option<&Path>,
+    state: &Path,
+    session_info: Option<(String, Option<String>, String)>,
+) -> Value {
+    let (list, problems) = routes::load(dir);
+    let bindings = routes::bindings(state);
+    let (active, family) = match session_info {
+        Some((session_id, workspace, family)) => {
+            let active = routes::bound_route(&bindings, &session_id, workspace.as_deref(), &family)
+                .map(|(id, scope)| json!({"routeId": id, "scope": scope}));
+            (active, Some(family))
+        }
+        None => (None, None),
+    };
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let views = list
+        .iter()
+        .filter(|route| !is_builtin_route_id(&route.id))
+        .map(|route| enrich_route_view(route, state, family.as_deref(), now_secs))
+        .collect::<Vec<_>>();
+    let builtins = builtin_metadata(dir, &bindings);
+    json!({
+        "routes": views,
+        "problems": problems,
+        "bindings": bindings,
+        "active": active,
+        "family": family,
+        "builtins": builtins,
+        "kinds": routes::RouteKind::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
+    })
+}
+
 pub(super) async fn handle(
     hub: &Arc<Hub>,
     origin: Origin,
@@ -79,40 +226,38 @@ pub(super) async fn handle(
     };
     match m {
         method::MUX_ROUTE_LIST => {
-            let (list, problems) = routes::load(dir.as_deref());
-            let bindings = routes::bindings(&state);
             // With a session: its family, and which routes serve it (the
             // composer's Account menu lists only those).
-            let (active, family) = match text("sessionId") {
+            let session_info = match text("sessionId") {
                 Some(key) => {
                     let s = hub.resolve(key)?;
                     let meta = s.meta();
                     let family = hub.config.read().await.family(&meta.harness).unwrap_or_default();
-                    let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").map(String::as_str);
-                    let active = routes::bound_route(&bindings, &s.id, workspace, &family)
-                        .map(|(id, scope)| json!({"routeId": id, "scope": scope}));
-                    (active, Some(family))
+                    let workspace = meta.session_env.get("CMUX_WORKSPACE_ID").cloned();
+                    Some((s.id.clone(), workspace, family))
                 }
-                None => (None, None),
+                None => None,
             };
-            let views = list
-                .iter()
-                .map(|route| {
-                    let mut view = route.view();
-                    if let (Some(family), Some(obj)) = (&family, view.as_object_mut()) {
-                        obj.insert("serves".into(), json!(route.serves(family)));
+            let config = hub.config.read().await.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut reply = list_response(dir.as_deref(), &state, session_info);
+                // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,
+                // with the email Settings shows, so the picker never falls back to "CLI login".
+                if let Some(builtins) = reply.get_mut("builtins").and_then(Value::as_object_mut) {
+                    for (family, email) in super::connections::native_builtins(&config) {
+                        let mut entry = serde_json::Map::new();
+                        entry.insert("enabled".into(), json!(true));
+                        entry.insert("signedIn".into(), json!(true));
+                        if let Some(email) = email {
+                            entry.insert("email".into(), json!(email));
+                        }
+                        builtins.entry(family).or_insert(Value::Object(entry));
                     }
-                    view
-                })
-                .collect::<Vec<_>>();
-            Ok(json!({
-                "routes": views,
-                "problems": problems,
-                "bindings": bindings,
-                "active": active,
-                "family": family,
-                "kinds": routes::RouteKind::ALL.iter().map(|k| k.as_str()).collect::<Vec<_>>(),
-            }))
+                }
+                reply
+            })
+            .await
+            .map_err(joined)
         }
         method::MUX_ROUTE_SHOW => {
             let id = need("id")?;
@@ -121,30 +266,46 @@ pub(super) async fn handle(
         method::MUX_ROUTE_ADD | method::MUX_ROUTE_EDIT => {
             let id = need("id")?;
             let editing = m == method::MUX_ROUTE_EDIT;
-            let merged = if editing {
-                let old = routes::find(dir.as_deref(), &id).map_err(|e| route_error(&e))?;
-                let mut base = params_of(&old.file);
-                if let (Some(b), Some(p)) = (base.as_object_mut(), params.as_object()) {
-                    for (k, v) in p {
-                        if k == "id" {
-                            continue;
-                        }
-                        if v.is_null() {
-                            b.remove(k);
-                        } else {
-                            b.insert(k.clone(), v.clone());
+            let params = params.clone();
+            let route = tokio::task::spawn_blocking(move || {
+                if !editing {
+                    let file = routes::file_from_json(&params)?;
+                    let replace = params.get("replace").and_then(Value::as_bool).unwrap_or(false);
+                    return routes::add(dir.as_deref(), &id, &file, replace);
+                }
+                routes::edit(dir.as_deref(), &id, |old| {
+                    let mut base = params_of(old);
+                    if let (Some(target), Some(changes)) =
+                        (base.as_object_mut(), params.as_object())
+                    {
+                        for (key, value) in changes.iter().filter(|(key, _)| key.as_str() != "id") {
+                            if value.is_null() {
+                                target.remove(key);
+                            } else {
+                                target.insert(key.clone(), value.clone());
+                            }
                         }
                     }
-                }
-                base
-            } else {
-                params.clone()
-            };
-            let file = routes::file_from_json(&merged).map_err(|e| route_error(&e))?;
-            let replace =
-                editing || params.get("replace").and_then(Value::as_bool).unwrap_or(false);
-            let route = tokio::task::spawn_blocking(move || {
-                routes::add(dir.as_deref(), &id, &file, replace)
+                    let mut file =
+                        routes::file_from_edit(&base, old.kind == routes::RouteKind::ClaudeToken)?;
+                    if file.kind == routes::RouteKind::DirectApiKey
+                        && file.kind == old.kind
+                        && (file.provider() == old.provider() || old.cloud_enabled == Some(false))
+                    {
+                        file.cloud_enabled = old.cloud_enabled;
+                    }
+                    if file.kind == routes::RouteKind::ClaudeToken {
+                        if file.kind != old.kind || file.secret != old.secret {
+                            return Err(routes::RouteError::BadParams(
+                                "sign in with Claude Code on this machine".into(),
+                            ));
+                        }
+                        file.claude_token_expires_at = old.claude_token_expires_at;
+                    }
+                    *old = file;
+                    Ok(())
+                })
+                .map(|(route, ())| route)
             })
             .await
             .map_err(joined)?
@@ -153,17 +314,32 @@ pub(super) async fn handle(
         }
         method::MUX_ROUTE_REMOVE => {
             let id = need("id")?;
-            let backup =
-                routes::remove(dir.as_deref(), &state, &id).map_err(|e| route_error(&e))?;
+            let removing = id.clone();
+            let backup = tokio::task::spawn_blocking(move || {
+                routes::remove(dir.as_deref(), &state, &removing)
+            })
+            .await
+            .map_err(joined)?
+            .map_err(|e| route_error(&e))?;
             Ok(json!({"id": id, "backup": backup}))
         }
         method::MUX_ROUTE_RESTORE => {
             let backup = need("backup")?;
-            routes::restore(dir.as_deref(), &state, &backup)
+            tokio::task::spawn_blocking(move || routes::restore(dir.as_deref(), &state, &backup))
+                .await
+                .map_err(joined)?
                 .map(|r| r.view())
                 .map_err(|e| route_error(&e))
         }
         method::MUX_ROUTE_TEST => {
+            if params["listModels"] == true {
+                if origin != Origin::Local {
+                    return Err(RpcError::invalid_params(
+                        "checking model access requires the local socket",
+                    ));
+                }
+                return super::connections::check_models(dir, params).await;
+            }
             let id = need("id")?;
             let route = routes::find(dir.as_deref(), &id).map_err(|e| route_error(&e))?;
             Ok(routes::probe(&route, &state).await)
@@ -176,16 +352,8 @@ pub(super) async fn handle(
                 ));
             }
             let route = text("routeId").map(str::to_owned);
-            if let Some(id) = &route {
-                let found = routes::find(dir.as_deref(), id).map_err(|e| route_error(&e))?;
-                // A route turned off is no default: new chats would keep running on it.
-                if found.file.disabled {
-                    return Err(RpcError::invalid_params(format!(
-                        "{id} is turned off: turn it on before making it a default"
-                    )));
-                }
-            }
-            let bindings = routes::set_binding(&state, &scope, route.as_deref())
+            let config = hub.config.read().await;
+            let bindings = routes::set_default_binding(&config, &scope, route.as_deref())
                 .map_err(|e| route_error(&e))?;
             Ok(json!({"scope": scope, "routeId": route, "bindings": bindings}))
         }
@@ -203,5 +371,54 @@ pub(super) async fn handle(
             hub.set_chat_route(&s, text("routeId").map(str::to_owned), now).await
         }
         _ => Err(RpcError::method_not_found(m)),
+    }
+}
+
+#[cfg(all(test, acpmux_tests_server))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn route_list_filters_materialized_builtins_and_enriches_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("routes");
+        let state = root.path().join("state");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+
+        // Materialized codex-login.toml (e.g. disabled in Settings) must stay out of `routes`
+        // and instead surface its disabled status in `builtins.codex`.
+        let mut codex_builtin =
+            routes::find(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+        codex_builtin.disabled = true;
+        routes::add(Some(&dir), routes::CODEX_LOGIN_ROUTE_ID, &codex_builtin, true).unwrap();
+
+        // Added Claude subscription route with signed-in `.claude.json`.
+        let acct_home = root.path().join("claude-work");
+        std::fs::create_dir_all(&acct_home).unwrap();
+        std::fs::write(
+            acct_home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"work@cmux.dev"}}"#,
+        )
+        .unwrap();
+        let work_file = routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["claude"],
+            "name": "Work",
+            "accountHome": acct_home.display().to_string(),
+        }))
+        .unwrap();
+        routes::add(Some(&dir), "claude-work", &work_file, false).unwrap();
+
+        let reply = list_response(Some(&dir), &state, None);
+        let listed = reply["routes"].as_array().unwrap();
+        assert!(!listed.iter().any(|r| r["id"] == routes::CODEX_LOGIN_ROUTE_ID), "{reply}");
+        assert!(!listed.iter().any(|r| r["id"] == routes::CLAUDE_LOGIN_ROUTE_ID), "{reply}");
+        let work = listed.iter().find(|r| r["id"] == "claude-work").expect("claude-work");
+        assert_eq!(work["enabled"], true);
+        assert_eq!(work["signedIn"], true);
+        assert_eq!(work["email"], "work@cmux.dev");
+        assert_eq!(reply["builtins"]["codex"]["enabled"], false);
+        assert!(reply["builtins"]["claude"]["enabled"].is_boolean());
     }
 }

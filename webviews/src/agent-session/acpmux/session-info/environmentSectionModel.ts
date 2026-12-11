@@ -21,6 +21,20 @@ export const MACHINE_KIND_LABELS: Readonly<Record<"local" | "ssh" | "cloud", Str
   cloud: "composer.cloud",
 };
 
+/// Session Info's machine row's end word: where the chat runs, said plainly beside the machine's own name. This Mac
+/// rather than Local: Austin (https://github.com/manaflow-ai/cmux/issues/76198) asked that the panel make it very
+/// obvious whether the chat runs on this Mac or on Cloud. The composer chip keeps MACHINE_KIND_LABELS.
+export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "cloud", StringKey>> = {
+  local: "place.thisMac",
+  ssh: "composer.envSSH",
+  cloud: "composer.cloud",
+};
+
+/// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
+/// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
+/// dropdown. A move already under way still shows its line, Cancel and Retry under the row.
+export const SESSION_INFO_MACHINE_MOVES: boolean = false;
+
 /// What Save keeps of the chat's environment (environments.ts, the New Tab page's saved
 /// environments): this Mac or the SSH machine, and the chat's folder, named after its project. Only
 /// a chat in a project has one: a chat in a temporary or internal folder (chatFolders.ts) saves

@@ -50,10 +50,7 @@ pub(super) fn run(verb: &str, args: &[String]) -> anyhow::Result<()> {
         role.iter().copied().chain(["machine", "platform", "team", "cloud-token-file"]).collect();
     let flags = Flags::parse(args, &with_value, &["json", "all", "cloud-token-stdin"])?;
     // A Cloud machine's shares live on the cmux platform (platform_shares.rs).
-    #[cfg(unix)]
-    let own = crate::machine_secrets::this_machine_id();
-    #[cfg(not(unix))]
-    let own = None;
+    let own = this_machine_id();
     // A local share the platform does not hold keeps this path (platform_shares::stays_local).
     if let Some(target) = super::platform_shares::target(flags.value("machine"), own)? {
         if !super::platform_shares::stays_local(verb, &flags, &config::load()?, &target) {
@@ -219,4 +216,21 @@ fn daemon(
     let mut line = String::new();
     std::io::BufReader::new(socket).take(128 * 1024).read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn this_machine_id() -> Option<String> {
+    let grant = std::fs::read_to_string("/run/cmux/carrier-grant.json").ok();
+    let platform = |id: &str| id.starts_with("vm_") && id.len() > 3;
+    grant
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|config| config.get("machine")?.as_str().map(str::to_owned))
+        .filter(|id| platform(id))
+        .or_else(|| crate::machine_identity::machine_vm_id().filter(|id| platform(id)))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn this_machine_id() -> Option<String> {
+    None
 }

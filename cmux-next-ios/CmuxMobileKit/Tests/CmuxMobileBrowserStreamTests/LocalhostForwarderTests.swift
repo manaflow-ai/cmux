@@ -70,7 +70,7 @@ final class OpenLog: @unchecked Sendable {
 
 /// A native browser tab's `localhost:<port>` reaches the Mac's loopback through
 /// this iPhone's own listener: the request goes over the link, the reply comes back.
-@MainActor @Suite(.serialized) struct LocalhostForwarderTests {
+@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct LocalhostForwarderTests {
     func fetch(_ port: UInt16, path: String = "/", origin: String? = nil) async -> (status: Int, body: String)? {
         let session = URLSession(configuration: .ephemeral)
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
@@ -128,6 +128,44 @@ final class OpenLog: @unchecked Sendable {
         #expect(await fetch(port) == nil, "the page gets no reply")
         for _ in 0..<200 where forwarder.refusals[port] == nil { await Task.yield() }
         #expect(forwarder.refusals[port] == "Nothing is listening on port 3000 on this Mac.")
+        #expect(forwarder.serversDown.contains(port), "nothing listens there: the Mac's dev server isn't running")
+        forwarder.retain(ports: [])
+        #expect(!forwarder.serversDown.contains(port))
+    }
+
+    /// I61: a page restored at launch (or during a redial) asks for its port before the Mac's
+    /// link is up. Its connection waits for the link instead of ending with no bytes (which
+    /// WebKit showed as "This iPhone can't reach 127.0.0.1:<port>", with nothing to retry it).
+    @Test func aConnectionMadeBeforeTheLinkIsUpWaitsForIt() async throws {
+        let directory = StreamedBrowserDirectory()
+        directory.localhostLinkWait = .seconds(10)
+        let forwarder = directory.localhost
+        // Linked to nothing yet, but the forwarder listens (the app is active and resumed).
+        directory.macOpener = { _ in nil }
+        let port = try await forwardOnFreePort(forwarder, macID: "mac-studio")
+        let link = LocalhostOpener(body: "served once the link came up")
+        // task-owner: the link comes up a moment after the page asked
+        let upLater = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            directory.macOpener = { _ in link }
+        }
+        let reply = await fetch(port)
+        #expect(reply?.body == "served once the link came up", "the page's request waited for the link: \(String(describing: reply))")
+        #expect(forwarder.refusals[port] == nil)
+        await upLater.value
+        forwarder.retain(ports: [])
+    }
+
+    /// No link within the wait: the connection ends as before (the page says why), never hangs.
+    @Test func aConnectionGivesUpWhenNoLinkComes() async throws {
+        let directory = StreamedBrowserDirectory()
+        directory.localhostLinkWait = .milliseconds(200)
+        directory.macOpener = { _ in nil }
+        let forwarder = directory.localhost
+        let port = try await forwardOnFreePort(forwarder, macID: "mac-studio")
+        let started = ContinuousClock.now
+        #expect(await fetch(port) == nil)
+        #expect(ContinuousClock.now - started < .seconds(5))
         forwarder.retain(ports: [])
     }
 
@@ -244,4 +282,14 @@ final class OpenLog: @unchecked Sendable {
         #expect(forwarder.ports.isEmpty)
         server.cancel()
     }
+}
+
+/// A Mac's link that serves `localhost` (its other services unused here).
+final class LocalhostOpener: BrowserStreamOpening, @unchecked Sendable {
+    let body: String
+    init(body: String) { self.body = body }
+    func openBrowser(tab: String, url: String?, sink: any BrowserStreamSink) async throws -> any BrowserStreamConnection {
+        throw LinkError(code: "unknown_service", message: "not in this test")
+    }
+    func openLocalhost(port: UInt16) async throws -> any LinkChannel { FakeLoopbackChannel(body: body) }
 }

@@ -16,8 +16,8 @@ pub(crate) struct TerminalInputMessages {
 
 pub(super) const ENGLISH: TerminalInputMessages = TerminalInputMessages {
     too_large: "Terminal input is too large. Send less input at once.",
-    unavailable: "Terminal input is temporarily unavailable. Try again shortly.",
-    confirmation_unsupported: "Input delivery confirmation is unavailable for this terminal: its terminal host is an older build. Start a new terminal session and retry.",
+    unavailable: "The terminal did not take input for 5 seconds: the program in it is not reading its input.",
+    confirmation_unsupported: "Input delivery confirmation is unavailable for this terminal: its terminal host is an older build. Start a new terminal session to send it input.",
     delivery_failed: "Terminal input could not be delivered. Check that the terminal is available.",
     agent_message_hint: "{terminal} runs an agent: this went to its composer. To message it, run: {command}",
     send_not_submitted: "The message was typed into {terminal}, but the agent did not start a turn. If it is still in the input box, submit it with cmux terminal {terminal} keys enter.",
@@ -26,8 +26,8 @@ pub(super) const ENGLISH: TerminalInputMessages = TerminalInputMessages {
 
 pub(super) const JAPANESE: TerminalInputMessages = TerminalInputMessages {
     too_large: "端末への入力が大きすぎます。一度に送る入力を減らしてください。",
-    unavailable: "現在、端末への入力を受け付けられません。しばらくしてから再試行してください。",
-    confirmation_unsupported: "この端末では入力の送信完了を確認できません。端末ホストが古いビルドです。新しい端末セッションを開始してから、もう一度お試しください。",
+    unavailable: "端末が 5 秒間入力を受け付けませんでした。端末内のプログラムが入力を読み取っていません。",
+    confirmation_unsupported: "この端末では入力の送信完了を確認できません。端末ホストが古いビルドです。入力を送るには新しい端末セッションを開始してください。",
     delivery_failed: "端末に入力を送信できませんでした。端末が利用可能か確認してください。",
     agent_message_hint: "{terminal} はエージェントを実行中で、入力は入力欄に入りました。メッセージとして送るには: {command}",
     send_not_submitted: "メッセージは {terminal} に入力されましたが、エージェントはターンを開始しませんでした。入力欄に残っている場合は cmux terminal {terminal} keys enter で送信してください。",

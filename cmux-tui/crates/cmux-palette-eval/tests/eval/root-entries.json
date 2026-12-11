@@ -3070,42 +3070,6 @@
     },
     {
       "entry": {
-        "actionID": "terminal.setTheme",
-        "demoted": false,
-        "entersScope": false,
-        "frecencyKey": "action:terminal.setTheme",
-        "hasShortcut": false,
-        "hidesWhenTyping": false,
-        "isEnabled": true,
-        "isVisibleWhenQueryEmpty": true,
-        "keywords": ["terminal", "tab", "theme", "colors", "ghostty", "palette"],
-        "rankBias": 0,
-        "sectionIndex": 3,
-        "title": "Set Terminal Theme…",
-        "typingSectionIndex": 16
-      },
-      "id": "action:terminal.setTheme"
-    },
-    {
-      "entry": {
-        "actionID": "terminal.clearTheme",
-        "demoted": false,
-        "entersScope": false,
-        "frecencyKey": "action:terminal.clearTheme",
-        "hasShortcut": false,
-        "hidesWhenTyping": false,
-        "isEnabled": true,
-        "isVisibleWhenQueryEmpty": true,
-        "keywords": ["terminal", "tab", "theme", "reset", "ghostty"],
-        "rankBias": 0,
-        "sectionIndex": 3,
-        "title": "Reset Terminal Theme",
-        "typingSectionIndex": 16
-      },
-      "id": "action:terminal.clearTheme"
-    },
-    {
-      "entry": {
         "actionID": "splitRight",
         "demoted": false,
         "entersScope": false,
@@ -14325,7 +14289,11 @@
     {
       "entry": {
         "accessory": "Ghostty",
-        "demoted": true,
+        "aliases": [
+          "set theme",
+          "color theme"
+        ],
+        "demoted": false,
         "entersScope": false,
         "frecencyKey": "setting:appearance.theme",
         "hasShortcut": false,
@@ -14334,6 +14302,13 @@
         "isVisibleWhenQueryEmpty": false,
         "keywords": [
           "theme",
+          "default",
+          "global",
+          "change",
+          "switch",
+          "choose",
+          "pick",
+          "select",
           "color",
           "colors",
           "color scheme",

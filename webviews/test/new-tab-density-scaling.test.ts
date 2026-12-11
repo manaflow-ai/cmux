@@ -1,12 +1,19 @@
 // cmux-web-test-timeout: 300
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
-import { chromium, webkit, type Browser } from "playwright";
+import { chromium, webkit, type Browser, type BrowserType } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { requireBrowserLane } from "./support/requireBrowserLane";
+import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
   setDefaultTimeout(300_000);
+  const engines: [string, BrowserType][] = [];
+  for (const engine of [
+    ["chromium", chromium],
+    ["webkit", webkit],
+  ] as [string, BrowserType][])
+    if (await probeEngineOrSkip("new-tab-density-scaling.test.ts", engine[0], engine[1])) engines.push(engine);
+  if (engines.length === 0) return;
   const { createServer } = await import("vite");
   let vite: Awaited<ReturnType<typeof createServer>>;
   const browsers = new Map<string, Browser>();
@@ -17,23 +24,22 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
       logLevel: "error",
     });
     await vite.listen();
-    browsers.set("chromium", await chromium.launch({ headless: true }));
-    browsers.set("webkit", await webkit.launch({ headless: true }));
-    await warmGalleryFrame(vite, "agent-pane.new-tab", { browser: browsers.get("chromium")! });
+    for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
+    await warmGalleryFrame(vite, "agent-pane.new-tab", { browser: [...browsers.values()][0] });
   });
   afterAll(async () => {
     for (const browser of browsers.values()) await browser.close();
     await vite?.close();
   });
 
-  for (const engine of ["chromium", "webkit"]) {
-    test(`${engine}: the whole composer area scales from Default, including create buttons`, async () => {
+  for (const [engine] of engines) {
+    test(`${engine}: the whole composer area scales from Default, including searchable create rows`, async () => {
       const page = await browsers.get(engine)!.newPage({ viewport: { width: 1600, height: 1000 } });
       const port = (vite.httpServer!.address() as { port: number }).port;
       try {
         const results: {
           scale: number;
-          elements: { name: string; width: number; height: number }[];
+          elements: { name: string; width: number; height: number; text: boolean }[];
           boxWidth: number;
           centered: number;
           buttonsCentered: number;
@@ -51,14 +57,17 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
           );
           await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
           await page.locator(".nt-popover .nt-row").first().waitFor();
+          expect(await page.locator(".nt-create").count()).toBe(0);
+          await page.locator(".nt-field [contenteditable]").fill("new");
+          await page.locator('.nt-row[data-type="create"]').first().waitFor();
           await page.evaluate(() => document.fonts.ready);
           results.push(
             await page.evaluate((scale) => {
               const composer = document.querySelector<HTMLElement>(".nt-composer")!;
-              const create = document.querySelector<HTMLElement>(".nt-create")!;
+              const create = document.querySelector<HTMLElement>(".nt-popover")!;
               const box = composer.getBoundingClientRect();
               const group = create.getBoundingClientRect();
-              const buttons = [...create.querySelectorAll<HTMLElement>(".nt-tool")];
+              const buttons = [...create.querySelectorAll<HTMLElement>('.nt-row[data-type="create"]')];
               const buttonBounds = buttons.map((button) => button.getBoundingClientRect());
               const drawn = (element: Element, property: string) => {
                 let zoom = 1;
@@ -67,7 +76,7 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
                 return parseFloat(getComputedStyle(element).getPropertyValue(property)) * zoom;
               };
               // Walk every descendant so newly added controls join the guard automatically.
-              const elements = [composer, create, document.querySelector<HTMLElement>(".nt-popover")!]
+              const elements = [composer, create]
                 .flatMap((root) => [root, ...root.querySelectorAll("*")])
                 .filter((element) => {
                   const bounds = element.getBoundingClientRect();
@@ -77,6 +86,7 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
                   name: `${element.tagName}.${element.getAttribute("class") ?? ""}`,
                   width: element.getBoundingClientRect().width,
                   height: element.getBoundingClientRect().height,
+                  text: (element.textContent ?? "").trim() !== "",
                 }));
               return {
                 scale,
@@ -85,7 +95,7 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
                 centered: (group.left + group.right - box.left - box.right) / 2,
                 buttonsCentered: (buttonBounds[0]!.left + buttonBounds.at(-1)!.right - box.left - box.right) / 2,
                 spacing: group.top - box.bottom,
-                gap: buttonBounds[1]!.left - buttonBounds[0]!.right,
+                gap: buttonBounds[1]!.top - buttonBounds[0]!.bottom,
                 buttons: buttons.map((button): Record<string, number> => ({
                   ...Object.fromEntries(
                     [
@@ -123,12 +133,20 @@ await requireBrowserLane("new-tab-density-scaling.test.ts", async () => {
             result.elements.map((element) => element.name),
             where,
           ).toEqual(reference.elements.map((element) => element.name));
+          // Every element off its scaled size, named with both sizes, so one run shows them all.
+          // Heights and text-free widths are CSS sizes and scale to 1px. A width holding text gets
+          // 1px + 5%: Linux Chromium lays text out on whole-pixel widths, so at zoom 0.8 a text run
+          // misses linear scaling by up to 3.6px (fleet run on #51009). That is font layout, not a
+          // scaling bug, so the allowance is a lane decision, not a loosened design check.
+          const off: string[] = [];
           for (const [index, element] of result.elements.entries())
-            for (const dimension of ["width", "height"] as const)
-              expect(
-                Math.abs(element[dimension] - reference.elements[index]![dimension] * result.scale),
-                `${where} ${element.name} ${dimension}`,
-              ).toBeLessThanOrEqual(1);
+            for (const dimension of ["width", "height"] as const) {
+              const expected = reference.elements[index]![dimension] * result.scale;
+              const allowed = dimension === "width" && element.text ? 1 + 0.05 * expected : 1;
+              if (Math.abs(element[dimension] - expected) > allowed)
+                off.push(`${element.name} ${dimension} ${element[dimension].toFixed(2)} vs ${expected.toFixed(2)}`);
+            }
+          expect(off, where).toEqual([]);
           for (const [index, button] of result.buttons.entries())
             for (const [property, value] of Object.entries(button)) {
               expect(
