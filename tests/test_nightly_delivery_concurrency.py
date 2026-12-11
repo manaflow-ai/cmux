@@ -11,15 +11,23 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+ROUTER = ROOT / "scripts" / "ci" / "pr_router.json"
+
+
 def pull_request_check(path: Path) -> bool:
     """A workflow that runs only on pull requests (and by hand) checks a change and delivers nothing, so a newer
-    push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree."""
+    push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree. A
+    pr-router.yml callee (scripts/ci/pr_router.json) started only by the router and by hand is one too."""
+    import json
     import yaml
 
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     on = document.get("on", document.get(True))
     triggers = set(on) if isinstance(on, dict) else set([on] if isinstance(on, str) else on or [])
-    return "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}
+    if "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}:
+        return True
+    callees = json.loads(ROUTER.read_text(encoding="utf-8"))["callees"]
+    return path.name in callees and triggers <= {"workflow_call", "workflow_dispatch"}
 
 
 def delivery_workflows() -> list[Path]:
