@@ -246,7 +246,7 @@ extension Workspace {
             }
             customTitle = nil
             customTitleSource = nil
-            self.title = processTitle
+            applyAutomaticTitle(processTitle)
         } else {
             sidebarProcessTitleObservation.cancelPendingProcessTitleChange()
             customTitle = trimmed
