@@ -129,15 +129,45 @@ def jobs_with_a_full_checkout(root: Path = ROOT) -> set[tuple[str, str]]:
     return found
 
 
+OVERLAY_DIR = "scripts/ci"
+
+
+def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
+    """(workflow, job) for each job that lays the ci-infra overlay over scripts/ci (RFD 0284): there
+    scripts/ci holds cmux-infra's ci-stable copy, whose files can import a module this repository no
+    longer tracks (#80529: ci-stable pr_router.py and self_edit_sweep.py import pr_merge_diff.py)."""
+    found = set()
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        doc = sparse_imports._load_workflow(path)
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        for job_id, job in (jobs or {}).items():
+            for step in (job or {}).get("steps") or []:
+                options = (step.get("with") or {}) if isinstance(step, dict) else {}
+                if (str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                        and str(options.get("path") or "").strip("/") == OVERLAY_DIR):
+                    found.add((path.name, str(job_id)))
+    return found
+
+
+def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
+    """The files under scripts/ci the run scripts reach, as they sit on disk: the overlay ships them."""
+    return frozenset(dep for script in run if (root / script).is_file()
+                     for dep in static_refs(script, root)
+                     if dep.startswith(OVERLAY_DIR + "/") and (root / dep).is_file())
+
+
 def workflow_sets(root: Path = ROOT):
     """(label, files, run) for each non-cone sparse checkout in this repo's workflows."""
     full = jobs_with_a_full_checkout(root)
+    overlay = jobs_with_the_overlay(root)
     for workflow, job, step, entries in sparse_imports.non_cone_sparse_steps(root):
         if (workflow, job) in full:
             continue
         files = materialized(tuple(entries), False, root)
         run = [e.lstrip("/") for e in entries
                if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
+        if (workflow, job) in overlay:
+            files = files | overlay_supplied(run, root)
         yield f"{workflow} {job} {step}", files, run
 
 
@@ -310,7 +340,9 @@ def missing_deps(entries: list[str], root: Path = ROOT) -> list[str]:
     deps = set()
     for script in run:
         if (root / script).is_file():
-            deps.update(dep for dep in static_refs(script, root) if dep not in files)
+            # Only a tracked file can join a sparse list; an untracked one on disk came from the overlay.
+            deps.update(dep for dep in static_refs(script, root)
+                        if dep not in files and dep in tracked_files(root))
     return sorted(deps)
 
 
