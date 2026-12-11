@@ -1894,7 +1894,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Remove the temporary Cargo dependency snapshot
-        if: ${{ always() && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        if: ${{ always() && steps.stored.outputs.hit != 'true' && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
         continue-on-error: true
         timeout-minutes: 2
         env:
