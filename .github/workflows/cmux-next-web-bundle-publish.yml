@@ -196,7 +196,7 @@ jobs:
             /cmux-tui/crates/*/spec/
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!inputs.pr && !inputs.ref && format('{0}', vars.NEXT_WEB_BUNDLE_SPARSE) != '0'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -248,7 +248,7 @@ jobs:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.pr || inputs.ref"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -351,7 +351,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -396,7 +396,7 @@ jobs:
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -439,7 +439,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.key.outputs.published != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -516,7 +516,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != ''"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -662,7 +662,7 @@ jobs:
             /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -675,7 +675,7 @@ jobs:
       - uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -802,7 +802,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.build.outputs.published != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -873,7 +873,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.cas.result == 'success'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -940,7 +940,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'push'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -974,7 +974,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!inputs.pr && !inputs.ref"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1072,7 +1072,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.pr || inputs.ref || needs.build.outputs.merged_pr"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

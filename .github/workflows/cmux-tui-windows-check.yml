@@ -250,7 +250,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -297,7 +297,7 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -323,7 +323,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -393,7 +393,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -443,7 +443,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && steps.tree.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -474,7 +474,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled() && steps.tree.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

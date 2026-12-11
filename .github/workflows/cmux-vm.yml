@@ -317,7 +317,7 @@ jobs:
           done <<< "$runs"
           full "no earlier passed check on the same code"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -335,7 +335,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -567,7 +567,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -586,7 +586,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -662,7 +662,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -681,7 +681,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -750,7 +750,7 @@ jobs:
         run: bash scripts/cmux-next/cloud-journey-ci.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -802,7 +802,7 @@ jobs:
           echo "$line" | sudo tee -a /etc/hosts
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -894,7 +894,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -913,7 +913,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1007,7 +1007,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1026,7 +1026,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1090,7 +1090,7 @@ jobs:
         run: bash scripts/cmux-next/cloud-journey-ci.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1142,7 +1142,7 @@ jobs:
           echo "$line" | sudo tee -a /etc/hosts
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "always() && steps.gate.outputs.enabled == 'true' && steps.deploy.outcome != 'skipped'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1227,7 +1227,7 @@ jobs:
             Packages/macOS/CmuxNext/Sources/CmuxNextCloudCredentials
             tests/fixtures/model-stub
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1245,7 +1245,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1373,7 +1373,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1392,7 +1392,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1428,7 +1428,7 @@ jobs:
           echo "$line" | sudo tee -a /etc/hosts
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.gate.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1524,7 +1524,7 @@ jobs:
           ref: refs/heads/feat-cmux-next
           fetch-depth: 50
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1543,7 +1543,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.deploy-mode.outputs.enabled == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1871,7 +1871,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1889,7 +1889,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1953,7 +1953,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1971,7 +1971,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2022,7 +2022,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2040,7 +2040,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2108,7 +2108,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2126,7 +2126,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2210,7 +2210,7 @@ jobs:
             /*
             !/cmux-next-ios/verify/
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2228,7 +2228,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2326,7 +2326,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2344,7 +2344,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2403,7 +2403,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2421,7 +2421,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2488,7 +2488,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2506,7 +2506,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2569,7 +2569,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2587,7 +2587,7 @@ jobs:
         working-directory: .
         run: bash "$GITHUB_WORKSPACE/scripts/ci/job-own-home.sh"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

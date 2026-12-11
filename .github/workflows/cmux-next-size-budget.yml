@@ -168,7 +168,7 @@ jobs:
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -208,7 +208,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.plan.outputs.web == 'true' && steps.plan.outputs.base_key != '' && (vars.CMUX_SIZE_BUDGET_BASE_FROM_R2 || '1') != '0'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -286,7 +286,7 @@ jobs:
             /Packages/macOS/CmuxNext/Sources/**/*.xcstrings
             /.gitmodules
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -319,7 +319,7 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -360,7 +360,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.published.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -383,7 +383,7 @@ jobs:
         with:
           node-version-file: .build/node-pin/.node-version
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -425,7 +425,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -461,7 +461,7 @@ jobs:
           path: ${{ runner.temp }}/web
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.web_bundle_key != ''"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -485,7 +485,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.web-bundle-run.outputs.hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -522,7 +522,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.web-bundle-run.outputs.hit != 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -721,7 +721,7 @@ jobs:
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

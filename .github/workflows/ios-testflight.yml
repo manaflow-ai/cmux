@@ -467,7 +467,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.decide.outputs.should_build == 'true' && github.event_name == 'schedule' && steps.decide.outputs.variant == 'internal' && steps.decide.outputs.last_uploaded_sha != ''"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -603,7 +603,7 @@ jobs:
         run: ./ios/scripts/fetch-testflight-notes-history.sh "$LAST_UPLOADED_SHA"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -651,7 +651,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.ghosttykit_prebuilt.outputs.available != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -874,7 +874,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(vars.IOS_UPLOAD_COMPILATION_CACHE || '1') != '0'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -898,7 +898,7 @@ jobs:
             xcode-compilation-ios-testflight-${{ steps.distribution.outputs.bundle_id }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.ios-compilation-cache-key.outputs.toolchain }}-
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1362,7 +1362,7 @@ jobs:
           path: source-archive
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

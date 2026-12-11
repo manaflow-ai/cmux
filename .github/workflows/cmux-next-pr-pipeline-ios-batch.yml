@@ -110,7 +110,7 @@ jobs:
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -124,7 +124,7 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -269,7 +269,7 @@ jobs:
       - name: Drop untracked leftovers (self-hosted reused workspace)
         run: git clean -ffd
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -334,7 +334,7 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.routed.outputs.yes == '1'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -386,7 +386,7 @@ jobs:
           if-no-files-found: error
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.upload.outcome == 'success'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -407,7 +407,7 @@ jobs:
         run: bash scripts/ci/kit_sim_fleet.sh reach
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.reach.outputs.reach == 'yes'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

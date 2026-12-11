@@ -185,7 +185,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event.pull_request.head.repo.full_name == github.repository"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -217,7 +217,7 @@ jobs:
           CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

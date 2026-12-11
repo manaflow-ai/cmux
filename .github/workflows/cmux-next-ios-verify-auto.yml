@@ -410,7 +410,7 @@ jobs:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.resolve.outputs.go == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -456,7 +456,7 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.proved.outputs.go == 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -852,7 +852,7 @@ jobs:
             scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -871,7 +871,7 @@ jobs:
         run: python3 main-floor/scripts/ci/job_token_floor.py cmux-next-ios-verify-auto/requeue
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.job-floor.outputs.held != 'true'"
-        timeout-minutes: 2
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
