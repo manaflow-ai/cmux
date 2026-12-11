@@ -75,23 +75,105 @@ final class ChatInstantSendUITests: XCTestCase {
     }
 
     /// The Mac refuses the message: it was shown at once, then leaves the transcript and is back in
-    /// the composer to send again.
-    @MainActor func testARefusedMessageComesBackToTheComposer() {
-        let app = launch("dark", history: true, refuses: true, delay: 4)
+    /// the composer; sent again from there it goes, once.
+    @MainActor func testARefusedMessageComesBackToTheComposerAndGoesWhenSentAgain() {
+        failedThenRetried(echo: "refuse", name: "refused")
+    }
+
+    /// The link is down and does not come back in time: the message waits in the transcript
+    /// ("Waiting for <Mac>…"), then comes back to the composer with its text; sent again, it goes.
+    @MainActor func testAMessageThatTimesOutComesBackAndGoesWhenSentAgain() {
+        failedThenRetried(echo: "timeout", name: "timeout")
+    }
+
+    @MainActor private func failedThenRetried(echo: String, name: String) {
+        let app = launch("dark", history: true, echo: echo, delay: 4)
         let field = composer(app)
         focus(field, in: app)
         field.typeText("love y xoxo")
-        mark("refused: tap")
+        mark("\(name): tap")
         app.buttons["Send"].firstMatch.tap()
-        let message = app.staticTexts["love y xoxo"].firstMatch
-        XCTAssertTrue(message.waitForExistence(timeout: 2.5), "shown before the Mac answers\n\(app.debugDescription)")
-        attach(app, "refused-shown")
+        let messages = app.staticTexts.matching(NSPredicate(format: "label == %@", "love y xoxo"))
+        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: 2.5), "\(name): shown before the Mac answers\n\(app.debugDescription)")
+        if echo == "timeout" {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Waiting for")).firstMatch.waitForExistence(timeout: 2),
+                          "\(name): its working row says what it waits for\n\(app.debugDescription)")
+        }
+        attach(app, "\(name)-shown")
         let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "love y xoxo"), object: app.textViews["chat.composer.field"])
-        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 10), .completed, "the refused message is back in the composer\n\(app.debugDescription)")
-        XCTAssertTrue(message.waitForNonExistence(timeout: 2), "and gone from the transcript")
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 10), .completed, "\(name): the message is back in the composer\n\(app.debugDescription)")
+        XCTAssertTrue(messages.firstMatch.waitForNonExistence(timeout: 2), "\(name): and gone from the transcript")
         pause(1.5)
-        attach(app, "refused-returned")
-        attachTrace(app, "refused")
+        attach(app, "\(name)-returned")
+        // Retry: the text never left the phone; the same send goes now.
+        mark("\(name): retry")
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 3), "\(name): the returned draft can be sent\n\(app.debugDescription)")
+        send.tap()
+        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: 2.5), "\(name): shown again at once")
+        pause(5.5)
+        XCTAssertEqual(messages.count, 1, "\(name): in the chat once after the Mac recorded the retry\n\(app.debugDescription)")
+        attach(app, "\(name)-retried")
+        waitForTurnEnd(app)
+        XCTAssertEqual(messages.count, 1, "\(name): once when the turn ended")
+        app.terminate()
+    }
+
+    /// The link is down for 5 s: the message is in the transcript at once, waiting, and goes by
+    /// itself when the Mac is back, once.
+    @MainActor func testAMessageSentOfflineWaitsInTheTranscriptAndGoesWhenTheMacIsBack() {
+        let app = launch("dark", history: true, echo: "offline", delay: 5)
+        let field = composer(app)
+        focus(field, in: app)
+        field.typeText("how are u")
+        mark("offline: tap")
+        app.buttons["Send"].firstMatch.tap()
+        let messages = app.staticTexts.matching(NSPredicate(format: "label == %@", "how are u"))
+        let waiting = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Waiting for")).firstMatch
+        XCTAssertTrue(messages.firstMatch.waitForExistence(timeout: 2.5), "shown with no link\n\(app.debugDescription)")
+        XCTAssertTrue(waiting.waitForExistence(timeout: 2), "its working row says what it waits for\n\(app.debugDescription)")
+        XCTAssertEqual(messages.count, 1)
+        attach(app, "offline-waiting")
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 8), "the Mac is back: it went\n\(app.debugDescription)")
+        pause(1.0)
+        mark("offline: delivered")
+        XCTAssertEqual(messages.count, 1, "delivered once: one message\n\(app.debugDescription)")
+        attach(app, "offline-delivered")
+        waitForTurnEnd(app)
+        XCTAssertEqual(messages.count, 1, "once when the turn ended")
+        app.terminate()
+    }
+
+    /// What does not fly is still drawn where it goes: a message sent while a turn runs (a steer
+    /// or a queue row) and a message too long to fly (it folds).
+    @MainActor func testMessagesSentWhileATurnRunsAndLongMessagesStillShow() {
+        let app = launch("dark", history: true)
+        let field = composer(app)
+        send("test", in: app, field: field, name: "running-first")
+        // While its turn runs: the next message steers it or waits in the queue.
+        focus(field, in: app)
+        field.typeText("also the tests")
+        let sendButton = app.buttons["Send"].firstMatch
+        XCTAssertTrue(sendButton.waitForExistence(timeout: 3), "a draft can be sent while a turn runs\n\(app.debugDescription)")
+        sendButton.tap()
+        let steer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "also the tests"))
+        XCTAssertTrue(steer.firstMatch.waitForExistence(timeout: 3), "a message sent while a turn runs shows at once\n\(app.debugDescription)")
+        pause(1.5)
+        attach(app, "while-running")
+        waitForTurnEnd(app)
+        pause(1.0)
+        // Too long to fly: drawn where it rests, folded.
+        let long = (1...14).map { "line \($0) of a long message that will not fit on a dozen lines" }.joined(separator: " ")
+        focus(field, in: app)
+        field.typeText(long)
+        let sendLong = app.buttons["Send"].firstMatch
+        XCTAssertTrue(sendLong.waitForExistence(timeout: 3))
+        mark("long: tap")
+        sendLong.tap()
+        let shownLong = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "line 1 of a long message")).firstMatch
+        XCTAssertTrue(shownLong.waitForExistence(timeout: 3), "a long message shows at once\n\(app.debugDescription)")
+        pause(2.5)
+        attach(app, "long-message")
         app.terminate()
     }
 
@@ -152,13 +234,13 @@ final class ChatInstantSendUITests: XCTestCase {
         return field
     }
 
-    @MainActor private func launch(_ look: String, history: Bool, refuses: Bool = false, delay: Double = 1.5, trace: Bool = false, extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ look: String, history: Bool, echo: String? = nil, delay: Double = 1.5, trace: Bool = false, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_ECHO_DELAY"] = String(delay)
         if history { app.launchEnvironment["CMUX_MOBILE_ECHO_HISTORY"] = "1" }
-        if refuses { app.launchEnvironment["CMUX_MOBILE_ECHO"] = "refuse" }
+        if let echo { app.launchEnvironment["CMUX_MOBILE_ECHO"] = echo }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look,

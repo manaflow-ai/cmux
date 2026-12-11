@@ -17,6 +17,15 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 @MainActor
 @Observable
 public final class AcpmuxHub {
+    /// Where chats keep messages the Mac has not recorded yet across an app close (`PendingPromptStore`).
+    @ObservationIgnored public var pendingPrompts = PendingPromptStore()
+    /// How old a message kept across an app close may be and still go by itself when its chat
+    /// opens again; older, it comes back to the composer.
+    @ObservationIgnored public var pendingResendWindow: Duration = .seconds(300)
+    /// How long a message written to a live link may go unrecorded before its working row says
+    /// it waits for the Mac.
+    @ObservationIgnored public var unrecordedNoticeAfter: Duration = .seconds(15)
+
     /// The chats the watch reported, newest page first (`AcpmuxHub+SessionPages.swift`): ready
     /// with the first page, the rest read after it. At most ``AcpmuxSessionCap/limit`` of them
     /// (`AcpmuxHub+SessionCap.swift`): open, pinned and waiting chats, then the newest.
@@ -856,6 +865,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.sessionID = sessionID
         self.summary = summary
         records = AcpmuxRecords(sessionID: sessionID)
+        restoredPending = hub.pendingPrompts.load(pendingKey)
+        keptPending = restoredPending
         restoreKept()
         if hub.isReady { linkUp() }
     }
@@ -1048,6 +1059,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let id = UUID()
         continuations[id] = continuation
         readers += 1
+        // An earlier run's messages wait for a reader (one that comes back goes to its composer).
+        if attached, !restoredPending.isEmpty { Task { @MainActor [weak self] in self?.resumePending() } }
         if readers == 1 { hub?.openChatsChanged() }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -1242,8 +1255,23 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         do {
             let (connection, id) = try await hub.submit("session/prompt", params)
             Task { [weak self] in await self?.awaitPromptReply(prompt, connection: connection, id: id) }
+            noteUnrecorded(prompt.promptID)
         } catch {
             promptFailed(prompt, error, written: false)
+        }
+    }
+
+    /// A message written to a live link whose record has not come after `unrecordedNoticeAfter`:
+    /// its working row says it waits for the Mac. It is not taken back: the Mac may be slow, and a
+    /// link that died under it is found by the link itself (the message is then held and resent).
+    private func noteUnrecorded(_ promptID: String) {
+        let wait = hub?.unrecordedNoticeAfter ?? .seconds(15)
+        Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard let self, self.hub?.isReady == true,
+                  let prompt = self.shown.first(where: { $0.promptID == promptID }), prompt.asTurn else { return }
+            let row = AgentSessionEvent.startState(turnId: prompt.turnID, label: AgentStartCopy.waiting(self.summary.macName))
+            for continuation in self.continuations.values { continuation.yield(.batch([row])) }
         }
     }
 
@@ -1385,7 +1413,53 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         var turnID: String { AcpmuxSessionSource.shownTurnID(promptID) }
     }
 
-    private(set) var shown: [ShownPrompt] = []
+    private(set) var shown: [ShownPrompt] = [] {
+        didSet { keepPending() }
+    }
+
+    // MARK: Messages kept across an app close (PendingPromptStore)
+
+    /// Messages this chat sent in an earlier run of the app that the Mac had not recorded when it
+    /// closed, until `resumePending` has dealt with them.
+    private var restoredPending: [PendingPromptStore.Entry] = []
+    private var keptPending: [PendingPromptStore.Entry]?
+
+    /// The chat's key among the kept messages.
+    private var pendingKey: String { keptKey ?? "\(summary.macID)/\(sessionID)" }
+
+    /// Writes the messages still waiting for the Mac's record (the shown ones, and an earlier
+    /// run's not dealt with yet) when they changed.
+    private func keepPending() {
+        guard let hub else { return }
+        let entries = restoredPending + shown.filter { $0.attachments.isEmpty }.map {
+            PendingPromptStore.Entry(promptID: $0.promptID, text: $0.text, steer: $0.steers != nil, at: $0.at)
+        }
+        guard entries != (keptPending ?? []) || (keptPending == nil && !entries.isEmpty) else { return }
+        keptPending = entries
+        hub.pendingPrompts.save(pendingKey, entries)
+    }
+
+    /// The chat is caught up with the Mac and someone reads it: an earlier run's messages the Mac
+    /// never recorded go again (as resends, each under its id) or come back to the composer.
+    private func resumePending() {
+        guard attached, hasReaders, !restoredPending.isEmpty, let hub else { return }
+        let pending = restoredPending
+        restoredPending = []
+        let window = hub.pendingResendWindow
+        let limit = Double(window.components.seconds) + Double(window.components.attoseconds) / 1e18
+        for entry in pending {
+            // The Mac has it: its record is the message.
+            if replay.events.contains(where: { Self.promptID(of: $0) == entry.promptID }) { continue }
+            if Date().timeIntervalSince(entry.at) <= limit, hub.isReady {
+                log.notice("resending a message of \(self.sessionID, privacy: .public) the app closed under")
+                send(.prompt(text: entry.text, attachments: [], steer: entry.steer, promptID: entry.promptID, resend: true))
+            } else {
+                giveBack(text: entry.text, attachments: [], promptID: entry.promptID,
+                         reason: "Not sent: cmux closed before \(summary.macName) had this message. Send again.")
+            }
+        }
+        keepPending()
+    }
     /// Shown messages Stop gave back while their upload ran: never sent.
     private var stoppedPromptIDs: Set<String> = []
 
@@ -2483,6 +2557,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         attachTask = nil
         failures = 0
         attached = true
+        resumePending()
         // Its history is here: a later load of it reads "Loading chat…", not "Starting…".
         hub?.forgetStartedHere(sessionID)
         keptRestored = false

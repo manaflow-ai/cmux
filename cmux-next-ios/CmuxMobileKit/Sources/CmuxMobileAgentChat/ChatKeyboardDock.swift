@@ -197,6 +197,15 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// When the message whose scroll has not started yet was sent: the scroll starts with the layout
     /// pass that brings its row (a frame or two later) and is drawn where it would be by then.
     private var sendScrollFrom: CFTimeInterval?
+    /// Where the transcript rests for the message just sent (its offset), from the tap until the
+    /// list has the message's row: the transcript is put there in the tap's own frame, before the
+    /// row exists, and Core Animation scrolls to it (`startSendScroll`).
+    private var sendTarget: CGFloat?
+    private var sendTargetAt: CFTimeInterval = 0
+    /// The rows that scroll away over the top during the send's scroll, as drawn at the tap: the
+    /// list no longer draws them once the transcript is at its new offset.
+    private var sendScrollSnapshot: UIView?
+    private static let sendScrollKey = "send.scroll"
     /// How long before its first frame the running chase began (`ChatFollowChase.step`'s `late`).
     private var chaseLate: Double = 0
     /// Rows hidden while the flying copy stands in for them.
@@ -756,6 +765,22 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let target = bottomOffset.y
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
+        if let pinned = sendTarget {
+            // A message just sent: the transcript is already where the message rests. Its row comes
+            // a moment later (the store's change is a main-actor turn away); until then the content
+            // is shorter than that offset needs, and the offset holds.
+            if list.sentRowID != nil {
+                sendTarget = nil
+                stopChase()
+                #if DEBUG
+                noteMotion("sendscroll", detail: String(format: "row predicted=%.2f rests=%.2f", pinned, target))
+                #endif
+                return target
+            }
+            if CACurrentMediaTime() - sendTargetAt < 2 { return pinned }
+            sendTarget = nil
+            endSendScroll()
+        }
         let landsAtOnce = reducesMotion() || view.window == nil || CACurrentMediaTime() < landsAtOnceUntil
         if landsAtOnce, chase?.mode != .jump {
             stopChase()
@@ -932,7 +957,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// A sent message resting at the top of the view (room under its turn), or on its way there:
     /// the transcript does not ride the stack then.
     private var sendPins: Bool {
-        sendScrollFrom != nil || chase?.mode == .send || list.layout.sendRoom > 0.5
+        sendTarget != nil || sendScrollFrom != nil || chase?.mode == .send || list.layout.sendRoom > 0.5
     }
 
     func promptSent(_ sent: ChatSentPrompt) -> Bool {
@@ -967,6 +992,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let scale = max(1, window.screen.scale)
             flight.rest = sendRest(for: copy)
             copy.fly(from: origin, to: flight.rest, sentAt: sent.at, scale: scale)
+            // The scroll starts in the tap's frame too, on the flight's clock.
+            if let target = predictedSendOffset() {
+                sendScrollFrom = nil
+                startSendScroll(to: target, sentAt: sent.at)
+            }
         }
         sendFlight = flight
         let link = CADisplayLink(target: ChaseLinkTarget(self), selector: #selector(ChaseLinkTarget.sendTick(_:)))
@@ -978,6 +1008,74 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         noteMotion("send", detail: String(format: "copy=%d start=%.1f,%.1f", flight.copy == nil ? 0 : 1, flight.start.x, flight.start.y))
         #endif
         return true
+    }
+
+    /// The offset the transcript rests at once the message being sent has its row: the row's top
+    /// `ChatSendMotion.restGap` under the header, the layout's room under its turn
+    /// (`ChatTranscriptLayout.sendRoom`). The row is not there yet; it starts where the rows end
+    /// now plus the gap a turn's message keeps from the turn before it, which is the gap the
+    /// rows' end keeps now (`ChatTranscriptBuilder.trailingGap`, `promptGap`). Nil in a chat with
+    /// no rows (its first message rests where the chat starts: nothing scrolls) and when newer
+    /// turns wait on disk.
+    private func predictedSendOffset() -> CGFloat? {
+        let layout = list.layout
+        let height = layout.currentContentHeight
+        guard height > 0, layout.sentViewport > 0, !list.endsBeforeNewest, positionedInitially else { return nil }
+        let rowTop = height - layout.room.after - layout.sendRoom
+        return rowTop + layout.sentViewport - ChatSendMotion.restGap + pinnedBottom - view.bounds.height
+    }
+
+    /// Puts the transcript at `target` now and draws it getting there from where it was on the
+    /// send's spring (`ChatSendMotion.scrollResponse`, critically damped), timed from the tap.
+    /// Core Animation runs it, as it runs the flight: the frames the main thread misses while the
+    /// chat takes the new turn in are still drawn, and the scroll starts with the tap, not when
+    /// the message's row has been laid out.
+    private func startSendScroll(to target: CGFloat, sentAt: CFTimeInterval) {
+        endSendScroll()
+        let from = scrollView.contentOffset.y
+        let distance = target - from
+        sendTarget = target
+        sendTargetAt = sentAt
+        #if DEBUG
+        noteMotion("sendscroll", detail: String(format: "start %.2f->%.2f", from, target))
+        #endif
+        guard abs(distance) > 0.5 else { return }
+        if distance > 0 {
+            // What leaves over the top: the list draws only what its new offset shows.
+            let band = CGRect(x: 0, y: from, width: scrollView.bounds.width, height: min(distance, scrollView.bounds.height))
+            if let snapshot = scrollView.resizableSnapshotView(from: band, afterScreenUpdates: false, withCapInsets: .zero) {
+                snapshot.frame = band
+                snapshot.isUserInteractionEnabled = false
+                snapshot.isAccessibilityElement = false
+                scrollView.insertSubview(snapshot, at: 0)
+                sendScrollSnapshot = snapshot
+            }
+        }
+        UIView.performWithoutAnimation { place(target) }
+        lastOffsetY = scrollView.contentOffset.y
+        let omega = 2 * Double.pi / ChatSendMotion.scrollResponse
+        let spring = CASpringAnimation(keyPath: "bounds.origin.y")
+        spring.mass = 1
+        spring.stiffness = omega * omega
+        spring.damping = 2 * omega
+        spring.fromValue = -distance
+        spring.toValue = 0
+        spring.isAdditive = true
+        spring.duration = spring.settlingDuration
+        spring.beginTime = scrollView.layer.convertTime(sentAt, from: nil)
+        scrollView.layer.add(spring, forKey: Self.sendScrollKey)
+    }
+
+    /// The offset as drawn (the send's scroll draws it short of the offset it is going to).
+    private var drawnOffsetY: CGFloat {
+        guard scrollView.layer.animation(forKey: Self.sendScrollKey) != nil else { return scrollView.contentOffset.y }
+        return scrollView.layer.presentation()?.bounds.origin.y ?? scrollView.contentOffset.y
+    }
+
+    private func endSendScroll() {
+        scrollView.layer.removeAnimation(forKey: Self.sendScrollKey)
+        sendScrollSnapshot?.removeFromSuperview()
+        sendScrollSnapshot = nil
     }
 
     /// Where the sent message's text rests, window coordinates: `ChatSendMotion.restGap` under the
@@ -1029,16 +1127,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if ChatMotionLog.isOn {
                 let drawn = copy.drawn
                 let row = sendRowText(for: copy) ?? flight.rest
-                noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f",
+                noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f scroll=%.2f",
                                                        // The presentation values are of now, not of the frame being prepared.
                                                        CACurrentMediaTime() - flight.sent.at,
                                                        drawn.text.x, drawn.text.y, drawn.bubble, cell == nil ? 0 : 1,
-                                                       row.x - flight.rest.x, row.y - flight.rest.y))
+                                                       row.x - flight.rest.x, row.y - flight.rest.y, drawnOffsetY))
             }
             #endif
             // Landed: the flight's curves ended and the transcript is where the message rests (a
             // row that never came, a link that dropped it, ends it too).
-            let scrolled = chase?.mode != .send && sendScrollFrom == nil
+            let scrolled = chase?.mode != .send && sendScrollFrom == nil && sendTarget == nil
+                && abs(drawnOffsetY - scrollView.contentOffset.y) < 0.5
             if time >= ChatSendMotion.flightSeconds && (scrolled || time > 1.2) || time > 2 { endSendFlight() }
             return
         }
@@ -1065,6 +1164,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         sendLink?.invalidate()
         sendLink = nil
         list.hidesSentRow = false
+        if sendTarget == nil { endSendScroll() }
         if showing {
             for hidden in sendHidden.allObjects { hidden.contentView.alpha = 1 }
             if let row = list.sentRowID, let cell = list.cell(for: row) { cell.contentView.alpha = 1 }
@@ -1508,6 +1608,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     // MARK: Scrolling
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        // A finger takes the transcript from where the send's scroll has drawn it.
+        if sendTarget != nil || sendScrollSnapshot != nil || scrollView.layer.animation(forKey: Self.sendScrollKey) != nil {
+            let drawn = drawnOffsetY
+            sendTarget = nil
+            endSendScroll()
+            scrollView.contentOffset.y = drawn
+        }
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()

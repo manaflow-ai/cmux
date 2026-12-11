@@ -29,6 +29,20 @@ import Testing
         private var kept: [Data] = []
         private var _holds = false
         private var _refuses = false
+        private var _loses = false
+        private var _lost = 0
+        private var log: [String] = []
+        /// The link loses a prompt on its way: the Mac never has it and nothing answers.
+        var loses: Bool {
+            get { lock.withLock { _loses } }
+            set { lock.withLock { _loses = newValue } }
+        }
+        var lost: Int { lock.withLock { _lost } }
+        var running: Bool { lock.withLock { openTurn != nil } }
+        /// The session's log after `seq`, as an attach reads it.
+        func records(after: Int) -> (events: String, last: Int) {
+            lock.withLock { (log.dropFirst(after).joined(separator: ","), seq) }
+        }
         private var seq = 0
         private var turns = 0
         private var openTurn: String?
@@ -44,6 +58,7 @@ import Testing
 
         private func event(_ kind: String, _ msg: String) -> Data {
             seq += 1
+            log.append(#"{"sessionId":"s1","seq":\#(seq),"at":1700000000000,"dir":"mux","kind":"\#(kind)","msg":\#(msg)}"#)
             return Data(#"{"jsonrpc":"2.0","method":"_acpmux/event","params":{"sessionId":"s1","seq":\#(seq),"at":1700000000000,"dir":"mux","kind":"\#(kind)","msg":\#(msg)}}"#.utf8)
         }
 
@@ -51,6 +66,10 @@ import Testing
         /// the running turn.
         func prompted(_ prompt: Prompt) -> [Data] {
             lock.withLock {
+                if _loses {
+                    _lost += 1
+                    return []
+                }
                 // acpmux runs a prompt id once: a resend of one it has is not run again.
                 let known = _prompts.contains { $0.promptID == prompt.promptID }
                 _prompts.append(prompt)
@@ -97,7 +116,10 @@ import Testing
             case "_acpmux/watch":
                 return [reply(#"{"sessions":[{"sessionId":"s1","name":"lane","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)]
             case "_acpmux/attach":
-                return [reply(#"{"session":{"sessionId":"s1","status":"idle","pending":[]},"hasMore":false,"lastSeq":0,"events":[]}"#)]
+                let after = ((object["params"] as? [String: Any])?["afterSeq"] as? Int) ?? 0
+                let read = mac.records(after: after)
+                let status = mac.running ? "running" : "idle"
+                return [reply(#"{"session":{"sessionId":"s1","status":"\#(status)","pending":[]},"hasMore":false,"lastSeq":\#(read.last),"events":[\#(read.events)]}"#)]
             case "session/prompt":
                 if mac.refuses {
                     return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32000,"message":"Codex is signed out on mini."}}"#.utf8)]
@@ -116,9 +138,14 @@ import Testing
     static let summary = AgentSessionSummary(id: "s1", name: "lane", harness: "codex", agentName: "Codex",
                                              cwd: "/tmp/w", workspaceTitle: "w", macName: "mini")
 
-    func openChat(_ mac: Mac) async throws -> (AcpmuxHub, MockMacLink, AcpmuxSessionSource, AgentChatStore) {
+    /// - Parameter suite: where the hub keeps messages across an app close (a run of the app shares
+    ///   one; by default each chat opened here has its own, so no test reads another's).
+    func openChat(_ mac: Mac, suite: String = "instant-send-\(UUID().uuidString)",
+                  configure: (AcpmuxHub) -> Void = { _ in }) async throws -> (AcpmuxHub, MockMacLink, AcpmuxSessionSource, AgentChatStore) {
         let link = Self.link(mac)
         let hub = AcpmuxHub()
+        hub.pendingPrompts = PendingPromptStore(suite: suite)
+        configure(hub)
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         #expect(hub.isReady)
         let source = hub.source(sessionID: "s1", summary: Self.summary)
@@ -287,6 +314,113 @@ import Testing
         #expect(mac.prompts.dropFirst().allSatisfy { $0.resend })
         #expect(source.shown.isEmpty)
         #expect(store.returnedDraft == nil)
+    }
+
+    // MARK: Offline, never recorded, and the app closing under a message
+
+    @Test func aMessageSentWithTheLinkDownShowsWaitsAndGoesOnceWhenItIsBack() async throws {
+        let mac = Mac()
+        let (hub, link, source, store) = try await openChat(mac)
+        await hub.bind(nil)
+        await settle { !hub.isReady }
+        let promptID = try #require(store.send(prompt: "while offline"))
+        await settle { !store.turns.isEmpty }
+        let shownTurn = AcpmuxSessionSource.shownTurnID(promptID)
+        #expect(store.turns.map(\.prompt) == ["while offline"], "in the transcript at once, with no link")
+        #expect(store.startLabels[shownTurn] == "Waiting for mini…", "saying what it waits for")
+        #expect(mac.prompts.isEmpty)
+        #expect(hub.pendingPrompts.count == 1, "and on disk, in case the app closes")
+        await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
+        await settle { store.turns.first?.id == "t1" }
+        for _ in 0..<300 { await Task.yield() }
+        #expect(store.turns.map(\.id) == ["t1"])
+        #expect(mac.prompts.map(\.promptID) == [promptID], "delivered exactly once")
+        #expect(source.shown.isEmpty)
+        #expect(hub.pendingPrompts.count == 0, "the Mac's record ends the wait on disk too")
+    }
+
+    @Test func aMessageTheAppClosedUnderGoesOnceWhenItsChatOpensAgain() async throws {
+        let suite = "instant-send-\(UUID().uuidString)"
+        let mac = Mac()
+        mac.loses = true // the app is killed with the message on its way: the Mac never has it
+        let (first, _, _, firstStore) = try await openChat(mac, suite: suite)
+        let promptID = try #require(firstStore.send(prompt: "before the app closed"))
+        await settle { mac.lost == 1 }
+        #expect(PendingPromptStore(suite: suite).count == 1)
+        await first.bind(nil) // that run of the app is gone
+
+        mac.loses = false
+        let (hub, _, source, store) = try await openChat(mac, suite: suite)
+        defer { withExtendedLifetime(hub) {} }
+        await settle { store.turns.first?.id == "t1" }
+        for _ in 0..<300 { await Task.yield() }
+        #expect(store.turns.map(\.prompt) == ["before the app closed"], "its text is not lost with the app")
+        #expect(mac.prompts.map(\.promptID) == [promptID], "under the id it was sent with, once")
+        #expect(mac.prompts.first?.resend == true, "as a resend: the Mac checks its log before it runs it")
+        #expect(source.shown.isEmpty)
+        #expect(store.returnedDraft == nil)
+        #expect(PendingPromptStore(suite: suite).count == 0)
+    }
+
+    @Test func aMessageTheMacRecordedBeforeTheAppClosedIsNotSentAgain() async throws {
+        let suite = "instant-send-\(UUID().uuidString)"
+        let mac = Mac()
+        mac.holds = true // the Mac has it and wrote its record; the app closes before the record comes
+        let (first, _, _, firstStore) = try await openChat(mac, suite: suite)
+        let promptID = try #require(firstStore.send(prompt: "ran already"))
+        await settle { mac.prompts.count == 1 }
+        #expect(PendingPromptStore(suite: suite).count == 1)
+        await first.bind(nil)
+
+        let (hub, _, source, store) = try await openChat(mac, suite: suite)
+        defer { withExtendedLifetime(hub) {} }
+        await settle { store.turns.first?.id == "t1" }
+        for _ in 0..<500 { await Task.yield() }
+        #expect(store.turns.map(\.id) == ["t1"], "the Mac's record is the message: one turn")
+        #expect(store.turns.first?.promptID == promptID)
+        #expect(mac.prompts.count == 1, "not sent a second time")
+        #expect(source.shown.isEmpty)
+        #expect(PendingPromptStore(suite: suite).count == 0)
+    }
+
+    @Test func aMessageKeptTooLongComesBackToTheComposerInsteadOfRunning() async throws {
+        let suite = "instant-send-\(UUID().uuidString)"
+        let mac = Mac()
+        mac.loses = true
+        let (first, _, _, firstStore) = try await openChat(mac, suite: suite)
+        firstStore.send(prompt: "from hours ago")
+        await settle { mac.lost == 1 }
+        await first.bind(nil)
+
+        mac.loses = false
+        let (hub, _, _, store) = try await openChat(mac, suite: suite) { $0.pendingResendWindow = .zero }
+        defer { withExtendedLifetime(hub) {} }
+        await settle { store.returnedDraft != nil }
+        #expect(store.returnedDraft?.text == "from hours ago", "its text is back in the composer")
+        #expect(store.turns.isEmpty, "no agent turn starts from a message that old")
+        #expect(mac.prompts.isEmpty)
+        #expect(store.clientError?.contains("closed") == true, "saying why: \(store.clientError ?? "nil")")
+        #expect(PendingPromptStore(suite: suite).count == 0)
+    }
+
+    @Test func aMessageWhoseRecordIsLateSaysItWaitsAndIsNotTakenBack() async throws {
+        let mac = Mac()
+        mac.holds = true // written to a live link; the Mac's record does not come
+        let (hub, _, source, store) = try await openChat(mac) { $0.unrecordedNoticeAfter = .milliseconds(40) }
+        defer { withExtendedLifetime(hub) {} }
+        let promptID = try #require(store.send(prompt: "anyone there"))
+        let shownTurn = AcpmuxSessionSource.shownTurnID(promptID)
+        await settle { mac.prompts.count == 1 }
+        #expect(store.startLabels[shownTurn] == nil)
+        try await Task.sleep(for: .milliseconds(400))
+        await settle { store.startLabels[shownTurn] != nil }
+        #expect(store.startLabels[shownTurn] == "Waiting for mini…")
+        #expect(store.turns.map(\.prompt) == ["anyone there"], "still in the transcript")
+        #expect(store.returnedDraft == nil, "not taken back: the Mac may only be slow")
+        deliver(mac, source)
+        await settle { store.turns.first?.id == "t1" }
+        #expect(store.turns.map(\.id) == ["t1"])
+        #expect(mac.prompts.count == 1)
     }
 }
 

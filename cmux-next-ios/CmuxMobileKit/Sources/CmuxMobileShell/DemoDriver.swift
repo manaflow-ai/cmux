@@ -406,18 +406,21 @@ struct DemoDriver {
         case "instant-send":
             // A chat whose Mac records a message late (ChatInstantSendUITests): the message shows at
             // once, as on a live link (`AcpmuxSessionSource.show`), and the Mac's record takes its place
-            // `CMUX_MOBILE_ECHO_DELAY` seconds later (default 1.5), or, with `CMUX_MOBILE_ECHO=refuse`,
-            // the Mac refuses it and it comes back to the composer. `CMUX_MOBILE_ECHO_HISTORY=1`: a
-            // chat with turns already (else an empty one).
+            // `CMUX_MOBILE_ECHO_DELAY` seconds later (default 1.5). `CMUX_MOBILE_ECHO`: `refuse`, the
+            // Mac refuses the first send and it comes back to the composer (sent again, it goes);
+            // `offline`, the link is down for the delay (the message waits, "Waiting for <Mac>…");
+            // `timeout`, the link never comes back for the first send (it comes back to the
+            // composer; sent again, it goes). `CMUX_MOBILE_ECHO_HISTORY=1`: a chat with turns
+            // already (else an empty one).
             let environment = ProcessInfo.processInfo.environment
             let delay = Double(environment["CMUX_MOBILE_ECHO_DELAY"] ?? "") ?? 1.5
-            let refuses = environment["CMUX_MOBILE_ECHO"] == "refuse"
+            let mode = SlowEchoAgentSource.Mode(rawValue: environment["CMUX_MOBILE_ECHO"] ?? "") ?? .late
             let history = environment["CMUX_MOBILE_ECHO_HISTORY"] == "1"
             AgentSessionDirectory.shared.makeSource = { summary in
                 var summary = summary
                 summary.status = .idle
                 return SlowEchoAgentSource(inner: MockAgentSession(summary: summary, richFirstTurn: false, history: history),
-                                           delay: .seconds(delay), refuses: refuses)
+                                           delay: .seconds(delay), mode: mode)
             }
             shell.tab = .chief
             shell.chiefPath.append(AgentChatDestination(workspaceID: "ws-cmux", tabID: "t-claude"))
@@ -1728,16 +1731,22 @@ final class DelayedHistorySource: AgentSessionSource {
 final class SlowEchoAgentSource: AgentSessionSource {
     let inner: MockAgentSession
     let delay: Duration
-    let refuses: Bool
+    /// What the demo Mac does with a message (`CMUX_MOBILE_ECHO`).
+    enum Mode: String {
+        case late, refuse, offline, timeout
+    }
+    let mode: Mode
+    /// The first send failed already: the next one goes.
+    private var failedOnce = false
     private var out: AsyncStream<AgentSessionEvent>.Continuation?
     /// Shown messages the demo Mac has not recorded yet: prompt id to the shown turn's id.
     private var shown: [String: String] = [:]
     private var running = false
 
-    init(inner: MockAgentSession, delay: Duration, refuses: Bool) {
+    init(inner: MockAgentSession, delay: Duration, mode: Mode) {
         self.inner = inner
         self.delay = delay
-        self.refuses = refuses
+        self.mode = mode
     }
 
     var summary: AgentSessionSummary { inner.summary }
@@ -1783,21 +1792,26 @@ final class SlowEchoAgentSource: AgentSessionSource {
         }
         let held = "held-\(promptID)"
         shown[promptID] = held
+        let fails = (mode == .refuse || mode == .timeout) && !failedOnce
+        let waits = mode == .offline || (mode == .timeout && fails)
+        if fails { failedOnce = true }
+        let reason = mode == .refuse ? "Claude is signed out on Mac. Not sent."
+            : AgentChatStore.unreachableNotSentReason(macName: inner.summary.macName, seconds: 10)
         let now = Date()
         out?.yield(.batch([
             .userMessage(text: text, promptId: promptID, turnId: held, attachments: attachments, at: now),
             .turnStarted(turnId: held, at: now),
-            .startState(turnId: held, label: nil),
+            .startState(turnId: held, label: waits ? AgentStartCopy.waiting(inner.summary.macName) : nil),
         ]))
         Task { @MainActor [weak self] in
             guard let self else { return }
             // Demo only: stands in for the link's round trip to a slow Mac.
             try? await Task.sleep(for: self.delay)
-            if self.refuses {
+            if fails {
                 self.shown[promptID] = nil
                 self.out?.yield(.batch([
                     .startWithdrawn(turnId: held, promptIDs: [promptID]),
-                    .promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: "Claude is signed out on Mac. Not sent."),
+                    .promptNotSent(text: text, attachments: attachments, promptID: promptID, reason: reason),
                 ]))
             } else {
                 self.inner.send(intent)
