@@ -7315,7 +7315,12 @@ jobs:
           CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
-        run: bash scripts/ci/nightly-steps/prebuild-take.sh
+        # Why: docs/ci/nightly-workflow-notes/2026-12-11-take-on-the-runtime-token.md
+        uses: *a-github-script
+        with:
+          script: |
+            const run = require('child_process').spawnSync('bash', ['scripts/ci/nightly-steps/prebuild-take.sh'], {stdio: 'inherit'})
+            if (run.status !== 0) core.setFailed(`prebuild-take.sh exited ${run.status ?? run.signal}`)
       - *x14
       - name: Install the prebuilt app
         if: steps.nightly-product.outputs.hit == 'true' && !env.LEFT_SLOT
