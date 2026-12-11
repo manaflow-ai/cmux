@@ -40385,6 +40385,10 @@ export default {
                         cwd: preferredAgentHookResumeWorkingDirectory(kind: def.name, current: launchCommand, currentCwd: hookCwd, mapped: mapped),
                         launchCommand: resumeLaunchCommand,
                         transcriptPath: input.transcriptPath ?? mapped?.transcriptPath,
+                        // The live binding must carry the same observation the
+                        // store just recorded; a payload without a model keeps
+                        // the session's stored one. #69923
+                        observedModelName: observedHookModelName ?? mapped?.lastModelName,
                         telemetry: telemetry
                     )
                     if isCodexForkSession && !didPublishBinding {
@@ -40727,6 +40731,7 @@ export default {
                     cwd: preferredAgentHookResumeWorkingDirectory(kind: def.name, current: launchCommand, currentCwd: hookCwd, mapped: mapped),
                     launchCommand: resumeLaunchCommand,
                     transcriptPath: transcriptPathForStore,
+                    observedModelName: observedHookModelName ?? mapped?.lastModelName,
                     responseTimeout: def.name == "cursor" ? cursorCriticalTimeout() : nil,
                     deadline: cursorShellDeadline,
                     telemetry: telemetry
@@ -41266,6 +41271,7 @@ export default {
                     cwd: cwd,
                     launchCommand: resumeLaunchCommand,
                     transcriptPath: input.transcriptPath ?? mapped?.transcriptPath,
+                    observedModelName: observedHookModelName ?? mapped?.lastModelName,
                     responseTimeout: def.name == "cursor" ? cursorCriticalTimeout() : nil,
                     deadline: cursorShellDeadline,
                     telemetry: telemetry
