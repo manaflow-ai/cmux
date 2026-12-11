@@ -62,5 +62,48 @@ class TestRcUnsignedAppReceipt(unittest.TestCase):
         verify_receipt(arm, plan(), io.BytesIO(b"app"))
 
 
+
+class TestRcUnsignedReceiptCommand(unittest.TestCase):
+    def test_offline_verifier_checks_attempt_payload_and_schema(self):
+        import json
+        import subprocess
+        import sys
+        import tempfile
+
+        script = Path(__file__).resolve().parents[1] / "scripts/ci/rc_unsigned_app_receipt.py"
+        with tempfile.TemporaryDirectory() as folder:
+            payload, receipt = Path(folder) / "unsigned.tar.gz", Path(folder) / "receipt.json"
+            payload.write_bytes(b"fixture")
+            valid = make_receipt(plan(), SOURCE, "arm64", KEY, io.BytesIO(b"fixture"))
+            cmd = [sys.executable, str(script), "--ref", "refs/heads/rc/2.0.0", "--source-sha", SOURCE,
+                   "--run-id", "123", "--attempt", "2", "--arches", "arm64", "--tui-key", KEY,
+                   "--unsigned-tarball", str(payload), "--verify-receipt", str(receipt)]
+
+            def run(document, arguments=None):
+                receipt.write_text(document, encoding="utf-8")
+                return subprocess.run(arguments or cmd, cwd=folder, text=True, capture_output=True, timeout=5)
+
+            green = run(json.dumps(valid))
+            self.assertEqual(green.returncode, 0, green.stderr)
+            for name, document, diagnostic in (
+                ("wrong attempt", json.dumps(dict(valid, attempt="1")), "metadata or payload"),
+                ("wrong architecture", json.dumps(dict(valid, archs=["x86_64"])), "metadata or payload"),
+                ("wrong TUI tree", json.dumps(dict(valid, cmux_tui_key="f" * 40)), "metadata or payload"),
+                ("wrong schema type", json.dumps(dict(valid, schema=True)), "receipt schema"),
+                ("duplicate JSON field", json.dumps(valid)[:-1] + ', "schema": 1}', "duplicate checkpoint receipt field"),
+            ):
+                with self.subTest(name=name):
+                    result = run(document)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(diagnostic, result.stderr)
+            payload.write_bytes(b"tampered")
+            altered = run(json.dumps(valid))
+            self.assertNotEqual(altered.returncode, 0)
+            self.assertIn("metadata or payload", altered.stderr)
+            mixed = run(json.dumps(valid), cmd + ["--out", str(Path(folder) / "new.json")])
+            self.assertEqual(mixed.returncode, 2)
+            self.assertIn("cannot be combined", mixed.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

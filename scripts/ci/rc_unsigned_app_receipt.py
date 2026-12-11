@@ -55,20 +55,45 @@ def make_receipt(expected, checked_out_sha, actual_arches, bundled_key, unsigned
 
 
 def verify_receipt(receipt, expected, unsigned_tarball):
+    if not isinstance(receipt, dict) or type(receipt.get("schema")) is not int:
+        raise ValueError("invalid checkpoint receipt schema")
     if receipt != dict(expected, unsigned_tarball_sha256=payload_sha256(unsigned_tarball)):
         raise ValueError("checkpoint metadata or payload did not match")
+
+
+def unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate checkpoint receipt field: {key}")
+        result[key] = value
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("ref", "source-sha", "run-id", "attempt", "arches", "tui-key"):
         parser.add_argument(f"--{arg}", required=True)
-    for arg in ("app-executable", "tui-version", "unsigned-tarball", "out"):
-        parser.add_argument(f"--{arg}", type=Path, required=True)
+    parser.add_argument("--unsigned-tarball", type=Path, required=True)
+    parser.add_argument("--verify-receipt", type=Path,
+                        help="Verify metadata and bytes only; does not authenticate the producer or extract anything")
+    for arg in ("app-executable", "tui-version", "out"):
+        parser.add_argument(f"--{arg}", type=Path)
     args = parser.parse_args()
+    producer_args = (args.app_executable, args.tui_version, args.out)
+    if args.verify_receipt and any(producer_args):
+        parser.error("--verify-receipt cannot be combined with producer arguments")
+    if not args.verify_receipt and not all(producer_args):
+        parser.error("recording requires --app-executable, --tui-version and --out")
     try:
         expected = identity(args.ref, args.source_sha, args.run_id, args.attempt,
                             args.arches, args.tui_key)
+        if args.verify_receipt:
+            with args.verify_receipt.open(encoding="utf-8") as source:
+                receipt = json.load(source, object_pairs_hook=unique_json_object)
+            with args.unsigned_tarball.open("rb") as payload:
+                verify_receipt(receipt, expected, payload)
+            return
         checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
         slices = subprocess.check_output(["lipo", "-archs", str(args.app_executable)], text=True)
         keys = [line[4:] for line in args.tui_version.read_text().splitlines()
