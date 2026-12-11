@@ -366,6 +366,7 @@ impl Hub {
                 }
                 "inbox_removed" if own => removed = true,
                 "inbox_noticed" if names(&e.msg) => noticed = true,
+                "inbox_returned" if names(&e.msg) => noticed = false,
                 "inbox_answered" if names(&e.msg) => answer = answered_record(&e.msg).map(|a| a.1),
                 _ => {}
             }

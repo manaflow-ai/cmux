@@ -17,9 +17,16 @@ const DEDUPE_KINDS: &[&str] = &[
     "dequeued",
     "inbox",
     "inbox_noticed",
+    "inbox_returned",
     "inbox_answered",
     "inbox_removed",
 ];
+
+// Only these records are consumed by the prompt ledger through a turn-wide join. Shared
+// user_message, queued, and turn_started rows remain reachable through their prompt or digest
+// keys without making every steer in a shared turn part of a resend lookup.
+const TURN_JOIN_KINDS: &[&str] =
+    &["turn_stop_requested", "turn_result", "queue_declined", "queue_removed", "dequeued"];
 
 #[derive(Clone)]
 struct IndexedRecord {
@@ -46,6 +53,7 @@ pub(super) struct PromptDedupeIndex {
     records: HashMap<u64, IndexedRecord>,
     by_prompt: HashMap<String, Vec<u64>>,
     by_name: HashMap<String, Vec<u64>>,
+    by_notice: HashMap<String, Vec<u64>>,
     by_turn: HashMap<String, Vec<u64>>,
 }
 
@@ -64,13 +72,12 @@ impl PromptDedupeIndex {
             return;
         }
         let seq = record.seq;
-        if self.records.contains_key(&seq) {
-            return;
+        if let Some(previous) = self.records.remove(&seq) {
+            self.remove_keys(&previous);
         }
-        self.records.insert(
-            seq,
-            IndexedRecord { seq, kind: record.kind.clone(), msg: compact_message(record) },
-        );
+        let indexed =
+            IndexedRecord { seq, kind: record.kind.clone(), msg: compact_message(record) };
+        self.records.insert(seq, indexed);
         for key in ["promptId", "digestPromptId"] {
             if let Some(id) = record.msg.get(key).and_then(Value::as_str) {
                 self.by_prompt.entry(id.to_owned()).or_default().push(seq);
@@ -81,21 +88,60 @@ impl PromptDedupeIndex {
                 self.by_name.entry(id.to_owned()).or_default().push(seq);
             }
         }
+        if let Some(id) = record.msg.get("noticePromptId").and_then(Value::as_str) {
+            self.by_notice.entry(id.to_owned()).or_default().push(seq);
+        }
         for id in super::digest::inbox_digest::took(&record.msg) {
             self.by_name.entry(id).or_default().push(seq);
         }
-        for key in ["turnId", "joinedTurnId"] {
+        if TURN_JOIN_KINDS.contains(&record.kind.as_str())
+            && let Some(id) = record.msg.get("turnId").and_then(Value::as_str)
+        {
+            self.by_turn.entry(id.to_owned()).or_default().push(seq);
+        }
+        if record.kind == "dequeued"
+            && let Some(id) = record.msg.get("joinedTurnId").and_then(Value::as_str)
+        {
+            self.by_turn.entry(id.to_owned()).or_default().push(seq);
+        }
+    }
+
+    fn remove_keys(&mut self, record: &IndexedRecord) {
+        for key in ["promptId", "digestPromptId"] {
             if let Some(id) = record.msg.get(key).and_then(Value::as_str) {
-                self.by_turn.entry(id.to_owned()).or_default().push(seq);
+                remove_seq(&mut self.by_prompt, id, record.seq);
             }
+        }
+        if let Some(ids) = record.msg.get("promptIds").and_then(Value::as_array) {
+            for id in ids.iter().filter_map(Value::as_str) {
+                remove_seq(&mut self.by_name, id, record.seq);
+            }
+        }
+        if let Some(id) = record.msg.get("noticePromptId").and_then(Value::as_str) {
+            remove_seq(&mut self.by_notice, id, record.seq);
+        }
+        for id in super::digest::inbox_digest::took(&record.msg) {
+            remove_seq(&mut self.by_name, &id, record.seq);
+        }
+        if TURN_JOIN_KINDS.contains(&record.kind.as_str())
+            && let Some(id) = record.msg.get("turnId").and_then(Value::as_str)
+        {
+            remove_seq(&mut self.by_turn, id, record.seq);
+        }
+        if record.kind == "dequeued"
+            && let Some(id) = record.msg.get("joinedTurnId").and_then(Value::as_str)
+        {
+            remove_seq(&mut self.by_turn, id, record.seq);
         }
     }
 
     fn records_for(&self, prompt_id: &str, kinds: &[&str]) -> Vec<EventRecord> {
         let mut prompts = VecDeque::from([prompt_id.to_owned()]);
         let mut turns = VecDeque::new();
+        let mut notices = VecDeque::new();
         let mut seen_prompts = HashSet::new();
         let mut seen_turns = HashSet::new();
+        let mut seen_notices = HashSet::new();
         let mut selected = HashSet::new();
         let mut inspect = VecDeque::new();
 
@@ -109,12 +155,39 @@ impl PromptDedupeIndex {
             for seq in self.by_name.get(&id).into_iter().flatten() {
                 add_record(&mut selected, &mut inspect, *seq);
             }
-            self.expand_records(&mut inspect, &mut turns, &mut prompts, &mut seen_turns);
+            self.expand_records(
+                &mut inspect,
+                &mut turns,
+                &mut prompts,
+                &mut notices,
+                &mut seen_turns,
+            );
             while let Some(id) = turns.pop_front() {
                 for seq in self.by_turn.get(&id).into_iter().flatten() {
                     add_record(&mut selected, &mut inspect, *seq);
                 }
-                self.expand_records(&mut inspect, &mut turns, &mut prompts, &mut seen_turns);
+                self.expand_records(
+                    &mut inspect,
+                    &mut turns,
+                    &mut prompts,
+                    &mut notices,
+                    &mut seen_turns,
+                );
+            }
+            while let Some(notice_id) = notices.pop_front() {
+                if !seen_notices.insert(notice_id.clone()) {
+                    continue;
+                }
+                for seq in self.by_notice.get(&notice_id).into_iter().flatten() {
+                    add_record(&mut selected, &mut inspect, *seq);
+                }
+                self.expand_records(
+                    &mut inspect,
+                    &mut turns,
+                    &mut prompts,
+                    &mut notices,
+                    &mut seen_turns,
+                );
             }
         }
         let mut records: Vec<EventRecord> = selected
@@ -132,6 +205,7 @@ impl PromptDedupeIndex {
         inspect: &mut VecDeque<u64>,
         turns: &mut VecDeque<String>,
         prompts: &mut VecDeque<String>,
+        notices: &mut VecDeque<String>,
         seen_turns: &mut HashSet<String>,
     ) {
         while let Some(seq) = inspect.pop_front() {
@@ -146,6 +220,32 @@ impl PromptDedupeIndex {
             if let Some(id) = record.msg.get("digestPromptId").and_then(Value::as_str) {
                 prompts.push_back(id.to_owned());
             }
+            if let Some(id) = record.msg.get("noticePromptId").and_then(Value::as_str) {
+                notices.push_back(id.to_owned());
+            }
+        }
+    }
+
+    fn turn_result_seq(&self, turn_id: &str) -> Option<u64> {
+        self.by_turn.get(turn_id).and_then(|seqs| {
+            seqs.iter()
+                .rev()
+                .find(|seq| {
+                    self.records.get(seq).is_some_and(|record| record.kind == "turn_result")
+                })
+                .copied()
+        })
+    }
+
+    fn replace_after(&mut self, after: u64, records: &[EventRecord]) {
+        let replaced: Vec<u64> = self.records.keys().copied().filter(|seq| *seq > after).collect();
+        for seq in replaced {
+            if let Some(record) = self.records.remove(&seq) {
+                self.remove_keys(&record);
+            }
+        }
+        for record in records {
+            self.observe(record);
         }
     }
 }
@@ -156,21 +256,50 @@ fn add_record(selected: &mut HashSet<u64>, inspect: &mut VecDeque<u64>, seq: u64
     }
 }
 
+fn remove_seq(index: &mut HashMap<String, Vec<u64>>, key: &str, seq: u64) {
+    if let Some(seqs) = index.get_mut(key) {
+        seqs.retain(|candidate| *candidate != seq);
+        if seqs.is_empty() {
+            index.remove(key);
+        }
+    }
+}
+
 fn compact_message(record: &EventRecord) -> Value {
     let keys = match record.kind.as_str() {
-        "turn_result" => {
-            &["turnId", "status", "stopReason", super::open_delivery::RERUN_ON_RESEND][..]
-        }
+        "turn_result" => &[
+            "promptId",
+            "turnId",
+            "status",
+            "stopReason",
+            super::open_delivery::RERUN_ON_RESEND,
+            "code",
+            "error",
+            "errorText",
+            "data",
+            "errorKind",
+            "recovery",
+        ][..],
         "inbox" => &["promptId", "surgeHeld", "threadId"][..],
         "inbox_answered" => &["promptIds", "noticePromptId", "answer", "error"][..],
-        "inbox_noticed" => &["promptIds"][..],
-        "queue_declined" | "queue_removed" => &["turnId", "reason"][..],
+        "inbox_noticed" | "inbox_returned" => &["promptIds", "noticePromptId"][..],
+        "queue_declined" | "queue_removed" => &["promptId", "turnId", "reason"][..],
         "turn_stop_requested" => &["promptId", "turnId"][..],
         "dequeued" => &["promptId", "turnId", "joinedTurnId", "digestPromptId"][..],
         "queued" | "user_message" | "turn_started" => {
             &["promptId", "turnId", "requeued", "steer"][..]
         }
-        "prompt_refused" => &["promptId", "turnId"][..],
+        "prompt_refused" => &[
+            "promptId",
+            "turnId",
+            "status",
+            "code",
+            "error",
+            "errorText",
+            "data",
+            "errorKind",
+            "recovery",
+        ][..],
         "inbox_removed" => &["promptId"][..],
         _ => &[][..],
     };
@@ -213,6 +342,32 @@ impl Hub {
         {
             index.observe(record);
         }
+    }
+
+    pub(super) fn sync_prompt_dedupe_after_restore(
+        &self,
+        session: &Session,
+        after: u64,
+        records: &[EventRecord],
+    ) {
+        if let Some(index) = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
+        {
+            index.replace_after(after, records);
+        }
+    }
+
+    pub(super) fn prompt_dedupe_stored_turn_result(
+        &self,
+        session: &Session,
+        turn_id: &str,
+    ) -> Option<Option<Value>> {
+        self.load_prompt_dedupe_index(session);
+        let mut guard = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner());
+        let index = guard.as_mut()?;
+        let result = index
+            .turn_result_seq(turn_id)
+            .and_then(|seq| index.records.get(&seq).map(|record| record.msg.clone()));
+        Some(result)
     }
 
     pub(super) fn prompt_dedupe_records(
