@@ -395,10 +395,11 @@ public indirect enum ClassicSessionLayout: Decodable, Sendable, Equatable {
     public func keeping(_ keep: (ClassicSessionTab) -> Bool) -> ClassicSessionLayout? {
         switch self {
         case .pane(let pane):
-            let kept = pane.tabs.indices.filter { keep(pane.tabs[$0]) }
-            let tabs = kept.map { pane.tabs[$0] }
+            let kept = pane.tabs.enumerated().filter { keep($0.element) }
+            let tabs = kept.map(\.element)
             guard !tabs.isEmpty else { return nil }
-            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: kept.firstIndex(of: pane.selectedTab) ?? 0))
+            let selectedTab = kept.firstIndex { $0.offset == pane.selectedTab } ?? 0
+            return .pane(ClassicSessionPane(tabs: tabs, selectedTab: selectedTab))
         case .split(let orientation, let ratio, let first, let second):
             switch (first.keeping(keep), second.keeping(keep)) {
             case (let a?, let b?): return .split(orientation: orientation, ratio: ratio, first: a, second: b)
