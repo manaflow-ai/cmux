@@ -95,6 +95,102 @@ def test_nightly_workflows_have_every_started_script_checked_out():
     assert not bad, bad
 
 
+def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/there.sh").write_text("#!/bin/bash\n")
+    body = "jobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/gone\n      - run: bash scripts/ci/{}\n"
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("gone.sh"))
+    found = lint.sibling_findings(d, d / ".github/workflows/nightly.yml")
+    assert {f["rule"] for f in found} == {"script-missing", "action-missing"}, found
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("there.sh"))
+    assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
+
+
+def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
+    bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
+    assert not bad, bad
+
+
+def test_comment_and_quoted_text_are_not_script_invocations():
+    # cmux-tui-artifacts.yml tree-preflight mentions (scripts/release/cut-rc.sh) in a # comment and
+    # inside a double-quoted echo "::error::..." string; neither executes the script.
+    w = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w["jobs"]["j"]["steps"][-1] = {
+        "name": "Advise",
+        "run": (
+            "# Cut with (scripts/release/cut-rc.sh makes one)\n"
+            'echo "::error::cut with (scripts/release/cut-rc.sh)"\n'
+            "echo 'hint: (scripts/release/cut-rc.sh)'\n"
+        ),
+    }
+    found = lint.lint(w, ROOT, None)
+    assert not any(f["rule"] in {"script-not-checked-out", "script-missing"} for f in found), found
+
+    # Command substitutions inside double quotes and directly quoted script paths still count.
+    w_exec = decide("/scripts/ci/nightly-steps/decide.cjs\n")
+    w_exec["jobs"]["j"]["steps"][-1] = {
+        "name": "Exec",
+        "run": (
+            'out="$(bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh)"\n'
+            'bash "scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh"\n'
+        ),
+    }
+    exec_found = [f for f in lint.lint(w_exec, ROOT, None) if f["rule"] == "script-not-checked-out"]
+    assert len(exec_found) == 2, exec_found
+
+
+def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / ".github/workflows/callee.yml").write_text(
+        "on:\n  workflow_call:\n    outputs:\n      built:\n        value: ${{ jobs.b.outputs.built }}\n"
+        "jobs:\n  b:\n    runs-on: x\n    outputs:\n      built: true\n    steps:\n      - run: echo ok\n"
+    )
+    ok_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.built == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.built }}"}],
+            },
+        }
+    }
+    assert not [f for f in lint.lint(ok_wf, d, None) if f["rule"] == "output-undefined"]
+
+    bad_wf = {
+        "jobs": {
+            "call": {"uses": "./.github/workflows/callee.yml"},
+            "down": {
+                "needs": "call",
+                "if": "needs.call.outputs.nope == 'true'",
+                "runs-on": "x",
+                "steps": [{"run": "echo ${{ needs.call.outputs.also_nope }}"}],
+            },
+        }
+    }
+    bad = [f for f in lint.lint(bad_wf, d, None) if f["rule"] == "output-undefined"]
+    assert len(bad) == 2, bad
+
+
+
+def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
+    # 48816147688 spent three fetch attempts in safe_storage_keys.py after
+    # the preceding always() cleanup removed the mirror-borrowing .git.
+    workflow = lint.sim.load_yaml(ROOT / ".github/workflows/nightly.yml")
+    steps = workflow["jobs"]["decide"]["steps"]
+    guard, = (index for index, step in enumerate(steps) if step.get("id") == "saved-data")
+    cleanup, = (index for index, step in enumerate(steps)
+                if step.get("name") == "Drop the mirror-borrowing git store")
+    assert guard < cleanup, "the cookie/password guard needs the Git checkout for both revisions"
+    assert "always()" in steps[cleanup]["if"], "failed guard runs still need mirror cleanup"
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
