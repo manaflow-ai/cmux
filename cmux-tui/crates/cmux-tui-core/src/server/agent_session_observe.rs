@@ -45,5 +45,6 @@ pub(super) fn try_handle(
     let Some(socket) = sessions.socket() else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };
+    let socket = super::AcpmuxSocket::for_client(mux, client, socket);
     Some(attach(mux, client, id, socket, params, true, author, pinned, writer))
 }
