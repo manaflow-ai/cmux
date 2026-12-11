@@ -96,7 +96,9 @@ final class ChatInstantSendUITests: XCTestCase {
     }
 
     @MainActor private func threeSends(_ look: String, history: Bool) {
-        let app = launch(look, history: history)
+        // The app's motion trace reads the call stack on every scroll write, which costs frames:
+        // one run carries it (the flight's drawn frames); the others are judged by their video.
+        let app = launch(look, history: history, trace: look == "dark" && !history)
         let field = composer(app)
         attach(app, "\(look)-before")
         for (index, text) in ["test", "how are u", "love y xoxo"].enumerated() {
@@ -145,7 +147,7 @@ final class ChatInstantSendUITests: XCTestCase {
         return field
     }
 
-    @MainActor private func launch(_ look: String, history: Bool, refuses: Bool = false, delay: Double = 1.5, extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ look: String, history: Bool, refuses: Bool = false, delay: Double = 1.5, trace: Bool = false, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
@@ -156,7 +158,7 @@ final class ChatInstantSendUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmux-mobile-demo", "instant-send",
-                                "-devswitch.features.voice", "off", "-cmux-mobile-kbd-pin-trace"] + extra
+                                "-devswitch.features.voice", "off"] + (trace ? ["-cmux-mobile-kbd-pin-trace"] : []) + extra
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -180,7 +182,9 @@ final class ChatInstantSendUITests: XCTestCase {
     /// The app's motion trace (`-cmux-mobile-kbd-pin-trace`): every frame of each flight as drawn
     /// (`sendframe`), the transcript's scroll under it, the keyboard's notifications.
     @MainActor private func attachTrace(_ app: XCUIApplication, _ name: String) {
-        let line = app.staticTexts["debug.kbd-pin"].value as? String ?? ""
+        let probe = app.staticTexts["debug.kbd-pin"]
+        guard probe.exists else { return }
+        let line = probe.value as? String ?? ""
         guard let file = line.split(separator: " ").first(where: { $0.hasPrefix("file=") })?.dropFirst(5),
               let trace = try? String(contentsOfFile: String(file).replacingOccurrences(of: "%20", with: " "), encoding: .utf8) else {
             XCTContext.runActivity(named: "trace unreadable (\(line.prefix(200)))") { _ in }

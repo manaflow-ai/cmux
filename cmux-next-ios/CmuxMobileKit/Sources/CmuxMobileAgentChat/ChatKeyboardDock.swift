@@ -979,19 +979,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         return true
     }
 
-    /// Where the sent message's text rests, window coordinates: its row's place once the list
-    /// shows it, with the transcript at rest on it; until then, the top of the view (where a
-    /// message that starts a turn rests, room under it).
+    /// Where the sent message's text rests, window coordinates: `ChatSendMotion.restGap` under the
+    /// header, trailing side. That is where the layout's room puts a turn's opening message
+    /// (`ChatTranscriptLayout.sendRoom`) once the transcript's scroll to it ended; the row's place
+    /// at the tap is not it yet (the keyboard is still up, the scroll has not started).
     private func sendRest(for copy: ChatSendFlightView) -> CGPoint {
         let layout = list.layout
         let columnMaxX = layout.columnMinX + layout.columnWidth
-        var y = headerBottom + ChatSendMotion.restGap
-        if let row = list.sentRowID, let top = layout.top(of: row) {
-            y = top - bottomOffset.y
-        }
         let x = columnMaxX - 20 - ChatSendFlightView.padding.width - copy.textSize.width
-        let point = CGPoint(x: x, y: y + ChatSendFlightView.padding.height)
+        let point = CGPoint(x: x, y: headerBottom + ChatSendMotion.restGap + ChatSendFlightView.padding.height)
         return scrollView.superview.map { $0.convert(CGPoint(x: point.x + scrollView.frame.minX, y: point.y + scrollView.frame.minY), to: nil) } ?? point
+    }
+
+    /// Where the sent message's row draws its text now, window coordinates; nil before the list has the row.
+    private func sendRowText(for copy: ChatSendFlightView) -> CGPoint? {
+        guard let row = list.sentRowID, let top = list.layout.top(of: row) else { return nil }
+        let rest = sendRest(for: copy)
+        let y = top - bottomOffset.y + ChatSendFlightView.padding.height
+        let converted = scrollView.superview.map { $0.convert(CGPoint(x: 0, y: y + scrollView.frame.minY), to: nil).y } ?? y
+        return CGPoint(x: rest.x, y: converted)
     }
 
     /// Each display frame while a sent message flies: its copy moves on, and the real row stays
@@ -1021,7 +1027,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // recording's), and how far the row's own place is from where the copy lands.
             if ChatMotionLog.isOn {
                 let drawn = copy.drawn
-                let row = sendRest(for: copy)
+                let row = sendRowText(for: copy) ?? flight.rest
                 noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f",
                                                        // The presentation values are of now, not of the frame being prepared.
                                                        CACurrentMediaTime() - flight.sent.at,
