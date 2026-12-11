@@ -21,6 +21,9 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
     let isDefault: Bool
     /// An API-key route: no login folder, no sign-in or sign-out.
     let key: Bool
+    /// A Claude login's Keychain item (acpmux names it as Claude Code does): Settings reads it for
+    /// the login's plan usage, since acpmux never asks the keychain on its own (cx-hh0vu).
+    let keychainService: String?
 
     init?(_ value: JSONValue) {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let family = value["family"]?.stringValue else { return nil }
@@ -36,6 +39,7 @@ nonisolated struct SettingsProviderAccount: Equatable, Sendable {
         builtin = value["builtin"]?.boolValue ?? false
         isDefault = value["default"]?.boolValue ?? false
         key = value["key"]?.boolValue ?? false
+        keychainService = value["keychainService"]?.stringValue
     }
 
     /// The accounts of an `_acpmux/accounts` reply; nil when it carries no list.

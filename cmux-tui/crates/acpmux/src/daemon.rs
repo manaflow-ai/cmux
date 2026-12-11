@@ -132,7 +132,7 @@ pub(crate) mod provision;
 pub(crate) mod runtime_stall;
 #[cfg(unix)]
 mod socket_probe;
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_probe_tests;
 #[cfg(unix)]
 mod socket_rebind;
@@ -387,6 +387,19 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Record the held home before any startup write, and start its watcher immediately. The
     // watcher marks a replacement before the later startup and shutdown paths can write there.
     crate::config::hold_home();
+    // A start that gave it no output (stdout and stderr on /dev/null) writes `daemon.log` anyway,
+    // then the cap below holds for it too (`log_cap.rs`).
+    #[cfg(unix)]
+    match log_cap::adopt_discarded_output(
+        &home().join("daemon.log"),
+        &[libc::STDOUT_FILENO, libc::STDERR_FILENO],
+    ) {
+        Ok(true) => tracing::warn!(
+            "this daemon was started with its output discarded: it writes daemon.log"
+        ),
+        Ok(false) => {}
+        Err(e) => tracing::warn!("daemon.log could not take this daemon's discarded output: {e:#}"),
+    }
     // Its output file stays bounded: past the cap, this run starts a new one (`log_cap.rs`).
     #[cfg(unix)]
     match log_cap::rotate_at_start(&home().join("daemon.log"), log_cap::CAP) {
@@ -1093,10 +1106,13 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
-    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`).
+    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`). The hub's scope
+    // owns the task (its close cancels and joins it); it still ends with this function.
     #[cfg(unix)]
-    let _socket_probe =
-        AbortOnDrop(tokio::spawn(socket_probe::watch(socket_path())).abort_handle());
+    let socket_probe_task =
+        hub.scope.spawn_until_cancelled("socket probe", socket_probe::watch(socket_path()));
+    #[cfg(unix)]
+    let _socket_probe = AbortOnDrop(socket_probe_task.abort_handle());
     // The connections the previous daemon had accepted and handed over (`server/conn_handover.rs`):
     // served as the ones accepted above.
     #[cfg(unix)]

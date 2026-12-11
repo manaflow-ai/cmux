@@ -14,7 +14,7 @@
 # A push run's wait is the time before its first job was queued (from this attempt's start: run_started_at) plus
 # each started job's own queue time (created_at to started_at; a job is created when its needs end): its own decide
 # and resolve steps are not waiting. Counted from creation to this step, run 44893172356 of 89a0aaea (2026-11-21) read 6 min (1.4 min
-# of decide, 4.8 of "Build the tip while its tree publishes", in a group of its own: NIGHTLY_NEXT_ONE_JOB=on gives
+# of decide, 4.8 of "Build the tip while its tree publishes", in a group of its own: NIGHTLY_NEXT_ONE_JOB unset or on gives
 # every push run one), waited the whole YIELD_MINUTES for a promotion nothing asked for and built its commit 6 min late.
 # IN_SLOT=1: nightly-next-one's first step, once its group (nightly-next-one-push) admits it. A run that waited
 # YIELD_STALE_MINUTES or more at that slot (from resolve's end) is stale the same way, and one that leaves sets
@@ -33,7 +33,7 @@
 # refused or slow read is unknown, which keeps the slot and builds, as before.
 # Env: TIP_SHA, REPOSITORY, GH_TOKEN; LOOP_RETRY (nightly_next_loop_retry); SUPERSEDE_SKIP (vars.NIGHTLY_NEXT_SUPERSEDE_SKIP,
 # a push run leaves without waiting only with 1); YIELD_STALE_MINUTES (5), YIELD_MINUTES (6), YIELD_POLL_SECONDS (15);
-# GH_CALL_SECONDS (30, each gh call's bound).
+# GH_CALL_SECONDS (30, each gh call's bound); SAME_SHA_WAIT_MINUTES (30), SAME_SHA_POLL_SECONDS (60).
 set -euo pipefail
 export GH_BUDGET_WAIT_MAX_SECONDS=0
 here="$(dirname "${BASH_SOURCE[0]}")"
@@ -95,7 +95,37 @@ fi
 # the same commit holds the signer and publishes nothing new (e32a221ab, 517fad3d8 on 2026-12-07;
 # scripts/ci/nightly_next_same_sha_run.py; nightly_next_same_sha.py is the sha-only appcast proof since
 # cmux-infra#1777). Unread counts as not published: the run builds as before.
-if same="$(python3 "$here/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+# A run that is only building has not published: green here on its word alone hid run 48498576049's failure.
+# Its retries 48501260228 and 48505871953 of de443f6260e0 (2026-12-10 08:04Z, 08:34Z) read it building, ended
+# green with nothing built, and the owner failed at 09:04Z (its cmux-tui tree never published): the feed held
+# 5357e4a7e, three green runs and no publish. Off the signer (no IN_SLOT) this run now waits for the owner: the
+# feed holding the commit is a publish (green, below); the owner ending without one hands the build back to this
+# run (it builds its own commit); the owner still building after SAME_SHA_WAIT_MINUTES fails this run red with
+# that reason. A green nightly either published its commit or names the run that did.
+owner_published() { # <run id>: 0 published, 1 the owner ended without publishing; exits 1 past the bound
+  local deadline state
+  deadline=$(( $(date -u +%s) + ${SAME_SHA_WAIT_MINUTES:-30} * 60 ))
+  while :; do
+    if bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$TIP_SHA" 2>/dev/null; then return 0; fi
+    state="$(gh_bounded api "repos/$REPOSITORY/actions/runs/$1" --jq '"\(.status) \(.conclusion)"' 2>/dev/null || true)"
+    if [[ "$state" == completed\ * ]]; then
+      bash "$here/../timeout.sh" 6 python3 "$here/../nightly_next_same_sha.py" "$TIP_SHA" 2>/dev/null && return 0
+      echo "::notice title=Same commit, owner did not publish::run $1 ended ${state#completed } without publishing $TIP_SHA; this run builds it"
+      return 1
+    fi
+    if (( $(date -u +%s) >= deadline )); then
+      {
+        echo "### Same commit, not published"
+        echo "- run $1 was still building \`$TIP_SHA\` after ${SAME_SHA_WAIT_MINUTES:-30} min and the feed does not hold it; this run built nothing."
+      } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      echo "::error title=Same commit, not published::run $1 still building $TIP_SHA after ${SAME_SHA_WAIT_MINUTES:-30} min; the feed does not hold it and this run built nothing"
+      exit 1
+    fi
+    sleep "${SAME_SHA_POLL_SECONDS:-60}"
+  done
+}
+if same="$(python3 "$here/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)" &&
+    { [[ -n "${IN_SLOT:-}" || "${same% *}" != building ]] || owner_published "${same##* }"; }; then
   echo "superseded=true" >> "$GITHUB_OUTPUT"
   if [[ -n "${IN_SLOT:-}" ]]; then echo "LEFT_SLOT=1" >> "$GITHUB_ENV"; fi
   {
