@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 /// Static interface settings. `address` is virtual: it creates no system route.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// skew: strict local configuration: a misspelled WireGuard key must fail the start check, not be ignored
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StaticConfig {
     pub listen: SocketAddr,
@@ -19,6 +20,7 @@ pub struct StaticConfig {
 
 /// A peer's key, UDP endpoint and virtual service address. No private material.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+// skew: strict local configuration: a misspelled WireGuard key must fail the start check, not be ignored
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StaticPeer {
     pub public_key: String,
