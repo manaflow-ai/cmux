@@ -169,8 +169,8 @@
   color: var(--agent-muted);
   cursor: default;
   transition:
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 .acpmux-add-account-close:hover:not(:disabled) {
   background: var(--ds-surface-hover);
@@ -470,8 +470,8 @@
   font-size: var(--text-body, 13px);
   outline: none;
   transition:
-    box-shadow var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 .acpmux-add-account-inline input:not([type="radio"]) {
   height: 30px;
@@ -607,8 +607,8 @@
   font-size: var(--text-control, 13px);
   font-weight: 500;
   transition:
-    background-color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out),
-    color var(--cmux-motion-quick, 120ms) var(--cmux-ease-out, ease-out);
+    background-color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
 }
 .acpmux-add-account-inline .acpmux-add-account-footer .ui-button.ui-btn {
   height: var(--ds-control-row, 28px);
