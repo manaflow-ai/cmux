@@ -44,8 +44,13 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     /// a parent drawn below the top level starts folded, so a coordinator shows its lanes and each
     /// lane's own sessions wait in its roll-up until opened.
     public var foldsDeep: Bool
-    /// Hide agent-started workspaces by default. Blocked or selected workspaces still draw at the top level.
-    /// The parent chat's Subagents list includes them whether or not they are visible here.
+    /// Sessions started by agents stay out of the list (`sidebar.showAgentSessions` off, the default; Leo 2026-11-25
+    /// about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird"): a workspace with a
+    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the
+    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected).
+    /// Those draw as their own top-level rows, never nested under a parent (Leo 2026-11-27, of the sidebar: "the
+    /// subagent sessoins being hidden per workspace"): no ancestor comes back with them. The parent chat lists them
+    /// (Session Info's Subagents).
     public var hidesStarted: Bool
     /// The agent-started sessions that draw while `hidesStarted` hides the rest: the selected ones.
     public var keeps: Set<WorkspaceID>
