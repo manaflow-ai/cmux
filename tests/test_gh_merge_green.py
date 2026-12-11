@@ -3103,6 +3103,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                 "GH_FAKE_LOG": str(log),
                 "GH_MERGE_GREEN_NO_AUTO_UPDATE": "1",
                 "GH_MERGE_GREEN_TEST": "1",
+                "GH_MERGE_GREEN_BUSY_PAUSE": "0",
             })
             result = subprocess.run(
                 [str(helper), "example/repo#123", *merge_args],
@@ -3129,7 +3130,8 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                                               busy_once=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("cannot read", result.stderr)
-        self.assertEqual(sum(1 for call in calls if call.startswith("pr view")), 2)
+        self.assertTrue(calls[0].startswith("pr view"))
+        self.assertEqual(calls[0], calls[1])  # the refused read, then the same read again
         self.assertTrue(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):

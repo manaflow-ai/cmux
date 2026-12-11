@@ -206,10 +206,23 @@ tmp_files+=("$rate_limit_seen")
 # By path: bash 3.2 runs the ERR trap for a failing `command gh` even under `||`.
 gh_bin=$(type -P gh || true)
 gh_bin=${gh_bin:-/nonexistent/gh}
+# gh-quota refuses a call when both of the host's login slots stay busy for 10 s (it ran nothing). That is
+# a wait, not an unreadable PR: cmux#79487's merge refused "not green: cannot read" on it (2026-12-10).
+# Retry it with backoff (about 75 s in all) before the caller sees the failure.
+busy_pause=${GH_MERGE_GREEN_BUSY_PAUSE:-5}
 gh() {
-  local errors status=0
+  local errors status=0 tries=0
   errors=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-gh.XXXXXX")
-  "$gh_bin" "$@" 2>"$errors" || status=$?
+  while :; do
+    status=0
+    "$gh_bin" "$@" 2>"$errors" || status=$?
+    if [ "$status" -ne 0 ] && [ "$tries" -lt 4 ] && grep -Eq 'login request slots.*stayed busy' "$errors"; then
+      sleep $((busy_pause << tries))
+      tries=$((tries + 1))
+      continue
+    fi
+    break
+  done
   if [ "$status" -ne 0 ] && graphql_quota_error "$errors"; then
     printf 'gh %s %s\n' "${1:-}" "${2:-}" >>"$rate_limit_seen"
   fi
