@@ -485,9 +485,20 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # The refused names come from the fleet registry's owner "leo" entries (fleet_config.personal_hosts), so
+        # the test reads a registry of its own: a CI runner has none, and the guard must not depend on the host.
+        import fleet_config
+        with tempfile.TemporaryDirectory() as d:
+            registry = pathlib.Path(d) / "registry.json"
+            registry.write_text(json.dumps({"machines": {"personal-a": {"owner": "leo"}, "personal-b": {"owner": "leo"},
+                                                         "fleet-c": {"owner": "fleet"}}}))
+            personal = set(fleet_config.personal_hosts({"FLEET_REGISTRY": str(registry), "HOME": d}))
+        self.assertEqual(personal, {"personal-a", "personal-b"})
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", personal):
+            for bad in ("personal-a", "personal-b.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"fleet-c,{bad}")
+            self.assertEqual(ios_verify.workers_from("fleet-c"), ["fleet-c"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
