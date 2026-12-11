@@ -105,11 +105,28 @@ final class ChatScrollBench: NSObject {
     static var chaseTicks = 0
     static var chaseDtMs = 0.0
 
+    /// The follow chase since the last reported step (quiet steps count into the next one): its ticks,
+    /// those that drew more than one 60 Hz frame of time, and the largest step of each sort.
+    static var chaseLog = (ticks: 0, late: 0, worst: 0.0, worstLate: 0.0)
+
     static func noteChaseStep(_ step: CGFloat, seconds: Double) {
+        chaseLog.ticks += 1
+        chaseLog.worst = max(chaseLog.worst, abs(Double(step)))
+        if seconds > 0.025 {
+            chaseLog.late += 1
+            chaseLog.worstLate = max(chaseLog.worstLate, abs(Double(step)))
+        }
         guard tracesFollow else { return }
         chaseStep += step
         chaseTicks += 1
         chaseDtMs = max(chaseDtMs, seconds * 1000)
+    }
+
+    /// An exception no one catches (UIKit's assertions): its reason, as a line of the run's log.
+    static func logCrashes() {
+        NSSetUncaughtExceptionHandler { exception in
+            NSLog("%@", "CHATBENCH {\"crash\":\"\(exception.name.rawValue): \((exception.reason ?? "").prefix(600))\"}")
+        }
     }
 
     /// The `kinds` pass taps each kind of disclosure this many times (open and shut each count).
@@ -119,6 +136,7 @@ final class ChatScrollBench: NSObject {
     /// Once per launch: the first transcript shown.
     static func start(_ port: Port) {
         guard current == nil else { return }
+        logCrashes()
         let bench = ChatScrollBench(port: port)
         current = bench
         ChatFrameSampler.startIfRequested()
@@ -330,7 +348,7 @@ final class ChatScrollBench: NSObject {
         var counts: [String: Double] = [:]
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
-        var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
+        var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0, pinSeen = 0
         /// Following: frames the rows moved back down (and the most), frames by how far they moved
         /// (to 4 pt, to 12, to 40), the points they moved and the content grew, and the largest moves.
         var followBack = 0, followBackWorst = 0.0, followSmall = 0, followMid = 0, followLarge = 0
@@ -475,6 +493,9 @@ final class ChatScrollBench: NSObject {
     private var kindOpened: [(key: String, id: String)] = []
     private var kindTapped: Set<String> = []
     private var kindTapCounts: [String: Int] = [:]
+    private var kindSeen: [String: Int] = [:]
+    private var kindSeenIDs: Set<String> = []
+    private var kindSeenSaid: Set<String> = []
     private var kindWait: CFTimeInterval = 0
     private var kindDragging = false
     /// How far the lowest row both frames show moved this frame, following (`checkAnchors`).
@@ -764,14 +785,15 @@ final class ChatScrollBench: NSObject {
                 // Each kind of disclosure tapped open and shut `kindTaps` times, a `tap` line each: reading
                 // up the chat (a lone tool row, a group and an edit card are the steps under a finished
                 // turn's "Worked for" line), then following a turn that streams.
-                if index > 0 { steps += toNewest }
-                steps += [quiet("dragUp", .drag(velocity: -1.2 * screen / 0.8), 0.8), quiet("rest", .rest, 0.6)]
-                steps.append(Step(pass: name, name: "tapKindsAbove", drive: .tapKinds(stream: false), seconds: 150))
+                // The stream first: the turns it leaves are what the reader then goes up through.
                 steps += toNewest
                 steps.append(quiet("streamOn", .stream(on: true), 20))
                 steps += toNewest
-                steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: 110))
+                steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: 100))
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                steps += [quiet("rest", .rest, 4)] + toNewest
+                steps += [quiet("dragUp", .drag(velocity: -0.5 * screen / 0.5), 0.5), quiet("rest", .rest, 0.6)]
+                steps.append(Step(pass: name, name: "tapKindsAbove", drive: .tapKinds(stream: false), seconds: 130))
                 continue
             }
             if name == "foldturn" || name == "followfine" {
@@ -1242,6 +1264,7 @@ final class ChatScrollBench: NSObject {
             let pin = max(-scrollView.contentInset.top, height + scrollView.contentInset.bottom - scrollView.bounds.height)
             let off = Double(abs(offset - pin))
             stats.pinWorst = max(stats.pinWorst, off)
+            stats.pinSeen += 1
             if off > 2 { stats.pinFrames += 1 }
             // Further from the pin than a frame ago with nothing growing: the follow let it go.
             if abs(contentDelta) < 0.5, off - lastPinOff > 1 {
@@ -1673,6 +1696,15 @@ final class ChatScrollBench: NSObject {
                 kindWait = now
             }
             let when = stream ? "stream" : "above"
+            for row in rows where kindSeenIDs.insert(row.id).inserted {
+                kindSeen[when + " " + (list.row(row.id)?.costKind ?? "?"), default: 0] += 1
+            }
+            if done || elapsed >= step.seconds - 0.05, !kindSeenSaid.contains(when) {
+                kindSeenSaid.insert(when)
+                let line: [String: Any] = ["phase": "kindsSeen", "pass": "kinds", "step": step.name, "rows": kindSeen, "taps": kindTapCounts]
+                results.append(line)
+                emit(Self.line(line))
+            }
             let inner: Set<String> = ["tool", "group", "diff", "thought"]
             let wanted = Self.kindTaps
             if let tap = kindTap {
@@ -2386,9 +2418,10 @@ final class ChatScrollBench: NSObject {
                          "animPt": num(stats.counts["chat.shift.animPt"] ?? 0, 1), "streamPt": num(stats.counts["chat.shift.streamPt"] ?? 0, 1),
                          "checked": Int(stats.counts["chat.shift.checked"] ?? 0), "dropped": Int(stats.counts["chat.shift.dropped"] ?? 0),
                          "events": stats.truthEvents] as [String: Any]
-        if stats.followFrames > 0 {
+        if stats.followFrames > 0 || stats.pinSeen > 0 {
             let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
                                          "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters,
+                                         "pinFrames": stats.pinSeen,
                                          "leftPin": stats.pinLeft, "leftPinWorstPt": num(stats.pinLeftWorst, 1)]
             line["follow"] = follow
             var moves: [String: Any] = ["back": stats.followBack, "backWorstPt": num(stats.followBackWorst, 1), "to4": stats.followSmall,
@@ -2405,6 +2438,9 @@ final class ChatScrollBench: NSObject {
             line["followMoves"] = moves
             if !stats.pinTrace.isEmpty { line["pinTrace"] = ["bottom3": stats.pinTrace, "moved3": stats.moveTrace] as [String: Any] }
         }
+        line["chase"] = ["ticks": Self.chaseLog.ticks, "late": Self.chaseLog.late, "worstPt": num(Self.chaseLog.worst, 1),
+                         "worstLatePt": num(Self.chaseLog.worstLate, 1)] as [String: Any]
+        Self.chaseLog = (0, 0, 0, 0)
         line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
         var watches = false
         switch step.drive {

@@ -2047,11 +2047,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // A row measured taller pushes others out of the viewport; one measured shorter pulls others in.
         for _ in 0..<3 {
             let view = collectionView.bounds
+            let firstLine = view.minY + collectionView.adjustedContentInset.top
             var landed: [String: ChatTranscriptLayout.Item] = [:]
+            // Rows that start above the reader's first line: they take their heights upward.
+            var above: [String] = []
             for id in layout.ids(from: view.minY, to: view.maxY) where lateInList.contains(id) {
                 lateInList.remove(id)
                 guard let row = rows[id], var turn = shownTurns[row.turnID], turn.unready.contains(id),
                       let position = turn.ids.firstIndex(of: id) else { continue }
+                if let top = layout.top(of: id), top < firstLine - 0.5 { above.append(id) }
                 var item = turn.items[position]
                 if lookup.eligible(row), let native = lookup.layouts.makeNow(row, revision: item.revision, expanded: lookup.expanded(id)) {
                     item.estimate = native.height
@@ -2071,17 +2075,61 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
             guard !landed.isEmpty else { break }
             measured += landed.count
+            let aboveWas = above.reduce(CGFloat(0)) { $0 + (layout.height(of: $1) ?? 0) }
             var items = layout.items
             for at in items.indices {
                 if let item = landed[items[at].id] { items[at] = item }
             }
             layout.setItems(items)
             layout.invalidateLayout()
+            if !above.isEmpty, !surface.following {
+                let grew = above.reduce(CGFloat(0)) { $0 + (layout.height(of: $1) ?? 0) } - aboveWas
+                if abs(grew) > 0.25 { UIView.performWithoutAnimation { collectionView.contentOffset.y += grew } }
+            }
         }
         if measured > 0 {
             ChatPerfSignal.count("chat.seenRows", Double(measured))
             ChatPerfSignal.count("chat.seenMs", (CACurrentMediaTime() - start) * 1000)
         }
+    }
+
+    /// The rows of the turns that wait to go in get their heights now, for at most `seconds` (the
+    /// turns are about to be put in as they are, `steadyForcesWaiting`). Whether any was measured.
+    private func measureWaiting(seconds: Double = 0.08) -> Bool {
+        guard let steady, loaded else { return false }
+        let cellWidth = layout.columnWidth
+        guard cellWidth > 0, lookup.layouts.environment != nil else { return false }
+        let start = CACurrentMediaTime()
+        var measured = 0
+        for turnID in shownTurns.keys.sorted() where !committedTurns.contains(turnID) {
+            guard var turn = shownTurns[turnID], !turn.unready.isEmpty else { continue }
+            for position in turn.ids.indices {
+                let id = turn.ids[position]
+                guard turn.unready.contains(id), let row = rows[id], !streamsOffScreen(row) else { continue }
+                guard CACurrentMediaTime() - start < seconds else { break }
+                var item = turn.items[position]
+                if lookup.eligible(row), let native = lookup.layouts.makeNow(row, revision: item.revision, expanded: lookup.expanded(id)) {
+                    item.estimate = native.height
+                    item.exact = true
+                    steady.note(id, ChatSteadyHeights.State(revision: item.revision, fold: item.fold, hosted: false), height: native.height)
+                } else {
+                    let height = steady.measure(row, context: lookup.context, width: cellWidth)
+                    steady.note(id, ChatSteadyHeights.State(revision: item.revision, fold: item.fold, hosted: true), height: height)
+                    layout.seed(id, revision: item.revision, fold: item.fold, height: height, width: cellWidth)
+                    item.estimate = height
+                    item.exact = false
+                }
+                turn.items[position] = item
+                turn.unready.remove(id)
+                measured += 1
+            }
+            shownTurns[turnID] = turn
+        }
+        if measured > 0 {
+            ChatPerfSignal.count("chat.waitingRows", Double(measured))
+            ChatPerfSignal.count("chat.waitingMs", (CACurrentMediaTime() - start) * 1000)
+        }
+        return measured > 0
     }
 
     /// The reader's first row and where it is on screen, while `keepingReader` lays the rows out again.
@@ -3319,7 +3367,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #if DEBUG
         benchLate = Set(late)
         #endif
-        lateInList = Self.measuresSeen ? Set(late) : []
+        if Self.measuresSeen { lateInList.formUnion(late) }
         if !late.isEmpty { ChatPerfSignal.count("chat.lateRows", Double(late.count)) }
         if opens { ChatPerfSignal.count("chat.opens") }
         // The rest are measured ahead, nearest the list first: native rows off the main thread,
@@ -3393,6 +3441,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     #if DEBUG
                     ChatPerfSignal.event("chat.forced", "above \(self.steadyWaitingTurns) below \(self.steadyWaitingBelow) rows \(self.shownIDs.count)")
                     #endif
+                    // `chat.seenRows` at `measured`: the waiting turns' rows take their heights in this
+                    // frame and the turns go in in the next. Measured inside the reload that put them
+                    // in (`chat.lateRows` at `near`), one SwiftUI row (27 to 75 ms) and the reload's
+                    // new cells made one frame of 60 to 69 ms.
+                    if Self.measuresSeen, self.measureWaiting() {
+                        try? await Task.sleep(for: .milliseconds(16))
+                        guard !Task.isCancelled else { return }
+                    }
                 }
                 self.reload()
             }
@@ -3467,9 +3523,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func benchDisclosures() -> [(key: String, id: String, y: CGFloat)] {
         var out: [(key: String, id: String, y: CGFloat)] = []
         for id in visibleRowIDs {
-            guard let cell = cell(for: id) as? ChatNativeRowCell, !cell.isHidden else { continue }
-            for area in cell.benchHits {
-                if case .toggle(let key) = area.hit { out.append((key, id, cell.frame.minY + area.frame.minY)) }
+            guard let shown = cell(for: id), !shown.isHidden else { continue }
+            if let cell = shown as? ChatNativeRowCell {
+                for area in cell.benchHits {
+                    if case .toggle(let key) = area.hit { out.append((key, id, cell.frame.minY + area.frame.minY)) }
+                }
+            } else if let row = rows[id] {
+                // A SwiftUI row (a call that still runs, a row that is open): the disclosure its first line toggles.
+                switch row.kind {
+                case .tool(let call): out.append(("tool-\(call.id)", id, shown.frame.minY + 8))
+                case .toolGroup(let calls, _): out.append(("group-\(calls.first?.id ?? "")", id, shown.frame.minY + 8))
+                case .thought: out.append(("thought-\(row.id)", id, shown.frame.minY + 8))
+                default: break
+                }
             }
         }
         return out
