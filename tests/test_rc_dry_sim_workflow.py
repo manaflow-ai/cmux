@@ -53,6 +53,24 @@ class RcDrySimWorkflowTest(unittest.TestCase):
         ]
         self.assertIn("scripts/upload-sentry-dsyms.sh", sparse_lines)
 
+    def test_feat_cmux_next_sparse_checkout_includes_every_top_level_script(self) -> None:
+        # Run 48780882314 (2026-12-11): nightly.yml's build-nightly-app 'Select Xcode' runs
+        # ./scripts/select-ci-xcode.sh, which the list left out, so the simulator saw exit 127.
+        # nightly.yml and cmux-tui-artifacts.yml start many top-level scripts/*.sh and *.py
+        # (install-zig-ci.sh, sign-cmux-bundle.sh, prune_nightly_release_assets.py, ...);
+        # one file per line falls behind each new one, so the list takes them all.
+        step = _checkout_by_path(".rc-dry-tree")
+        self.assertIsNotNone(step, "expected actions/checkout step for .rc-dry-tree")
+        with_cfg = step.get("with") or {}
+        self.assertEqual(str(with_cfg.get("sparse-checkout-cone-mode")).lower(), "false")
+        sparse_lines = [
+            line.strip()
+            for line in str(with_cfg.get("sparse-checkout") or "").splitlines()
+            if line.strip()
+        ]
+        self.assertIn("scripts/*.sh", sparse_lines)
+        self.assertIn("scripts/*.py", sparse_lines)
+
     def test_checks_out_ci_infra_stable_overlay_and_passes_overlay_root(self) -> None:
         step = _checkout_by_path(".rc-dry-overlay")
         self.assertIsNotNone(step, "expected actions/checkout step for .rc-dry-overlay")
