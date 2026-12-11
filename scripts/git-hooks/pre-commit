@@ -75,6 +75,10 @@ CHILD_TOOLS = (
     "mktemp", "tail", "sleep", "sh", "bash", "node", "npm", "npx", "bun", "bunx", "rustup", "rustfmt",
     "cargo", "python3", "dirname", "basename", "readlink", "realpath", "uname", "chmod", "ln", "cp",
     "tr", "xargs", "touch", "wc", "date", "id", "which", "tar", "gzip",
+    # git runs it for a lazy fetch of a missing blob in a partial clone whose
+    # promisor is the lane-gh broker (lanegh::OWNER/REPO); stubbed, the fetch failed
+    # with the not-listed stub for git-remote-lanegh (2026-12-06).
+    "git-remote-lanegh",
 )
 # The stubs for every other name, the second entry of the PATH children get.
 NOT_LISTED = ".not-listed"

@@ -37,6 +37,8 @@ type Props =
       cloudRaw?: boolean;
       /// The machine row menu's chooser look.
       chooser?: MachineChooserLook;
+      /// The shipped row: no move offered (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
+      fixed?: boolean;
     }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
 
@@ -56,6 +58,7 @@ function Info({
   blocked,
   move,
   cloudRaw,
+  fixed,
   chooser,
 }: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
@@ -71,6 +74,7 @@ function Info({
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
         <EnvironmentSection
+          machineMoves={!fixed}
           summary={{
             sessionId: "hybrid-gallery",
             ...(cloudRaw
@@ -155,6 +159,24 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
   load: async () => Stage,
   variants: {
+    // https://github.com/manaflow-ai/cmux/issues/76198: moving a chat between this Mac and Cloud is off for now.
+    "machine-fixed-local": {
+      note: "Shipped: the row names this Mac and says This Mac at its end. No dropdown, no Runs On; Remote Control keeps its row.",
+      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local", noKeep: true, fixed: true },
+    },
+    "machine-fixed-cloud": {
+      note: "Shipped on a Cloud chat: the machine's name, Cloud at the row's end, its card (size, state) under it. No dropdown.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        cloudRaw: true,
+        fixed: true,
+      },
+    },
     // Leo, 2026-12-01: "cuz this area could also have the move to cloud/local we just have to make sure we have the state".
     "machine-moving": {
       note: "A move to Cloud under way: the row's end word says it (the chip's state), Cancel is in the row's menu, and no step line or card is drawn.",

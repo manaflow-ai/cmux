@@ -150,7 +150,11 @@ def verdict(text: str) -> dict:
 
 def app_buildable(plan: dict) -> bool:
     """Whether a fleet app build of the head covers every build reason in PLAN (the engine's --json plan): the same
-    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies."""
+    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies.
+    A plan that carries the engine's own answer (fleet_app, hot-verify.py plan) is decided by it, so the rule lives
+    in the engine once (cmux#78616: a Native/ helper source the engine builds, this copy refused)."""
+    if isinstance(plan.get("fleet_app"), bool):
+        return plan["fleet_app"] and plan.get("needs_build") is True
     build = plan.get("build")
     if not (isinstance(build, dict) and build and set(build) <= APP_BUILD_REASONS):
         return False
@@ -158,7 +162,8 @@ def app_buildable(plan: dict) -> bool:
     copy = (lambda path: path.endswith((".xcstrings", ".strings")))
     return all(isinstance(paths, list) and paths and all(isinstance(path, str) and (copy(path) if reason == "strings"
                                                                                     else swift(path)
-                                                                                    or bundled_resource(path))
+                                                                                    or bundled_resource(path)
+                                                                                    or helper_source(path))
                                                          for path in paths)
                for reason, paths in build.items())
 
@@ -168,6 +173,12 @@ def bundled_resource(path: str) -> bool:
     parts = path.split("/")
     return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+def helper_source(path: str) -> bool:
+    """hot-verify.py helper_source: source of a helper the complete app builds from Native/ (cmux#78616)."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("Native/") and not name.startswith(".") and not name.endswith(RESOURCE_NOT_DATA)
 
 
 def app_built(receipt: dict) -> bool:

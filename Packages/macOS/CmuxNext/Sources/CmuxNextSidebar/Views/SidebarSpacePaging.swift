@@ -89,6 +89,12 @@ import QuartzCore
     /// When a release sent the model a space to show (a switch or a new space), until the model shows it. Only then
     /// do the pages wait: before, the fingers catch the glide where it is (Lucas 2026-12-05: "losing focus").
     var sentAt: TimeInterval?
+    /// Finger velocity (pt/s) from a pull-to-create release, carried into the Create a Space slide-in.
+    var createVelocity: CGFloat = 0
+    /// True while a pull-to-create release is holding the band for Create a Space to take over.
+    var holdingCreate = false
+    /// Skips the list's own switch slide once when Create a Space is about to run its own slide-in transition.
+    var suppressNextSwitchSlide = false
     /// A sent space the model has not shown after this long no longer holds the pages.
     static let sentTimeout: TimeInterval = 1.5
     /// Why a gesture did or did not take the pages (`log stream --level debug --predicate 'category == "sidebar.spaceSwipe"'`).
@@ -134,9 +140,11 @@ import QuartzCore
         }
     }
 
-    /// `sidebar.showSpaces` off (the default, https://github.com/manaflow-ai/cmux/issues/48355): no swipe or
-    /// wheel pages to another space, so the list stays on the space the window shows.
-    var pagesSpaces: Bool { host.design.sidebarSections.showSpaces }
+    /// Swipes page spaces and the pull past the last space makes one, also with `sidebar.showSpaces` off (the
+    /// default, https://github.com/manaflow-ai/cmux/issues/48355): that setting hides the strip, not the gesture
+    /// (Lucas 2026-12-07: "we shouldn't show spaces by default on sidebar ... i cant scroll horizontally to create
+    /// spaces anymore").
+    var pagesSpaces: Bool { true }
 
     /// The fingers take the pages. A glide still running (a release's settle, or a turn the live list took over
     /// at the switch) is caught where it shows, so a swipe right after another one goes on from there: before, a swipe
@@ -160,6 +168,8 @@ import QuartzCore
         }
         let caught = gliding ? -shift(of: page) / width : 0
         gliding = false
+        createVelocity = 0
+        holdingCreate = false
         glideID += 1 // a caught glide's completion does nothing
         let pager = SpacePager(index: index, count: profiles.count, showing: caught)
         self.pager = pager
@@ -236,7 +246,7 @@ import QuartzCore
         let glide = Glide(response: Self.releaseResponse, velocity: velocity)
         let creates = pagesSpaces && pager.index == pager.count - 1 && createCue?.isFull == true
         let id = glideID
-        gliding = true
+        gliding = !creates
         if creates {
             hideCreateCue()
             glideChip(offset: 0, fill: 1, from: shown, glide) // the new space's dot comes in under it
@@ -245,21 +255,14 @@ import QuartzCore
             follower.activate()
         }
         if creates {
-            // The new space's rows push the old ones out from the side of the pull (`prepareSwitchSlide`, now or when
-            // the model's change arrives, whose slide takes the list from the band). Until then the band settles back.
+            // Hold the pulled band where the fingers left it until Create a Space takes over with a slide-in
+            // (or `settleCreate` / `expireSent` releases it if the create is refused or fails).
+            createVelocity = velocity
+            holdingCreate = true
             sentAt = ProcessInfo.processInfo.systemUptime
             Self.log.debug("release: new space")
             host.model.send(.newProfile)
             expireSent()
-            if slideOut == nil {
-                place(offset: 0, animated: glide) { [weak self] in
-                    guard let self, self.glideID == id else { return }
-                    self.gliding = false
-                    guard self.slideOut == nil, self.pager == nil, self.neighbor == nil else { return }
-                    self.releaseStill()
-                    self.host.clipsToBounds = false
-                }
-            }
             return
         }
         // A swipe that began before Spaces turned off settles back on its own page (no switch it would be refused).
@@ -309,9 +312,11 @@ import QuartzCore
     /// and wheel paging remain available. A switch from elsewhere (a dot click) while the fingers hold the pages, or
     /// while a turn's old rows still leave, ends the paging too: its pages show the space that was.
     func modelDidSwitch() {
+        let hadSent = sentAt != nil || holdingCreate
         sentAt = nil
+        holdingCreate = false
         guard let target = pendingTarget else {
-            if pager != nil || neighbor != nil || turnOut != nil { endPaging() }
+            if hadSent || pager != nil || neighbor != nil || turnOut != nil { endPaging() }
             return
         }
         if pager == nil, gliding, let neighbor, profiles.indices.contains(neighbor.index), profiles[neighbor.index] == target,
@@ -326,6 +331,9 @@ import QuartzCore
         samples = []
         pendingTarget = nil
         sentAt = nil
+        createVelocity = 0
+        holdingCreate = false
+        suppressNextSwitchSlide = false
         gliding = false
         turnOut?.removeFromSuperview()
         turnOut = nil

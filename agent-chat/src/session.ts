@@ -5,51 +5,37 @@ import { applyThemeVars } from "./theme";
 import { agentChatText } from "./i18n";
 import { openSessionConnection } from "./connection";
 import type { HarnessRecommendation, HarnessCatalogs } from "../harness-contract";
-import { latestRouteStatus, normalizeRouteStatus, type RouteHealth, type RoutePhase, type RouteStatus } from "../route-status";
+import { latestRouteStatus, normalizeRouteStatus, type RouteHealth, type RouteStatus } from "../route-status";
+import type {
+  AgentEvent as WireAgentEvent,
+  AgentQuestionItem,
+  ChangedFile,
+  CommandEntry,
+  CommandTrigger,
+  OptionValue,
+  ProviderCapabilities,
+  SessionActions,
+  SessionOption,
+} from "../types";
 
+export type {
+  AgentQuestionItem,
+  ChangedFile,
+  CommandEntry,
+  CommandTrigger,
+  OptionChoice,
+  OptionKind,
+  OptionValue,
+  ProviderCapabilities,
+  SessionActions,
+  SessionOption,
+} from "../types";
+
+// The client also accepts routing annotations and future question outcomes.
 export type AgentEvent =
-  | { kind: "meta"; model?: string; providerSessionId?: string }
-  | {
-      kind: "routing";
-      phase: RoutePhase;
-      conversationId: string;
-      requestId: string;
-      attempt: number;
-      parentSessionId?: string;
-      parentConversationId?: string;
-      provider?: string;
-      model?: string;
-      reason?: string;
-      handoffMode?: "native_fork" | "compact_replay";
-      retryAfterMs?: number;
-      health?: RouteHealth;
-      at?: number;
-    }
-  | { kind: "options"; options: SessionOption[]; actions?: SessionActions }
-  | { kind: "commands"; trigger: CommandTrigger; commands: CommandEntry[] }
-  | { kind: "user"; text: string }
-  | { kind: "agent-message"; id: string; from: string; body: string }
-  | { kind: "status"; text: string }
-  | { kind: "delta"; text: string }
-  | { kind: "assistant"; text: string }
-  | { kind: "thinking"; text: string }
-  | { kind: "tool-start"; toolId: string; name: string; detail?: string; description?: string }
-  | { kind: "tool-update"; toolId: string; name?: string; detail?: string; description?: string; out?: string }
-  | { kind: "tool-end"; toolId: string; name?: string; detail?: string; description?: string; ok?: boolean }
-  | { kind: "done"; stats?: string }
-  | { kind: "files-changed"; files: ChangedFile[] }
-  | { kind: "question"; questionId: string; items: AgentQuestionItem[] }
-  | { kind: "question-resolved"; questionId: string; outcome: string }
-  | { kind: "error"; message: string; prompt?: string };
-
-export interface AgentQuestionItem {
-  id: string;
-  header?: string;
-  question: string;
-  options: { label: string; description?: string }[];
-  allowsOther: boolean;
-  secret: boolean;
-}
+  | Exclude<WireAgentEvent, { kind: "routing" | "question-resolved" }>
+  | (Extract<WireAgentEvent, { kind: "routing" }> & { health?: RouteHealth; at?: number })
+  | (Omit<Extract<WireAgentEvent, { kind: "question-resolved" }>, "outcome"> & { outcome: string });
 
 /** A question the agent is waiting on (a `question` event not yet resolved). */
 export interface PendingQuestion {
@@ -69,33 +55,7 @@ export function pendingQuestions(events: AgentEvent[]): PendingQuestion[] {
   return events.reduce(applyQuestionEvent, [] as PendingQuestion[]);
 }
 
-export type OptionKind = "select" | "toggle";
-export type OptionValue = string | boolean;
-export type CommandTrigger = "/" | "$" | "@";
-export interface OptionChoice {
-  value: string;
-  label: string;
-  description?: string;
-  disabled?: boolean;
-  disabledReason?: string;
-  efforts?: OptionChoice[];
-  defaultEffort?: string;
-}
-export interface SessionOption {
-  id: string;
-  label: string;
-  kind: OptionKind;
-  value: OptionValue;
-  role?: "effort" | "thinking-budget" | "approval" | "context";
-  choices?: OptionChoice[];
-  disabled?: boolean;
-  description?: string;
-}
-export interface CommandEntry { name: string; description?: string; source?: string; }
 export interface CommandGroup { trigger: CommandTrigger; commands: CommandEntry[]; }
-export interface ProviderCapabilities { options: SessionOption[]; triggers: CommandTrigger[]; }
-export interface SessionActions { fork?: boolean; handoff?: boolean; }
-export interface ChangedFile { path: string; adds: number; dels: number; status: string; }
 
 const diffKeySeparator = "\0";
 
@@ -230,6 +190,8 @@ export interface SessionSummary {
   startRequestId?: string;
   /** "transcript": a chat view of an agent running in a cmux terminal. */
   mode?: "transcript";
+  /** The transcript sidecar is still reading its initial tail. */
+  historyLoading?: boolean;
   /** What that agent is waiting on in the terminal (permission, question). */
   attention?: string | null;
   /** cmux agent messages waiting for that agent. */

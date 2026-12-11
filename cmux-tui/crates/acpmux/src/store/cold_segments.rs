@@ -56,6 +56,9 @@ pub(crate) const IDX_SUFFIX: &str = ".cold.idx";
 /// About how many raw bytes one chunk holds: a 400-record page of a coordinator chat is
 /// 100-200 KiB.
 const CHUNK_RAW: usize = 128 * 1024;
+/// The most raw bytes one chunk holds: a line longer than this goes in pieces, so no chunk passes
+/// the readers' bound (`segment_file::CHUNK_MAX`, `4 * CHUNK_RAW` and 1 MiB of slack).
+const CHUNK_PIECE: usize = 4 * CHUNK_RAW;
 const SCHEMA: &str = "acpmux.cold-seg.v1";
 /// zstd's level when the setting names none.
 pub const DEFAULT_LEVEL: i32 = 3;
@@ -312,6 +315,19 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A segment's archive that did not decode back to the segment (`write_archive`): that segment
+/// stays plain, and the move goes on to the chat's next one (`stage_cold_segments`).
+#[derive(Debug)]
+pub(crate) struct ReadBack;
+
+impl std::fmt::Display for ReadBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive does not decode back to the segment")
+    }
+}
+
+impl std::error::Error for ReadBack {}
+
 /// An injected crash ([`Step`]).
 #[derive(Debug)]
 pub(crate) struct Crash;
@@ -484,10 +500,35 @@ fn write_archive(
                 break;
             }
             hash.update(&line);
+            anyhow::ensure!(
+                line.len() as u64 <= segment_file::LINE_MAX,
+                "{} holds a {}-byte line, past the {} a cold segment takes",
+                src.display(),
+                line.len(),
+                segment_file::LINE_MAX
+            );
+            // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
+            // line is a chunk on its own and every chunk's first seq is a line's.
+            if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+                flush(&mut chunk, &mut first, &mut out)?;
+            }
             if first.is_none() {
                 first = record_seq(&line);
             }
-            chunk.extend_from_slice(&line);
+            // A line longer than a chunk may hold goes in pieces of at most [`CHUNK_PIECE`]. Whole,
+            // its chunk passed `CHUNK_MAX`, never read back, and its segment, the oldest still hot,
+            // stopped every later one going cold (2026-12-09: a 1.6 MB line in segment 30 of
+            // a coordinator chat; 28 of its 1,151 segments cold). A chunk that
+            // starts inside a line names no first seq (0), so `offset_of_seq` scans its segment.
+            let mut rest = line.as_slice();
+            while chunk.len() + rest.len() > CHUNK_PIECE {
+                let (head, tail) = rest.split_at(CHUNK_PIECE - chunk.len());
+                chunk.extend_from_slice(head);
+                rest = tail;
+                flush(&mut chunk, &mut first, &mut out)?;
+                first = Some(0);
+            }
+            chunk.extend_from_slice(rest);
             if chunk.len() >= CHUNK_RAW {
                 flush(&mut chunk, &mut first, &mut out)?;
             }
@@ -519,6 +560,7 @@ fn write_archive(
         }
         // Every chunk decoded back from the disk and checked before anything is in place.
         archive_holds(&tmp, &doc)
+            .context(ReadBack)
             .with_context(|| format!("the archive of {} does not read back", src.display()))?;
         let synced = crate::config::private_state_file(&tmp)?;
         synced.sync_all().map_err(SyncFailed)?;
@@ -622,34 +664,52 @@ impl LocalStore {
             return Ok(None);
         }
         let newest = segments.last().map_or(0, |(i, _)| *i);
-        let mut todo = segments
+        let todo = segments
             .into_iter()
             .filter(|(i, path)| (*i > 0 || history_goes_cold()) && *i < newest && !is_cold(path))
             .collect::<Vec<_>>();
         if todo.is_empty() {
             return Ok(None);
         }
-        let more = todo.len() > max;
-        todo.truncate(max);
         let session = self.dir(id);
         crate::config::private_state_dir(&session.join(COLD_DIR))?;
         let mut staged = StagedColdSegments {
             session: session.clone(),
             segments: Vec::new(),
-            more,
+            more: false,
             lsn: None,
             crashed: false,
         };
-        for (index, src) in todo {
+        // A segment whose archive does not read back stays plain and the next one is tried, so
+        // one segment never holds back every newer one (the budget pass moves oldest first). Any
+        // other error (a full disk, a failed sync) stops the move, as before.
+        let mut refused = None;
+        let mut todo = todo.into_iter();
+        for (index, src) in todo.by_ref() {
+            if staged.segments.len() == max {
+                staged.more = true;
+                break;
+            }
             let dst = zst_path(&session, index);
             let (tmp, doc, len, file) = match write_archive(&src, &dst, level, &self.cold_tag) {
                 Ok(written) => written,
+                Err(e) if e.downcast_ref::<ReadBack>().is_some() && !e.is::<Crash>() => {
+                    tracing::warn!(session = %id, index, "a cold segment does not read back ({e:#}): it stays plain, the next one goes");
+                    refused.get_or_insert(e);
+                    continue;
+                }
                 Err(e) => {
                     staged.crashed = e.is::<Crash>();
                     return Err(e);
                 }
             };
             staged.segments.push(StagedSegment { index, src, len, file, doc, tmp: Some(tmp) });
+        }
+        if staged.segments.is_empty() {
+            return match refused {
+                Some(e) => Err(e),
+                None => Ok(None),
+            };
         }
         Ok(Some(staged))
     }

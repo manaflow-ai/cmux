@@ -63,6 +63,9 @@ export type CloudV2Port = {
   /// Whether Cloud let the opened chat's start in (App.tsx reads the chat's `_meta["cmux.cloud"]`): the bridge's
   /// refusal (no sign-in, no plan, a size or a limit of the plan), or undefined once it is let in. Absent: never asked.
   admitted?(sessionId: string): Promise<CloudV2Refusal | undefined>;
+  /// Resolves the Cloud environment id synchronously from the pane's preloaded cache when the start
+  /// didn't pin an explicit environment (matches the chat's folder/repo to Settings > Environments).
+  resolveEnvironment?(cwd: string | undefined, repo: string | undefined): string | undefined;
   /// Starts a new chat on `harness`, shows it and sends `prompt` there (HarnessSwitch `switchTo`, `pickMode`, then
   /// `send`: the switch holds the prompt and sends it to the chat it opened, after the picks). The chat's session
   /// once open, else why not, in the switch's words.
@@ -113,6 +116,10 @@ async function runCloudV2(request: CloudStart, port: CloudV2Port): Promise<Cloud
   // and this computer's acpmux put a chat with none in its highest mode (Bypass permissions).
   const mode = request.mode ?? cloudV2StartMode(model, request.cwd);
   const folder = request.cwd && !isCloneFolder(request.cwd) && !machine?.folder && !machine?.home ? request.cwd : null;
+  if (!options[CLOUD_V2_OPTION.environment] && port.resolveEnvironment) {
+    const resolved = port.resolveEnvironment(folder ?? undefined, options[CLOUD_V2_OPTION.repo]);
+    if (resolved) options[CLOUD_V2_OPTION.environment] = resolved;
+  }
   // No folder picked (`null`): the port opens the chat in no project (the host's agent-home folder), which the
   // bridge never brings. No option says so: the app asks the person to confirm every option but model and effort.
   try {
@@ -267,44 +274,71 @@ const CLOUD_V2_SIZE_KEYS = {
 } as const satisfies Record<string, StringKey>;
 
 /// A v2 chat's machine as an account's machine record (cloudMachines.ts `CloudMachine`), so the machine card, the
-/// machine row and Session Info say what the chat is on with the rows a v1 Cloud chat has: its size by name
-/// ("Medium") and in numbers (4 vCPU, 8 GB, 32 GB disk), and whether it is awake, asleep or on its way up. None for
-/// any other chat. `fallback` names a machine whose size the bridge has not said (an older bridge): the chip's word.
+/// machine row and Session Info say what the chat is on with the rows a v1 Cloud chat has: its own name, its size
+/// (4 vCPU, 8 GB, 32 GB disk), and whether it is awake, asleep or on its way up. None for any other chat.
+///
+/// `listed` is the account's machine list (useCloudMachines: with Cloud v2 on, the bridge's rows, cloudV2Machines.ts):
+/// the chat's machine there (by `machineId`) gives its real name ("machine-3") and its own state, which the thread's
+/// status alone cannot say (a thread stays `idle` while its machine pauses). Without it the size's word ("Medium")
+/// names the machine, and `fallback` (the chip's word) one whose size the bridge has not said (an older bridge).
 export function cloudV2Machine(
   summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
   t: (key: StringKey) => string,
   fallback: string,
+  listed: readonly CloudMachine[] = [],
 ): CloudMachine | undefined {
   if (!isCloudV2Chat(summary)) return undefined;
   const meta = summary?.cloudV2;
   const size = meta?.size;
+  const record = meta?.machineId ? listed.find((machine) => machine.id === meta.machineId) : undefined;
   const key = size ? (CLOUD_V2_SIZE_KEYS as Record<string, StringKey | undefined>)[size.id] : undefined;
   const specs = {
     ...(size?.vcpu ? { cpu: size.vcpu } : {}),
     ...(size?.memGiB ? { memoryMb: size.memGiB * 1024 } : {}),
     ...(size?.diskGiB ? { diskMb: size.diskGiB * 1024 } : {}),
   };
+  const recordSize = record?.size && Object.keys(record.size).length > 0 ? record.size : undefined;
   return {
     id: meta?.machineId ?? meta?.threadId ?? "",
-    name: key ? t(key) : (size?.id ?? fallback),
-    stage: cloudV2Stage(meta),
-    ...(Object.keys(specs).length > 0 ? { size: specs } : {}),
+    name: record?.name || (key ? t(key) : (size?.id ?? fallback)),
+    stage: cloudV2Stage(meta, record?.stage),
+    ...(Object.keys(specs).length > 0 ? { size: specs } : recordSize ? { size: recordSize } : {}),
   };
 }
 
-/// The thread's status as a machine record's stage (machineCardModel.ts): a thread that runs or idles is on a
-/// machine that is up, a paused one's is asleep, a starting one's is on its way; unknown says nothing.
-function cloudV2Stage(meta: CloudV2Meta | undefined): string {
+/// The start stages that come after the machine is up (bridge.ts `stage`, protocol StartStage): a thread in one of
+/// them is on a machine that is awake, whatever else its start still does.
+const STAGES_ON_A_MACHINE = new Set(["clone", "folder", "setup", "harness"]);
+
+/// The machine's state as a machine record's stage (machineCardModel.ts), from the thread's status as the control
+/// plane says it (protocol ThreadInfo `status`: `starting`, `ready`, `working`, `idle`, `error`) and the listed
+/// machine's own stage (`listedStage`).
+///
+/// A thread that is ready, works or idles is on a machine that is up, unless the list says that machine has paused
+/// since; a working one's machine is up whatever the list says. A starting thread's machine is on its way up only
+/// while its start is getting the machine (`stage` `machine`, or no stage the list does not answer): past that stage
+/// (clone, folder, setup, harness) the machine is awake. Issue https://github.com/manaflow-ai/cmux/issues/76198:
+/// the panel read Waking for a running chat because `ready` and `working` were not known here and a start's `stage`
+/// outlived it.
+export function cloudV2Stage(meta: CloudV2Meta | undefined, listedStage?: string): string {
   switch (meta?.status) {
-    case "running":
-    case "idle":
+    case "working":
       return "ready";
+    case "ready":
+    case "idle":
+    case "running":
+      return listedStage === "paused" ? "paused" : "ready";
     case "paused":
       return "paused";
+    case "error":
+      return "failed";
     case "starting":
-      return "creating";
+      if (meta.stage && STAGES_ON_A_MACHINE.has(meta.stage)) return "ready";
+      if (meta.stage === "machine" || !listedStage) return "creating";
+      return listedStage;
     default:
-      return meta?.stage ? "creating" : "";
+      // No status said yet: the list's word, else a start under way.
+      return listedStage ?? (meta?.stage ? "creating" : "");
   }
 }
 
@@ -694,8 +728,17 @@ export function cloudV2Terminal(summary: { harness?: string; cloudV2?: CloudV2Me
 ///
 /// `command`: what the person typed to run there (a New Tab page's Run in Terminal). The bridge types it into the
 /// machine's shell once it answers (`term --run`), and the shell stays.
+/// A Cloud terminal tab's name: the chat's folder's name (`~/manaflow/cmuxterm-hq` is `cmuxterm-hq`), as a local
+/// terminal's; undefined for a chat with no folder of its own (home, or a chat's fresh folder under `chats`).
+export function cloudV2TerminalName(cwd: string | undefined): string | undefined {
+  const path = cwd?.trim().replace(/\/+$/, "");
+  if (!path) return undefined;
+  if (/^(?:\/home\/[^/]+|\/root|\/Users\/[^/]+|~)$/.test(path) || /\/chats\/[^/]+$/.test(path)) return undefined;
+  return path.slice(path.lastIndexOf("/") + 1) || undefined;
+}
+
 export function cloudV2TerminalOpen(
-  summary: { harness?: string; cloudV2?: CloudV2Meta } | undefined,
+  summary: { harness?: string; cwd?: string; cloudV2?: CloudV2Meta } | undefined,
   machineName: string,
   command?: string,
 ):
@@ -717,7 +760,8 @@ export function cloudV2TerminalOpen(
     run: true,
     machine: {
       id: summary?.cloudV2?.machineId || "cloud",
-      name: machineName,
+      // Named after the project, as a local terminal of the chat's folder is; the machine's name only for a chat with none.
+      name: cloudV2TerminalName(summary?.cwd) ?? machineName,
       ...(argv?.length ? { argv: [...argv, ...run] } : {}),
     },
   };

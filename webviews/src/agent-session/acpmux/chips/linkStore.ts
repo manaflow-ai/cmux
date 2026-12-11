@@ -22,6 +22,10 @@ export type ReplyPolicy = {
   /// Sites whose web images load without a click under `click` (the host's declared list,
   /// `AgentPaneSafeFetch.clickFreeImageHosts`); an older host names none.
   clickFreeImageHosts: readonly string[];
+  /// Address prefixes whose web video and audio load without a click under `click`
+  /// (`AgentPaneSafeFetch.clickFreeMediaSources`: a PR's media, a GitHub user attachment); the host
+  /// checks each load again. An older host names none, and every web video waits for Load.
+  clickFreeMediaSources?: readonly string[];
 };
 
 type Inspect = {
