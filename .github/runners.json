@@ -522,54 +522,6 @@
     "nightly.yml#macos-matrix-nightly": {
       "class": "macos-runtime-tests"
     },
-    "nightly.yml#visual-gate-nightly-verdict": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#report-visual-gate-nightly": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#report-nightly-failure": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#report-nightly-fix-forward": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#republish-nightly-next": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#runner-preflight": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#decide": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#pick-nightly-next-signer": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#await-release-surface-ack": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#retry-nightly-next": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#close-nightly-failure-issue": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#pick-nightly-build-runner": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#build-nightly-inputs": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#find-nightly-next-recovery": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#route-visual-gate-nightly": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#attest-nightly-remote-daemon": {
-      "class": "portable-checks"
-    },
     "nightly.yml#build-nightly-remote-daemon": "portable-checks",
     "nightly.yml#build-nightly-ghostty-cli-helper": "apple-app-build",
     "nightly.yml#build-sign-notarize-nightly": {
@@ -736,9 +688,6 @@
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#fixit-handoff": {
-      "class": "portable-checks"
-    },
     "pr-pipeline.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -859,22 +808,10 @@
       "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "nightly.yml#resolve-nightly-ghostty-cli-helper": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#resolve-nightly-cmux-tui-client": {
-      "class": "portable-checks"
-    },
-    "nightly.yml#report-nightly-shelf-red": {
-      "class": "portable-checks"
-    },
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
     "nightly.yml#nightly-next-deltas": "apple-app-build",
-    "nightly.yml#published-build": {
-      "class": "portable-checks"
-    },
     "pr-pipeline.yml#ios-macos": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."

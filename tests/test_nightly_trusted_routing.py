@@ -383,10 +383,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                 # A re-run takes the nightly-only pool variable, else its literal, never
                                 # Blacksmith; runner_label_policy.py keeps the variable at '' or the label
                                 # (test_nightly_dedicated_mini.py test_reservation_variable_rejects_unknown_or_hosted_labels).
-                                expected = ('ubuntu-24.04' if owner != 'manaflow-ai'
-                                            else activation or NIGHTLY_ONLY)
-                                if repository == 'manaflow-ai/cmux' and track == 'nightly-next' and attempt == 1 and activation == dedicated:
-                                    expected = dedicated
+                                expected = 'ubuntu-24.04' if owner != 'manaflow-ai' else CMUX_LINUX
                                 with self.subTest(job=name, **context):
                                     self.assertEqual(evaluate(expr, context), expected)
 
@@ -452,7 +449,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                            'vars.CI_CONTROL_RUNNER': 'unregistered-fleet',
                            'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'unregistered-mini',
                            'vars.LINUX_RUNNER': configured}
-                self.assertEqual(evaluate(parse_expression(route), context), NIGHTLY_ONLY)
+                self.assertEqual(evaluate(parse_expression(route), context), CMUX_LINUX)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.repository_owner': 'fork'}),
                                  'ubuntu-24.04')
         self.assertEqual(workflow_jobs.resolve(DOC['jobs']['decide']).environment,
@@ -1349,7 +1346,7 @@ def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
     for job in sorted(credentialed_control_jobs(doc) - set(CONTROL_ROUTE_EXEMPT)):
-        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
+        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else CMUX_LINUX
         cells = workflow_jobs.runs_on_cells(doc['jobs'][job])
         if not cells:
             failures[job] = 'runs-on has a matrix value nothing resolves' if cells is None else 'no runs-on'
@@ -1360,7 +1357,7 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            # Every attempt takes the nightly-only pool: its minis run only nightly.yml from nightly-next or main
+            # Every attempt takes the owned Linux control pool: it is isolated from pull-request jobs
             # (glaeda-nightly-only-admit), so a credentialed control never shares a mini with PR code.
             for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                 for attempt in (1, 2, 3):
@@ -1377,7 +1374,7 @@ def control_route_failures(doc):
 class CredentialedControls(unittest.TestCase):
     """Every credentialed Linux control (credentialed_control_jobs: a secret, an environment or a write token, outside
     the hosted secret jobs and the signer route) never reads RUNNER_POOLS or another Blacksmith route (nightlies never
-    use Blacksmith): every attempt takes the nightly-only pool, and a fork takes hosted Ubuntu."""
+    use Blacksmith): every attempt takes the owned Linux control pool, and a fork takes hosted Ubuntu."""
 
     def test_the_derived_set_holds_its_anchors(self):
         self.assertLessEqual(CONTROL_ANCHORS, set(CREDENTIALED_CONTROL_JOBS))

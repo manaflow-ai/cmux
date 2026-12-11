@@ -64,14 +64,14 @@ class DedicatedMini(unittest.TestCase):
 
     def test_decide_uses_the_route_for_its_track(self):
         decide = DOC["jobs"]["decide"]
-        next_runner = LABEL if decide.get("needs") == "runner-preflight" else "cmux-need-xl"
+        next_runner = "cmux-need-secret-nightly"
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
         for attempt in (1, 2):
             for reservation in ("", LABEL):
                 values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
                 with self.subTest(attempt=attempt, reservation=reservation):
                     self.assertEqual(selected("decide", values), next_runner)
-                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
+                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), "cmux-need-secret-nightly")
                     self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
                                                           "github.repository_owner": "other"}), "ubuntu-24.04")
 
