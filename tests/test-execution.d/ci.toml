@@ -440,6 +440,10 @@ path = "tests/test_ci_ghosttykit_digest_routing.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_github_refs_wasm_typecheck.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_git_seed.py"
 lane = "linux-guard"
 

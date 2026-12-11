@@ -77,7 +77,7 @@
     "preview:dev": "bun run protocol:codegen && vp dev --config vite.config.acpmux-preview.mjs",
     "preview:build": "bun run protocol:codegen && vp build --config vite.config.acpmux-preview.mjs",
     "test": "bash ../scripts/ci/run-webviews-tests.sh",
-    "typecheck": "bun run protocol:codegen && vp check --no-fmt --no-lint && bun run check:closed-kit",
+    "typecheck": "bun scripts/pane-protocol-codegen.ts && bun scripts/acpmux-protocol-codegen.ts && bun scripts/gen-github-refs-wasm.mjs --typecheck && vp check --no-fmt --no-lint && bun run check:closed-kit",
     "verify:tanstack-router": "node scripts/verify-tanstack-router-security.mjs",
     "react-doctor": "react-doctor . --full --no-score --fail-on none",
     "react-doctor:ci": "react-doctor . --full --no-score --fail-on none",

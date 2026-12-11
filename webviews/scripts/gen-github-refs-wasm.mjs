@@ -7,7 +7,10 @@
 // "github-refs-wasm"): postinstall, typecheck, build, the test preload and build-web-bundles.sh run
 // this first. It is skipped when the file's `source` line matches the crate's sources, so a warm run
 // costs one hash of a few files. Needs cargo; adds the wasm32-unknown-unknown target when rustup
-// lacks it. --best-effort (postinstall) warns instead of failing.
+// lacks it. --best-effort (postinstall) warns instead of failing. --typecheck (`bun run typecheck`) never
+// fails either: a type check needs only the module's shape, so with no cargo on PATH (a Linux runner that only
+// typechecks, Nightly job 149336529363) it builds nothing, keeps a store already there or writes a placeholder
+// module, and says so. The placeholder's source line never matches, so the next real build replaces it.
 //
 // The target is installed here, never assumed from a runner image. A fleet Mac's toolchain is a symlink
 // into a shared toolchain volume, so `rustup target add` there unpacks in ~/.rustup/tmp and fails on
@@ -34,7 +37,25 @@ const tui = join(webviews, "..", "cmux-tui");
 const crate = join(tui, "crates", "cmux-github-refs");
 const out = join(webviews, "src", "githubRefs.wasm.ts");
 const TARGET = "wasm32-unknown-unknown";
-const bestEffort = process.argv.includes("--best-effort");
+const typecheckOnly = process.argv.includes("--typecheck");
+const bestEffort = typecheckOnly || process.argv.includes("--best-effort");
+
+function onPath(cmd) {
+  return (process.env.PATH || "").split(":").some((dir) => dir && existsSync(join(dir, cmd)));
+}
+
+// --typecheck: a module of the right shape for tsc when there is no store, never shipped (its source line
+// never matches a crate hash, so any build rebuilds it).
+function placeholderForTypecheck() {
+  if (!typecheckOnly || existsSync(out)) return;
+  writeFileSync(
+    out,
+    "// Placeholder written by gen-github-refs-wasm.mjs --typecheck (no wasm built here): types only, do not ship.\n" +
+      "// source none\n" +
+      'export const GITHUB_REFS_WASM =\n  "";\n',
+  );
+  console.warn(`gen-github-refs-wasm: wrote a placeholder ${out} for the type check`);
+}
 
 // Speed, not size: every reply links through it (opt-level s drew 2x slower).
 const PROFILE = { CARGO_PROFILE_RELEASE_STRIP: "true", CARGO_PROFILE_RELEASE_OPT_LEVEL: "3" };
@@ -181,6 +202,7 @@ if (!existsSync(join(crate, "src"))) {
     process.exit(1);
   }
   console.warn(`${message}; continuing (--best-effort)`);
+  placeholderForTypecheck();
   process.exit(0);
 }
 
@@ -190,7 +212,10 @@ if (process.argv.includes("--print-key")) {
   process.exit(0);
 }
 const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
-if (!current) {
+if (!current && typecheckOnly && !onPath("cargo")) {
+  console.warn("gen-github-refs-wasm: no cargo on PATH; the type check builds no wasm (--typecheck)");
+  placeholderForTypecheck();
+} else if (!current) {
   try {
     let text = fromCache(key);
     if (!text) {
@@ -205,5 +230,6 @@ if (!current) {
       process.exit(1);
     }
     console.warn(`${message}; continuing (--best-effort)`);
+    placeholderForTypecheck();
   }
 }
