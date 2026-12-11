@@ -522,13 +522,39 @@ class Verdicts(unittest.TestCase):
             for kwargs, verdict, message in (
                 ({"jobs": [producer]}, "pass", "recorded no pass"),
                 ({"jobs": [{**producer, "run_attempt": None}, passing]}, "pass", "no producer attempt"),
-                ({"jobs": [producer, passing]}, "fail", "has no nightly-next run"),
+                ({"jobs": [producer, passing], "status": 500}, "fail", "HTTP 500"),
                 ({"jobs": [producer, passing], "status": 403}, "pass", "HTTP 403"),
             ):
                 with self.subTest(message=message), self.assertRaisesRegex(train.TrainError, message):
                     train.checked_verdict(self.no_source_run(**kwargs), REPO, self.BUILD, verdict, "555",
                                           fetch=lambda url: None)
             download.assert_not_called()
+
+    PUBLICATION_FEED = (b'<rss><cmux:publicationHistory schemaVersion="1"><cmux:publication build="3947349329001" '
+                b'sourceCommit="' + b"b" * 40 + b'" pubDate="x"/></cmux:publicationHistory></rss>')
+
+    def test_a_fail_for_a_build_whose_run_is_gone_takes_the_feeds_published_commit(self) -> None:
+        doc = train.checked_verdict(self.no_source_run(jobs=[]), REPO, self.BUILD, "fail", "555",
+                                    fetch=lambda url: self.PUBLICATION_FEED)
+        self.assertEqual(doc["commit"], "b" * 40)
+
+    def test_a_run_on_another_branch_still_refuses_when_the_feed_names_no_commit(self) -> None:
+        # main reads the feed first (it may name the published commit); a feed that names none still refuses
+        with self.assertRaises(train.TrainError) as raised:
+            train.checked_verdict(self.api(head_branch="main"), REPO, self.BUILD, "fail", "555",
+                                  fetch=lambda url: b"<rss/>")
+        self.assertNotIsInstance(raised.exception, train.MissingBuildRun)
+
+    def test_a_build_nothing_names_is_terminal_and_the_cli_writes_nothing(self) -> None:
+        with self.assertRaisesRegex(train.MissingBuildRun, "has no nightly-next run"):
+            train.checked_verdict(self.no_source_run(jobs=[]), REPO, self.BUILD, "fail", "555", fetch=lambda url: b"<rss/>")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "verdict.json")
+            with unittest.mock.patch.object(train, "checked_verdict", side_effect=train.MissingBuildRun("gone")):
+                code = train.main(["verdict-check", "--repo", REPO, "--build", self.BUILD, "--verdict", "fail",
+                                   "--canary-run", "555", "--out", out])
+            self.assertEqual(code, 0)
+            self.assertFalse(os.path.exists(out))
 
     def test_a_pass_needs_the_canary_job_green(self) -> None:
         with self.assertRaises(train.TrainError):
