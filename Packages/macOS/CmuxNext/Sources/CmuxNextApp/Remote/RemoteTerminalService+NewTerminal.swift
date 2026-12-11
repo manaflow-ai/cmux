@@ -3,6 +3,8 @@ import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextMacScreen
+import Foundation
 
 extension RemoteTerminalService {
     /// The one resolver of every create without its own target (split, new tab, the New Tab page, New Chat): the
@@ -77,8 +79,7 @@ extension RemoteTerminalService {
             return nil
         }
     }
-    /// Page `key`, opened beside `source`, chose a terminal or a chat: either opens on `source`'s computer and the page
-    /// closes once it exists (a refusal keeps it). False for any other choice or source.
+    /// Page `key`, opened beside `source`, chose a terminal, a chat or a browser: on `source`'s computer, the page closing once it exists (a refusal keeps it); false otherwise.
     func openFromPage(_ key: String, request: AgentPaneOpenTab, besides source: TabModel?, in pane: PaneController) -> Bool {
         if request.kind == .browser { // another computer's browser tab, or refused (D3); its pane's own, a pairing link, a profile not known: `replace` (it refuses)
             if case .new(let name)? = request.profile, MacScreenPages.pairingLinkRefusal(for: request.text) == nil { services.browserProfiles.makeProfile(name: name, refusingThrough: services.registry) { [weak self, weak pane] id in var made = request; made.profile = .existing(id); if let pane, self?.openFromPage(key, request: made, besides: source, in: pane) == false { NewTabPage.replace(key, with: made, cwd: made.cwd, in: pane) } }; return true } // Open in New Profile: made, then this same pick in it (another computer's, refused, or the page's own)
@@ -99,8 +100,7 @@ extension RemoteTerminalService {
             if surface != nil { pane?.close([StripTabID(key)]) }
         }
     }
-    /// A browser tab beside `source` (D3; New Tab, a New Tab page pick, Insert New): `source`'s other computer's (``MachineLinks/newTab``), adopted in
-    /// `pane`, or refused (not connected or not known); false for `pane`'s own computer (the caller opens it).
+    /// A browser tab beside `source` (D3; New Tab, a New Tab page pick, Insert New): `source`'s other computer's (``MachineLinks/newTab``), adopted in `pane`, or refused; false for `pane`'s own computer.
     func openBrowser(_ url: URL?, engine: String?, besides source: TabModel?, in pane: PaneController, profile: String? = nil, background: Bool = false, placementOwner: Bool = false, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let wire = profile ?? pane.signInProfile().wire, engineProfile = profile.map { services.browserProfiles.book.engineProfile(for: $0) } ?? pane.signInProfile().engine // `profile`: the page's Open in Profile pick
         return services.machineLinks.newTab(url, engine: engine, source: source, holder: pane.daemon, profile: engineProfile) { [weak pane] in pane?.newBrowserTab(engine: BrowserEngineTag.cef.rawValue, adopting: $0, background: background, profile: wire, placementOwner: placementOwner, then: then) ?? false }
