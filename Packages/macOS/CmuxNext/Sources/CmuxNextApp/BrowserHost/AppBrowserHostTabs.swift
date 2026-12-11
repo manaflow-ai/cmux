@@ -74,7 +74,7 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Tab `targetID` as the list will hold it, from the store's index for that one tab now (exact in the turn of
     /// a create or a close; no session walk): a browser tab of a local workspace, not incognito.
-    private func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
+    func announceable(_ targetID: String) -> (model: TabModel, workspace: String)? {
         guard let services, let found = services.daemon.store.tab(id: targetID, of: .browser), !Self.hidesFromAgents(found.workspace, services.windows) else { return nil }
         return (found.tab, found.workspace.id)
     }
@@ -244,13 +244,15 @@ final class AppBrowserHostTabs: ProviderTabSource, ProviderAccessSource, Automat
 
     /// Where a session's new tab goes: beside its caller (`place`: its
     /// terminal's pane, else its workspace's), never the focused workspace;
-    /// with no caller, the active window's focused pane; else, when the window shows a page (Home, History: its workspace is
+    /// an unresolved or incognito caller is refused rather than redirected.
+    /// With no caller, the active window's focused pane; else, when the window shows a page (Home, History: its workspace is
     /// parked, so no pane is focused), the default pane of the shown screen
     /// of the workspace under the page, the fallback `cmux browser open`
     /// uses (9d300f272470). The window keeps showing the page. Never an
     /// incognito pane, never another machine's workspace.
-    private func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
+    func sessionTabPane(_ browserTabs: BrowserTabService, place: AutomationTabPlace) throws(AutomationTabError) -> PaneModel {
         if let pane = services?.daemon.store.callerPane(workspace: place.workspace, terminal: place.terminal), !browserTabs.isIncognitoPane(pane) { return pane }
+        guard place.workspace == nil, place.terminal == nil else { throw .noPane }
         guard let services, let window = services.windows.active else { throw .noPane }
         let pane: PaneModel
         if let focused = window.focusedPane {

@@ -7,7 +7,7 @@ import type { GithubThreadOptions } from "@cloud-ts/protocol/ext/github";
 import { setPolicy } from "../../../packages/client/src/move.ts";
 import { AcpmuxSocket, type LocalChats, socketPath } from "./acpmux.ts";
 import { type CatalogAnswer, catalogAsk, readCatalog, references, resolveRefs } from "./catalog.ts";
-import { type GithubPicker, GithubLogin, githubPicker, useMyGitHubLogin } from "./github.ts";
+import { type GithubPicker, GithubLogin, ghAccountsSoon, githubPicker, useMyGitHubLogin } from "./github.ts";
 import { type MachineList, machineList, machinePick, machinesAsk, wakeForStart } from "./machines.ts";
 import { hostIdOf, serveChats } from "./host.ts";
 import { AutoCloud, type MoveDeps, type MoveFailure, MoveRegistry, comeBack, failureOf, movePaths, toCloud } from "./moves.ts";
@@ -22,7 +22,7 @@ import type { SessionRecord, SessionStore } from "./state.ts";
 //   cloud_move_from  <local chat id>     Move to Cloud: that chat's session continues in this one
 //   cloud_move       here | here_force | here_interrupt | cloud | status      Bring Back, move again
 //   cloud_policy     here | auto | cloud                                      AutoCloud
-//   cloud_github     status | connect | carry | forget | device               the GitHub card
+//   cloud_github     status | connect | carry | forget                        the GitHub card
 //   cloud_github     picker | picker:<words>      Add project's GitHub row, before any chat: this computer's
 //                                                 gh accounts and their repositories (`githubPicker`, once)
 //   cloud_environment <id or name>, cloud_snapshot <id>, cloud_repo <owner/name[@ref]>,
@@ -319,11 +319,24 @@ export class Extras {
       },
       (e) => this.host.log(`catalog: ${(e as Error).message}`),
     );
-    if (!useMyGitHubLogin(this.env)) return;
+    if (!useMyGitHubLogin(this.env)) {
+      // Announce immediately with ZERO gh/token reads so older webviews waiting on `cloudV2Told`
+      // do not block for 12 seconds waiting for a picker message that will never arrive.
+      say({ accounts: [], carried: false, repos: [], truncated: false, query: null });
+      return;
+    }
     void (async () => {
-      const kept = await githubPicker(this.env, null, path, true, false);
+      const preloadedAccounts = (await ghAccountsSoon(this.env)) ?? [];
+      const kept = await githubPicker(this.env, null, path, true, false, { preloadedAccounts });
       if (kept.repos.length || !kept.pending) say(kept);
-      if (kept.pending) say(await githubPicker(this.env, null, path, false, false));
+      if (kept.pending) {
+        say(
+          await githubPicker(this.env, null, path, false, false, {
+            preloadedAccounts,
+            onPartial: !kept.repos.length ? say : undefined,
+          }),
+        );
+      }
     })().catch((e) => this.host.log(`github picker: ${(e as Error).message}`));
   }
 
@@ -331,10 +344,21 @@ export class Extras {
    * The person's machines for a chat nobody asked in, as `announcePicker` says the repositories: the composer's
    * machine list opens with no press to spend on an ask. Only a chat in no folder is told.
    */
-  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void): void {
+  announceMachines(s: ExtSession, cwd: string | undefined, tell: () => void, also?: Promise<unknown>): void {
     if (!cwd || !existsSync(join(cwd, ".cmux-agent-home"))) return;
-    void machineList(this.host.client)
-      .then((list) => {
+    // Wait alongside `machineList` (bounded) for any background `GET /v1/harnesses` refresh so hidden `cloudV2Told`
+    // sessions do not terminate the bridge before the backend sees the draft-open request.
+    const settled = also
+      ? new Promise<void>((done) => {
+          const timer = setTimeout(done, 1500);
+          void also.then(
+            () => (clearTimeout(timer), done()),
+            () => (clearTimeout(timer), done()),
+          );
+        })
+      : Promise.resolve();
+    void Promise.all([machineList(this.host.client), settled])
+      .then(([list]) => {
         this.lists.set(s.id, { at: Date.now(), list });
         tell();
         this.lists.delete(s.id);
@@ -354,7 +378,6 @@ export class Extras {
     if (value === "connect") await this.github.connect(s.threadId);
     else if (value === "carry") await this.github.carry(s.threadId, { repo });
     else if (value === "forget") await this.github.forget(s.threadId);
-    else if (value === "device") await this.github.device(s.threadId);
     else await this.github.status(s.threadId);
   }
 

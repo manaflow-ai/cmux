@@ -1,6 +1,10 @@
 import AppKit
 @testable import CmuxNextApp
+import CmuxNextAgentLanes
+import CmuxNextBridge
 @testable import CmuxNextDaemon
+import CmuxNextDesign
+@testable import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -92,24 +96,107 @@ struct SidebarConformanceTests {
         #expect((report["model_rows"] as? Int ?? 0) >= 20, "the fixture's window lists its space's rows: \(report["model_rows"] ?? "none")")
     }
 
-    /// The oracle is not blind: with the window's row patches thrown away (the feed's `onChange` unset), a rename the
-    /// sidebar never drew is reported, as a stale row of the model and of the list.
-    @Test func theCheckSeesARowTheSidebarDidNotUpdate() async throws {
+    /// The comparison is not blind: the window's rows with one title changed, against the rows as they are, is one
+    /// stale row, named with its field.
+    @Test func theComparisonSeesAStaleRow() async throws {
         let fixture = try await Fixture(total: 40)
         defer { fixture.close() }
         _ = await fixture.diffs()
-        fixture.bench.controller.sidebar.rowFeed.onChange = nil
-        fixture.tree.workspaces[0].name = "never drawn"
-        fixture.apply()
-        for _ in 0..<40 {
-            fixture.bench.drain()
-            await Task.yield()
+        let rows = fixture.bench.controller.sidebar.model.sections
+        var wrong = try #require(rows.flatMap(\.workspaces).first)
+        wrong.title = "a title no store holds"
+        let report = SidebarListView.conformanceModelReport(shown: SidebarSection.patching([wrong], in: rows), fresh: rows, limit: 8)
+        #expect(report.levels["rows"] == 1 && report.count == 1, "one changed title is \(report.count) diffs: \(report.diffs)")
+        #expect(report.diffs.first?["field"] as? String == "title", "the diff does not name the field: \(report.diffs)")
+    }
+
+    /// This process's physical footprint, bytes (`task_info` `TASK_VM_INFO`).
+    static var footprint: UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
-        try? await Task.sleep(for: .milliseconds(150))
-        fixture.bench.drain()
-        let report = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 8)
-        let levels = report["levels"] as? [String: Int] ?? [:]
-        #expect((levels["rows"] ?? 0) > 0, "a row the sidebar never patched reads as conformant: \(Fixture.text(report))")
+        return result == KERN_SUCCESS ? info.phys_footprint : 0
+    }
+
+    /// A check leaves nothing behind: its feed's observations are removed when it ends, so a run of checks does not
+    /// grow the process (the app lane runs thousands; the first one ended in an allocation trap inside
+    /// `ObservationRegistrar.registerTracking`, after about 3,000 checks).
+    @Test func checksDoNotGrowTheProcess() async throws {
+        let fixture = try await Fixture(total: 200)
+        defer { fixture.close() }
+        _ = await fixture.diffs()
+        func run(_ count: Int) {
+            for _ in 0..<count {
+                // A pool per check, as a request per check has in the app: what a check autoreleases ends with it,
+                // so growth here is memory nothing releases.
+                autoreleasepool { _ = DebugSidebarConformance.check(fixture.bench.controller.sidebar, window: fixture.bench.state, services: fixture.bench.services, limit: 4) }
+            }
+        }
+        run(100) // caches and pools reach their size
+        // Which half grows, were it to: the pass into a feed of its own (with the shared face buffers, and with none,
+        // each row then a batch of its own), and the list's report alone.
+        let services = fixture.bench.services, sidebar = fixture.bench.controller.sidebar
+        func pass(_ faces: SidebarFaceBatch?) {
+            let fresh = SidebarRowFeed(schedule: { _ in })
+            let (passed, _, _) = SidebarBridge.passSections(services, window: fixture.bench.state, feed: fresh, faces: faces, rows: fresh.laneRowSource(chiefAvatar: { _ in nil }))
+            _ = fresh.fill(passed)
+            fresh.reset()
+        }
+        func growth(_ body: () -> Void) -> Int {
+            let start = Self.footprint
+            for _ in 0..<300 { autoreleasepool { body() } }
+            return Int((Double(Self.footprint) - Double(start)) / 1_048_576)
+        }
+        let shared = growth { pass(sidebar.faceBuffers) }, alone = growth { pass(nil) }
+        let list = growth { _ = sidebar.container.sidebarView.debugConformance(limit: 4) }
+        print("SIDEBAR-CONFORMANCE checks breakdown over 300 each, a pool per cycle: a feed made, 100 rows mapped with the window's face buffers, reset \(shared) MiB, the same with no face buffers \(alone) MiB, list report \(list) MiB")
+        let before = Self.footprint
+        run(600)
+        let grew = Double(Self.footprint) - Double(before)
+        print("SIDEBAR-CONFORMANCE checks footprint: \(Int(grew / 1_048_576)) MiB over 600 checks of 100 rows (from \(before / 1_048_576) MiB)")
+        #expect(grew < 64 * 1_048_576, "600 checks, a pool each, grew the process by \(Int(grew / 1_048_576)) MiB")
+    }
+
+    /// The mirror of `checksDoNotGrowTheProcess`: a setting every row shows, toggled through the settings file and its
+    /// controller (`sidebar.showTimestamps`), with no conformance check at all. The bench app ended in an allocation
+    /// trap inside `ObservationRegistrar.registerTracking` on that toggle (2026-12-07 03:57, cmux15): a tracking armed
+    /// again on each settings change whose old registration is neither fired nor cancelled grows a registrar's table
+    /// per toggle, or per row per toggle. The process must not grow with the toggles, at 30 workspaces or at 300.
+    @Test(arguments: [30, 300])
+    func settingsTogglesDoNotGrowTheProcess(_ total: Int) async throws {
+        let fixture = try await Fixture(total: total)
+        defer { fixture.close() }
+        let services = fixture.bench.services
+        let directory = FileManager.default.temporaryDirectory.appending(path: "sidebar-conformance-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "cmux.json")
+        try Data("{}".utf8).write(to: url)
+        let settings = SettingsController(writer: TestSettingsWriter(), registry: services.registry, design: DesignSettings.shared, fileURL: url,
+                                          managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
+        await settings.reload()
+        services.settings = settings
+        defer { DesignSettings.shared.sidebarSections.showTimestamps = false }
+        func toggle(_ count: Int) async throws {
+            for index in 0..<count {
+                try await settings.set(.bool(index.isMultiple(of: 2)), at: ["sidebar", "showTimestamps"])
+                for _ in 0..<6 {
+                    fixture.bench.drain()
+                    await Task.yield()
+                }
+            }
+        }
+        try await toggle(100) // caches and pools reach their size
+        #expect(DesignSettings.shared.sidebarSections.showTimestamps == false, "the toggle did not reach the design settings the sidebar reads")
+        let before = Self.footprint, began = ContinuousClock.now
+        try await toggle(600)
+        let grew = Double(Self.footprint) - Double(before), took = ContinuousClock.now - began
+        let maps = SidebarView.perfCounters(reset: false)["row_maps"] ?? 0
+        print("SIDEBAR-CONFORMANCE settings toggles n=\(total): footprint \(Int(grew / 1_048_576)) MiB over 600 toggles (from \(before / 1_048_576) MiB), "
+              + "\(Int(grew / 600)) bytes per toggle, \(took / 600) per toggle, row_maps so far \(maps)")
+        #expect(grew < 64 * 1_048_576, "600 settings toggles at \(total) workspaces grew the process by \(Int(grew / 1_048_576)) MiB")
     }
 
     @Test(arguments: Change.allCases)

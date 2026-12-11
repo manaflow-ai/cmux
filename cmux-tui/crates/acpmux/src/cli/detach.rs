@@ -1,9 +1,9 @@
 //! `acpmux session detach NAME`: the session's turns stop showing in the chat of the session
 //! that started it (`_acpmux/detach_parent`, `hub/lane_detach.rs`).
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::daemon::connect;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};

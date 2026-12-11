@@ -80,6 +80,7 @@ pub(super) fn cli_family(row: &HarnessHealth) -> Option<&'static str> {
         "cursor-agent" => Some("cursor"),
         "hermes" => Some("hermes"),
         "openclaw" => Some("openclaw"),
+        "kiro-cli" => Some("kiro"),
         "agy" => Some("antigravity"),
         _ => None,
     };

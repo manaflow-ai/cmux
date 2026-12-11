@@ -20,12 +20,29 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 import workflow_jobs  # noqa: E402
-from workflow_jobs import holds_secret  # noqa: E402
+from workflow_jobs import environment_spec  # noqa: E402
+
+# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
+# read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
+# the jobs that hold nothing else stay light jobs and controls.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN', 'CI_INFRA_DEPLOY_KEY'})
+
+
+def secret_names(job):
+    """workflow_jobs.secret_names without the read-only secrets."""
+    return workflow_jobs.secret_names(job) - READ_ONLY_SECRETS
+
+
+def holds_secret(job):
+    return bool(secret_names(job)) or environment_spec(job) is not None
 
 import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_ci_fork_runner_routing import parse_expression
+try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
+    from fork_runner_routing import parse_expression  # noqa: E402
+except ModuleNotFoundError:
+    from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
@@ -70,11 +87,14 @@ RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
 HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-release-notes', 'publish-nightly-reel',
                       'publish-nightly-next-github', 'keep-published-dsyms', 'published-in', 'wake-nightly-next-tick',
                       'dispatch-published-in', 'nightly-next-variant-from-r2',
+                      'admit-nightly-next-source', 'release-unadopted-nightly-next-source',
                       # #62726: a manual note restore on the literal one-job JIT VM
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
                       'republish-nightly-deltas')
+# supersede-queued-nightly-next (#78082) holds no secret, only its job's actions: write token; it left RESERVED_LINUX
+# for the nightly-only Mac pool after it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
 # jobs queued behind the org's busy hosted pool (publish-release-notes waited 24 min on ubuntu-24.04, run
 # 44556480014), so on attempt 1 they take cmux-need-secret-nightly first: one-job GCE VMs (no service account, no
@@ -112,6 +132,8 @@ OWNED_SECRET_JOBS = {
     'nightly-next-one': "builds, signs and publishes nightly-next in one job on cmux15's signer label (NIGHTLY_NEXT_ONE_JOB)",
     'nightly-next-hedge': "nightly-next-one's unsigned compile on the signer Mac the pick did not take (hedge_pin); "
                           "its GH_TOKEN_SPARES gh steps, no signing secret",
+    'nightly-next-build': "nightly-next-prebuild's steps on the nightly-only pool, off every signer: no signing key or environment secret; "
+                          "its GH_TOKEN_SPARES gh steps only",
     'nightly-next-prebuild': "nightly-next-one's compile on the signing Mac as the non-admin compile-guest user: no signing key or environment secret; "
                              "its GH_TOKEN_SPARES gh steps only",
     'sign-live-code-variant': "signs, notarizes and publishes nightly-next-one's live code variant on the same signer label",
@@ -682,7 +704,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertGreater(checked, 20)
 
     def test_visual_gate_only_reads_public_cache_on_the_session_runner(self):
-        self.assertFalse(workflow_jobs.secret_names(DOC['jobs']['visual-gate-nightly']))
+        self.assertFalse(secret_names(DOC['jobs']['visual-gate-nightly']))
 
     def test_every_secret_job_is_hosted_or_named_owned(self):
         # HOSTED_SECRET_JOBS is a route choice, so a new secret job must be named in it or in OWNED_SECRET_JOBS
@@ -706,7 +728,8 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
                                                    HOSTED_TAIL_JOBS)
-        self.assertEqual(set(HOSTED_SECRET_JOBS), set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
+        self.assertEqual(set(HOSTED_SECRET_JOBS),
+                         set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
                          | set(HOSTED_RESTORE_JOBS))
 
     def test_a_new_secret_job_is_named_until_classified(self):
@@ -860,10 +883,11 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_keep_trusted_signing_under_any_mini(self):
+    def test_deltas_take_the_trusted_signer_under_any_mini(self):
+        # #78425 moved the Sparkle delta generation onto the shared nightly-only Mac pool; #78155 ("ci: pin nightly
+        # deltas to trusted signer") put it back on the trusted signer, on the pin pick-nightly-next-signer chose for
+        # this attempt, else the signer label. CI_NIGHTLY_MINI is not read; forks run on hosted macOS.
         route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
-        # The signer label alone, as nightly-next-one: no runner carries both it and glaeda-nightly-mini
-        # (hq build-fleet/mini-fleet.json), so an array of the two would queue with no runner to take it.
         for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
             for owner in ('manaflow-ai', 'fork'):
                 with self.subTest(owner=owner, mini=mini):
@@ -953,6 +977,110 @@ class NightlyTrustedRouting(unittest.TestCase):
 
 
 
+class SourceAdmission(unittest.TestCase):
+    job_name = 'admit-nightly-next-source'
+    context = {
+        'github.repository': 'manaflow-ai/cmux',
+        'github.ref': 'refs/heads/nightly-next',
+        'github.event_name': 'push',
+        'vars.NIGHTLY_NEXT_SLOTS': '2',
+        'needs.decide.result': 'success',
+        'needs.decide.outputs.track': 'nightly-next',
+        'needs.decide.outputs.one_job': 'true',
+        'needs.decide.outputs.should_build': 'true',
+        'needs.decide.outputs.should_publish': 'true',
+        'needs.resolve-nightly-cmux-tui-client.result': 'success',
+    }
+
+    def enabled(self, name, changes):
+        condition = DOC['jobs'][name]['if']
+        return bool(evaluate(parse_expression(condition), {**self.context, **changes}))
+
+    def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
+        self.assertTrue(self.enabled(self.job_name, {}))
+        self.assertTrue(self.enabled(self.job_name, {'needs.decide.outputs.force': 'true'}))
+        dispatch = {'github.event_name': 'workflow_dispatch'}
+        self.assertFalse(self.enabled(self.job_name, dispatch))
+        retry = {**dispatch, 'inputs.nightly_next_loop_retry': '1'}
+        self.assertTrue(self.enabled(self.job_name, retry))
+        self.assertFalse(self.enabled(self.job_name, {**retry, 'inputs.nightly_next_unsigned_run': '123'}))
+        self.assertFalse(self.enabled(self.job_name, {'github.ref': 'refs/heads/main'}))
+        admission = DOC['jobs'][self.job_name]
+        self.assertEqual(admission['concurrency'], {
+            'group': 'nightly-next-source-admission-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}',
+            'queue': 'max',
+        })
+        self.assertGreaterEqual(admission['timeout-minutes'], DOC['jobs']['nightly-next-one']['timeout-minutes'])
+
+    def test_proof_skips_signing_and_retry_while_failed_admission_can_retry(self):
+        for job in ('pick-nightly-next-signer', 'nightly-next-one'):
+            for result, published, enabled in (
+                ('success', '', True), ('success', 'true', False), ('failure', '', False), ('skipped', '', True),
+            ):
+                with self.subTest(job=job, result=result, published=published):
+                    self.assertEqual(self.enabled(job, {
+                        'needs.admit-nightly-next-source.result': result,
+                        'needs.admit-nightly-next-source.outputs.published': published,
+                    }), enabled)
+        skipped_signer = {'needs.nightly-next-one.result': 'skipped'}
+        self.assertTrue(self.enabled('retry-nightly-next', skipped_signer))
+        self.assertFalse(self.enabled('retry-nightly-next', {
+            **skipped_signer, 'needs.admit-nightly-next-source.outputs.published': 'true',
+        }))
+
+    def test_resolver_proof_skips_signer_pick(self):
+        pick = 'pick-nightly-next-signer'
+        self.assertIn(self.job_name, DOC['jobs'][pick]['needs'])
+        skipped_admission = {'needs.admit-nightly-next-source.result': 'skipped'}
+        self.assertTrue(self.enabled(pick, skipped_admission))
+        for output in ('already_published', 'superseded'):
+            with self.subTest(output=output):
+                self.assertFalse(self.enabled(pick, {
+                    **skipped_admission,
+                    f'needs.resolve-nightly-cmux-tui-client.outputs.{output}': 'true',
+                }))
+        self.assertFalse(self.enabled(pick, {
+            **skipped_admission, 'needs.resolve-nightly-cmux-tui-client.result': 'failure',
+        }))
+
+    def test_force_reserves_and_a_published_source_skips_the_wait(self):
+        # RFD 0021: the reservation is per source, so a source already in the appcasts needs no wait; the proof
+        # runs before acquire (and again after it). A forced build never skips. The proof during the wait is
+        # tests/test_nightly_admission_stops_when_published.py's.
+        step = next(s for s in DOC['jobs'][self.job_name]['steps'] if s.get('id') == 'acquire')
+        with tempfile.TemporaryDirectory() as temp:
+            helper = Path(temp) / 'python3'
+            helper.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$*" >> "$COMMANDS"\n'
+                'if [[ "$1" == *nightly_next_same_sha.py ]]; then [[ "$PUBLISHED" == true ]]; exit; fi\n'
+                '[[ "$2" != acquire || "$BLOCKED" != true ]]\n'
+            )
+            helper.chmod(0o755)
+            scripts = Path(temp) / 'scripts' / 'ci'
+            scripts.mkdir(parents=True)
+            (scripts / 'timeout.sh').write_text('shift\nexec "$@"\n')
+            for force, blocked, published, expected, actions in (
+                ('false', 'false', 'true', 'published=true\n', ['proof', 'release']),
+                ('false', 'false', 'false', 'attempt=2\n', ['proof', 'acquire', 'proof']),
+                ('true', 'false', 'true', 'attempt=2\n', ['acquire']),
+                ('false', 'true', 'false', '', ['proof', 'acquire']),
+            ):
+                with self.subTest(force=force, blocked=blocked, published=published):
+                    output, commands = Path(temp) / 'output', Path(temp) / 'commands'
+                    output.write_text('')
+                    commands.write_text('')
+                    result = subprocess.run(['bash', '-c', step['run']], cwd=temp, capture_output=True, env={
+                        **os.environ, 'PATH': f"{temp}:{os.environ['PATH']}", 'GITHUB_OUTPUT': str(output),
+                        'COMMANDS': str(commands), 'FORCE_BUILD': force, 'BLOCKED': blocked,
+                        'PUBLISHED': published, 'GITHUB_RUN_ATTEMPT': '2', 'BUILD_SHA': 'a' * 40,
+                    }, check=False)
+                    self.assertEqual(result.returncode == 0, blocked == 'false')
+                    self.assertEqual(output.read_text(), expected)
+                    calls = ['proof' if 'nightly_next_same_sha.py' in line else line.split()[1]
+                             for line in commands.read_text().splitlines()]
+                    self.assertEqual(calls, actions)
+
+
 class LightJobsOnCmuxLinux(unittest.TestCase):
     """The nightly's light jobs take our Linux pool (CMUX_LINUX), forks GitHub-hosted Ubuntu.
 
@@ -979,7 +1107,7 @@ class LightJobsOnCmuxLinux(unittest.TestCase):
         for job in self.LIGHT:
             with self.subTest(job=job):
                 self.assertNotIn('environment', DOC['jobs'][job])
-                self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
+                self.assertEqual(secret_names(DOC['jobs'][job]), set())
                 self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
 
     def test_the_build_job_places_nothing(self):
@@ -1026,7 +1154,7 @@ class MemoryHeavyJobsOffElasticSlots(unittest.TestCase):
         for job in RESERVED_MEMORY_JOBS:
             with self.subTest(job=job):
                 self.assertNotIn('environment', DOC['jobs'][job])
-                self.assertEqual(workflow_jobs.secret_names(DOC['jobs'][job]), set())
+                self.assertEqual(secret_names(DOC['jobs'][job]), set())
                 self.assertNotIn('id-token', DOC['jobs'][job].get('permissions', {}))
 
 
@@ -1154,7 +1282,7 @@ class DaemonBesideTheApp(unittest.TestCase):
 
 class PickerReRun(unittest.TestCase):
     """The owned-pool rescue and the nightly-next tick re-run pick-nightly-build-runner, and with it every job
-    that needs it, so a re-run picks its runner fresh (scripts/ci/owned_pool_rescue.py repick_job(), on main).
+    that needs it, so a re-run picks its runner fresh (repick_job() in cmux main's owned-pool rescue).
     That re-runs the Ghostty helper even after it succeeded, and an artifact name it already uploaded is
     refused unless the upload overwrites: without that, the rescue falls back to a re-run of failed jobs,
     which keeps attempt 1's stalled pick."""

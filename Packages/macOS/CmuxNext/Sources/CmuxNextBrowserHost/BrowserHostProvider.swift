@@ -1,6 +1,7 @@
 public import AppKit
 import CmuxNextBrowser
 public import CmuxNextBrowserAutomation
+import CmuxNextCompat
 public import CmuxNextWakeups
 import Foundation
 public import Observation
@@ -63,7 +64,11 @@ public final class BrowserHostProvider {
     @ObservationIgnored weak var opener: (any ProviderTabOpening)?
     @ObservationIgnored let driver: (any DriverCallHandler)?
     @ObservationIgnored let clock: any Clock<Duration>
-    @ObservationIgnored let dial: @Sendable (ProviderCredentials) async throws -> ProviderConnection
+    /// Connects to the host. `@concurrent` in the type: the dial never runs on the main actor, and the cycle
+    /// (`run(_:)`) hops back to it after the await itself, whatever the closure does. A plain function type is
+    /// `nonisolated(nonsending)` here, whose caller trusts the callee to come back on the caller's actor; the
+    /// default dial did not (see `init`), so the cycle went on off the main actor (#76652).
+    @ObservationIgnored let dial: @concurrent @Sendable (ProviderCredentials) async throws -> ProviderConnection
     /// How long `cdp.attach` may take to make a page ready (the host waits 10 s).
     @ObservationIgnored let prepareDeadline: Duration
     @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.next", category: "browser-host-provider")
@@ -93,6 +98,9 @@ public final class BrowserHostProvider {
     @ObservationIgnored var createdWaiting: [(child: String, opener: String)] = []
     /// Passes over the whole tab list (a new link, `refreshTabs()`): tests count them.
     @ObservationIgnored var observation = 0
+    /// The armed tracking of the newest pass (`observeTabs`): a newer pass cancels the one before it, which otherwise
+    /// stayed on every tab it read until one of them changed; cancelled when the provider is released.
+    @ObservationIgnored var tabsTracking: CancellableTracking.Held?
     @ObservationIgnored var calledTargets: Set<String> = []
     // CDP relays of the current connection (`+Relay`).
     @ObservationIgnored var relays: [String: RelaySession] = [:]
@@ -115,7 +123,7 @@ public final class BrowserHostProvider {
                 clock: any Clock<Duration> = ContinuousClock(),
                 backoff: Backoff = Backoff(initial: .milliseconds(250), maximum: .seconds(30)),
                 prepareDeadline: Duration = .seconds(8),
-                dial: @escaping @Sendable (ProviderCredentials) async throws -> ProviderConnection = { try await ProviderConnection.dial(path: $0.socketPath) }) {
+                dial: (@concurrent @Sendable (ProviderCredentials) async throws -> ProviderConnection)? = nil) {
         self.identity = identity
         self.credentials = credentials
         self.tabSource = tabs
@@ -128,7 +136,12 @@ public final class BrowserHostProvider {
         self.backoff = backoff
         retryTimer = DemandTimer(owner: "browser-host.provider-retry", clock: clock)
         self.prepareDeadline = prepareDeadline
-        self.dial = dial
+        // The default dial is made here, never as a closure in the default argument. The compiler copies a public
+        // function's default argument into each module that calls it (CmuxNextApp), and that copy of an async
+        // closure loses its hop back to the caller's actor (Swift 6.3.3 and 6.4.2, Debug and Release): after
+        // `await dial(...)` the app's provider went on on a cooperative thread, and cmux NIGHTLY trapped at the first
+        // main-actor check there (#76652). BrowserHostProviderDialIsolationTests links through this dial.
+        self.dial = dial ?? { try await ProviderConnection.dial(path: $0.socketPath) }
     }
 
     // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.

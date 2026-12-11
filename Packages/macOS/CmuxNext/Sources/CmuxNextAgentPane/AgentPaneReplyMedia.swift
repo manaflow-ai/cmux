@@ -1,3 +1,5 @@
+import CmuxEgress
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -115,24 +117,7 @@ final class AgentPaneMediaGrants {
 
     /// The media type `data` really is (by its first bytes, not the link), as an extension from
     /// ``types``; nil for anything that is not video or audio.
-    nonisolated static func sniff(_ data: Data) -> String? {
-        let bytes = [UInt8](data.prefix(12))
-        func ascii(_ range: Range<Int>) -> String? {
-            bytes.count >= range.upperBound ? String(bytes: bytes[range], encoding: .ascii) : nil
-        }
-        if ascii(4 ..< 8) == "ftyp", let brand = ascii(8 ..< 12) {
-            switch brand {
-            case "qt  ": return "mov"
-            case "M4A ", "M4B ": return "m4a"
-            default: return "mp4"
-            }
-        }
-        if bytes.starts(with: [0x1A, 0x45, 0xDF, 0xA3]) { return "webm" }
-        if ascii(0 ..< 3) == "ID3" || (bytes.count >= 2 && bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0) { return "mp3" }
-        if ascii(0 ..< 4) == "RIFF", ascii(8 ..< 12) == "WAVE" { return "wav" }
-        if ascii(0 ..< 4) == "fLaC" { return "flac" }
-        return nil
-    }
+    nonisolated static func sniff(_ data: Data) -> String? { WebMedia.container(data) }
 
     /// Writes a private copy off the main actor, protected from other processes' orphan sweeps.
     func store(_ data: Data, ext: String) async -> URL? {
@@ -181,12 +166,19 @@ extension AgentPaneModel {
         // named, or a composer chip's upload there) streams from that machine instead.
         if remoteChat { return await loadRemoteVideo(src) }
         guard !chatIsElsewhere else { return Self.replyFailure(.pathOutsideRoots) }
-        let paths = replyPaths()
-        let inRoots = paths.resolve(src)
-        // An attached video (a screen recording on the Desktop, outside the project) plays inline
-        // from the same read-only scope its poster and Quick Look read (``AgentPaneReplyPaths/resolveVideo(_:)``).
-        let attached = inRoots?.place == .root ? nil : paths.resolveVideo(src).flatMap { $0.place == .root && !$0.isFolder ? $0 : nil }
-        guard let resolved = attached ?? inRoots else { return Self.replyFailure(.pathInvalid) }
+        // Resolved off the main actor, with whether the file is a regular file (#79960).
+        let found = await offMainReplyPaths { paths -> (resolved: AgentPaneReplyPaths.Resolved, attached: Bool, regular: Bool)? in
+            let inRoots = paths.resolve(src)
+            // An attached video (a screen recording on the Desktop, outside the project) plays inline
+            // from the same read-only scope its poster and Quick Look read (``AgentPaneReplyPaths/resolveVideo(_:)``).
+            let attached = inRoots?.place == .root ? nil : paths.resolveVideo(src).flatMap { $0.place == .root && !$0.isFolder ? $0 : nil }
+            guard let resolved = attached ?? inRoots else { return nil }
+            let regular = resolved.place == .root
+                && (try? URL(fileURLWithPath: resolved.path).blockingResourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            return (resolved, attached != nil, regular)
+        }
+        guard let found else { return Self.replyFailure(.pathInvalid) }
+        let (resolved, attached, regular) = found
         switch resolved.place {
         case .root: break
         case .denied: return Self.replyFailure(.pathDenied)
@@ -195,14 +187,12 @@ extension AgentPaneModel {
         }
         let file = URL(fileURLWithPath: resolved.path)
         // No size cap: the scheme handler serves the player byte ranges, never the whole file.
-        guard AgentPaneMediaGrants.types[file.pathExtension.lowercased()] != nil,
-              let values = try? file.resourceValues(forKeys: [.isRegularFileKey]), values.isRegularFile == true
-        else { return Self.replyFailure(.mediaRefused) }
+        guard AgentPaneMediaGrants.types[file.pathExtension.lowercased()] != nil, regular else { return Self.replyFailure(.mediaRefused) }
         // Outside the roots the pane plays a private snapshot (a clone, free on APFS), as Quick Look
         // does, never the path: every range request reopens what it was granted, so a file rewritten
         // or a folder swapped for a link after this check never reaches the player. A reference
         // movie is refused, as Quick Look refuses it: the player would play the media it points at.
-        if attached != nil {
+        if attached {
             guard let copy = await videoSnapshot(src) else { return Self.replyFailure(.mediaRefused) }
             guard await AgentPaneVideoInfo.isSelfContained(copy), !chatIsElsewhere else {
                 await AgentPaneVideoInfo.discard(copy)

@@ -1451,3 +1451,75 @@ fn frequent_actions_events(workspaces: usize) -> usize {
     };
     run(workspaces)
 }
+
+/// A selection change (a pane's active tab, a screen's active pane, the focused workspace)
+/// sends its workspace's `selection-changed` and never `tree-changed`, which makes a delta
+/// client read the whole tree again. 50 rounds of tab select, pane focus, focus by direction
+/// and workspace select, in a session of 3 workspaces and of 40: 0 whole-tree events, a
+/// selection delta from every action, and as many events in both sizes.
+#[test]
+fn selection_changes_send_their_workspaces_delta_and_no_tree_change() {
+    let run = |workspaces: usize| {
+        let mux = unique_test_mux("selection-deltas");
+        let first = mux.new_workspace(None, None).unwrap();
+        let left = mux.with_state(|state| state.pane_of(first.id).unwrap());
+        mux.new_tab(Some(left), None, None).unwrap();
+        let right_tab = mux.split(left, SplitDir::Right, None).unwrap();
+        let right = mux.with_state(|state| state.pane_of(right_tab.id).unwrap());
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let workspace = mux.with_state(|state| {
+            let (wi, _) = state.screen_of(left).unwrap();
+            state.workspaces[wi].id
+        });
+        let index = mux.with_state(|state| state.workspace_index(workspace).unwrap());
+        let other = if index == 0 { 1 } else { 0 };
+        let events = mux.subscribe();
+        let (mut tree_changes, mut all) = (Vec::new(), 0usize);
+        // Drained after each action; returns the workspaces whose selection delta it sent.
+        let mut count = |action: &str, events: &MuxEventReceiver| {
+            let mut selected = Vec::new();
+            for event in events.try_iter() {
+                all += 1;
+                match event {
+                    MuxEvent::TreeChanged => tree_changes.push(action.to_string()),
+                    MuxEvent::TreeSelectionChanged(workspace) => selected.push(workspace),
+                    _ => {}
+                }
+            }
+            selected
+        };
+        for round in 0..50 {
+            mux.select_tab(Some(left), Some(round % 2), None);
+            let sent = count("select tab", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: select tab sent {sent:?}");
+            let target = if round % 2 == 0 { right } else { left };
+            assert!(mux.focus_pane(target), "round {round}: the pane did not take the focus");
+            let sent = count("focus pane", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: focus pane sent {sent:?}");
+            let direction = if round % 2 == 0 { Direction::Left } else { Direction::Right };
+            mux.focus_direction(Some(target), direction).unwrap();
+            let sent = count("focus direction", &events);
+            assert!(
+                sent.contains(&Some(workspace)),
+                "round {round}: focus direction sent {sent:?}"
+            );
+            mux.select_workspace(Some(other), None);
+            let sent = count("select workspace", &events);
+            assert!(!sent.is_empty(), "round {round}: select workspace sent no selection delta");
+            mux.select_workspace(Some(index), None);
+            let sent = count("select workspace back", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: select back sent {sent:?}");
+        }
+        tree_changes.sort();
+        tree_changes.dedup();
+        assert!(
+            tree_changes.is_empty(),
+            "with {workspaces} workspaces these selection changes sent tree-changed: {tree_changes:?}"
+        );
+        stop_test_daemon(mux);
+        all
+    };
+    assert_eq!(run(3), run(40), "the events of the same selection changes grew with the session");
+}

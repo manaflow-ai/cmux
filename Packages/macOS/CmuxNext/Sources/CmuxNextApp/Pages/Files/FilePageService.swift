@@ -373,11 +373,11 @@ final class FilePageService: InternalPageProvider {
 
     /// A web link clicked in the page: the link setting (``LinkRouter``, cmux browser or the default
     /// browser) and, in cmux, beside the page's pane (``LinkOpener``).
-    fileprivate func openExternal(_ url: URL, from key: String) {
+    fileprivate func openExternal(_ url: URL, from key: String, background: Bool = false) {
         switch url.scheme?.lowercased() {
         case "http", "https":
             guard LinkRouter.shared.target(for: url) == .cmuxBrowser else { return LinkRouter.shared.open(url, in: .system) }
-            if let pane = pane(of: key) { services.linkOpener.openWeb(url, from: pane, background: false) } else { NSWorkspace.shared.openInBackground(url) }
+            if let pane = pane(of: key) { services.linkOpener.openWeb(url, from: pane, background: background) } else { NSWorkspace.shared.openInBackground(url) }
         default:
             NSWorkspace.shared.openInBackground(url)
         }
@@ -473,9 +473,9 @@ final class FilePageService: InternalPageProvider {
     /// or a search in a browser tab beside the page (the link placement rule, as a clicked link).
     /// A modified commit (`disposition`) always opens a new tab.
     private func omnibarOpen(_ url: URL, disposition: OmnibarDisposition?, from key: String) {
-        guard url.isFileURL else { return openExternal(url, from: key) }
+        guard !NewTabPage.refusesPairingLink(url, services: services) else { return }; guard url.isFileURL else { if disposition == .newWindow, let pane = pane(of: key) { return NewTabPage.openInNewWindow(url, from: pane) }; return openExternal(url, from: key, background: disposition == .newBackgroundTab) }
         guard disposition == nil, FilePageKind.isMarkdown(url), let provider = tabs[key]?.provider, let page = tabs[key]?.page else {
-            return openFile(url, from: key)
+            if disposition == .newBackgroundTab, FilePageKind.isMarkdown(url), let pane = pane(of: key) { _ = open(url, in: pane, focus: false); return }; return openFile(url, from: key)
         }
         let file = url.standardizedFileURL.resolvingSymlinksInPath()
         provider.userChose(file)

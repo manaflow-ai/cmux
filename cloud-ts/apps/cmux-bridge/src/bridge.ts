@@ -445,7 +445,11 @@ export class Bridge {
       const recent = recentHarnesses(this.harnessFile, this.harnessKey);
       if (recent?.find((h) => h.id === agent)?.options) {
         this.harnessCache = { at: Date.now(), list: recent };
-        void this.readHarnesses(agent, recent);
+        const refresh = this.readHarnesses(agent, recent).catch(() => {});
+        this.harnessRefresh = refresh;
+        void refresh.finally(() => {
+          if (this.harnessRefresh === refresh) this.harnessRefresh = null;
+        });
         return recent;
       }
     }
@@ -453,6 +457,8 @@ export class Bridge {
   }
 
   private harnessesAsked = false;
+  /** In-flight background `GET /v1/harnesses` started when `harnesses.json` served pickers immediately. */
+  private harnessRefresh: Promise<unknown> | null = null;
 
   /** `GET /v1/harnesses` now; `otherwise` (else what this computer last heard) when Cloud does not answer. */
   private async readHarnesses(agent: AgentKind, otherwise: HarnessInfo[] | undefined): Promise<HarnessInfo[]> {
@@ -460,7 +466,7 @@ export class Bridge {
     const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
     let live: HarnessInfo[];
     try {
-      live = await this.t.span("harnesses", () => this.client.harnesses());
+      live = await this.t.span("harnesses", () => this.client.harnesses(undefined, this.defaultSize()));
     } catch (e) {
       this.log(`harnesses: ${(e as Error).message}`);
       return otherwise ?? kept;
@@ -516,8 +522,10 @@ export class Bridge {
     const answer = { sessionId: id, ...(await this.sessionState(s)), _meta: this.meta(s) };
     // The composer's repository picker reads this (extras.ts `announcePicker`), once cmux has the answer.
     if (!moved) setTimeout(() => this.extras.announcePicker(s as ExtSession, cwd, () => this.announce(s)), 50);
-    // The composer's machine list reads this the same way (extras.ts `announceMachines`).
-    if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s)), 60);
+    // The composer's machine list reads this the same way (extras.ts `announceMachines`). Wait alongside it for any
+    // background `GET /v1/harnesses` refresh so short-lived `cloudV2Told` sessions deliver the draft-open signal
+    // to the backend before being discarded.
+    if (!moved) setTimeout(() => this.extras.announceMachines(s as ExtSession, cwd, () => this.announce(s), this.harnessRefresh ?? undefined), 60);
     if (!moved) setTimeout(() => this.warm(s), 0);
     return answer;
   }
