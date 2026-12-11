@@ -87,13 +87,13 @@ fn a_wrapped_agent_resumes_through_its_launcher_and_runs() {
         agent: Some(("claude".into(), "abc-123".into())),
         agent_launch: Some(launch),
     };
-    let prefill = agent_prefill(&record, true).expect("a known agent resumes");
+    let prefill = agent_prefill(&record, true, None).expect("a known agent resumes");
     assert!(prefill.run, "it runs, with no Return to type");
     assert_eq!(
         prefill.input(&mut screen(PROMPT), true).as_deref(),
         Some("sr2 claude --resume abc-123 --dangerously-skip-permissions\r")
     );
-    assert_eq!(agent_prefill(&record, false), None, "Resume Agents After Restart off");
+    assert_eq!(agent_prefill(&record, false, None), None, "Resume Agents After Restart off");
 }
 
 /// A 60-column screen that received `bytes`.
@@ -259,4 +259,86 @@ fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
         resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
         Some("claude --resume c1")
     );
+}
+
+/// Lawrence, 2026-12-07: a crash at 23:53 respawned agents he had left
+/// finished hours before, and each resumed and started work again. Only an
+/// agent at work at the loss (working, or idle/blocked/done within the
+/// grace) resumes by itself; any other gets its resume typed without
+/// Return, so the person decides.
+#[test]
+fn only_an_agent_at_work_when_its_terminal_was_lost_resumes_by_itself() {
+    let record = StoredRelaunch {
+        cwd: None,
+        kind: RelaunchKind::Shell,
+        shell_path: Some("/bin/zsh".into()),
+        program: None,
+        argv: None,
+        env: vec![],
+        agent: Some(("claude".into(), "abc-123".into())),
+        agent_launch: None,
+    };
+    let lost = 100_000_000;
+    let at = |state, since_ms| AgentAtLoss { state, since_ms, lost_at_ms: lost };
+    let runs = |at_loss| agent_prefill(&record, true, at_loss).expect("it is offered").run;
+
+    assert!(runs(Some(at(AgentState::Working, lost - 3_600_000))), "mid-turn at the loss");
+    assert!(runs(Some(at(AgentState::Idle, lost - 4_000))), "a turn that ended seconds before");
+    assert!(runs(None), "no report before the loss: as before");
+    for state in [AgentState::Idle, AgentState::Blocked, AgentState::Done] {
+        let prefill = agent_prefill(&record, true, Some(at(state, lost - 3 * 3_600_000)))
+            .expect("still offered");
+        assert!(!prefill.run, "{state:?} for hours: the person decides");
+        assert_eq!(
+            prefill.input(&mut screen(PROMPT), true).as_deref(),
+            Some("claude --resume abc-123"),
+            "typed without Return"
+        );
+    }
+    assert!(!runs(Some(at(AgentState::Idle, lost - RESUME_IDLE_GRACE_MS - 1))));
+    assert!(runs(Some(at(AgentState::Idle, lost - RESUME_IDLE_GRACE_MS))));
+}
+
+#[test]
+fn a_report_from_after_the_loss_says_nothing_of_the_agent_before() {
+    let lost = 10_000_000;
+    assert_eq!(AgentAtLoss::from_report(AgentState::Idle, lost + 5_000, lost + 5_000, lost), None);
+    assert_eq!(
+        AgentAtLoss::from_report(AgentState::Idle, 1_000, lost - 1, lost),
+        Some(AgentAtLoss { state: AgentState::Idle, since_ms: 1_000, lost_at_ms: lost })
+    );
+}
+
+/// A new shell that is not at its own prompt yet (its startup files still
+/// run, slow when a whole session's shells start at once) is looked at
+/// again until it is; text the person typed, or an ended terminal, ends the
+/// wait at once. On 2026-12-07 three agents at work were never typed after
+/// one 10 s look found `shell_not_foreground` or `no_marked_prompt`.
+#[test]
+fn a_shell_not_at_its_prompt_yet_is_looked_at_again() {
+    let far = Instant::now() + Duration::from_secs(60);
+    let mut looks = Vec::new();
+    let mut answers = ["shell_not_foreground", "no_marked_prompt"].into_iter();
+    let typed = type_when_ready(far, |wait| {
+        looks.push(wait);
+        answers.next().map_or(Ok(()), Err)
+    });
+    assert_eq!(typed, Ok(()));
+    assert_eq!(looks.len(), 3, "typed on the third look");
+    assert_eq!(looks[0], PROMPT_WAIT);
+    assert!(looks[1] < PROMPT_WAIT, "later looks are short beats: {looks:?}");
+
+    for final_why in ["input_on_prompt", "terminal_ended", "write_failed"] {
+        let mut count = 0;
+        assert_eq!(type_when_ready(far, |_| { count += 1; Err(final_why) }), Err(final_why));
+        assert_eq!(count, 1, "{final_why} is final");
+    }
+
+    let mut count = 0;
+    let past = Instant::now();
+    assert_eq!(
+        type_when_ready(past, |_| { count += 1; Err("shell_not_foreground") }),
+        Err("shell_not_foreground")
+    );
+    assert_eq!(count, 1, "no look after the give-up time");
 }

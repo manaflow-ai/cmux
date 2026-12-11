@@ -424,7 +424,7 @@ fn reopened_ended_hook_fence_rejects_late_transitions() {
                 Some(&fence),
                 terminal_id.as_str(),
                 session_id,
-                false,
+                crate::journal_reducers::HookSessionStart::No,
                 sequence,
                 None,
             ),

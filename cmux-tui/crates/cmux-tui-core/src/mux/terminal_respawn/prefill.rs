@@ -23,7 +23,13 @@
 //!   - when it is written, shell integration itself marks the prompt (OSC
 //!     133), the shell holds the terminal's foreground (no program its
 //!     startup files started, such as tmux or ssh) and nothing was typed on
-//!     the prompt: the Return reaches the shell, with only this command.
+//!     the prompt: the Return reaches the shell, with only this command;
+//!   - the agent was at work when its terminal was lost ([`AgentAtLoss`]):
+//!     an agent that had sat idle, blocked on a question or finished for
+//!     longer than [`RESUME_IDLE_GRACE_MS`] before the loss gets its resume
+//!     typed without Return instead, so the person decides whether it comes
+//!     back (Lawrence, 2026-12-07: a crash brought back agents he had left
+//!     finished hours before, and they started work again).
 //!
 //!   Otherwise nothing is typed; the marker line shows the resume command.
 //! - else a program in the terminal that reported its own resume command
@@ -53,6 +59,67 @@ use crate::workspace_registry::relaunch_store::{
 
 /// The longest wait for the new shell's prompt.
 const PROMPT_WAIT: Duration = Duration::from_secs(10);
+/// How long a respawned shell that is not at its own prompt yet is watched
+/// for one ([`Prefill::type_on_prompt`]).
+pub(in crate::mux) const PROMPT_RETRY_WAIT: Duration = Duration::from_secs(120);
+/// The longest wait between two looks at a shell not at its prompt yet.
+const PROMPT_RETRY_BEAT: Duration = Duration::from_secs(2);
+/// How long before its terminal was lost an agent may have gone idle (or
+/// blocked, or done) and still resume by itself: a turn that ended seconds
+/// before a crash is mid-loop (background tasks wake it), one that ended
+/// minutes before is the person's to restart.
+pub(in crate::mux) const RESUME_IDLE_GRACE_MS: u64 = 60_000;
+/// Clock skew allowed between an agent report and the loss record: a report
+/// stamped later than this after the loss came from after it (the respawned
+/// screen), and says nothing of the agent before.
+const AT_LOSS_SLACK_MS: u64 = 1_000;
+
+/// What this owner knew of a lost terminal's agent: its state and since
+/// when, from a report made before the loss at `lost_at_ms`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::mux) struct AgentAtLoss {
+    pub(in crate::mux) state: AgentState,
+    pub(in crate::mux) since_ms: u64,
+    pub(in crate::mux) lost_at_ms: u64,
+}
+
+impl AgentAtLoss {
+    /// The agent's state from a report stamped `updated_at_ms`, held since
+    /// `since_ms`: `None` when the report came after the loss.
+    pub(in crate::mux) fn from_report(
+        state: AgentState,
+        since_ms: u64,
+        updated_at_ms: u64,
+        lost_at_ms: u64,
+    ) -> Option<Self> {
+        (updated_at_ms <= lost_at_ms.saturating_add(AT_LOSS_SLACK_MS))
+            .then_some(Self { state, since_ms: since_ms.min(updated_at_ms), lost_at_ms })
+    }
+
+    /// The live state the agent roster last held for `terminal_id` before
+    /// the loss at `lost_at_ms`, if it held one.
+    pub(in crate::mux) fn of_roster(
+        roster: &crate::journal_reducers::AgentRoster,
+        terminal_id: &str,
+        lost_at_ms: u64,
+    ) -> Option<Self> {
+        let entry =
+            roster.live_before(terminal_id, lost_at_ms.saturating_add(AT_LOSS_SLACK_MS))?;
+        Self::from_report(entry.agent_state(), entry.since_ms(), entry.updated_at_ms, lost_at_ms)
+    }
+
+    /// Whether the agent was at work when its terminal was lost: working,
+    /// unknown, or idle, blocked or done for at most
+    /// [`RESUME_IDLE_GRACE_MS`] before the loss.
+    pub(in crate::mux) fn was_at_work(&self) -> bool {
+        match self.state {
+            AgentState::Working | AgentState::Unknown => true,
+            AgentState::Idle | AgentState::Blocked | AgentState::Done => {
+                self.since_ms.saturating_add(RESUME_IDLE_GRACE_MS) >= self.lost_at_ms
+            }
+        }
+    }
+}
 /// Output quiet this long after the first byte counts as a prompt.
 const QUIET: Duration = Duration::from_millis(400);
 
@@ -86,12 +153,39 @@ impl Prefill {
     /// Wait for the new shell's prompt, then write the text there when the
     /// prompt is the shell's own and empty; else write nothing. `Err` names
     /// why nothing was written (the session ledger records it).
+    ///
+    /// A prompt that is not ready yet (the shell does not hold the
+    /// foreground, or shell integration has not marked its prompt) is
+    /// checked again at each burst of output, and at least every
+    /// [`PROMPT_RETRY_BEAT`], for up to [`PROMPT_RETRY_WAIT`]: when a
+    /// whole session's shells start at once the machine is slow, and a
+    /// shell's startup files can take longer than [`PROMPT_WAIT`]
+    /// (2026-12-07: 432 shells started in one second, and three agents
+    /// that were at work got `shell_not_foreground` or `no_marked_prompt`
+    /// and were never tried again). Text the person typed on the prompt
+    /// ends the wait at once.
     pub(in crate::mux) fn type_on_prompt(
         &self,
         surface: &Surface,
         before_write: impl FnOnce(),
     ) -> Result<(), &'static str> {
-        let deadline = Instant::now() + PROMPT_WAIT;
+        let mut before_write = Some(before_write);
+        type_when_ready(Instant::now() + PROMPT_RETRY_WAIT, |wait| {
+            self.type_once(surface, wait, || {
+                if let Some(before_write) = before_write.take() {
+                    before_write();
+                }
+            })
+        })
+    }
+
+    fn type_once(
+        &self,
+        surface: &Surface,
+        wait: Duration,
+        before_write: impl FnOnce(),
+    ) -> Result<(), &'static str> {
+        let deadline = Instant::now() + wait;
         let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
         loop {
@@ -118,7 +212,7 @@ impl Prefill {
         // What the person typed while the shell started is echoed only after
         // the prompt is drawn: the prompt settles (one quiet interval) before
         // it is checked for input.
-        let settle = Instant::now() + PROMPT_WAIT;
+        let settle = Instant::now() + wait;
         while let Ok(Some(revision)) = surface
             .wait_for_terminal_stream_change(seen, Some((Instant::now() + QUIET).min(settle)))
         {
@@ -174,6 +268,32 @@ impl Prefill {
     }
 }
 
+/// Try `attempt` (given how long to wait for a prompt) until it types, or
+/// fails for a reason that does not pass ([`prompt_not_ready_yet`]), or
+/// `give_up` passes. The first try waits [`PROMPT_WAIT`]; each later one
+/// [`PROMPT_RETRY_BEAT`], ended sooner by output.
+pub(in crate::mux) fn type_when_ready(
+    give_up: Instant,
+    mut attempt: impl FnMut(Duration) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut wait = PROMPT_WAIT;
+    loop {
+        match attempt(wait) {
+            Err(why) if prompt_not_ready_yet(why) && Instant::now() < give_up => {
+                wait = PROMPT_RETRY_BEAT.min(give_up.saturating_duration_since(Instant::now()));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Whether nothing was typed only because the new shell was not at its own
+/// prompt yet: a later look may find it there. Text the person typed, a
+/// terminal that ended or a write that failed are final.
+pub(in crate::mux) fn prompt_not_ready_yet(why: &str) -> bool {
+    matches!(why, "shell_not_foreground" | "no_marked_prompt")
+}
+
 /// Why [`Prefill::input`] wrote nothing on `term`.
 fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static str {
     if !shell_foreground {
@@ -226,6 +346,7 @@ fn resume_line(
         "source": "daemon",
         "kind": prefill.kind.as_str(),
         "command": note.command,
+        "run": prefill.run,
         "outcome": typed.map(|typed| if typed.is_ok() { "typed" } else { "not_typed" }),
         "why": typed.and_then(Result::err),
     }))
@@ -302,6 +423,8 @@ impl Mux {
     /// anything: the resume command a person set for it, else its agent's
     /// resume, only with `resume_agents` (the setting) and a POSIX shell,
     /// else the last command of a freed shell (`freed_last`), without Return.
+    /// An agent that was not at work at the loss (`at_loss`) gets its resume
+    /// typed without Return.
     pub(in crate::mux) fn respawn_prefill(
         &self,
         terminal_id: &str,
@@ -309,6 +432,7 @@ impl Mux {
         resume_agents: bool,
         program: Option<&ProgramResumeRecord>,
         freed_last: Option<&str>,
+        at_loss: Option<AgentAtLoss>,
     ) -> Option<Prefill> {
         match self.terminal_resume_command(terminal_id) {
             Ok(Some(text)) => {
@@ -322,7 +446,7 @@ impl Mux {
             }
         }
         record
-            .and_then(|record| agent_prefill(record, resume_agents))
+            .and_then(|record| agent_prefill(record, resume_agents, at_loss))
             .or_else(|| {
                 let program = program?;
                 (posix_shell(&launch::respawn_shell(record)))
@@ -406,9 +530,15 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
     })
 }
 
-/// The agent resume `record` types and runs on its new prompt, if any: only
-/// with `resume_agents` and a POSIX shell.
-fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill> {
+/// The agent resume `record` types on its new prompt, if any: only with
+/// `resume_agents` and a POSIX shell. It runs when the agent was at work at
+/// the loss (`at_loss`; no report before the loss counts as at work), else
+/// it waits for the person's Return.
+fn agent_prefill(
+    record: &StoredRelaunch,
+    resume_agents: bool,
+    at_loss: Option<AgentAtLoss>,
+) -> Option<Prefill> {
     let text = agent_resume(record)?;
     let (harness, session) = record.agent.as_ref()?;
     let note = ResumeNote {
@@ -417,10 +547,11 @@ fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill
         command: text.clone(),
         exec_file: None,
     };
+    let run = at_loss.is_none_or(|at_loss| at_loss.was_at_work());
     (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then_some(Prefill {
         kind: Prefilled::Harness,
         text,
-        run: true,
+        run,
         note: Some(note),
     })
 }

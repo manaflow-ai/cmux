@@ -676,7 +676,7 @@ fn sessionless_legacy_hook_identity_survives_restart() {
             Some(&restored_fence),
             terminal_id.as_str(),
             None,
-            false,
+            crate::journal_reducers::HookSessionStart::No,
             2,
             None,
         ),
