@@ -205,6 +205,22 @@ def indirect_readers() -> set[str]:
     return _INDIRECT
 
 
+# A scripts/ci file in command position: run as a program, so it needs the execute bit an artifact drops. Through an
+# interpreter (python3 X, bash X, source X) it does not.
+DIRECT = re.compile(r"(?:^|[;&|(`]|\$\(|\b(?:then|do|else|exec|time|nice(?: -n \d+)?|timeout \S+)\s)\s*"
+                    r"(?:\./|\$\{?\w+\}?/|\"\$\{?\w+\}?/)?(?:[\w.-]+/)*scripts/ci/[\w./-]+", re.M)
+
+
+def executes_directly(steps) -> bool:
+    """A step of the job runs a scripts/ci file as a program (`scripts/ci/x.sh`, `./scripts/ci/x.sh`)."""
+    for s in steps:
+        run = str(s.get("run", "")) if isinstance(s, dict) else ""
+        text = "\n".join(l for l in run.splitlines() if not l.lstrip().startswith("#") and "chmod" not in l)
+        if DIRECT.search(text):
+            return True
+    return False
+
+
 def guarded(text: str, m: re.Match) -> bool:
     """A read behind its own existence check ([ -f X ], or VAR=X and [ -f $VAR ]) skips when the file is missing."""
     before = text[max(0, m.start() - 8):m.start()]
@@ -304,7 +320,7 @@ def findings(name: str, text: str) -> list[str]:
                         break
             if step.get("name") == LAY:
                 nxt = steps[i + 1] if i + 1 < len(steps) else {}
-                if nxt.get("name") != RUNNABLE or nxt.get("if") != step.get("if"):
+                if executes_directly(steps) and (nxt.get("name") != RUNNABLE or nxt.get("if") != step.get("if")):
                     out.append(f"{name}:{job_name} lay {label!r} is not followed by \"{RUNNABLE}\" under its own if: "
                                "an artifact keeps no file modes, so ./scripts/ci/x.sh exits 126")
                 if "scripts/ci" in str(step.get("if", "")):
@@ -497,7 +513,13 @@ jobs:
         if: github.event_name == 'push'
         run: chmod -R +x scripts/ci
 """, "")
-        self.assertTrue(any("exits 126" in f for f in findings("w.yml", bare)))
+        self.assertFalse(any("exits 126" in f for f in findings("w.yml", bare)), "python3 X needs no execute bit")
+        direct = bare.replace("run: python3 scripts/ci/head_tier.py", "run: scripts/ci/head_tier.py")
+        self.assertTrue(any("exits 126" in f for f in findings("w.yml", direct)))
+        for line in ("bash scripts/ci/x.sh", "python3 -I scripts/ci/x.py", "echo scripts/ci/x.sh"):
+            self.assertFalse(executes_directly([{"run": line}]), line)
+        for line in ("./scripts/ci/x.sh", "set -e; scripts/ci/x.sh a", 'if true; then "$GITHUB_WORKSPACE/scripts/ci/x.sh"; fi'):
+            self.assertTrue(executes_directly([{"run": line}]), line)
         fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
         self.assertEqual(findings("nightly.yml", fixed), [])
 

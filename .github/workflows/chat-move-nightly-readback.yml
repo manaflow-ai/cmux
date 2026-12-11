@@ -26,7 +26,7 @@ on:
         default: ""
         type: string
       check:
-        description: "chat-move: every CLI move (chat-move-nightly-readback.sh); cloud-mvp: signed-in Auto/Cloud setup and first reply (cloud-mvp-nightly-readback.sh); autocloud-toggle: a chat's own AutoCloud switch by pointer (autocloud-toggle-look.sh); move-entry-routes: every Move to Cloud / Bring Back Local route timed (move-entry-routes.sh)"
+        description: "chat-move: every CLI move; cloud-mvp: signed-in Cloud v2 setup and first reply; autocloud-toggle: a chat's own AutoCloud switch; move-entry-routes: every Move to Cloud / Bring Back Local route timed"
         required: false
         default: chat-move
         type: choice
@@ -150,6 +150,7 @@ jobs:
           mkdir -p "$out"
           args=()
           if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
+          if [ "$CHECK" = cloud-mvp ]; then args+=(--arg=proof=cloud-start-timing); fi
           if [ -n "$SEED" ]; then
             if [ "$CHECK" != cloud-api-idle-spawns ] || ! printf '%s' "$SEED" | grep -Eqx 'handoffs:[0-9]{1,4}'; then
               echo "::error::seed takes handoffs:N and only with check=cloud-api-idle-spawns"
