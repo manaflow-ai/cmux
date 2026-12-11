@@ -2099,25 +2099,6 @@ class CmuxNextWiring(unittest.TestCase):
         self.assertFalse(marked(self.push("101")))
 
 
-class FeedReplyFullText(unittest.TestCase):
-    """The feed workflow's package tests need no secrets, so they take cmux-mac, the one own-branch Mac label
-    (docs/design/ci-v2.md, "Blacksmith is a switch, not a route"), instead of always queuing on Blacksmith.
-    cmux#75070 folded vars.CI_OVERFLOW_MAC and vars.CI_BLACKSMITH_MACOS (set nowhere) out of both routes."""
-
-    def runs_on(self, job: str) -> str:
-        workflow = yaml.safe_load((WORKFLOWS / "test-feed-reply-providers.yml").read_text(encoding="utf-8"))
-        return runs_on_route(workflow["jobs"][job], job)
-
-    def context(self, attempt: str = "1", owned: str = "1", owner: str = "manaflow-ai", overflow: str = "") -> dict:
-        context = github_context("workflow_dispatch", CI_PR_POOL_OWNED=owned, CI_SIDE_LANE_RUNNER=SIDE,
-                                 CI_OVERFLOW_MAC=overflow)
-        context["vars"].pop("MACOS_RUNNER_PR")
-        context["github"].update(run_attempt=attempt, repository_owner=owner)
-        return context
-
-
-
-
 class SmallMacChecks(unittest.TestCase):
     """Host-only checks use the shared Mac pool on same-repository runs and an ephemeral Mac on forks."""
 
