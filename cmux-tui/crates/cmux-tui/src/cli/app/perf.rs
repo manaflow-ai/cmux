@@ -21,8 +21,8 @@ use super::{AppCommand, GlobalArgs, Options, UsageError, perf_doctor};
 mod ab;
 mod compare;
 pub(super) mod host;
-mod profile;
 pub(super) mod probe;
+mod profile;
 mod pty;
 mod report;
 mod sim;
@@ -139,11 +139,8 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
     let Some((verb, rest)) = args.split_first() else { return Err(usage()) };
     match verb.as_str() {
         "profile" => {
-            let options = Options::parse(
-                rest,
-                &["seconds", "out", "label", "probe-samples"],
-                &["probe"],
-            )?;
+            let options =
+                Options::parse(rest, &["seconds", "out", "label", "probe-samples"], &["probe"])?;
             let probe = probe_option(options.flag("probe"), options.value("probe-samples"))?;
             Ok(Command::Profile(ProfileArgs {
                 seconds: seconds(
@@ -235,9 +232,7 @@ pub(super) fn parse(args: &[String]) -> Result<Command, UsageError> {
 /// `cmux app perf ...`: the loop commands here; `doctor` remains in `perf_doctor`.
 pub(super) fn parse_app(rest: &[String]) -> Result<AppCommand, UsageError> {
     match rest.get(1).map(String::as_str) {
-        Some("profile" | "compare" | "ab" | "sim") => {
-            Ok(AppCommand::Perf(parse(&rest[1..])?))
-        }
+        Some("profile" | "compare" | "ab" | "sim") => Ok(AppCommand::Perf(parse(&rest[1..])?)),
         _ => perf_doctor::parse(rest),
     }
 }

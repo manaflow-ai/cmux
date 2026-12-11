@@ -217,9 +217,7 @@ fn compare_reads_two_doctor_reports() {
 
 #[test]
 fn perf_parse_accepts_each_verb() {
-    let Command::Profile(profile) = super::parse(&words(&["profile"])).unwrap() else {
-        panic!()
-    };
+    let Command::Profile(profile) = super::parse(&words(&["profile"])).unwrap() else { panic!() };
     assert_eq!(profile.seconds, super::DEFAULT_PROFILE_SECONDS);
     assert_eq!(profile.out, None);
     assert_eq!(profile.label, None);

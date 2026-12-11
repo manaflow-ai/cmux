@@ -423,12 +423,8 @@ pub(super) fn profile_human(report: &ProfileReport) -> String {
         )
     );
     let mut group = "";
-    let width = report
-        .metrics
-        .iter()
-        .map(|metric| metric.label.chars().count())
-        .max()
-        .unwrap_or(10);
+    let width =
+        report.metrics.iter().map(|metric| metric.label.chars().count()).max().unwrap_or(10);
     for metric in &report.metrics {
         if metric.group != group {
             group = &metric.group;
