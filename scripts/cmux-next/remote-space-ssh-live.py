@@ -145,7 +145,9 @@ LANES = {
                   "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
                   "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all",
                   "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host",
-                  "R11": "a window waiting in an empty Space of the host never falls back to a workspace of This Mac"},
+                  "R11": "a window waiting in an empty Space of the host never falls back to a workspace of This Mac",
+                  "R12": "a window waiting in an empty Space of the host draws no workspace of another Space (the waiting view)",
+                  "R13": "a launch with the window in the host's Space and the host offline draws no workspace of This Mac"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -549,12 +551,17 @@ teardown = TagTeardown(opts.app)
 teardown.install()
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-app = subprocess.Popen([BINARY], env={
-    "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_NO_ACTIVATE": "1",
-    "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
-    "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,860"},
-    stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+def launch_app(log_name):
+    return subprocess.Popen([BINARY], env={
+        "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_NO_ACTIVATE": "1",
+        "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
+        "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,860"},
+        stdout=open(os.path.join(opts.out, log_name), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+
+
+app = launch_app("app.log")
+APP_PIDS = []  # an earlier launch's pid (R13 relaunches): app-unified.log reads every launch
 RUN_STARTED = time.strftime("%Y-%m-%d %H:%M:%S")  # the start of app-unified.log
 safe_print(f"app pid {app.pid}, port {PORT}, out {opts.out}", flush=True)
 procs = {}
@@ -613,28 +620,32 @@ def setup_and_terminal():
     # The Space follows the host's session: entering it shows the host's workspaces (an empty host gets a new one).
     # Judged on the window that shows the Space (debug.windows), not on the app's focus, which can still be the
     # previous Space's workspace right after the switch (rs-int-10: T2 passed on the Default Space's workspace). A
-    # window in the Space that selects a workspace of This Mac fails T2 (remote-spaces-DESIGN.md D3), even for one
-    # poll: strict on purpose, as the window then shows This Mac's workspace in the host's Space.
-    seen_here = []
+    # window in the Space that selects a workspace of This Mac fails T2 (remote-spaces-DESIGN.md D3), but only once
+    # the switch is confirmed: from the first poll where a window reports the Space. Every poll is recorded.
+    polls, seen_here = [], []
 
     def shown_in_space():
         ws = workspaces()
         by_key = {(w or {}).get("key"): wid for wid, w in ws.items()}
-        for w in rpc("debug.windows").get("windows") or []:
-            if w.get("space") != space or not w.get("selected"):
+        rows = [w for w in rpc("debug.windows").get("windows") or [] if w.get("space") == space]
+        polls.append({"t": round(time.time(), 2), "in_space": [{k: w.get(k) for k in ("id", "selected", "drawn")} for w in rows]})
+        for w in rows:
+            if not w.get("selected"):
                 continue
             wid = w["selected"] if w["selected"] in ws else by_key.get(w["selected"])
             if wid is None:
                 continue  # not in the topology yet (a host workspace just made): judged on the next poll
             row = ws[wid]
             if not row.get("machine"):
-                seen_here.append({"window": w.get("id"), "selected": w.get("selected"), "workspace": wid})
+                seen_here.append({"window": w.get("id"), "selected": w.get("selected"), "workspace": wid, "t": polls[-1]["t"]})
                 continue
             if row.get("session") == ((machine() or {}).get("session_id") or S.get("host_session_id")):
                 return {"window": w.get("id"), "workspace": wid, **described([wid])[wid]}
         return None
     shown = wait(shown_in_space, "a window in the Space shows a host workspace", 60)
-    check("terminal", "T2", bool(shown) and not seen_here, shown=shown, this_mac_selected_in_the_space=seen_here[:5])
+    confirmed = next((p["t"] for p in polls if p["in_space"]), None)
+    check("terminal", "T2", bool(shown) and not seen_here, shown=shown, switch_confirmed_at=confirmed,
+          this_mac_selected_in_the_space=seen_here[:5], polls=polls[:40])
     remote_before, local_before = remote_workspace_ids(), local_terminals()
     first = act("newTab", {"focus": True})
     if "not connected" in json.dumps(first):
@@ -1536,7 +1547,7 @@ def cut_loop(rounds=8):
         check("reconnect", "R10", not bad and len(loop_on_host) == presses and not loop_here, **evidence)
 
 
-@owns("R5", "R11")
+@owns("R5", "R11", "R12")
 def empty_space():
     """A second Space bound to the host that shows no workspace (it does not follow the host's session): a carrier
     loss, then entering it and Cmd-N at once. Every new workspace counts (two is the suspected double)."""
@@ -1561,7 +1572,7 @@ def empty_space():
         box["log_from"] = len(app_log_lines())  # R11 judges only what follows the switch
         switched = act("space.switch", {"space": space})
         box["windows"] = [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == space]
-        time.sleep(2)  # sleep-ok: an observation window, so the count after the switch is apart from Cmd-N's
+        box["draws"] = drawn_samples(space, 2.0)  # the observation window, so the count after the switch is apart from Cmd-N's
         after_switch = sorted(set(workspaces()) - before)
         return {"switch": switched, "after_switch": after_switch, "newTab": act("newTab", {"focus": True})}
     sample, _ = drop_carrier("R5", after=lambda: box.update(job=in_background(enter_and_cmd_n)))
@@ -1586,6 +1597,9 @@ def empty_space():
         record("reconnect", "R11", "UNVERIFIED", why="no window showed the empty Space after the switch")
     else:
         check("reconnect", "R11", not fallbacks, windows=windows, this_mac_fallbacks=fallbacks[:6], count=len(fallbacks))
+    # The empty Space shows only what was made in it during the lane (its first workspace, Cmd-N's), all on the host.
+    now = workspaces()
+    judge_draws("R12", box.get("draws") or [], space_keys={(now.get(w) or {}).get("key") for w in set(now) - before if (now.get(w) or {}).get("machine")})
     act("space.switch", {"space": S["space"]})
 
 
@@ -1609,6 +1623,37 @@ def press_made(got):
     """The workspace ids the press's own reply names as created (the CLI's text, or the action's `created`)."""
     text = (got.get("cli") or [0, ""])[1].split("idempotency_key")[0] + json.dumps((got.get("newTab") or {}).get("created") or [])
     return set(re.findall(r"ws_[0-9a-f]{32}", text))
+
+
+def host_keys():
+    """The store keys of the host's workspaces (the ones a host Space shows)."""
+    return {(w or {}).get("key") for wid, w in workspaces().items() if wid in remote_workspace_ids()}
+
+
+def drawn_samples(space, seconds):
+    """Polls, for `seconds`, what each window in `space` selects and draws: debug.windows' `selected` and `drawn` (the
+    workspace on screen; absent before rs-int-12) and debug.daemon's `shows` (content or the waiting view)."""
+    samples, end = [], time.time() + seconds
+    while True:
+        shows = {w.get("id"): w.get("shows") for w in rpc("debug.daemon").get("windows") or []}
+        for w in rpc("debug.windows").get("windows") or []:
+            if w.get("space") == space:
+                samples.append({"t": round(time.time(), 2), "window": w.get("id"), "selected": w.get("selected"),
+                                "drawn": w.get("drawn", "absent"), "shows": shows.get(w.get("id"))})
+        if time.time() >= end:
+            return samples
+        time.sleep(0.2)  # sleep-ok: the poll interval of an observation window
+
+
+def judge_draws(cid, samples, space_keys):
+    """FAIL when a window in the Space draws a workspace the Space does not show: `drawn` outside `space_keys`, or (a
+    build without `drawn`) content on screen while the window selects nothing of the Space."""
+    if not samples:
+        return record("reconnect", cid, "UNVERIFIED", why="no window showed the Space while it was sampled")
+    bad = [x for x in samples if (x["drawn"] not in ("absent", None) and x["drawn"] not in space_keys)
+           or (x["drawn"] == "absent" and x["shows"] == "content" and x["selected"] not in space_keys)]
+    check("reconnect", cid, not bad, other_space_drawn=bad[:6], bad=len(bad), samples=len(samples),
+          waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:])
 
 
 def app_log_lines():
@@ -1820,6 +1865,42 @@ def offline():
                "acts of R1, R2, T6 and T7 asked for lands later, and the loss makes nothing")
 
 
+@owns("R13")
+def relaunch_offline():
+    """The reviewer's case: the window is in the host's Space, the host is disconnected, the app quits keeping its
+    sessions and launches again. Until the host is back, the window draws the waiting view or a host workspace,
+    never one of This Mac. Ends with the host disconnected (the run quits next)."""
+    global app
+    act("space.switch", {"space": S["space"]})
+    wait(lambda: any(w.get("space") == S["space"] and w.get("selected") for w in rpc("debug.windows").get("windows") or []),
+         "the window shows the host's Space", 30)
+    keys_here = {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
+    space_keys = host_keys()
+    row = machine() or {}
+    act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
+    if not wait(lambda: not linked(), "offline before the quit", 30):
+        return record("reconnect", "R13", "UNVERIFIED", why="the host stayed connected after remote.disconnect")
+    rpc("action.run", {"action": "quitKeepSessions"})
+    try:
+        app.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        return record("reconnect", "R13", "UNVERIFIED", why="the app did not quit in 60 s")
+    APP_PIDS.append(app.pid)
+    app = launch_app("app-relaunch.log")
+    APP_PIDS.append(app.pid)
+    if not wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket after the relaunch", 180):
+        return record("reconnect", "R13", "UNVERIFIED", why="no socket after the relaunch")
+    samples = drawn_samples(S["space"], 12.0)
+    link = (machine() or {}).get("link")
+    note("relaunch with the host offline", link=link, samples=len(samples))
+    bad = [x for x in samples if x["selected"] in keys_here or (x["drawn"] not in ("absent", None) and x["drawn"] in keys_here)
+           or (x["drawn"] == "absent" and x["shows"] == "content" and x["selected"] not in space_keys)]
+    if not samples:
+        return record("reconnect", "R13", "UNVERIFIED", why="no window restored in the host's Space", windows=rpc("debug.windows").get("windows"))
+    check("reconnect", "R13", not bad, this_mac_drawn=bad[:6], bad=len(bad), samples=len(samples), link_after=link,
+          waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:])
+
+
 try:
     only_reconnect = opts.lanes == "reconnect"
     if only_reconnect:
@@ -1829,10 +1910,10 @@ try:
                   second_window_judge, mixed_chat_after, terminal_beside_host_after,
                   d3_page_pick, d3_typed_command, d3_divider_insert, chat_in_mac_workspace)
     for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once, empty_space_close_then_new,
-                  two_windows_one_waits, offline) if only_reconnect else
+                  two_windows_one_waits, offline, relaunch_offline) if only_reconnect else
                  chat_steps if opts.lanes == "chat" else
                  chat_steps + (carrier_repeats, empty_space, empty_space_at_once, empty_space_cli_at_once,
-                               empty_space_close_then_new, two_windows_one_waits, offline)):
+                               empty_space_close_then_new, two_windows_one_waits, offline, relaunch_offline)):
         step()
     t5_summary()
 finally:
@@ -1844,7 +1925,7 @@ finally:
     # The app's remote chat start lines and daemon timeouts, and the host daemon's slow request log (C1, T8 causes).
     try:
         unified = subprocess.run(["/usr/bin/log", "show", "--style", "compact", "--start", RUN_STARTED, "--predicate",
-                                  f'processID == {app.pid} AND subsystem == "com.cmuxterm.app.next" AND '
+                                  f'processID IN {{{", ".join(str(p) for p in sorted(set(APP_PIDS + [app.pid])))}}} AND subsystem == "com.cmuxterm.app.next" AND '
                                   'category IN {"agent-pane.remote", "daemon", "slow-requests"}'],
                                  capture_output=True, text=True, timeout=120).stdout
     except subprocess.TimeoutExpired:

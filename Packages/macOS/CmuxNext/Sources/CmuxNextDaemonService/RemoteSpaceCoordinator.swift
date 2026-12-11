@@ -38,6 +38,16 @@ public enum SpaceComputerResolution: Sendable {
         case .remote, .connecting, .cloud: true
         }
     }
+
+    /// A host of the person's own (an SSH computer), live or connecting: not this Mac and not a cmux Cloud Space,
+    /// whose new workspace shows its own creation view. A window waiting for such a Space's first workspace draws
+    /// nothing of another Space (remote-spaces-DESIGN.md D3).
+    public var isHost: Bool {
+        switch self {
+        case .remote, .connecting: true
+        case .local, .cloud: false
+        }
+    }
 }
 
 /// Coordinates Remote Spaces: binds a Space (`ProfileID`) to a remote computer (`default_session_id`
@@ -250,7 +260,7 @@ public final class RemoteSpaceCoordinator {
     /// keeps the others, so a workspace the space shows stays in it. Until then `resolution(for:)` answers from
     /// the pending host, so a new workspace never lands on this Mac.
     public func bind(space: ProfileID, destination: String, windowID: String? = nil,
-                     temporaryLocalWorkspace: String? = nil, offerInstall: Bool = true,
+                     temporaryLocalWorkspace: (@MainActor @Sendable () -> String?)? = nil, offerInstall: Bool = true,
                      showsWhenReady: Bool = true) throws {
         forget(space: space)
         let connected = try host.connectSSH(destination, offerInstall)
@@ -283,7 +293,8 @@ public final class RemoteSpaceCoordinator {
             self.pending[space] = nil
             self.bindTasks[space] = nil
             for slot in self.waitTasks.keys where slot.space == space { self.waitTasks.removeValue(forKey: slot)?.cancel() }
-            if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
+            // Read once the binding is saved: a page pressed Create before its first workspace was made finds it now.
+            if let temporary = temporaryLocalWorkspace?() { self.host.closeTemporaryLocalWorkspace(temporary) }
             if showsWhenReady { self.ready(space, daemon, windowID) }
         }
     }

@@ -282,8 +282,8 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
         let members = WindowProfiles.shown(services.windows.registry.members(of: state.id), profile: state.profileID, machines: machines, registry: services.windows.registry) // only what the Space shows (the reconcile's rule): an empty Space never shows another Space's workspace (remote-spaces-DESIGN.md D3)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
-        // Keep what is shown (it stays until the manager closes or refills this window); a window with nothing yet waits.
-        if content == nil { showConnecting() }
+        // Keep what is shown (it stays until the manager closes or refills this window), but not another Space's workspace while a host's Space waits for its first (D3): parked, the waiting view shows.
+        if let shown = content, !members.contains(shown.workspace.id), services.remoteSpaces.coordinator.resolution(for: state.profileID).isHost { park(shown); content = nil }; if content == nil { showConnecting() }
     }
 
     /// The local daemon's first connection, connecting or unavailable, until a workspace shows.

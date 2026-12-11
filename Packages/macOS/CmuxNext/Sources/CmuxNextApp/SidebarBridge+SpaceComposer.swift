@@ -210,10 +210,10 @@ final class SpaceComposerController {
             services.roomDefaults.setComputer(SpaceComputerRecord(cloudEnvironment: environment, label: name), of: space, on: services.machines.local)
         }
         if let destination = computer.sshDestination {
-            let tempWorkspace = bridge?.state?.workspaceID.flatMap { id in id != openedOn ? id : nil }
+            let window = bridge?.state, (space, openedOn) = (space, openedOn), made = window?.workspaceID.flatMap { id in id != openedOn ? id : nil } // Create pressed before the Space's first page was made: read again once bound
             do {
-                try services.remoteSpaces.coordinator.bind(space: space, destination: destination, windowID: bridge?.state?.id,
-                                               temporaryLocalWorkspace: tempWorkspace, offerInstall: true)
+                try services.remoteSpaces.coordinator.bind(space: space, destination: destination, windowID: window?.id, temporaryLocalWorkspace: { [weak window] in
+                    made ?? window.flatMap { $0.profileID == space ? $0.workspaceID : nil }.flatMap { $0 != openedOn ? $0 : nil } }, offerInstall: true)
             } catch {
                 CloudPresenter.failure(error, in: bridge?.state.flatMap { services.windows.controller(for: $0.id)?.window })
                 return
