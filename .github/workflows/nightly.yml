@@ -960,7 +960,7 @@ jobs:
         uses: *a-checkout
         with: &build-ref-recursive
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       - *ci-infra-scripts
 
@@ -1150,7 +1150,7 @@ jobs:
         uses: *a-checkout
         with: &build-ref-no-submodules
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
       - &checkout-build-ref-retry
         name: Checkout build ref (once more, in a clean tree)
@@ -1158,7 +1158,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
           clean: true
       - *ci-infra-scripts
@@ -2814,7 +2814,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: false
           clean: false
       - *ci-infra-scripts
@@ -2989,7 +2989,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-reuse-a-successful-primary-p-3.md
           submodules: false
       - *checkout-build-ref-retry
@@ -3334,7 +3334,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: *build-sha
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           filter: blob:none
           sparse-checkout: |
             /*
@@ -3756,7 +3756,7 @@ jobs:
         if: always() && steps.prepare-notarization-recovery.outcome == 'success'
         uses: *a-upload
         with:
-          name: &notary-recovery-artifact cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           overwrite: true
           path: &notary-recovery-files |
             ${{ env.NIGHTLY_DMG_RELEASE }}
@@ -3774,7 +3774,7 @@ jobs:
         if: "!cancelled() && steps.upload-pending-notarization-recovery-artifact.outcome == 'failure' && (always() && steps.prepare-notarization-recovery.outcome == 'success')"
         uses: *a-upload
         with:
-          name: *notary-recovery-artifact
+          name: cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: *notary-recovery-files
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
@@ -5152,7 +5152,7 @@ jobs:
           OWN_TREE: ${{ (needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && inputs.nightly_next_unsigned_run == '' || needs.await-nightly-tree-marker.result == 'success') && 'ok' || 'unmarked' }}
           RECOVERED_VERIFIED: ${{ needs.verify-recovered-nightly-next.result }}
           OWN_BUILD: *same-nightly-build-42
-          OWN_BUILD_SHA: *build-sha
+          OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           OWN_TIP_SHA: *same-tip-sha-12
           OWN_BEHIND: *same-behind-55
           OWN_BEHIND_HOURS: *same-behind-hours-48
@@ -5721,7 +5721,7 @@ jobs:
         uses: *a-checkout
         with:
           persist-credentials: false
-          ref: &published-build-sha ${{ needs.published-build.outputs.publish_build_sha }}
+          ref: ${{ needs.published-build.outputs.publish_build_sha }}
 
       - &nightly-scripts-download
         name: Download this run's scripts/ci (resolve-nightly-cmux-tui-client packed it)
@@ -5847,7 +5847,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_APP_TOKEN: ${{ steps.gh-app-token.outputs.token }} # App first, GH_TOKEN as fallback
           CMUX_RELEASE_RATE_LIMIT_SECONDS: "1800"
-          HEAD_SHA: *published-build-sha
+          HEAD_SHA: ${{ needs.published-build.outputs.publish_build_sha }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/github-source-archive.sh
 
       - name: Check this build is still the feed's newest
@@ -5914,7 +5914,7 @@ jobs:
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
           UPLOADED_ASSETS: *same-uploaded-assets-45
           RELEASE_NAME: ${{ needs.published-build.outputs.release_name }}
-          BUILD_SHA: *published-build-sha
+          BUILD_SHA: &published-build-sha ${{ needs.published-build.outputs.publish_build_sha }}
           REF_NAME: ${{ github.ref_name }}
           TIP_SHA: ${{ needs.published-build.outputs.publish_tip_sha }}
           BEHIND: ${{ needs.published-build.outputs.publish_behind }}
