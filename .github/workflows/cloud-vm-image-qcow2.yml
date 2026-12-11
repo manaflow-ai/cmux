@@ -36,7 +36,6 @@ jobs:
   # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
   # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
-  ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-image-qcow2
