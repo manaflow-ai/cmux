@@ -33,6 +33,15 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
     public static var title: String {
         String(localized: "classicImport.preview.title", defaultValue: "Import your classic cmux workspaces?", table: "ImportSuggestions", bundle: .localizedModule)
     }
+    /// The detailed preview title. Putting the count in the headline makes the scope of the operation scannable
+    /// before the person reads the supporting sentences. Localized format arguments keep this grammatical in each
+    /// language that provides the key, while the existing generic title remains the consent prompt.
+    public static func countTitle(_ count: Int) -> String {
+        let format = String(localized: "classicImport.preview.countTitle",
+                            defaultValue: "Import %lld workspaces from classic cmux?",
+                            table: "ImportSuggestions", bundle: .localizedModule)
+        return String(format: format, locale: Locale.current, Int64(count))
+    }
     public static var importButton: String {
         String(localized: "classicImport.preview.button", defaultValue: "Import", table: "ImportSuggestions", bundle: .localizedModule)
     }

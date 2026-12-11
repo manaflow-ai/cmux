@@ -13496,6 +13496,18 @@
         }
       }
     },
+    "classicImport.preview.countTitle" : {
+      "comment" : "The detailed classic import prompt title with the number of workspaces being imported.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import %lld workspaces from classic cmux?"
+          }
+        }
+      }
+    },
     "classicImport.preview.button" : {
       "comment" : "The button of the classic import prompt that imports classic cmux's saved workspaces.",
       "extractionState" : "manual",
