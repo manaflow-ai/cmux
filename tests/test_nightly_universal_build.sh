@@ -522,16 +522,18 @@ if ! awk '
   in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
   # publish-assemble-legacy-names.sh checks the job'"'"'s one thin variant, arm64 unless NIGHTLY_VARIANT names another,
   # and its feed (appcast-arm64.xml for arm64) after the RC branch exits.
-  in_legacy && /^ *variant="\$\{NIGHTLY_VARIANT:-arm64\}"$/ { arm64_variant=1 }
-  in_legacy && arm64_variant && /-f "\$\{CHANNEL_DMG_PREFIX\}-\$\{variant\}\.dmg"/ { saw_arm64_dmg=1 }
-  in_legacy && arm64_variant && /^ *feed=appcast-arm64\.xml$/ { arm64_feed=1 }
-  in_legacy && arm64_feed && /-f "\$feed"/ { saw_arm64_feed=1 }
+  # Fixed-string matches (index, ==), not regexes with escaped braces: the Linux CI awk is mawk.
+  in_legacy { t=$0; sub(/^ +/, "", t) }
+  in_legacy && t == "variant=\"${NIGHTLY_VARIANT:-arm64}\"" { arm64_variant=1 }
+  in_legacy && arm64_variant && index(t, "[ -f \"${CHANNEL_DMG_PREFIX}-${variant}.dmg\" ]") == 1 { saw_arm64_dmg=1 }
+  in_legacy && arm64_variant && t == "feed=appcast-arm64.xml" { arm64_feed=1 }
+  in_legacy && arm64_feed && index(t, "[ -f \"$feed\" ]") == 1 { saw_arm64_feed=1 }
   # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
   # A full RC builds a universal DMG again and copies that one to the legacy name (cmux-infra#3159): only that exact
   # line, inside the rc branch of the step, is allowed; any other copy onto the legacy name, or one outside rc, still fails.
-  in_legacy && /^ *if \[ "\$\{NIGHTLY_TRACK:-\}" = rc \]; then$/ { in_rc=1 }
-  in_legacy && in_rc && /^ *fi$/ { in_rc=0 }
-  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !(in_rc && /^ *cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"$/) { saw_legacy_copy=1 }
+  in_legacy && t == "if [ \"${NIGHTLY_TRACK:-}\" = rc ]; then" { in_rc=1 }
+  in_legacy && in_rc && t == "fi" { in_rc=0 }
+  in_legacy && index($0, "${CHANNEL_DMG_PREFIX}.dmg\"") && /cp / && !(in_rc && t == "cp -f \"${CHANNEL_DMG_PREFIX}-universal.dmg\" \"${CHANNEL_DMG_PREFIX}.dmg\"") { saw_legacy_copy=1 }
   END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"
@@ -840,9 +842,10 @@ if ! grep -Fq 'const label = `${process.env.CHANNEL_RELEASE_TAG}-failure`;' "$RO
   exit 1
 fi
 
-if ! grep -Fq "const shouldPublish = !seedOnly && (isTrackRef || isRcRef) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
+# #80049: an rc-dry/** run (an RC that signs and publishes nothing) never publishes.
+if ! grep -Fq "const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;" "$WORKFLOW_FILE" \
   || ! grep -Fq "core.setOutput('should_publish', shouldPublish ? 'true' : 'false');" "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly decide step must expose should_publish only for main, nightly-next and rc/ refs that are not measurement or fast runs"
+  echo "FAIL: nightly decide step must expose should_publish only for main, nightly-next and rc/ refs that are not rc-dry, measurement or fast runs"
   exit 1
 fi
 
@@ -1024,7 +1027,9 @@ VERIFY_XCODE="(!inputs.verify_xcode_27_2 || needs.pick-nightly-build-runner.resu
 BUILD_GATE="needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true' && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE"
 # The macOS signer is the fallback when the signer jobs did not produce the DMG (#26335); its
 # prefix only adds conjuncts, so the build_only exclusion still holds.
-SIGN_FALLBACK="!cancelled() && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success'"
+# #80049: an rc-dry/** run signs and publishes nothing; the signer and publish-nightly lead with that conjunct.
+NOT_RC_DRY="needs.decide.outputs.rc_dry_run != 'true'"
+SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success'"
 # The build jobs and prepare start with !cancelled() and their own needs' success, so a timed-out
 # continue-on-error pick-nightly-build-runner cannot skip a started build (2026-11-12); these are
 # only more conjuncts, so the build_only exclusion still holds.
@@ -1041,7 +1046,7 @@ if [ "$(job_if build-nightly-app)" != "    if: $APP_NEEDS_OK && needs.decide.out
   || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"$SIGN_FALLBACK && $BUILD_GATE\"" ] \
   || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE" ] \
   || [ "    if: $APP_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB && $VERIFY_XCODE\"" != "$(job_if build-nightly-app)" ] \
-  || [ "$(job_if publish-nightly)" != "    if: \"always() && !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && $MATRIX_PASS\"" ]; then
+  || [ "$(job_if publish-nightly)" != "    if: \"always() && !cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && $MATRIX_PASS\"" ]; then
   echo "FAIL: build_only must be a conjunctive exclusion on the helper, signing, and publication jobs, and must not gate the unsigned app build"
   exit 1
 fi
@@ -1052,7 +1057,7 @@ fi
 # Match the expression, not its declaration keyword, so that rebinding
 # shouldBuild later in `decide` does not read as a change to this contract.
 for expected in \
-  "const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || isRcRef) && publishedSha === headSha;" \
+  "const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || (isRcRef && !isRcDryRun)) && publishedSha === headSha;" \
   "shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isTrackRef || forceBuild || nightlySha !== headSha);" \
   "fastBuild = !buildOnly && process.env.FAST_BUILD === 'true';"; do
   if ! grep -Fq "$expected" "$WORKFLOW_FILE"; then
