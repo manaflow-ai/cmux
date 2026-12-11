@@ -201,6 +201,14 @@ final class ChatInsetShiftUITests: XCTestCase {
                 }
                 if !thumb.waitForExistence(timeout: 5) { self.note(position, "attachment chip: no attachment.thumb (not reached)") }
             }
+            // The strip goes again, so the next position starts on a bare draft.
+            let remove = app.buttons["Remove attachment"].firstMatch
+            if remove.exists, remove.isHittable {
+                step(app, position, "attachment removed") {
+                    remove.tap()
+                    self.pause(1)
+                }
+            }
             step(app, position, "keyboard down (tap)") { self.lowerKeyboard(app, position) }
         }
     }
@@ -264,12 +272,30 @@ final class ChatInsetShiftUITests: XCTestCase {
         // A sideways fling on the page (`tabs.contentPaging`), as a thumb turns it: the chat is the first
         // tab, so the next is to the left. Not through the grid: a streaming chat's card there keeps the
         // app from idling and each tap waits its timeout out (one step took six minutes).
+        // The chat's chip says which page shows, when the strip marks the selected one.
+        func onChat() -> Bool {
+            guard let chat = chatTab else { return false }
+            let chip = app.buttons[chat.id].firstMatch
+            return chip.exists && chip.isSelected
+        }
+        let checks = onChat()
         fling(app, left: true)
+        if checks, onChat() {
+            note(.bottom, "tab away: the first fling did not turn the page, flung again")
+            fling(app, left: true)
+        }
         pause(seconds)
         fling(app, left: false)
+        var again = 0
+        while checks, !onChat(), again < 2 {
+            again += 1
+            pause(0.6)
+            fling(app, left: false)
+        }
+        if again > 0 { note(.bottom, "tab back: \(again) more fling(s) to turn back" + (onChat() ? "" : " (still not on the chat: not reached)")) }
         if tabRoute != "fling" {
             tabRoute = "fling"
-            note(.bottom, "tab away and back by a fling on the page (the trace's tid says whether it turned)")
+            note(.bottom, "tab away and back by a fling on the page" + (checks ? "" : " (the strip does not mark the chat's chip: the trace's tid says whether it turned)"))
         }
     }
 
