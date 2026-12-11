@@ -4,7 +4,7 @@ use crate::store::MemoryStore;
 
 fn hub() -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py")]}},
+        "harnesses": {"fake": {"argv": ["python3", crate::manifest_path("/tests/fake_agent.py")]}},
         "defaultHarness": "fake",
     }))
     .unwrap();
