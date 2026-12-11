@@ -51,7 +51,8 @@ UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`
 app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png.
 The app uses a host cmux-tui session of its own (`--host-session`, default rs-proof-<tag>), so a proof of another tag
 that runs at the same time against the same host never adds to this run's workspace counts. Exits 1 unless every
-check passes. The app quits and the tag's daemons and its host session stop at the end; the host's server, the
+check passes. The app quits and the tag's daemons stop at the end (the tag's host session keeps running, as a host's default
+session does: a session that starts again lists its workspaces late, and a count would read them as new); the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
 import argparse, hashlib, json, os, plistlib, random, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
@@ -1360,8 +1361,6 @@ finally:
     except subprocess.TimeoutExpired:
         app.kill()  # the exact PID this script started
         app.wait()
-    # The run's own host session stops (its topology stays for the tag's next run); the host's other sessions are not touched.
-    safe_print(ssh(f"~/.local/bin/cmux-tui daemon stop --session {HOST_SESSION} --end-terminals 2>&1 | tail -2; true"), flush=True)
     teardown.end()
 
 RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
