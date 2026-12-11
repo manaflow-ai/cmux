@@ -1,7 +1,7 @@
 public import CmuxNextActions
 public import CmuxNextPhone
 import CmuxNextCompat
-import Foundation
+public import Foundation
 
 /// What `phone.ui` and `phone.screenshot` answer agents (the `ip_*` tools): element ids an action can target, and
 /// the screenshot's points-per-pixel scale.
