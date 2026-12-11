@@ -7,7 +7,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No harness found. Install a coding agent such as Claude Code or Codex, or add one from the ACP Registry."
+            "value" : "No agent found. Install one such as Claude Code or Codex, or add one from the ACP Registry."
           }
         },
         "ar" : {

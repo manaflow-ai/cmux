@@ -8,7 +8,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "List shows every harness and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
+            "value" : "List shows every agent and its models. Menu is a compact menu with the models, an Effort submenu and Fast mode."
           }
         },
         "ar" : {

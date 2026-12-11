@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux couldn't enable this harness. Try again."
+            "value" : "cmux couldn't enable this agent. Try again."
           }
         },
         "es" : {

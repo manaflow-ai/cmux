@@ -32,7 +32,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No models match “{query}”. Try part of a name, or clear the search to browse by harness."
+            "value" : "No models match “{query}”. Try part of a name, or clear the search to browse by agent."
           }
         },
         "es" : {

@@ -2797,3 +2797,47 @@ test("subscription rows show no plan line (not the plan, Subscription or OAuth)"
   expect(accountsPanel()!.textContent).not.toContain("Subscription");
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
 });
+
+// Leo 2026-12-08: "apparently lawrence wasn't able to switch accounts with the antigravity thing?". Antigravity
+// keeps one Google sign-in on this Mac (acpmux route/list `addsAccounts` false): the card offers that CLI's own
+// sign-in again, which replaces the login, beside Add account…, which adds keys and providers in Settings.
+test("an Antigravity chat's card signs in with another account through agy's own sign-in", async () => {
+  const antigravity: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "gemini",
+    accountFamily: "antigravity",
+    models: [model("antigravity", "Gemini 4 Neon", { efforts: ["medium"] })],
+    more: [],
+  };
+  const calls = await openMenu([antigravity, claude], "medium", undefined, {
+    family: "antigravity",
+    current: "antigravity-Gemini 4 Neon",
+    terminalLogIn: true,
+    accounts: { accounts: [], family: "antigravity", addsAccounts: false },
+  });
+  await openCard();
+  const rows = [
+    ...document
+      .querySelector<HTMLElement>("[data-testid=picker-accounts-panel]")!
+      .querySelectorAll<HTMLElement>("[role=button]"),
+  ];
+  const another = rows.find((node) => node.textContent === "Sign in with another account…")!;
+  expect(another).toBeTruthy();
+  expect(rows.some((node) => node.textContent === "Add account…")).toBe(true);
+  await click(another);
+  await settle();
+  expect(calls.terminalLogins).toEqual(["antigravity"]);
+  expect(calls.added).toEqual([]);
+});
+
+test("a chat whose family takes second accounts (Claude) offers no re-sign-in row", async () => {
+  await openMenu(undefined, "medium", undefined, {
+    terminalLogIn: true,
+    accounts: { accounts: [], family: "claude", addsAccounts: true },
+  });
+  await openCard();
+  expect(document.querySelector<HTMLElement>("[data-testid=picker-accounts-panel]")!.textContent).not.toContain(
+    "Sign in with another account…",
+  );
+});

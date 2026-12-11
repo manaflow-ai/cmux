@@ -51,6 +51,10 @@ export type ChatAccountList = {
   ids?: string[];
   /// Optional built-in CLI login metadata keyed by harness family.
   builtins?: Record<string, BuiltinAccountInfo>;
+  /// acpmux's answer to whether the family takes a second account (`addsAccounts`, route_account.rs
+  /// `adds_accounts`): false for a CLI with one login on this Mac (Antigravity, Gemini CLI, Grok, …),
+  /// where another account is its own sign-in again. Absent: an older acpmux, or no session.
+  addsAccounts?: boolean;
   /// The reply carried no route list (an error or a shape this pane does not know): no routes known,
   /// which is not the same as none.
   unread?: true;
@@ -187,6 +191,7 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
     active?: { routeId?: unknown; scope?: unknown } | null;
     bindings?: { families?: Record<string, unknown>; global?: unknown } | null;
     builtins?: Record<string, unknown> | null;
+    addsAccounts?: unknown;
   };
   const replyFamily = typeof raw.family === "string" && raw.family ? raw.family : undefined;
   const family = replyFamily ?? (requestedFamily?.trim() || undefined);
@@ -280,6 +285,7 @@ export function readChatAccounts(reply: unknown, requestedFamily?: string): Chat
     ...(scope ? { scope } : {}),
     ...(ids.length ? { ids } : {}),
     ...(Object.keys(builtins).length ? { builtins } : {}),
+    ...(typeof raw.addsAccounts === "boolean" ? { addsAccounts: raw.addsAccounts } : {}),
     ...(Array.isArray(raw.routes) ? {} : { unread: true as const }),
   };
 }
