@@ -9,12 +9,25 @@
 //
 // After each commit the guard reads the mounted rows once the next frame is drawn: after that
 // frame's layout and its ResizeObserver reports, so a row the observer reported is not stale by then
-// and the read forces no layout. A row whose drawn size still differs from its cached size on two
-// such reads, with neither size changing between them, is one no report is coming for: the guard
-// resizes it and writes one line to the page console. A hidden page draws no frame and is not read.
+// and the read forces no layout. A stale row is one whose own box is higher than its cached size (the
+// next row starts inside it), or whose cached size is far over what it draws (a hole under it). A
+// cached size also holds the gap under the row, which the transcript changes on its own clock as the
+// rows after it arrive: a difference of a gap's size is not the guard's, and correcting it moved
+// rows in view by 16 px in the middle of a stream. A row stale on two reads, with neither size
+// changing between them, is one no report is coming for: the guard resizes it and writes one line to
+// the page console. A hidden page draws no frame and is not read.
 
 import { useEffect, useRef } from "react";
 import type { ChatVirtualizerApi, StaleRowSize } from "../../../ui/useChatVirtualizer";
+import { drawnHeightOf } from "../transcript/drawnHeight";
+
+/// A cached size this far over the drawn one is a hole, not a gap that changed (gaps are under 48 px).
+const HOLE_PX = 64;
+
+/// Whether the row's own box (`body`, without the gap under it) shows the cached size is wrong.
+export function staleRow(stale: StaleRowSize, body: number): boolean {
+  return body > stale.cached + 0.5 || stale.cached - stale.drawn > HOLE_PX;
+}
 
 /// Lines the guard writes per page: enough to name a cause, never a flood.
 const REPORT_LIMIT = 20;
@@ -33,6 +46,8 @@ export function useRowSizeGuard(
   api: ChatVirtualizerApi,
   thread: React.RefObject<HTMLElement | null>,
   released: boolean,
+  /// The row's own drawn height, undefined when the page has not laid it out.
+  bodyOf: (node: HTMLElement) => number | undefined = drawnHeightOf,
 ): void {
   /// Whether a read waits or runs: one serves every commit until it ends.
   const waits = useRef(false);
@@ -59,7 +74,8 @@ export function useRowSizeGuard(
       const fixes: [Element, StaleRowSize][] = [];
       for (const node of host.querySelectorAll<HTMLElement>(".acpmux-row")) {
         const stale = api.staleSize(node);
-        if (!stale) {
+        const body = stale ? bodyOf(node) : undefined;
+        if (!stale || body === undefined || !staleRow(stale, body)) {
           seen.current.delete(node);
           continue;
         }

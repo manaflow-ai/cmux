@@ -55,6 +55,8 @@ afterAll(async () => {
 const ESTIMATE = 60;
 /// What the page draws. The reply's first paragraph is 74 high; its list then takes it to 360.
 const drawn = [74, 48, 48];
+/// The gap the transcript places under each row: part of a row's cached size, not of its box.
+const gaps = [16, 16, 0];
 
 type Probe = { handle: ChatVirtualizerHandle; scroller: HTMLDivElement | null; rows: HTMLElement[] };
 
@@ -67,7 +69,10 @@ function Harness({ probe }: { probe: Ref<Probe> }) {
     getScrollElement: () => scroller.current,
     estimateSize: () => ESTIMATE,
     getItemKey: (index) => `row-${index}`,
-    measureElement: (element) => drawn[Number(element.getAttribute("data-index"))] ?? ESTIMATE,
+    measureElement: (element) => {
+      const index = Number(element.getAttribute("data-index"));
+      return (drawn[index] ?? ESTIMATE) + (gaps[index] ?? 0);
+    },
     followOnAppend: false,
     scrollEndThreshold: -1,
     overscan: 2,
@@ -75,7 +80,7 @@ function Harness({ probe }: { probe: Ref<Probe> }) {
     paddingEnd: 0,
     initialRect: { width: 600, height: 400 },
   });
-  useRowSizeGuard(handle.api, thread, false);
+  useRowSizeGuard(handle.api, thread, false, (node) => drawn[Number(node.getAttribute("data-index"))]);
   useImperativeHandle(probe, () => ({ handle, scroller: scroller.current, rows: rows.current }));
   return (
     <div ref={scroller} style={{ height: 400, overflow: "auto" }}>
@@ -115,21 +120,21 @@ test("a mounted row that grew with no size report takes its drawn height, and th
     for (const row of probe.current!.rows) api.measureElement(row);
   });
   await frames(4);
-  expect(api.getMeasurements()[0]!.size).toBe(74);
+  expect(api.getMeasurements()[0]!.size).toBe(90);
   expect(warn).not.toHaveBeenCalled();
 
   // The reply's list arrives. This DOM has no ResizeObserver, as when TanStack drops the report.
   drawn[0] = 360;
   act(() => root!.render(<Harness probe={probe} />));
-  expect(api.getMeasurements()[0]!.size).toBe(74);
+  expect(api.getMeasurements()[0]!.size).toBe(90);
   await frames(4);
 
   const placed = api.getMeasurements();
-  expect(placed[0]!.size).toBe(360);
+  expect(placed[0]!.size).toBe(376);
   expect(placed[1]!.start).toBe(placed[0]!.end);
   expect(placed[2]!.start).toBe(placed[1]!.end);
   expect(warn).toHaveBeenCalledTimes(1);
-  expect(String(warn.mock.calls[0]![0])).toBe("chat.row.stale kind=assistant index=0 cached=74.0 drawn=360.0");
+  expect(String(warn.mock.calls[0]![0])).toBe("chat.row.stale kind=assistant index=0 cached=90.0 drawn=376.0");
   warn.mockRestore();
 });
 
@@ -146,7 +151,7 @@ test("the guard leaves a row alone while the list scrolls and while its size sti
     probe.current!.scroller!.scrollTop = 10;
     probe.current!.scroller!.dispatchEvent(new window.Event("scroll"));
   });
-  drawn[1] = before + 100;
+  drawn[1] = drawn[1]! + 100;
   act(() => root!.render(<Harness probe={probe} />));
   await frames(2);
   expect(api.getMeasurements()[1]!.size).toBe(before);
@@ -170,5 +175,24 @@ test("the guard leaves a row alone while the list scrolls and while its size sti
   await frames(3);
   expect(api.getMeasurements()[1]!.size).toBe(rested + 30);
   expect(warn).toHaveBeenCalledTimes(2);
+  warn.mockRestore();
+});
+
+test("a gap that changes under a row is not the guard's: the row keeps its cached size", async () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const probe: { current: Probe | null } = { current: null };
+  act(() => root!.render(<Harness probe={probe} />));
+  const api = probe.current!.handle.api;
+  await frames(4);
+  const before = api.getMeasurements()[2]!.size;
+
+  // The row after it arrives later and the gap under row 2 becomes 16, then 8: its box is the same.
+  for (const gap of [16, 8]) {
+    gaps[2] = gap;
+    act(() => root!.render(<Harness probe={probe} />));
+    await frames(4);
+    expect(api.getMeasurements()[2]!.size).toBe(before);
+  }
+  expect(warn).not.toHaveBeenCalled();
   warn.mockRestore();
 });
