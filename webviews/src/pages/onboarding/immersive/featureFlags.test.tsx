@@ -166,7 +166,6 @@ test("renders MobileQR with default TestFlight URL, custom URL, and PricingWall 
   expect(pricing.calls.some((c) => (c.params as { action?: string })?.action === "nextStage")).toBe(true);
 });
 
-
 test("does not offer GitHub Copilot in the Agents stage", async () => {
   const agents = await mount(
     makePayload({
