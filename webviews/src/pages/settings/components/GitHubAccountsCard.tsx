@@ -2,6 +2,7 @@
 // connected GitHub App installations, personal GitHub CLI (`gh`) accounts, and the active
 // Cloud GitHub auth method summary so Settings clearly shows which auth methods are connected.
 import { useState, type ReactNode } from "react";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { Button } from "../../../ui/Button";
 import { DeviceSignInCard, ProviderMark } from "../../shared/signIn/DeviceSignInCard";
 import { ACCOUNT_ACTIONS, parseAccountRow, type AccountRowWire } from "../../shared/signIn/accountSignIn";
@@ -136,6 +137,7 @@ export function GitHubAccountsCard({
   hideCli?: boolean;
   footer?: ReactNode;
 }) {
+  const cloudOn = useReleaseFlag("cloudRelease");
   const accounts = useSettingsSelector((state) => state.accounts);
   const github = accounts?.github;
   const store = useStore();
@@ -449,34 +451,36 @@ export function GitHubAccountsCard({
               )}
             </div>
 
-            <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
-              <div className="row-main">
-                <div className="row-label">
-                  <div className="accounts-title-line">
-                    <span className="row-title">Cloud</span>
-                    <span
-                      className="accounts-status"
-                      data-status={cloudSummary.active ? "success" : undefined}
-                      data-github-cloud-mode={mode}
-                    >
-                      {cloudSummary.badge}
-                    </span>
+            {cloudOn && (
+              <div className="row accounts-row accounts-row-action" data-github-cloud-summary="">
+                <div className="row-main">
+                  <div className="row-label">
+                    <div className="accounts-title-line">
+                      <span className="row-title">Cloud</span>
+                      <span
+                        className="accounts-status"
+                        data-status={cloudSummary.active ? "success" : undefined}
+                        data-github-cloud-mode={mode}
+                      >
+                        {cloudSummary.badge}
+                      </span>
+                    </div>
+                    <div className="row-help">{cloudSummary.detail}</div>
                   </div>
-                  <div className="row-help">{cloudSummary.detail}</div>
-                </div>
-                <div className="row-control accounts-buttons">
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className="button accounts-connect-btn"
-                    data-github-action="cloud-settings"
-                    onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
-                  >
-                    Cloud settings
-                  </Button>
+                  <div className="row-control accounts-buttons">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="button accounts-connect-btn"
+                      data-github-action="cloud-settings"
+                      onClick={() => void router.history.push(`/settings/cloud?focus=${CLOUD_USE_MY_GITHUB_LOGIN_KEY}`)}
+                    >
+                      Cloud settings
+                    </Button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </>
         )}
         {footer}
