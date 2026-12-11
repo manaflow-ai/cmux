@@ -1870,11 +1870,6 @@ async fn a_busy_terminal_channel_the_phone_closes_still_releases_its_size() {
     }
 }
 
-/// A Mac file opened for preview has no size cap (Leo, 2026-10-26: "WE NEED ARBITARRILY
-/// LARGE FILES OF ANY TYPE"): a sparse file past the old 64 MiB cap streams whole, and no
-/// message the phone receives is larger than one link data chunk, so neither side holds
-/// the file in memory. The test hashes as it reads and checks the length and SHA-256.
-
 /// A `file-preview` read cut at random points (the link under a big file drops) goes on from
 /// where it stopped: the next read asks from its offset (`cmux_mobile_link::body::Transfer`),
 /// the Mac answers the rest, and the joined bytes are the file's. A file that changed between
@@ -1968,6 +1963,10 @@ async fn a_file_preview_read_resumes_after_drops() {
     connected.link.close("done");
 }
 
+/// A Mac file opened for preview has no size cap (Leo, 2026-10-26: "WE NEED ARBITARRILY
+/// LARGE FILES OF ANY TYPE"): a sparse file past the old 64 MiB cap streams whole, and no
+/// message the phone receives is larger than one link data chunk, so neither side holds
+/// the file in memory. The test hashes as it reads and checks the length and SHA-256.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_file_past_the_old_64_mib_cap_streams_whole_in_bounded_chunks() {
     use sha2::{Digest, Sha256};
