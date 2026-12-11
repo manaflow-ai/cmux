@@ -310,9 +310,9 @@ fn the_record_is_written_on_a_count_or_every_ten_seconds() {
 /// the local metadata-write budget.
 #[test]
 fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::sync::Arc;
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -323,14 +323,13 @@ fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
     let watch = Arc::new(PauseWatch::new());
     watch.persist_to(file.clone());
 
-    let valid_record = move |bytes: &[u8]| {
+    fn valid_pause_record(bytes: &[u8], base: i128) -> bool {
         let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
         let Some(object) = value.as_object() else { return false };
         if object.len() != 3 {
             return false;
         }
-        let Some(last_look) = object.get("last_look_ns").and_then(serde_json::Value::as_i64)
-        else {
+        let Some(last_look) = object.get("last_look_ns").and_then(serde_json::Value::as_i64) else {
             return false;
         };
         let Some(pauses) = object.get("pauses").and_then(serde_json::Value::as_u64) else {
@@ -344,7 +343,7 @@ fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
             || (last_look >= i64::try_from(base).unwrap()
                 && pauses > 0
                 && (pause_from == PAUSE_FROM_NONE || pause_from < last_look))
-    };
+    }
 
     let stop_reader = Arc::new(AtomicBool::new(false));
     let invalid_reads = Arc::new(AtomicUsize::new(0));
@@ -359,7 +358,7 @@ fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
             while !reader_stop.load(Ordering::Acquire) {
                 if let Ok(bytes) = std::fs::read(&reader_file) {
                     reader_observed.fetch_add(1, Ordering::Relaxed);
-                    if !valid_record(&bytes) {
+                    if !valid_pause_record(&bytes, base) {
                         reader_invalid.fetch_add(1, Ordering::Relaxed);
                     }
                 }
@@ -402,7 +401,7 @@ fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
     if reached_part {
         for _ in 0..256 {
             let bytes = std::fs::read(&file).unwrap();
-            target_stayed_complete &= valid_record(&bytes);
+            target_stayed_complete &= valid_pause_record(&bytes, base);
             let seen = PauseWatch::load(&file).seen();
             target_stayed_complete &= (seen.pauses, seen.last_look_ns) == (0, 0) && part.exists();
             thread::yield_now();
