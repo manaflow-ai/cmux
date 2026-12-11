@@ -2,6 +2,7 @@
 
 use super::{Hub, PromptOutcome, Session};
 use crate::rpc::RpcError;
+use crate::store::EventRecord;
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use sha2::Digest;
