@@ -268,7 +268,14 @@ fn group_members_placed_after_a_pin_keep_their_order() {
             }
             mutate(&mux, "workspace.place", place, &format!("place-{name}"));
         } else {
+            // A loose one leaves the group its create put it in, as the import does (#37161).
             order.push((workspace.clone(), false));
+            mutate(
+                &mux,
+                "workspace.place",
+                json!({"workspace": workspace, "group": null}),
+                &format!("loose-{name}"),
+            );
         }
     }
     let shown: Vec<String> = read(&mux, "workspace.list", json!({}))
