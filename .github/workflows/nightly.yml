@@ -704,6 +704,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/promote-nightly-next.mjs
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
             scripts/ci/nightly_next_train.py
             scripts/ci/signing-runner-claim.sh
             .github/release-surface.txt
@@ -8111,7 +8112,6 @@ jobs:
             scripts/ci
             scripts/cmux-next/lib
 
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
 
       - *ci-infra-scripts
