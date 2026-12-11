@@ -172,7 +172,8 @@ else:
             failures.append(f"dispatch-published-in must not wait for {name}: it runs in the dispatched run")
     dispatch_if = str(dispatch.get("if", ""))
     for term in ("!cancelled()", "needs.published-build.result == 'success'",
-                 "needs.published-build.outputs.run_tail != 'true'"):
+                 "needs.published-build.outputs.run_tail != 'true'",
+                 "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true'"):
         if term not in dispatch_if:
             failures.append(f"dispatch-published-in must dispatch only from a loop run that published ({term})")
     if (dispatch.get("permissions") or {}).get("actions") != "write":
