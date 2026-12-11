@@ -745,6 +745,33 @@ class PlanTest(unittest.TestCase):
             "needs_build": True, "build": {"Swift, resources or manifests": ["App.swift"]},
         }))
 
+    def test_a_fleet_app_carries_a_checked_generator_output(self):
+        # cmux#78596 (2026-12-09): the regenerated inspector page alone planned this reason and --record refused.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page]}}))
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page, "App.swift"]}}))
+        # Only a listed output: an unrelated file stays a build.
+        self.assertFalse(hv.can_build_swift_app({"needs_build": True, "build": {
+            "Swift, resources or manifests": ["docs/other.html"]}}))
+
+    def test_checked_outputs_match_the_ui_proof_gate(self):
+        gate = HERE.parents[2] / "scripts" / "ci" / "ui_proof_verdict.py"
+        spec = importlib.util.spec_from_file_location("ui_proof_verdict_for_hv", gate)
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(gate.parent))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path.remove(str(gate.parent))
+        if not hasattr(mod, "CHECKED_OUTPUTS") or not mod.CHECKED_OUTPUTS:
+            self.skipTest("this base gate carries no checked-output entries")
+        listed = tuple(out for entry in mod.CHECKED_OUTPUTS for out in entry["outputs"])
+        self.assertEqual(listed, hv.CHECKED_OUTPUTS)
+        for path in hv.CHECKED_OUTPUTS:
+            self.assertTrue((HERE.parents[2] / path).is_file(), path)
+
     def test_a_fleet_app_covers_manifests_and_an_ffi_the_nightly_cannot_take(self):
         def fleet(build):
             return hv.can_build_swift_app({"needs_build": True, "build": build})
@@ -3401,8 +3428,11 @@ class GithubRefsSeedTest(unittest.TestCase):
             self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
 
     def test_the_look_tree_carries_the_crate(self):
-        self.assertIn("/cmux-tui/crates/cmux-github-refs/", hv.WEB_SPARSE)
-        self.assertLess(hv.WEB_SPARSE.index("!/cmux-tui/crates/"), hv.WEB_SPARSE.index("/cmux-tui/crates/cmux-github-refs/"))
+        # Every path under /* is kept unless a later pattern drops it: nothing may drop the crate (cmux#79868 keeps
+        # all of cmux-tui/crates/; test_web_sparse_cargo_paths.py checks every cargo path).
+        self.assertIn("/*", hv.WEB_SPARSE)
+        dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
+        self.assertEqual(dropping, [])
 
 
 if __name__ == "__main__":
