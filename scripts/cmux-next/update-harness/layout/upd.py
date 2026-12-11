@@ -44,6 +44,7 @@ def prep(a):
     with open(path, "rb") as f:
         info = plistlib.load(f)
     info["CFBundleIdentifier"] = opts["--bundle-id"]
+    info["CrProductDirName"] = f"{opts['--bundle-id']}/Chromium"
     info["CFBundleVersion"] = opts["--build"]
     info["CFBundleShortVersionString"] = opts.get("--short", f"1.0.0-nightly.{opts['--build']}")
     info["SUPublicEDKey"] = opts["--pubkey"]

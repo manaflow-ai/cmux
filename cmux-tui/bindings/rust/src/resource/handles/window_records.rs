@@ -8,12 +8,13 @@ use super::super::*;
 use crate::resource::model::deserialize_decimal;
 use serde::Deserialize;
 
-/// Largest serialized record `window_record.put` accepts.
-pub const WINDOW_RECORD_MAX_BYTES: usize = 64 * 1024;
+/// Largest serialized record `window_record.put` accepts (1 MiB: about
+/// 23,000 workspaces in one window). The daemon refuses a larger one with
+/// `operation.failed` and `details.extra.reason_code` `record_too_large`.
+pub const WINDOW_RECORD_MAX_BYTES: usize = 1024 * 1024;
 
 /// One window record.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct WindowRecordSnapshot {
     /// `<install_id>/<window_id>`; the id of the record's state changes.
     pub id: String,
@@ -32,7 +33,6 @@ pub struct WindowRecordSnapshot {
 
 /// The record `window_record.delete` removed.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct WindowRecordDeleteResult {
     pub id: String,
     /// The revision the record had when it was deleted.

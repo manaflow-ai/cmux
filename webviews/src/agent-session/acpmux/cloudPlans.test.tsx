@@ -1,19 +1,30 @@
 // l10n-allow-file: test fixture prompts and host words, not shipped UI.
 // Cloud plans (cloudPlans.ts, cloudPlanSubscribe.ts) and their cards (CloudStartView): the plan the app's list
-// reply names, the pricing card for no plan, Subscribe's host call and its one retry once the plan is on, and the
-// folder that needs a larger machine than the plan includes.
+// reply names, the pricing dialog for no plan (CloudPricingView), Get <plan>'s host call and its one retry once the
+// plan is on, and the folder that needs a larger machine than the plan includes.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { CloudStartView } from "./CloudStartView";
-import { currentCloudPlan, readCloudPlanFresh, refreshCloudMachines, setCloudPlanForTest } from "./cloudMachines";
 import {
+  currentCloudPlan,
+  readCloudPlanFresh,
+  refreshCloudMachines,
+  resetPlanRereadForTest,
+  setCloudPlanForTest,
+} from "./cloudMachines";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  CLOUD_RECOMMENDED_PLAN,
   cloudPlanFromReply,
   cloudPlanHoldsSend,
+  cloudPlanMachineWords,
   cloudPlansNamed,
   cloudSizeLocked,
+  primaryCloudPlan,
   type CloudPlanView,
 } from "./cloudPlans";
 import { createCloudPlanSubscribe } from "./cloudPlanSubscribe";
@@ -25,19 +36,32 @@ let root: Root | undefined;
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 
+/// A DOM for the pane: the pricing dialog (Base UI) also needs the pointer, focus and style globals.
 function installDom(): HTMLElement {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
-    saved.set(key, scope[key]);
-  Object.assign(scope, {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    Node: dom.window.Node,
-    HTMLElement: dom.window.HTMLElement,
-    Element: dom.window.Element,
-    IS_REACT_ACT_ENVIRONMENT: true,
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
   });
+  const win = dom.window;
+  const values = {
+    window: win,
+    document: win.document,
+    navigator: win.navigator,
+    Node: win.Node,
+    HTMLElement: win.HTMLElement,
+    Element: win.Element,
+    MouseEvent: win.MouseEvent,
+    PointerEvent: win.PointerEvent,
+    FocusEvent: win.FocusEvent,
+    getComputedStyle: win.getComputedStyle.bind(win),
+    requestAnimationFrame: win.requestAnimationFrame.bind(win),
+    cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  for (const [key, value] of Object.entries(values)) {
+    saved.set(key, scope[key]);
+    scope[key] = value;
+  }
   return dom.window.document.getElementById("root")!;
 }
 
@@ -116,6 +140,57 @@ test("the plan of a list reply: only an explicit none holds a send; unknown, act
   expect(currentCloudPlan().state).toBe("unknown");
 });
 
+test("a signed-in reply with an unknown plan is read again until the app names the plan, backing off to one read a minute", async () => {
+  setCloudPlanForTest();
+  // The test fires each scheduled read itself: `waits` is what the page asked to wait, `fire` runs the pending one.
+  const waits: number[] = [];
+  let pending: (() => void) | undefined;
+  resetPlanRereadForTest((run, ms) => {
+    waits.push(ms);
+    pending = run;
+    return () => (pending = undefined);
+  });
+  const fire = async () => {
+    const run = pending;
+    pending = undefined;
+    run?.();
+    await refreshCloudMachines(() => Promise.reject(new Error("unused: joins the read in flight")));
+  };
+  // The app is still loading the account (a cold start, a plan read that failed): unknown twice, then Pro.
+  const replies: unknown[] = [
+    { signedIn: true, loaded: false, machines: [] },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "unknown" } },
+    { signedIn: true, loaded: true, machines: [], plan: { state: "active", id: "pro", max_size: "lg" } },
+  ];
+  let asks = 0;
+  const call = () => Promise.resolve(replies[Math.min(asks++, replies.length - 1)]);
+  await refreshCloudMachines(call);
+  expect(currentCloudPlan().state).toBe("unknown");
+  await fire();
+  await fire();
+  expect(currentCloudPlan()).toEqual(PRO);
+  expect(asks).toBe(3);
+  expect(waits).toEqual([2_000, 4_000]);
+  // A known plan stops the reads.
+  expect(pending).toBeUndefined();
+  // Unknown for a long while: reads wait longer each time, then once a minute, and never stop while signed in.
+  waits.length = 0;
+  let stuck = 0;
+  const unknown = () => (stuck++, Promise.resolve({ signedIn: true, loaded: true, machines: [] }));
+  await refreshCloudMachines(unknown);
+  for (let i = 0; i < 8 && pending; i += 1) await fire();
+  expect(stuck).toBe(9);
+  expect(waits).toEqual([2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000, 60_000]);
+  expect(pending).toBeDefined();
+  // Signed out never reads again.
+  setCloudPlanForTest();
+  let out = 0;
+  await refreshCloudMachines(() => (out++, Promise.resolve({ signedIn: false })));
+  expect(pending).toBeUndefined();
+  expect(out).toBe(1);
+  resetPlanRereadForTest();
+});
+
 test("a fresh plan read asks the app past its kept read, and a plain read asked before it never overwrites it", async () => {
   const asked: unknown[] = [];
   const answer = (plan: unknown) => (_method: string, params?: Record<string, unknown>) => {
@@ -139,43 +214,110 @@ test("a fresh plan read asks the app past its kept read, and a plain read asked 
   expect(currentCloudPlan()).toEqual(MAX);
 });
 
-test("a send held for want of a plan and the platform's refusal both show the pricing card in the start's place", () => {
+// The pricing dialog (CloudPricingView) is portaled to the document, out of the start's section.
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+const button = (action: string, from: ParentNode = document) =>
+  from.querySelector<HTMLButtonElement>(`[data-action="${action}"]`)!;
+const planButton = (plan: string) =>
+  dialog()!.querySelector<HTMLButtonElement>(`[data-action="subscribe"][data-plan="${plan}"]`)!;
+const card = (plan: string) => dialog()!.querySelector<HTMLElement>(`article[data-plan="${plan}"]`)!;
+const press = (target: Element, key: string) =>
+  act(async () => {
+    target.dispatchEvent(new dom!.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  });
+
+test("a send held for want of a plan and the platform's refusal both open the pricing dialog, cmux NEXT Pro featured", async () => {
   const held = cloudStartPlanHeld("plan-held-1", "fix the build", "/Users/me/paint");
   expect(held).toMatchObject({ state: "failed", code: "cloud_plan_required", folder: "paint", refusedHere: true });
   const refused = cloudStartEnded(begun, "k", { ok: false, code: "cloud_plan_required", message: "Needs a plan." });
+  const container = installDom();
+  root = createRoot(container);
   for (const start of [held, refused!]) {
-    const html = renderToStaticMarkup(<CloudStartView start={start} onRunHere={() => undefined} />);
-    expect(html).toContain('data-plans="true"');
-    expect(html).toContain('data-plan="next_pro"');
-    expect(html).toContain('data-plan="next_max"');
-    expect(html).not.toContain('data-plan="pro"');
-    expect(html).toContain('data-action="run-here"');
-    expect(html).not.toContain("acpmux-cloud-start__retry");
+    await act(async () => root?.render(<CloudStartView start={start} onRunHere={() => undefined} />));
+    const modal = dialog()!;
+    expect(document.getElementById(modal.getAttribute("aria-labelledby")!)?.textContent).toBe("Cloud needs a plan");
+    const group = modal.querySelector('[role="group"]')!;
+    expect(group.getAttribute("aria-label")).toBe("Plans");
+    const cards = [...group.querySelectorAll<HTMLElement>("article[data-plan]")];
+    expect(cards.map((el) => [el.dataset.plan, el.dataset.featured === "true"])).toEqual([
+      ["next_plus", false],
+      ["next_pro", true],
+      ["next_max", false],
+    ]);
+    expect(cards.map((el) => el.querySelector(".acpmux-pricing-card__name")?.textContent)).toEqual([
+      "Plus",
+      "Pro",
+      "Max",
+    ]);
+    expect(modal.querySelector('article[data-plan="pro"]')).toBeNull();
+    expect(planButton("next_pro").textContent).toContain("Get Pro");
+    expect(button("run-here", modal)).not.toBeNull();
+    expect(container.querySelector(".acpmux-cloud-start__retry")).toBeNull();
+    expect(document.activeElement).toBe(planButton("next_pro"));
   }
 });
 
-test("the pricing card offers the plans a refusal names: cmux NEXT's own by default, the classic ones as before", () => {
+test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by default, the classic ones as before", async () => {
   const classic = cloudStartEnded(begun, "k", {
     ok: false,
     code: "cloud_plan_required",
     details: { plans: ["pro", "max"] },
   });
   expect(classic?.plans).toEqual(["pro", "max"]);
-  const html = renderToStaticMarkup(<CloudStartView start={classic!} onRunHere={() => undefined} />);
-  expect(html).toMatch(/data-action="subscribe" data-plan="pro"[^>]*data-role="default"/);
-  expect(html).toContain('data-plan="max"');
-  expect(html).toContain("$50 / month");
-  expect(html).not.toContain("next_pro");
-  // Both Pro plans cost $50: the classic one is told apart by its name.
-  expect(html).toMatch(/>Pro<\/span>/);
-  expect(html).not.toContain("cmux NEXT");
+  root = createRoot(installDom());
+  await act(async () => root!.render(<CloudStartView start={classic!} />));
+  expect([...dialog()!.querySelectorAll<HTMLElement>("article[data-plan]")].map((el) => el.dataset.plan)).toEqual([
+    "pro",
+    "max",
+  ]);
+  // cmux NEXT Pro is not offered: the first plan is featured.
+  expect(card("pro").dataset.featured).toBe("true");
+  expect(planButton("pro").textContent).toContain("Get Pro");
+  expect(dialog()!.textContent).toContain("$50");
+  expect(dialog()!.textContent).not.toContain("cmux NEXT");
   const next = cloudStartEnded(begun, "k", {
     ok: false,
     code: "cloud_plan_required",
     details: { plans: ["next_pro", "next_max"] },
   });
   expect(next?.plans).toEqual(["next_pro", "next_max"]);
-  // Unknown or no plans: the card's own offer.
+  // A server from before cmux NEXT Plus names two plans: the dialog shows those two, cmux NEXT Pro featured.
+  await act(async () => root?.render(<CloudStartView start={next!} />));
+  expect([...dialog()!.querySelectorAll<HTMLElement>("article[data-plan]")].map((el) => el.dataset.plan)).toEqual([
+    "next_pro",
+    "next_max",
+  ]);
+  expect(card("next_pro").dataset.featured).toBe("true");
+  // The platform's offer with cmux NEXT Plus, in its order.
+  expect(cloudPlansNamed({ plans: ["next_plus", "next_pro", "next_max"] })).toEqual([
+    "next_plus",
+    "next_pro",
+    "next_max",
+  ]);
+  expect(CLOUD_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
+  expect(CLOUD_PLANS.next_plus).toEqual({
+    name: "cmux NEXT Plus",
+    shortName: "Plus",
+    price: "$10",
+    cpu: 4,
+    memory: 16,
+    disk: 64,
+    maxActive: 1,
+  });
+  expect(CLOUD_RECOMMENDED_PLAN).toBe("next_pro");
+  expect(primaryCloudPlan(CLOUD_PLAN_IDS)).toBe("next_pro");
+  expect(primaryCloudPlan(["pro", "max"])).toBe("pro");
+  expect(primaryCloudPlan([])).toBeUndefined();
+  expect(cloudPlanMachineWords("next_plus")).toBe("4 vCPU and 16 GB memory");
+  expect(cloudPlanMachineWords("next_pro")).toBe("8 vCPU and 32 GB memory");
+  expect(cloudPlanMachineWords("pro")).toBe("8 vCPU and 16 GB memory");
+  // A size refusal on cmux NEXT Plus names cmux NEXT Pro.
+  expect(cloudSizeLocked({ needed: "lg", allowed: "md", upgrade_plan: "next_pro" })).toEqual({
+    needed: "lg",
+    allowed: "md",
+    upgradePlan: "next_pro",
+  });
+  // Unknown or no plans: the dialog's own offer.
   expect(cloudPlansNamed({ plans: ["ultra", 1] })).toBeUndefined();
   expect(cloudPlansNamed({ plans: ["next_max", "next_max", "ultra"] })).toEqual(["next_max"]);
   expect(cloudPlansNamed(null)).toBeUndefined();
@@ -184,29 +326,72 @@ test("the pricing card offers the plans a refusal names: cmux NEXT's own by defa
   expect(again?.plans).toBeUndefined();
 });
 
-test("Subscribe asks the host for its plan; a refusal says why under the buttons", async () => {
+test("arrow keys move and wrap focus across plan cards", async () => {
+  const host = fakeHost();
+  const store = createCloudPlanSubscribe({ ...host, ...fakePage(), readPlan: async () => NONE });
+  root = createRoot(installDom());
+  const held = cloudStartPlanHeld("plan-held-1", "fix the build", undefined);
+  await act(async () => root?.render(<CloudStartView start={held} planStore={store} />));
+  await press(planButton("next_pro"), "ArrowRight");
+  expect(card("next_max").dataset.featured).toBe("true");
+  expect(document.activeElement).toBe(planButton("next_max"));
+  await press(planButton("next_max"), "ArrowRight");
+  expect(card("next_plus").dataset.featured).toBe("true");
+  expect(document.activeElement).toBe(planButton("next_plus"));
+  await press(planButton("next_plus"), "ArrowLeft");
+  expect(card("next_max").dataset.featured).toBe("true");
+  await act(async () => planButton("next_max").click());
+  expect(host.calls).toEqual([{ method: "cloud.plan.subscribe", params: { plan: "next_max" } }]);
+  expect(store.snapshot().waiting).toBe(true);
+});
+
+test("Get <plan> asks the host for its plan; a refusal says why under the cards", async () => {
   const host = fakeHost();
   const page = fakePage();
   const store = createCloudPlanSubscribe({ ...host, ...page, readPlan: async () => NONE });
-  const container = installDom();
-  root = createRoot(container);
+  root = createRoot(installDom());
   const held = cloudStartPlanHeld("plan-held-1", "fix the build", undefined);
   await act(async () => root?.render(<CloudStartView start={held} planStore={store} />));
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_max"] button')?.click());
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_pro"] button')?.click());
-  expect(host.calls).toEqual([
-    { method: "cloud.plan.subscribe", params: { plan: "next_max" } },
-    { method: "cloud.plan.subscribe", params: { plan: "next_pro" } },
-  ]);
+  await act(async () => planButton("next_max").click());
+  expect(host.calls).toEqual([{ method: "cloud.plan.subscribe", params: { plan: "next_max" } }]);
   expect(store.snapshot().waiting).toBe(true);
   const refusing = fakeHost({ message: "Checkout isn't available for this team." });
   const refusedStore = createCloudPlanSubscribe({ ...refusing, ...fakePage() });
-  await act(async () => root?.render(<CloudStartView start={held} planStore={refusedStore} />));
-  await act(async () => container.querySelector<HTMLButtonElement>('[data-plan="next_pro"] button')?.click());
-  expect(container.querySelector("[data-subscribe-error]")?.textContent).toBe(
-    "Checkout isn't available for this team.",
+  await act(async () =>
+    root?.render(<CloudStartView start={{ ...held, key: "plan-held-2" }} planStore={refusedStore} />),
   );
+  await act(async () => planButton("next_pro").click());
+  expect(refusing.calls).toEqual([{ method: "cloud.plan.subscribe", params: { plan: "next_pro" } }]);
+  const error = dialog()?.querySelector('output[role="alert"][data-subscribe-error]');
+  expect(error?.textContent).toBe("Checkout isn't available for this team.");
+  expect(planButton("next_pro").disabled).toBe(false);
   expect(refusedStore.snapshot().waiting).toBe(false);
+});
+
+test("Escape and the close button each end the hold; the message stays in the chat", async () => {
+  const container = installDom();
+  root = createRoot(container);
+  let dismissals = 0;
+  const dismiss = [
+    () => press(planButton("next_pro"), "Escape"),
+    () => act(async () => button("close-pricing", dialog()!).click()),
+  ];
+  for (const [index, close] of dismiss.entries()) {
+    await act(async () =>
+      root?.render(
+        <CloudStartView
+          start={cloudStartPlanHeld(`plan-held-${index}`, "fix the build", undefined)}
+          onDismiss={() => void dismissals++}
+        />,
+      ),
+    );
+    expect(dialog()).not.toBeNull();
+    expect(container.textContent).toBe("fix the build");
+    await close();
+    expect(dismissals).toBe(index + 1);
+    expect(dialog()).toBeNull();
+    expect(container.textContent).toBe("fix the build");
+  }
 });
 
 test("back from the browser, the plan is read again and the held start goes once it is on, only once", async () => {

@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Fail a pull request only on a red its own change adds: new_red_only.sh NAME -- CMD [ARG...]
+#
+# Runs CMD in the merge commit's tree (the working directory). When it fails, runs the same CMD again in a
+# worktree of the merge commit's first parent (the base), with the base's own copy of every script it calls. Red
+# on the base too: the red is the base's, already fixed forward there (the base tier runs these checks on every
+# feat-cmux-next tip), so this warns and passes. Green on the base: the change made it red, and this fails.
+# A base that cannot be checked out (no HEAD^1, a shallow clone without it) fails as the change's red.
+#
+# Why: the cmux-next.yml `checks` job runs these guards only on feat-cmux-next tips, so a pull request that broke
+# one merged green and the tip went red (base tier run 46080642938, 2026-11-27: 9 red checks, each from a change
+# whose own run never ran the guard). ci/steps.toml runs them on the pull request through this wrapper.
+set -uo pipefail
+name="${1:?usage: new_red_only.sh NAME -- CMD [ARG...]}"
+shift
+[[ "${1:-}" == "--" ]] && shift
+(( $# > 0 )) || { echo "usage: new_red_only.sh NAME -- CMD [ARG...]" >&2; exit 2; }
+
+# A base red no longer excuses the change whole. When the base is red too, the change fails if its output names a
+# failure the base's output lacks (red_lines below: normalized, compared as a multiset, so a moved line, a new timing,
+# a different temp dir or a changed count is not a new failure, and a second copy of a line is). Why: the base had 3
+# to 6 UI text budget reds at the parent of each of five PRs that each added one more (c7374503966e, 2ec030cb2a94,
+# a20c15dcae36, 9c65bc3ae7fe, 458bd5974a65); the whole-check exit read "red on the base too" and passed all five.
+#
+# The base re-run is bounded by the step's own time: ci_steps.py exports CI_STEP_DEADLINE (the epoch second the
+# step is stopped at), and the base re-run gets what is left of it less NEW_RED_ONLY_MARGIN_S (default 30). A base
+# re-run that cannot finish in that time ends "base unknown": the step exits NO_VERDICT_EXIT (75) with a
+# `ci-step: no verdict:` line, which ci_steps.py reads as no verdict (a skipped step: not red, not stored, the
+# post-merge batch judges the merged tip), instead of the step running past its timeout and going red with no
+# answer. Why: cmux#78558's python-tests-reading-changes (run 48386417719, 2026-12-09) had ~40 test files red on
+# head and base alike; their base re-run ran past the step's 900 s, and a red the base shared blocked the pull
+# request. A file the head fails and the partial base run already passed is still the change's red.
+# NEW_RED_ONLY_EXIT_ONLY="reason" (optional, the reason is required): compare the exit status only, the old
+# behaviour, for a check whose output cannot be compared. tests/test_new_red_only.py lists each such step from
+# ci/steps.toml and fails when one has no reason, so none is opted out unseen.
+# red_lines FILE ROOT: the failure lines of one run's output, one per line, normalized. In order of preference:
+#  1. structured: lines "red: path: key" (a checker prints one per failure; the key is the identity);
+#  2. test ids: unittest "FAIL: test (mod.Class)" / "ERROR: ...", pytest "FAILED path::test", TAP "not ok N name";
+#     a runner's per-file result "FAILED tests/x.sh (exit N)" (shell_guards_reading_changes.py) or "FAILED: path
+#     (exit N)" (run_python_test_lane.py), so its setup chatter (submodule init, simulator UDIDs) is not read as a
+#     failure (cmux#70150 failed on it twice; cmux#78334: the colon form was compared line by line);
+#  3. otherwise every output line (digits masked, so a count is not an identity).
+# Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
+# "line N" and a subTest's "line=N" (cmux#76955, 2026-12-09: two lines added above a base red at cmux-next.yml:5845
+# printed it as "(workflow='cmux-next.yml', line=5847)", read as a new failure), durations, addresses, long hex ids.
+masknum() { sed -E 's/[0-9]+/N/g'; }
+red_lines() {
+  local f="$1" root="$2" pick mask=cat
+  if grep -q -E '^red: ' "$f"; then
+    pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
+  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f"; then
+    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+|^FAILED:? [^ ]+ \(exit -?[0-9]+\)$' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/; s/^FAILED: /FAILED /'; }
+  else
+    mask=masknum
+    pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
+  fi
+  pick | sed -E \
+    -e $'s/\\x1b\\[[0-9;]*[A-Za-z]//g' \
+    -e "s#${root//#/\\#}#<root>#g" -e "s#${PWD//#/\\#}#<root>#g" \
+    -e 's#(/tmp|/var/folders/[^ ]*/T|/private/tmp)/[^ :"]*#<tmp>#g' \
+    -e 's#[^ :"]*(new-red-only|tmp)\.[A-Za-z0-9]{6}[^ :"]*#<tmp>#g' \
+    -e 's/:[0-9]+(:[0-9]+)?/:N/g; s/(line|lines|col|column|lineno)[ =][0-9]+/\1 N/g' \
+    -e 's/[0-9]+(\.[0-9]+)? ?(ms|s|sec|secs|seconds|minutes)([^A-Za-z]|$)/<t>\3/g; s/in [0-9.]+s/in <t>/g' \
+    -e 's/0x[0-9a-fA-F]+/<addr>/g; s/[0-9a-f]{12,40}/<sha>/g' | $mask | sort
+}
+
+# new_reds HEAD_OUT BASE_ROOT BASE_OUT: the failure lines (with how many more times than the base) the head's output
+# has beyond the base's.
+new_reds() {
+  local h b
+  h="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-h.XXXXXX")"
+  b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
+  red_lines "$1" "$PWD" > "$h"
+  red_lines "$3" "$2" > "$b"
+  awk 'NR==FNR { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
+  rm -f "$h" "$b"
+}
+
+out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
+[[ "$out" == /* ]] || out="$PWD/$out"
+trap 'rm -f "$out" "${base_out:-}"' EXIT
+( unset CMUX_NEW_RED_ONLY_HEAD_OUT; "$@" ) 2>&1 | tee "$out"
+rc=${PIPESTATUS[0]}
+(( rc == 0 )) && exit 0
+
+base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
+if [[ -z "$base" ]]; then
+  echo "::error title=$name::red (exit $rc), and no base commit (HEAD^1) to tell whether the base is red too"
+  exit "$rc"
+fi
+tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
+cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -f "$out" "${base_out:-}"; }
+trap cleanup EXIT
+if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
+  echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
+  exit "$rc"
+fi
+echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
+# The base run reads what the head run read: a changed-files guard (tests/guard_delta.py) takes its paths from the
+# base's diff to this head, so a change to a rule file scans the whole tree on both sides. Without it the base run
+# saw no diff, scanned nothing and passed, and every red the base had read as this change's own.
+# Also pass CMUX_NEW_RED_ONLY_HEAD_OUT pointing to the head run's captured output so multi-file runners
+# (python_tests_reading_changes.py) can re-run only the files that failed on the head instead of repeating hundreds
+# of passing tests twice inside one step timeout.
+head="$(git rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || true)"
+base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
+NO_VERDICT_EXIT=75
+# base_unknown WHY: the base could not be judged in time. A file the head fails ("==> PATH FAILED") that the partial
+# base output passed ("==> PATH ok") is the change's red all the same; otherwise no verdict, not blocking.
+base_unknown() {
+  local own
+  own="$(comm -12 <(sed -n -E 's/^==> ([^ ]+) FAILED .*/\1/p' "$out" | sort -u) \
+                  <(sed -n -E 's/^==> ([^ ]+) ok in .*/\1/p' "${base_out:-/dev/null}" | sort -u))"
+  if [[ -n "$own" ]]; then
+    echo "::error title=$name::this change turns these red: the base ${base:0:12} passed them before its re-run was cut ($1):"
+    printf '  %s\n' $own
+    exit "$rc"
+  fi
+  echo "::warning title=$name: base unknown (not blocking)::red here (exit $rc), and the base ${base:0:12} re-run $1, so whether the base shares the red is unknown. Not blocking: the post-merge batch judges the merged tip."
+  echo "ci-step: no verdict: $name: base unknown ($1)"
+  exit "$NO_VERDICT_EXIT"
+}
+bound=()
+if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
+  left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
+  (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
+  # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
+fi
+( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
+base_rc=${PIPESTATUS[0]}
+if (( ${#bound[@]} )) && (( base_rc == 124 || base_rc == 137 )); then
+  base_unknown "ran past the ${left} s the step had left"
+fi
+if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
+  echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
+elif (( base_rc != 0 )); then
+  added="$(new_reds "$out" "$tree" "$base_out")"
+  if [[ -n "$added" ]]; then
+    echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds failures the base lacks:"
+    echo "$added"
+    exit "$rc"
+  fi
+fi
+if (( base_rc != 0 )); then
+  echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. No failure line of this output is new against the base output."
+  exit 0
+fi
+echo "::error title=$name::this change turns the check red: the base ${base:0:12} passes it, the merge fails (exit $rc); see the first output above"
+exit "$rc"

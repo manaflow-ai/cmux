@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-06",
+  "row": "app_lines",
+  "allow": 153,
+  "why": "debug.action_stages (bench builds only, #if DEBUG || CMUX_BENCH_HOOKS): one layout action timed stage by stage, key to pixels, for the large-session check (Aziz, 2026-12-06: every shortcut and layout action fast at all times). The machinery (ActionStageRun: the clock, the run loop and display frame reads, the signposts, the reply) is in CmuxNextControl. What stays in the App is the part that reads App-only types: the window's shot (WindowController, WorkspaceContentController, PaneController, TabStripModel), the content probe (TabContent, TerminalEntry, BrowserEntry, AgentPaneView), the focus probe (FocusResponderClassifier, FocusEffectApplier), the dispatch (DebugKey.send, the registry's capturingRun) and the reply's App fields (BenchSpans, the action budget's sample, NewTerminalTrace's record), as an extension of DebugNewTab in its file (no new App file, no new App type over the private 9-line shot). Removal: it moves with Control's debug verbs to CmuxNextAppControl (architecture-refactor-DESIGN.md section 4).",
+  "author": "action stages lane (claude fable 5.2)",
+  "owner": "action stages lane (feat-cmux-next-action-stages), then the Control move's owner",
+  "receipt": "Review (independent-reviewer-fable-action-stages): SHIP at aa4915e8fed797316af7033705c18a254c129ede",
+  "expiry": "2027-01-31",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
+}

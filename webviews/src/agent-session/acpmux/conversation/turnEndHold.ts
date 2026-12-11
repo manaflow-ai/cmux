@@ -60,11 +60,15 @@ export function foldsToHold(
     // nothing then: a message run held open under it would show open the next time Worked opens.
     // While the reader reads the work it hides, the pane defers that close (`worked`).
     const workedKey = keys.find((key) => key.startsWith(`${WORKED}-`));
-    if (workedKey !== undefined) {
-      if (worked && !folds.has(workedKey)) worked.add(workedKey);
+    if (workedKey !== undefined && !folds.has(workedKey)) {
+      worked?.add(workedKey);
       continue;
     }
+    // "Worked for" open (a level that shows the work, or the reader opened it): it does not close, so
+    // the other folds the end closes over the row (a message run) hold, as outside it (Leo,
+    // 2026-12-09: "we need to prevent layout shifts on all manner of completions").
     for (const key of keys) {
+      if (key === workedKey) continue;
       const hold = key === ownRun && runKey !== undefined ? runKey : key;
       if (!folds.has(hold)) held.add(hold);
     }
@@ -241,7 +245,7 @@ export function rowsToHold(
     const row = rows[index]!;
     source.add(row.id);
     if (row.kind === "activity" && follows) back.add(row.id);
-    if ((row.kind === "user" && !isLineRow(row)) || (row.kind !== "plan" && was.has(row.id))) follows = true;
+    if ((row.kind === "user" && !isLineRow(row)) || was.has(row.id)) follows = true;
   }
   // Whether a row in view stands over each run: one of the last rows before the tail, or a row of
   // the chat in the tail. A date over an older page that loads is in view and is no row of the
@@ -267,7 +271,7 @@ export function rowsToHold(
     const run = came.get(row.id);
     if (!run) {
       if (seen.has(row.id)) under = true;
-      if (row.kind !== "plan" && was.has(row.id) && source.has(row.id)) followed = true;
+      if (was.has(row.id) && source.has(row.id)) followed = true;
     } else if (followed && under && run.over && comesBack(run.row).length > 0) {
       return [...new Set([...came.values()].flatMap((each) => comesBack(each.row)))];
     }

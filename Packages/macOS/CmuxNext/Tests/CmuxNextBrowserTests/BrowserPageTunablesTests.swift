@@ -1,19 +1,18 @@
 @testable import CmuxNextBrowser
 import Testing
 
-/// The UI pointer prototype is an explicit Debug Settings opt-in. Its normal
-/// browser path stays unchanged until a developer enables the toggle.
+/// Design mode ships on: its toolbar button is enabled with no Debug setting, and shows when the
+/// mode is on.
 @Suite struct BrowserPageTunablesTests {
-    @Test func uiPointerIsOffByDefault() {
-        #expect(BrowserPageTunables.uiPointer.defaultValue == false)
-        #expect(BrowserPageTunables.uiPointer.descriptor.key == "browserPage.uiPointer")
+    @Test func designModeButtonIsEnabledWithNoDebugSetting() {
+        let off = BrowserToolbarPolicy.state(.designMode, BrowserToolbarFacts(engine: .webkit, hostsDevTools: true, designMode: false))
+        #expect(off.isEnabled)
+        #expect(!off.isActive)
+        #expect(!BrowserPageTunables.all.contains { $0.key == "browserPage.uiPointer" })
     }
 
-    @Test func disabledPickerStillLetsAnActiveModeTurnOff() {
-        let state = BrowserToolbarPolicy.state(
-            .designMode,
-            BrowserToolbarFacts(engine: .webkit, hostsDevTools: true, designMode: true)
-        )
-        #expect(state.isEnabled, "an active picker must remain dismissible if the Debug toggle is turned off")
+    @Test func anActiveModeShowsAsActive() {
+        let state = BrowserToolbarPolicy.state(.designMode, BrowserToolbarFacts(engine: .webkit, hostsDevTools: true, designMode: true))
+        #expect(state.isEnabled && state.isActive)
     }
 }

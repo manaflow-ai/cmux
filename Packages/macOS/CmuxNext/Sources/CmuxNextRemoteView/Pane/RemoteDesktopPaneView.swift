@@ -1,5 +1,6 @@
 public import AppKit
 import CmuxNextDesign
+import CmuxNextWakeups
 
 // Every build: Release shows it only for a Cloud machine's desktop over its Native link
 // (RemoteViewAvailability).
@@ -13,12 +14,38 @@ public final class RemoteDesktopPaneView: NSView {
     let banner = RemoteLatencyBanner()
     let card = RemoteStateCard()
     let upstreamIndicator = RemoteUpstreamIndicator()
+    /// The handle a faded bar leaves at the top center (``RemoteTopBarRules/handle``): it says the bar is there.
+    let handle = RemoteTopBarHandle()
+    /// How the bar comes back, Rust's answer for the default reveal (`best`), shared with Screen Sharing's viewer.
+    static let topBar = RemoteTopBarRules.of("")
+    /// The person chose More › Keep Toolbar Shown: the bar stays up over the live picture (this pane only).
+    var keepsToolbarShown = false {
+        didSet {
+            guard keepsToolbarShown != oldValue else { return }
+            toolbar.keepsShown = keepsToolbarShown
+            updateToolbarVisibility(animated: true)
+        }
+    }
+    /// The handle or a keyboard release brought the bar back while the pointer is elsewhere: it stays until the idle delay.
+    private var revealedUntilIdle = false
+    private let revealTimer = DemandTimer(owner: "remote-desktop.toolbar-reveal")
+    /// How long a bar brought back without the pointer stays before it fades again.
+    static let revealHold = Duration.milliseconds(2500)
     private var colors = RemotePaneColors()
     private var state: RemotePaneState?
     private var settings = RemoteDesktopSettings()
     private var shownOverlay: RemotePaneOverlay?
-    /// The connecting reason the card shows (``RemoteViewStatus/connectingReason``).
-    private var shownReason: String?
+    /// The machine this pane connects to, as its Connect card named it: the connecting card draws
+    /// it in that card's frame. Nil names it by ``RemotePaneState/hostName``.
+    public var connectionTarget: RemoteConnectionTarget? {
+        didSet {
+            guard connectionTarget != oldValue, let state else { return }
+            shownOverlay = nil
+            render(state: state, settings: settings)
+        }
+    }
+    /// The connecting card: the Connect card's frame, spinner and Cancel (`.connecting`).
+    private(set) var connectingCard: RemoteViewUnavailableView?
     private var isHovering = false
     /// One cursor: the overlay and the local pointer's shape (cap `cursor`).
     private(set) lazy var cursor = RemoteCursorCoordinator(video: video, capture: capture)
@@ -30,11 +57,16 @@ public final class RemoteDesktopPaneView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        for view in [video, capture, toolbar, banner, upstreamIndicator, card] as [NSView] {
+        for view in [video, capture, toolbar, handle, banner, upstreamIndicator, card] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
         toolbar.alphaValue = 0
+        handle.isHidden = true
+        handle.onReveal = { [weak self] in self?.revealToolbar() }
+        toolbar.showsKeepShown = Self.topBar.pin
+        toolbar.leavesStopApart = Self.topBar.leaveApart
+        toolbar.onKeepShown = { [weak self] in self?.keepsToolbarShown.toggle() }
         banner.isHidden = true
         card.isHidden = true
         upstreamIndicator.isHidden = true
@@ -46,6 +78,15 @@ public final class RemoteDesktopPaneView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// False shows only the video: no toolbar, state card, banner or stock pointer (an embedded preview draws its own).
+    public var showsChrome = true {
+        didSet {
+            guard let state else { return }
+            shownOverlay = nil
+            render(state: state, settings: settings)
+        }
+    }
+
     /// The view that takes keyboard focus for the pane.
     public var focusView: NSView { capture }
 
@@ -54,24 +95,45 @@ public final class RemoteDesktopPaneView: NSView {
         self.settings = settings
         capture.controller.settings = settings
         capture.controlMode = state.effectiveMode == .control
+        cursor.showsOverlay = showsChrome
         cursor.update()
         toolbar.update(state: state, settings: settings, colors: colors)
-        banner.isHidden = !state.showsLatencyBanner
+        banner.isHidden = !state.showsLatencyBanner || !showsChrome
         if state.showsLatencyBanner { banner.update(state: state, colors: colors) }
         upstreamIndicator.update(kinds: state.upstreamIndicator, colors: colors)
-        let reason = state.status?.connectingReason
-        if state.overlay != shownOverlay || state.overlay == nil || reason != shownReason {
+        handle.tint = colors.textSecondary
+        if state.overlay != shownOverlay || state.overlay == nil {
             shownOverlay = state.overlay
-            shownReason = reason
-            card.isHidden = state.overlay == nil
-            if let overlay = state.overlay {
+            showConnectingCard(state.overlay == .connecting && showsChrome ? state : nil)
+            card.isHidden = state.overlay == nil || state.overlay == .connecting || !showsChrome
+            if let overlay = state.overlay, overlay != .connecting {
                 card.configure(overlay: overlay, host: state.hostName, viaCloudTunnel: state.viaCloudTunnel, reconnecting: state.reconnecting,
-                               reason: reason, colors: colors)
+                               colors: colors)
             }
         }
         setAccessibilityLabel(RemoteViewStrings.accessibilityPane(state.hostName))
         updateToolbarVisibility(animated: true)
         needsLayout = true
+    }
+
+    /// Shows the connecting card for `state`, or removes it (nil). Made once per connect, so the
+    /// transport's later statuses redraw nothing.
+    private func showConnectingCard(_ state: RemotePaneState?) {
+        guard let state else {
+            connectingCard?.removeFromSuperview()
+            connectingCard = nil
+            return
+        }
+        let target = connectionTarget ?? RemoteConnectionTarget(name: state.hostName, kind: .desktop)
+        let content = RemoteViewUnavailableView.Content.connecting(target, reconnecting: state.reconnecting)
+        guard connectingCard?.content != content else { return }
+        connectingCard?.removeFromSuperview()
+        let next = RemoteViewUnavailableView(content: content)
+        next.onCancel = { [weak self] in self?.card.onCancel?() }
+        next.translatesAutoresizingMaskIntoConstraints = true
+        next.frame = bounds
+        addSubview(next, positioned: .below, relativeTo: toolbar)
+        connectingCard = next
     }
 
     // MARK: Theme
@@ -115,8 +177,42 @@ public final class RemoteDesktopPaneView: NSView {
         updateToolbarVisibility(animated: true)
     }
 
+    /// The handle (or a keyboard release) brings the bar back; it stays up for ``revealHold``, or while the pointer is in.
+    func revealToolbar() {
+        revealedUntilIdle = true
+        revealTimer.schedule(after: Self.revealHold) { @MainActor [weak self] in
+            guard let self else { return }
+            // A toolbar menu open: keep the bar a while longer.
+            if RunLoop.main.currentMode == .eventTracking {
+                revealToolbar()
+                return
+            }
+            revealedUntilIdle = false
+            updateToolbarVisibility(animated: true)
+        }
+        updateToolbarVisibility(animated: true)
+    }
+
+    /// ⌃⌥⎋ released the keyboard: the bar comes back when the reveal brings it back on a release.
+    func revealToolbarAfterRelease() {
+        guard Self.topBar.releaseReveals else { return }
+        revealToolbar()
+    }
+
+    /// Whether the bar stays up now (Rust's `viewerLook.toolbarPinned`): a card, the pointer over the pane, Keep
+    /// Toolbar Shown, or a reveal that never hides.
+    private var toolbarPinned: Bool {
+        guard let state else { return true }
+        return RemoteTopBarRules.pinned(reveal: "", isLive: state.sessionState == .streaming, hasFrame: state.hasFrame,
+                                        hasCard: state.pinsToolbar, pointerAtTop: isHovering,
+                                        keptShown: keepsToolbarShown) ?? true
+    }
+
     private func updateToolbarVisibility(animated: Bool) {
-        let visible = isHovering || (state?.pinsToolbar ?? true)
+        let visible = showsChrome && (revealedUntilIdle || toolbarPinned)
+        // The handle shows while the bar is faded over a live picture, where the reveal has one.
+        handle.isHidden = visible || !showsChrome || !Self.topBar.handle || state?.sessionState != .streaming
+        if !handle.isHidden { needsLayout = true }
         let target: CGFloat = visible ? 1 : 0
         // A transparent toolbar must not take clicks meant for the host, but it is never hidden:
         // a hidden view leaves the Accessibility tree, and VoiceOver could not reach Take over.
@@ -137,12 +233,16 @@ public final class RemoteDesktopPaneView: NSView {
         super.layout()
         video.frame = bounds
         capture.frame = bounds
+        connectingCard?.frame = bounds
         cursor.update()
         let inset = Self.toolbarInset
         let toolbarWidth = min(toolbar.fittingWidth, bounds.width - inset * 2)
         toolbar.frame = CGRect(
             x: ((bounds.width - toolbarWidth) / 2).rounded(), y: inset,
             width: max(toolbarWidth, 0), height: RemoteHoverToolbar.height)
+        let handleSize = RemoteTopBarHandle.size
+        handle.frame = CGRect(x: ((bounds.width - handleSize.width) / 2).rounded(), y: Metrics.space1,
+                              width: handleSize.width, height: handleSize.height)
         let bannerSize = banner.fittingContentSize
         let bannerWidth = min(bannerSize.width, bounds.width - inset * 2)
         banner.frame = CGRect(

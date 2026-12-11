@@ -12,19 +12,11 @@ export type NotYet = { field: string; home: Home; builder: Builder; note: string
 
 export const NOT_YET: readonly NotYet[] = [
   {
-    field: "assistant.turnStartedAtMs",
-    home: "b",
-    builder: "2c",
-    note: "the group row's start, in ms (decision 231)",
-  },
-  {
     field: "turnSummary.turnStartedAtMs",
     home: "b",
     builder: "2c",
     note: "the group row's start, in ms (decision 231)",
   },
-  { field: "tool.startedAt", home: "a", builder: "2c", note: "in ms on tool rows (decision 231)" },
-  { field: "tool.endedAt", home: "a", builder: "2c", note: "in ms on tool rows (decision 231)" },
   {
     field: "tool.approved",
     home: "a",
@@ -90,7 +82,6 @@ export const NOT_IN_CORPUS: readonly NotYet[] = [
   { field: "row:policyUnenforced", home: "a", builder: "2c", note: "policy" },
   { field: "row:planBuild", home: "a", builder: "2c", note: "a plan's build" },
   { field: "row:memory", home: "a", builder: "2c", note: "a memory offer" },
-  { field: "row:coach", home: "a", builder: "2c", note: "a prompt coach" },
   { field: "row:presetApproval", home: "a", builder: "2c", note: "a preset's approval" },
   { field: "row:offers", home: "a", builder: "2c", note: "session offers" },
   { field: "row:received", home: "a", builder: "2c", note: "a received message" },
@@ -118,7 +109,6 @@ export const NOT_IN_CORPUS: readonly NotYet[] = [
   // The group row (home b).
   { field: "group.tasks", home: "b", builder: "2c", note: "the started chats, at most 16 (decision 241)" },
   { field: "group.tasksTotal", home: "b", builder: "2c", note: "when there are more than 16" },
-  { field: "group.planEarlier", home: "b", builder: "2c", note: "the plan's rowId" },
   { field: "group.answer", home: "b", builder: "2c", note: "for answerId and turnCopy" },
   { field: "group.ask", home: "b", builder: "2c", note: "the next step" },
   { field: "group.walkthrough", home: "b", builder: "2c", note: "the walkthrough's rowId" },
@@ -127,7 +117,6 @@ export const NOT_IN_CORPUS: readonly NotYet[] = [
   { field: "group.previous", home: "b", builder: "2c", note: "a count" },
   { field: "group.workedRuns", home: "b", builder: "2c", note: "per-kind counts, at most 8" },
   { field: "group.merged", home: "b", builder: "2c", note: "a count and at most 8 ids" },
-  { field: "group.progress", home: "b", builder: "2c", note: "the plan's rowId after the turn" },
   { field: "group.backgroundRun", home: "b", builder: "2c", note: "a count and at most 8 ids" },
   { field: "group.foldRun", home: "b", builder: "2c", note: "first rowId and count, at most 8" },
   { field: "group.messageRun", home: "b", builder: "2c", note: "first rowId and count, at most 8" },
