@@ -68,6 +68,7 @@ step() {
 timeout_cmd=(bash "$root/scripts/ci/timeout.sh" --kill-after=30)
 
 finish() {
+  bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24
   pkill -u "$(id -u)" -f "$ACPMUX_HOME" 2>/dev/null || true
   rm -rf "$ACPMUX_HOME"
   echo "cmux-next daemon tests (fleet step):"
@@ -81,6 +82,7 @@ sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || finish
 step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 built=0
+bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18
 if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
   built=1
 fi

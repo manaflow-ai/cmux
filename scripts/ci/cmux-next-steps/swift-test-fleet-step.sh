@@ -91,6 +91,7 @@ step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 
 if [[ -n "$SWIFT_TARGETS" ]]; then
   # Like the native job, use the package's test binaries and resource bundles only after they build.
+  bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 18
   if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
     step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
     if [[ -n "$suites_only" ]]; then
@@ -152,6 +153,7 @@ if [[ -s "$ACPMUX_HOME/daemon.pid" ]]; then
   fi
 fi
 rm -rf "$ACPMUX_HOME"
+bash "$root/scripts/ci/swiftpm-build-cap.sh" "$root/$pkg" 24
 echo "cmux-next swift test (fleet step):"
 printf -- '- %s\n' "${results[@]}"
 exit "$failed"
