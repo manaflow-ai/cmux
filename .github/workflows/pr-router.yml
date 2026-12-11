@@ -59,6 +59,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || (!github.event.pull_request.draft && (github.event.changes.title && (contains(github.event.pull_request.title, 'fix') || contains(github.event.changes.title.from, 'fix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-router
@@ -84,11 +85,10 @@ jobs:
     # ui_proof_verdict.FIX_TITLE, which the gate then applies. startsWith missed "Area: fix ..." titles the gate
     # passes (cmux#78596, 2026-12-09); tests/test_ci_pr_router_fix_title_edit.py holds the two together.
     if: ${{ (github.event.action != 'edited' || github.event.changes.base || (!github.event.pull_request.draft && (github.event.changes.title && (contains(github.event.pull_request.title, 'fix') || contains(github.event.changes.title.from, 'fix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:') || contains(github.event.pull_request.body, 'UI review') || contains(github.event.changes.body.from, 'UI review') || contains(github.event.pull_request.body, 'Verdict:') || contains(github.event.changes.body.from, 'Verdict:')))))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof), so it runs on the
-    # reserved gate label, which the owned scaler starts ahead of the bulk queue, never on cmux-linux: on 2026-12-05
-    # 06:54Z..07:57Z cmux#74890's router run sat queued behind cmux-linux's ~1,200-job backlog, 151 router runs with
-    # it, and land-judge cycled ready-to-land on a cmux/land-tier pending that nothing posted (land_tier_cycle).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    # The land queue waits on what this job posts (cmux/land-tier, cmux/ios-fast, cmux/ui-proof). Pull-request route
+    # reads are hosted so this five-minute gate never waits behind the shared cmux-linux queue. Non-PR callers retain
+    # the reserved gate labels and their existing fleet routing.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
@@ -156,6 +156,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_config.py
             scripts/ci/pr_router.py
+            scripts/ci/pr_merge_diff.py
             scripts/ci/pr_router.json
             scripts/ci/pr_plan_shadow.py
             scripts/ci/pr_plan_outside.json
@@ -237,6 +238,7 @@ jobs:
       # (a cheap head), so it never ran. Here it runs on every head that touches .github/, whatever its tier: it
       # fails only on an actionlint finding the change adds.
       - name: A change to a workflow adds no actionlint syntax finding
+        id: workflow-start-lint
         working-directory: .ci-sparse/pr-router-route
         env:
           ACTIONLINT_VERSION: "1.7.12-manaflow.1"
@@ -597,6 +599,28 @@ jobs:
           fi
           echo "::error::cmux/land-tier ($STATE) was not posted at $SHA (last: $last): its land waits on the last state posted there until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
           exit 1
+      # A head the workflow start lint refuses never reaches the route, so nothing posted cmux/land-tier: the cheap
+      # tier's `pending` stayed, each ready-to-land pulse started the same failing run, and land-judge waited on it
+      # (cmux#79035 at 4a1fee466346, 2026-12-11: a base merge left duplicate `environment:` keys, four router runs
+      # failed here, 22+ min land_tier_pending; #79788 the same). The finding is the head's own, so the land tier
+      # goes red with the reason and land-judge refuses at once; the fixed head's router run posts over it (RFD 0045).
+      - name: Post the land tier red when the workflow start lint refuses the head
+        working-directory: .ci-sparse/pr-router-route
+        if: ${{ failure() && steps.workflow-start-lint.outcome == 'failure' && github.event.pull_request.head.repo.full_name == github.repository }}
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          APP_TOKEN: ""
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          JOB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          STATE: failure
+          DESC: "A workflow here does not parse (workflow start lint, see the run): fix it; the next router run posts the tier"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LAND_STATUS_RETRY_S: '20'
+          LAND_STATUS_ROUNDS: '2'
+        run: *land-tier-post
       # `cmux/ios-fast` (pr_router.py ios_status): success at once on a head that touches nothing iOS builds, so a
       # ruleset can require it; pending on an iOS-affecting head until ios-fast-status posts its verdict. Leo,
       # 2026-11-26 22:32Z: "how can those breaks be prevented in the future?"

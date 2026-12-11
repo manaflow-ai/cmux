@@ -55,7 +55,7 @@ jobs:
     name: Record per-area bench baselines
     # The same label as pr-checks.yml's advisory job: a baseline is only comparable on its own machine class, which
     # names the CPU model (benchlib/baselines.py machine_class), so each record fills the class of the host it got.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
     timeout-minutes: 30
     # next-cache-writer, whose deployment branches are feat-cmux-next only, in the exact form
     # tests/test_ci_pull_request_caches_are_read_only.py accepts (the job already runs only there).

@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_select_targets.py"
 BUILD = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
+BENCH = ROOT / ".github/workflows/cmux-tui-linux-bench.yml"
 sys.path.insert(0, str(SCRIPT.parent))
 import cmux_tui_select_targets as sel  # noqa: E402
 
@@ -130,10 +131,22 @@ class SelectTargets(unittest.TestCase):
         for arch in ("x86_64", "aarch64"):
             self.assertIn(f"      targets_matrix: ${{{{ needs.plan.outputs.{arch}_matrix }}}}\n", text)
         self.assertIn("python3 -I scripts/ci/cmux_tui_select_targets.py", text)
-        # No other caller passes it: their plan-build is unchanged.
+        # No other caller passes it, except the Linux build bench (#80256), whose one leg
+        # test_the_bench_passes_plan_builds_x86_64_leg pins to the script's: every other plan-build is unchanged.
         others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p != CHANNEL and p != BUILD
                   and "targets_matrix:" in p.read_text()]
-        self.assertEqual(others, [])
+        self.assertEqual(others, [BENCH.name])
+
+    def test_the_bench_passes_plan_builds_x86_64_leg(self):
+        # cmux-tui-linux-bench.yml builds one x86_64 musl leg on the runner named at dispatch, so it passes
+        # targets_matrix itself. It must be the leg plan-build would choose for that runner: the same fields and
+        # values, so a change to the script's legs reaches the bench or fails here.
+        found = re.search(r"\n      targets_matrix: \$\{\{ format\('(.+)', inputs\.runner\) \}\}\n", BENCH.read_text())
+        self.assertIsNotNone(found, "cmux-tui-linux-bench.yml: targets_matrix is not a format() of inputs.runner")
+        runner = "bench-runner-label"
+        passed = json.loads(found.group(1).replace("{{", "{").replace("}}", "}").replace("{0}", runner))["include"]
+        self.assertEqual(passed, matrix(TARGET_SET="linux-x86_64", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                                        LINUX_RUNNER=runner, LINUX_FAT_RUNNER=""))
 
 
 if __name__ == "__main__":
