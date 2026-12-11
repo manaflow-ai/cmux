@@ -87,6 +87,18 @@ struct WorkspaceDetailContainer: View {
                     L10n.string("mobile.workspace.emptyTitle", defaultValue: "No Workspace"),
                     systemImage: "rectangle.stack"
                 )
+                #if os(iOS)
+                // With the split sidebar hidden and no workspace open, this is
+                // the only way back to the list: the sidebar removes the
+                // system's toggle, and the detail bar that owns it is absent.
+                .toolbar {
+                    if showsSidebarToggle, let toggleSidebar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            WorkspaceSidebarToggleButton(action: toggleSidebar, usesSystemToolbarChrome: true)
+                        }
+                    }
+                }
+                #endif
             }
         }
     }
