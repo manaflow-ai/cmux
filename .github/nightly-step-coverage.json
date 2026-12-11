@@ -322,6 +322,15 @@
         }
       },
       "build-nightly-app": {
+        "Resolve the iPhone host build identity": {
+          "plumbing": true
+        },
+        "Restore the published iPhone host": {
+          "plumbing": true
+        },
+        "Publish the iPhone host for unchanged inputs": {
+          "plumbing": true
+        },
         "Take a CI pool token over the routing App (golden-shadow-token)": {
           "plumbing": true
         },
@@ -726,6 +735,9 @@
         }
       },
       "resolve-nightly-cmux-tui-client": {
+        "Source key of the iPhone host": {
+          "plumbing": true
+        },
         "Bring the mirror-checkout action from the host's git mirror": {
           "plumbing": true
         },
