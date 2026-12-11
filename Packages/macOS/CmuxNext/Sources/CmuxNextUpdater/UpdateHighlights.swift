@@ -45,6 +45,11 @@ nonisolated public struct UpdateHighlights: Codable, Equatable, Sendable {
     public struct Changelog: Codable, Equatable, Sendable {
         public var from: String
         public var to: String
+
+        public init(from: String, to: String) {
+            self.from = from
+            self.to = to
+        }
     }
 
     /// Shown at most.

@@ -92,6 +92,8 @@ pub(crate) struct SendContext<'a> {
     /// The public id of the workspace an address runs in, when known.
     pub(crate) workspace_of: &'a dyn Fn(&str) -> Option<String>,
     pub(crate) rule: CrossWorkspace,
+    /// The paired phone whose daemon lane sent it ([`phone_lane_of`]).
+    pub(crate) phone_lane: Option<&'a str>,
 }
 
 /// Text only: newlines and tabs are the only control characters, so no
@@ -226,8 +228,8 @@ pub(crate) fn send(
     transaction.execute(
         "INSERT INTO agent_messages(
            message_id, sequence, thread_id, kind, sender, sender_name, body,
-           created_at_ms, in_reply_to, references_json
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+           created_at_ms, in_reply_to, references_json, phone_lane
+         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             message_id,
             sequence,
@@ -239,6 +241,7 @@ pub(crate) fn send(
             now_ms,
             message.in_reply_to,
             serde_json::to_string(&references)?,
+            context.phone_lane,
         ],
     )?;
     policy::count_in_thread(transaction, &thread_id, now_ms)?;
@@ -572,6 +575,18 @@ const EFFECTIVE_STATE: &str = "(CASE WHEN d.state = 'held' AND COALESCE(d.held_u
 
 fn optional_decimal(value: Option<i64>) -> Value {
     value.map_or(Value::Null, |value| Value::String(value.to_string()))
+}
+
+/// The paired phone whose daemon lane sent message `id` (T45): the pump hands it to an acpmux
+/// chat on a link that names that phone, so acpmux applies the phone's own Full access. Kept off
+/// the message's snapshot: a list reader learns no phone's id.
+pub(crate) fn phone_lane_of(connection: &Connection, id: &str) -> anyhow::Result<Option<String>> {
+    Ok(connection
+        .query_row("SELECT phone_lane FROM agent_messages WHERE message_id = ?1", [id], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten())
 }
 
 /// The public `AgentMessageSnapshot` of one message as of `now_ms`.

@@ -124,11 +124,3 @@ nonisolated enum CEFStoreBackup {
         return try? stampStyle.parse(String(name[...end]))
     }
 }
-
-nonisolated extension CEFKeychainMigration {
-    /// The keychain step before `CefInitialize`: the store copy of a new version (``CEFStoreBackup``), then ``prepare``.
-    static func prepareAfterStoreBackup(item: CEFKeychainItem, profileRoot: URL, keychain: any CEFKeychainAccess) -> Outcome {
-        _ = CEFStoreBackup.takeOnVersionChange(root: profileRoot, version: CEFStoreBackup.appVersion)
-        return prepare(item: item, profileRoot: profileRoot, keychain: keychain)
-    }
-}

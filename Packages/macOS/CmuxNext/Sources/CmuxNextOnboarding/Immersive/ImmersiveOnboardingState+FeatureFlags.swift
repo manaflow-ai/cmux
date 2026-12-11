@@ -8,19 +8,22 @@ public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable
     public var mobileQR: Bool
     /// Shows the cmux Cloud onboarding flow.
     public var cloud: Bool
+    /// Server-configurable iOS download/TestFlight link encoded in the Mobile QR screen.
+    public var mobileQRURL: String
 
-    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false) {
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, cloud: Bool = false, mobileQRURL: String? = nil) {
         self.pricingWall = pricingWall
         self.mobileQR = mobileQR
         self.cloud = cloud
+        self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
     }
 }
 
 public extension ImmersiveStage {
     /// Canonical presentation order across both base and feature-flagged stages.
     static let presentationOrder: [ImmersiveStage] = [
-        .splash, .tour, .agents, .permissions, .mobileQR,
-        .importData, .personalize, .pricingWall, .cloud, .welcomeCard,
+        .splash, .tour, .permissions, .mobileQR,
+        .importData, .personalize, .pricingWall, .welcomeCard,
     ]
 
     /// Closed-schema analytics identifier for PostHog/Axiom onboarding funnel correlation.
@@ -95,9 +98,9 @@ public extension ImmersiveOnboardingState {
 
     func isStageEnabled(_ stage: ImmersiveStage) -> Bool {
         switch stage {
+        case .agents, .cloud: false
         case .mobileQR: featureFlags.mobileQR
         case .pricingWall: featureFlags.pricingWall
-        case .cloud: featureFlags.cloud
         default: true
         }
     }
@@ -131,11 +134,11 @@ public extension ImmersiveOnboardingState {
 
     func recordBranchPointExposure(leaving current: ImmersiveStage) {
         if current == .permissions { onRecordFeatureFlagExposure?(.mobileQR) }
-        else if current == .personalize { onRecordFeatureFlagExposure?(.pricingWall); onRecordFeatureFlagExposure?(.cloud) }
+        else if current == .personalize { onRecordFeatureFlagExposure?(.pricingWall) }
     }
 
     func recordExposureIfGated(_ entered: ImmersiveStage) {
-        if entered == .mobileQR || entered == .pricingWall || entered == .cloud { onRecordFeatureFlagExposure?(entered) }
+        if entered == .mobileQR || entered == .pricingWall { onRecordFeatureFlagExposure?(entered) }
     }
 
     func recordStageTransition(to entered: ImmersiveStage, isStart: Bool) {

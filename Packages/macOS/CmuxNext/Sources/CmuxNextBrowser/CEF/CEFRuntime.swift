@@ -311,17 +311,19 @@ final class CEFRuntime {
         self.earlyLoad = earlyLoad
     }
 
-    /// Prepares cmux's own Safe Storage item before `CefInitialize` (``CEFKeychainMigration``): never a prompt, and
-    /// nothing at all in a build on the mock keychain or with memory-only stores.
+    /// Prepares cmux's own Safe Storage item, and moves its data to the key this Chromium will use, before
+    /// `CefInitialize` (``CEFKeyTagMigration``): never a prompt, nothing in a build on the mock keychain or memory-only stores.
     private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
         let bundle = Bundle.main.bundleIdentifier
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
-        let mock = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment).useMockKeychain
-        let root = storage.root
-        let loginKeychain = stores.loginKeychain
+        let switches = CEFSwitches.current(forkAPIVersion: 0, bundleIdentifier: bundle, environment: environment)
+        let (root, loginKeychain) = (storage.root, stores.loginKeychain)
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
-            guard !mock, let loginKeychain else { return nil }
-            return CEFKeychainMigration.prepareAfterStoreBackup(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
+            guard !switches.useMockKeychain, let loginKeychain else { return nil }
+            // The copy of a new version's stores comes first: the key-tag step below may rewrite their ciphertexts.
+            _ = CEFStoreBackup.takeOnVersionChange(root: root, version: CEFStoreBackup.appVersion)
+            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, switches: switches.arguments,
+                                                      keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
         keychainTask = task
         return task
