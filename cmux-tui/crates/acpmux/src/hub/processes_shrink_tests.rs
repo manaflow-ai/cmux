@@ -139,7 +139,7 @@ fn a_shrunk_table_keeps_no_room_for_the_rows_it_dropped() {
 /// A chat whose log holds `shells` background shells, each started then ended, with a harness
 /// exit between some: the records `fold_processes` folds.
 async fn logged_chat(shells: usize) -> (Arc<Hub>, Arc<Session>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
