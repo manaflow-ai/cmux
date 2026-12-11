@@ -205,6 +205,38 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
     return outputs
 
 
+UNKNOWN_DIR = "\0unknown"
+
+
+def run_working_directory(wf: dict, job: dict, step: dict) -> str | None:
+    """The literal directory a run step starts in: the step's working-directory, else the
+    job's defaults.run, else the workflow's (GitHub's own order). None: the repository root.
+    UNKNOWN_DIR: an expression or an absolute path, which this lint cannot resolve."""
+    wd = step.get("working-directory")
+    for scope in (job, wf):
+        if wd is None:
+            wd = ((scope.get("defaults") or {}).get("run") or {}).get("working-directory")
+    if wd is None:
+        return None
+    if not isinstance(wd, str) or "$" in wd or wd.startswith("/"):
+        return UNKNOWN_DIR
+    wd = wd.strip().removeprefix("./").strip("/")
+    # A directory the job checks the repository out into is the repository's root again.
+    for other in job.get("steps") or []:
+        uses = other.get("uses") if isinstance(other, dict) else None
+        if isinstance(uses, str) and uses.startswith("actions/checkout"):
+            into = str((other.get("with") or {}).get("path") or "").strip().removeprefix("./").strip("/")
+            if into and "$" not in into and (wd == into or wd.startswith(into + "/")):
+                wd = wd[len(into):].strip("/")
+    return wd if wd and wd != "." else None
+
+
+def is_relative_script(path: str) -> bool:
+    """A script path read against the step's directory (./x, scripts/x), not one pinned to the
+    workspace root or to a variable."""
+    return not path.startswith(("$", "/", ".publish-tooling/", ".nightly-signing-control/"))
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
@@ -250,8 +282,13 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                         later = m.group(1) in step_ids
                         add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
                                                     f"{'a later step' if later else 'no step id of ' + name}: null here")
+            wd = run_working_directory(wf, job, step)
             for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
                 rel = sim.repo_path(path)
+                if wd == UNKNOWN_DIR and is_relative_script(path):
+                    continue  # where it runs is decided at run time: no claim either way
+                if wd and is_relative_script(path):
+                    rel = sim.repo_path(f"{wd}/{path.removeprefix('./')}") or (f"{wd}/{rel}" if rel else None)
                 if rel and not guarded and (rel in missing or not (root / rel).exists()):
                     add("script-missing", name, f"step {step.get('name') or i!r} runs {path}, not in the tree: "
                                                 f"exit {code} at run time")

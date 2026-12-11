@@ -178,6 +178,38 @@ def test_reusable_workflow_call_outputs_satisfy_needs_output_check():
     assert len(bad) == 2, bad
 
 
+
+def test_script_under_a_working_directory_default_is_read_there():
+    """ci-web.yml's web-tests runs ./scripts/run-tests.sh under defaults.run.working-directory: web."""
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / "web/scripts").mkdir(parents=True)
+    (d / "web/scripts/run-tests.sh").write_text("#!/bin/bash\n")
+    step = {"run": "./scripts/run-tests.sh --shard 1/4"}
+    job = {"runs-on": "x", "defaults": {"run": {"working-directory": "web"}}, "steps": [step]}
+    assert not [f for f in lint.lint({"jobs": {"j": job}}, d, None) if f["rule"] == "script-missing"]
+    # the workflow-level default and the step's own key are read the same way
+    assert not [f for f in lint.lint({"defaults": {"run": {"working-directory": "web"}},
+                                      "jobs": {"j": {"runs-on": "x", "steps": [step]}}}, d, None)
+                if f["rule"] == "script-missing"]
+    assert not [f for f in lint.lint(wf(dict(step, **{"working-directory": "./web"})), d, None)
+                if f["rule"] == "script-missing"]
+    # a script missing from that directory is still a finding, and so is one with no default
+    gone = {"run": "./scripts/gone.sh"}
+    job_gone = {"runs-on": "x", "defaults": {"run": {"working-directory": "web"}}, "steps": [gone]}
+    assert [f["rule"] for f in lint.lint({"jobs": {"j": job_gone}}, d, None)] == ["script-missing"]
+    assert [f["rule"] for f in lint.lint(wf(step), d, None)] == ["script-missing"]
+    # a working directory the job checked the repository out into reads from the root again
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/x.py").write_text("")
+    src = {"runs-on": "x", "steps": [{"uses": "actions/checkout@v4", "with": {"path": ".src"}},
+                                     {"working-directory": ".src", "run": "python3 scripts/ci/x.py"}]}
+    assert not [f for f in lint.lint({"jobs": {"j": src}}, d, None) if f["rule"] == "script-missing"]
+    # a working directory decided at run time is no claim either way
+    dyn = {"working-directory": "${{ env.ROOT }}/webviews", "run": "bash scripts/gone.sh"}
+    assert not [f for f in lint.lint(wf(dyn), d, None) if f["rule"] == "script-missing"]
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
