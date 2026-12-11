@@ -144,6 +144,21 @@ import Testing
         #expect(band == nil)
     }
 
+    @Test func regionReadingAppliesOnlyToTheLayoutItWasMeasuredIn() {
+        // The region is published after layout, so a rotation can briefly pair
+        // the upright reading (row top 82) with the sideways container (top 0).
+        let upright = WorkspaceOwnedBarRowSpan(top: 82, minX: 0, maxX: 669)
+        let uprightContainer = WorkspaceOwnedBarContainerTop(
+            barTop: 82,
+            topInset: 82,
+            topTrailingCorner: CGSize(width: 144, height: 82)
+        )
+        let sidewaysContainer = WorkspaceOwnedBarContainerTop(barTop: 0, topInset: 0, topTrailingCorner: .zero)
+
+        #expect(upright.matches(uprightContainer))
+        #expect(!upright.matches(sidewaysContainer))
+    }
+
     @Test func unmeasuredSidebarRowLeavesTheBarInPlace() {
         let band = WorkspaceOwnedBarStatusBand.aligned(
             withSidebarRow: .zero,

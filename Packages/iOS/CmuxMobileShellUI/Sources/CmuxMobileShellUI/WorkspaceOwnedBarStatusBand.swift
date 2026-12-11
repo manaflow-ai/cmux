@@ -21,6 +21,11 @@ struct WorkspaceOwnedBarRowSpan: Equatable {
     let minX: CGFloat
     /// The row's physical right edge, before its own horizontal padding.
     let maxX: CGFloat
+
+    /// Whether this span was measured for the container's current layout.
+    func matches(_ container: WorkspaceOwnedBarContainerTop) -> Bool {
+        true
+    }
 }
 
 /// Where the workspace detail bar sits on a phone split layout.
