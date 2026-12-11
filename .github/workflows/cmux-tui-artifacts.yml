@@ -1364,14 +1364,10 @@ jobs:
             # (the owner had failed); every nightly until the next tree change failed at its client resolve.
             owner_unread=false
             [[ "$owner_state" == unknown* ]] && owner_unread=true
-            # A live feat-cmux-next dispatch owner (BRANCH_DISPATCH: it claims the key, publishes the tree and
-            # re-runs the runs that deferred to it) hands off like a push owner, so the push defers to it.
-            # 2026-12-11: every feat-cmux-next landing got a push run and a dispatch run of the same commit; the
-            # dispatch won the claim and the push built the same tree beside it (runs 48702831988 and 48703009859,
-            # commit 3149268b70: three duplicate build legs, about 37 runner-min).
+            # A feat-cmux-next dispatch owner publishes too, so a push defers to it (runs 48702831988/48703009859).
             if { [[ "${EVENT_NAME:-}" == push && "${REF:-}" == refs/heads/feat-cmux-next ]] &&
                 { [[ "$owner_stuck" == true || "$owner_nonbuilder" == true ]] ||
-                  python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") in ("queued", "in_progress", "waiting", "pending", "requested") and d.get("event") != "push" and not (d.get("event") == "workflow_dispatch" and d.get("head_branch") == "feat-cmux-next") else 1)' "$owner_json" 2>/dev/null; }; } ||
+                  python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") in ("queued", "in_progress", "waiting", "pending", "requested") and d.get("event") != "push" and (d.get("event"), d.get("head_branch")) != ("workflow_dispatch", "feat-cmux-next") else 1)' "$owner_json" 2>/dev/null; }; } ||
                { [[ "$nightly_next_run" == true ]] &&
                  { [[ "$owner_stuck" == true || "$owner_unread" == true ]] ||
                    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); sys.exit(0 if d.get("status") in ("queued", "in_progress", "waiting", "pending", "requested") and d.get("head_branch") != "nightly-next" else 1)' "$owner_json" 2>/dev/null; }; }; then
