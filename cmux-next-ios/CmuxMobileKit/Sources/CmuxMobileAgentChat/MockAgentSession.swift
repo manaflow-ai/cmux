@@ -87,8 +87,9 @@ public final class MockAgentSession: AgentSessionSource {
 
     public func send(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, _, _):
-            let promptID = UUID().uuidString
+        case .prompt(let text, let attachments, let steer, let promptID, _):
+            // The prompt keeps the id it was sent under, as a Mac's record of it does: the chat finds
+            // its sent message by it (`AgentChatSurface.sentPromptID`).
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
