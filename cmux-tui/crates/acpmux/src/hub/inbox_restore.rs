@@ -355,12 +355,7 @@ impl Hub {
         let mut surge_thread = None;
         let mut answer: Option<super::super::queue::Answer> = None;
         let kinds = INBOX_ANSWER_KINDS;
-        // Only the records naming it are read whole: by `promptId`, or in a list of prompts
-        // (`promptIds`, which the head holds: a coordinator's every resend read all its notices).
-        let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
-            h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
-        };
-        let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut |e: EventRecord| {
+        let mut visit = |e: EventRecord| {
             let own = e.msg.get("promptId").and_then(Value::as_str) == Some(prompt_id);
             match e.kind.as_str() {
                 "inbox" if own => {
@@ -375,7 +370,20 @@ impl Hub {
                 _ => {}
             }
             true
-        });
+        };
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds) {
+            for record in records {
+                if !visit(record) {
+                    break;
+                }
+            }
+        } else {
+            // Keep the keyed store path as a recovery fallback if the one-time index load fails.
+            let keep = &mut |h: &crate::store::KindHead<'_>| -> bool {
+                h.unread || h.prompt_id == Some(prompt_id) || h.names(|p| p == prompt_id)
+            };
+            let _ = self.scan_for_rebuild_keyed(session, kinds, keep, &mut visit);
+        }
         if !found {
             return None;
         }
