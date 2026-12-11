@@ -842,21 +842,7 @@ impl Hub {
         let replayed_mode = super::held_mode::mode_to_replay(saved, last.as_deref());
         if let Some((mode, by_cmux)) = &replayed_mode {
             if !super::start_mode::is_full_access(mode) || off.allows_full_access() {
-                // An Antigravity chat saved in its stand-in backing mode (`auto`, which was its full
-                // access before the synthetic row) comes back in Full access while new chats start
-                // there (Leo 2026-12-01: "make the gemini all on turbo mode"). cmux moved it
-                // (`standin_to_full_access`), so the mark is cmux's own, as a start's; otherwise
-                // the mark comes back only for the mode cmux last set.
-                let standin = if off.allows_full_access() {
-                    self.standin_to_full_access(&session.meta(), mode).await
-                } else {
-                    None
-                };
-                let (mode, by_cmux) = match standin {
-                    Some(full_access) => (full_access, true),
-                    None => (mode.as_str(), *by_cmux),
-                };
-                self.replay_mode(session, child, &sid, mode, by_cmux).await;
+                self.replay_mode(session, child, &sid, mode, *by_cmux).await;
             } else {
                 session.meta.lock().unwrap_or_else(|e| e.into_inner()).mode_held = None;
             }

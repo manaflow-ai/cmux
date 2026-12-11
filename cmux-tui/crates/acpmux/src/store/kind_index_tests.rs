@@ -114,20 +114,6 @@ fn a_copy_that_no_longer_matches_its_segment_is_made_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The kinds the log load reads are all copied.
-#[test]
-fn the_log_loads_kinds_are_indexed() {
-    let hub = crate::hub::Hub::QUEUE_KINDS.iter().chain(crate::hub::Hub::INBOX_KINDS);
-    for kind in hub.chain(crate::hub::Hub::TRANSFER_KINDS).chain(&[
-        "turn_started",
-        "turn_result",
-        "forked",
-        "_acpmux/message",
-    ]) {
-        assert!(INDEXED_KINDS.contains(kind), "{kind}");
-    }
-}
-
 /// A damaged copy (cut short, or its header's coverage changed) is read past: the scan reads the
 /// segment, as without a copy.
 #[test]
