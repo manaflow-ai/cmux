@@ -567,8 +567,8 @@ jobs:
       # step fills the cache from the private R2 bucket with the read-only key
       # (the GitHub release with CMUX_CEF_READ_TOKEN is the fallback); only
       # this step gets the key. x86_64 Macs get the engine only when the
-      # manifest has an x86_64 artifact. With no readable source the app ships the browser
-      # as unavailable (warned below).
+      # manifest has an x86_64 artifact. "Report the embedded Chromium engine"
+      # fails the release when either slice is missing (require-cef-archs.sh).
       - name: Fetch the Chromium engine
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         env:
@@ -650,6 +650,24 @@ jobs:
           bash scripts/ci/nightly-steps/chief-build.sh
           bash scripts/ci/nightly-steps/app-build-mobile-host.sh
 
+      # The RC's guard (app-build-release.sh, BUILD_TRACK rc): never link a CCmuxAppFFI behind a merged FFI op
+      # the app calls. A stale committed pin moves, in this checkout only, to the published release of HEAD's
+      # FFI sources, else to a CCmuxAppFFI compiled from this checkout with both slices (NIGHTLY_COMPILE_ARCHS):
+      # an arm64-only one fails the x86_64 link on every _cmux_* symbol (rc/v2.0.0 run 48504326134).
+      - name: Pin the app FFI to this commit's FFI sources (arm64 + x86_64)
+        if: steps.guard_release_assets.outputs.skip_all != 'true'
+        env:
+          NIGHTLY_COMPILE_ARCHS: arm64 x86_64
+        run: |
+          set -euo pipefail
+          if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
+            bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+            python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+            # A from-source archive can carry another checksum at the pinned URL than a cached one.
+            python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --prepare-app-ffi Packages/macOS/CmuxNext .spm-cache || \
+              echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
+          fi
+
       - name: Build universal app (Release)
         if: steps.guard_release_assets.outputs.skip_all != 'true'
         run: |
@@ -674,13 +692,10 @@ jobs:
           # An app built for the fleet benches keeps the debug.* commands; it never ships.
           ./scripts/cmux-next/check-no-bench-hooks.sh "$app"
           framework="$app/Contents/Frameworks/Chromium Embedded Framework.framework"
-          if [[ -d "$framework" ]]; then
-            echo "Chromium engine embedded: $(/usr/bin/lipo -archs "$framework/Versions/A/Chromium Embedded Framework")"
-            # Chromium's license notices must ship with the engine (not CEF's sample page).
-            ./scripts/cmux-next/check-cef-credits.sh "$app"
-          else
-            echo "::warning title=No Chromium engine::The CEF artifact was not readable (secrets CMUX_CEF_R2_*); this release ships the browser as unavailable."
-          fi
+          # A release offers Intel and Apple silicon installs; both need their engine slice.
+          ./scripts/cmux-next/require-cef-archs.sh "$app" "arm64 x86_64"
+          # Chromium's license notices must ship with the engine (not CEF's sample page).
+          ./scripts/cmux-next/check-cef-credits.sh "$app"
 
       - name: Build and embed verified SSH daemon assets
         if: steps.guard_release_assets.outputs.skip_all != 'true'
@@ -730,14 +745,18 @@ jobs:
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "resolve-release-cmux-tui-client produced no commit" >&2; exit 1; }
           manifest_url="https://files.cmux.com/cmux-tui/${cmux_tui_commit}/manifest.json"
           # Only main and rc/** pushes build an Intel cmux-tui; a tree first published from
-          # feat-cmux-next has none (cmux-next is Apple silicon only, 2026-11-12). Such a
-          # release, tag or dry run, bundles an arm64-only CLI, and "Generate Sparkle
-          # appcast" offers its item to Apple silicon only, so Intel classic installs stay
-          # on classic (plans/cmux-next/classic-handoff-go-live-RUNBOOK.md, B0b).
+          # feat-cmux-next has none. A release ships Intel too, so it is cut from an rc/**
+          # commit (whose push built x86_64-apple-darwin) or fails here. An arm64-only CLI
+          # with an arm64-gated appcast item would leave every Intel Mac on classic.
+          # A dry run may still bundle arm64 only, with a warning.
           tui_arch=universal
           if ! curl -fsSL --retry 3 "$manifest_url" \
               | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["binaries"].get("cmux-tui-x86_64-apple-darwin") else 1)'; then
-            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this release bundles an arm64-only bin/cmux and its appcast item requires arm64."
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+              echo "::error title=No Intel CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; tag a commit an rc/** push built (cmux-tui-artifacts.yml), so this release ships Intel."
+              exit 1
+            fi
+            echo "::warning title=arm64-only CLI::cmux-tui tree ${CMUX_TUI_CLIENT_KEY} has no x86_64-apple-darwin build; this dry run bundles an arm64-only bin/cmux and its appcast item requires arm64."
             tui_arch=arm64
             echo "CMUX_TUI_ARM64_ONLY=1" >> "$GITHUB_ENV"
           fi

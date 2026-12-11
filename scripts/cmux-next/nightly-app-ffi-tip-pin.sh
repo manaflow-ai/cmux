@@ -84,6 +84,10 @@ compile_app_ffi_zip() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
+  if [[ "${CMUX_NIGHTLY_APP_FFI_ARCHS:-}" == *x86_64* ]]; then
+    # build-app-ffi.sh refuses a Rust target the toolchain lacks; an arm64 builder has no x86_64 std by default.
+    (cd cmux-tui && rustup target add x86_64-apple-darwin aarch64-apple-darwin) >&2
+  fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
   mkdir -p "$out"
@@ -121,14 +125,19 @@ pin_built_from_source() {
   local build_out zip_path checksum url arch archs arch_key candidate candidate_sum
   # The builder accepts comma-separated lists and aarch64 as an arm64 alias. A set has one cache key,
   # regardless of its spelling, ordering or duplicate entries; different sets never share a binary.
-  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  # An RC compiles universal (decide's compile_archs, NIGHTLY_COMPILE_ARCHS "arm64 x86_64" in build-nightly-app's
+  # env), so its from-source FFI needs the x86_64 slice too: rc/v2.0.0 run 48504326134 (2026-12-10) linked an
+  # arm64-only libcmux_app_ffi.dylib and the x86_64 link failed on every _cmux_* and _acpmux_client_* symbol.
+  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-${NIGHTLY_COMPILE_ARCHS:-arm64}}"
   archs="${archs//,/ }"
+  # Leading parens on each pattern: macOS /bin/bash 3.2 cannot parse a bare `pattern)` inside $( ), so without them
+  # every from-source build on a stock Mac shell died here ("syntax error near unexpected token `newline'").
   archs="$(
     for arch in $archs; do
       case "$arch" in
-        arm64|aarch64) printf 'arm64\n' ;;
-        x86_64) printf 'x86_64\n' ;;
-        *) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
+        (arm64|aarch64) printf 'arm64\n' ;;
+        (x86_64) printf 'x86_64\n' ;;
+        (*) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
       esac
     done | LC_ALL=C sort -u
   )" || return 2
@@ -225,9 +234,12 @@ if [[ "$pinned" == "$last" ]]; then
 fi
 
 # Each FFI push publishes its own tag, from the push's head: usually the change itself (one commit per landing), else a
-# later commit of the same push, whose FFI sources are the same. Those first-parent commits are tried too, oldest first.
+# later commit of the same push. Try the first ten first-parent commits after the change, then the selected revision
+# itself (a later push or recovery build may have published it outside that window).
+rev_sha="$(git rev-parse --verify "$rev^{commit}")"
 candidates=("$last")
 while IFS= read -r c; do candidates+=("$c"); done < <(git rev-list --first-parent --reverse "$last..$rev" | head -n 10)
+[[ " ${candidates[*]} " == *" $rev_sha "* ]] || candidates+=("$rev_sha")
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 get() { curl -fsSL --connect-timeout 15 --max-time 60 -o "$1" "$2"; }
@@ -236,11 +248,28 @@ echo "app FFI tip pin: the committed pin ${pinned:0:12} is behind $rev's FFI sou
 src=""
 while [[ -z "$src" ]]; do
   for c in "${candidates[@]}"; do
-    if get "$work/SOURCE_SHA" "$release_base/cmux-app-ffi-$c/SOURCE_SHA" 2>/dev/null \
-      && get "$work/SHA256SUMS" "$release_base/cmux-app-ffi-$c/SHA256SUMS" 2>/dev/null; then
-      src="$c"
-      break
+    # A merge can put a commit with different FFI inputs in this range.
+    # Check compatibility before any download and continue past an unusable release.
+    if ! git diff --quiet "$c" "$rev_sha" -- "${specs[@]}"; then
+      echo "app FFI tip pin: skipping cmux-app-ffi-$c; cannot prove its FFI inputs match $rev_sha" >&2
+      continue
     fi
+    tag="cmux-app-ffi-$c"
+    if ! get "$work/SOURCE_SHA" "$release_base/$tag/SOURCE_SHA" 2>/dev/null \
+      || ! get "$work/SHA256SUMS" "$release_base/$tag/SHA256SUMS" 2>/dev/null; then
+      continue
+    fi
+    if [[ "$(tr -d '[:space:]' < "$work/SOURCE_SHA")" != "$c" ]]; then
+      echo "::warning title=app FFI release::$tag has a mismatched SOURCE_SHA; skipping it" >&2
+      continue
+    fi
+    checksum="$(awk -v a="$asset" '$2 == a {print $1}' "$work/SHA256SUMS")"
+    if [[ ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "::warning title=app FFI release::$tag has no unique valid checksum for $asset; skipping it" >&2
+      continue
+    fi
+    src="$c"
+    break
   done
   [[ -n "$src" ]] && break
   if (( SECONDS >= deadline )); then
@@ -253,13 +282,6 @@ while [[ -z "$src" ]]; do
   fi
   sleep "$poll_s"
 done
-tag="cmux-app-ffi-$src"
-[[ "$(tr -d '[:space:]' < "$work/SOURCE_SHA")" == "$src" ]] \
-  || { echo "error: $tag's SOURCE_SHA $(cat "$work/SOURCE_SHA") is not $src" >&2; exit 1; }
-git diff --quiet "$src" "$rev" -- "${specs[@]}" \
-  || { echo "error: the FFI sources at $rev are not those of ${src:0:12}" >&2; exit 1; }
-checksum="$(awk -v a="$asset" '$2 == a {print $1}' "$work/SHA256SUMS")"
-[[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || { echo "error: $tag's SHA256SUMS names no checksum for $asset" >&2; exit 1; }
 if (( check_only )); then
   echo "app FFI tip pin: $tag (the release of $rev's FFI sources) is published; its nightly links it"
   exit 0
