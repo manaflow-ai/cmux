@@ -4,7 +4,9 @@ import Foundation
 import os
 
 /// Reads the process: footprint, headroom before the memory limit, CPU time, thermal state, Low
-/// Power Mode, free disk space. Each reading is one system call or a property read.
+/// Power Mode, free disk space. Each reading is one system call or a property read, except free
+/// disk space: that is file-system work, read away from the main thread, and a sample carries the
+/// last reading that ended.
 ///
 /// Required-reason APIs: the monotonic clock is the one the manifest already declares for timing
 /// within the app (`SystemBootTime` 35F9.1). Free disk space is read only when `includesDiskSpace`
@@ -56,7 +58,13 @@ public final class SystemResourceProbe {
     private func diskFree(at uptime: Double) -> Double? {
         if let lastDiskRead, uptime - lastDiskRead < Self.diskInterval { return diskFreeMB }
         lastDiskRead = uptime
-        diskFreeMB = readDiskFreeMB()
+        // Read away from the main thread: it held it 37 to 57 ms each time on an iPhone 16 Plus
+        // (2026-12-11). This sample carries the reading before it (none the first time), the next
+        // one this.
+        diskRead = Task.detached(priority: .utility) { [weak self, readDiskFreeMB] in
+            let read = readDiskFreeMB()
+            await MainActor.run { self?.diskFreeMB = read }
+        }
         return diskFreeMB
     }
 

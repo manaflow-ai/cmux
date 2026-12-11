@@ -7,7 +7,7 @@ import Testing
 /// checks they answer with plausible numbers rather than a value.
 @MainActor @Suite struct SystemResourceProbeTests {
     @Test func theProbeReadsThisProcess() {
-        let probe = SystemResourceProbe(memoryWarnings: { 3 }, includesDiskSpace: true)
+        let probe = SystemResourceProbe(memoryWarnings: { 3 }, includesDiskSpace: false)
         let first = probe.sample()
         let ballast = [UInt8](repeating: 7, count: 64 * 1_048_576)
         let second = probe.sample()
@@ -17,13 +17,12 @@ import Testing
         #expect(ballast.count == 64 * 1_048_576)
         #expect(first.memoryWarnings == 3)
         #expect((first.cpuTimeS ?? -1) > 0)
-        #expect((first.diskFreeMB ?? 0) > 0)
     }
 
     /// The free-space reading is file-system work (37 to 57 ms on an iPhone 16 Plus, 2026-12-11): the
     /// sample that asks for it does not wait for it, the reading runs away from the main thread, and
     /// a later sample carries it.
-    @Test func freeDiskSpaceIsReadAwayFromTheMainThread() async throws {
+    @Test func freeDiskSpaceIsReadAwayFromTheMainThread() async {
         let (threads, said) = AsyncStream<Bool>.makeStream()
         let probe = SystemResourceProbe(memoryWarnings: { 0 }, includesDiskSpace: true) {
             said.yield(pthread_main_np() != 0)

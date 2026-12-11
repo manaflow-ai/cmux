@@ -355,8 +355,9 @@ background: no timer, no background mode, no signal handler.
 
 - **`resource_window`**: a sampler that exists only while the app is in the foreground (`didBecomeActive` to
   `didEnterBackground`; a `Task` loop cancelled on leaving). Every 30 s it reads `phys_footprint` (`TASK_VM_INFO`),
-  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min) and
-  `getrusage` CPU time, and folds them into one record per 5 minutes of foreground time and one on background entry
+  `os_proc_available_memory()`, the thermal state, Low Power Mode, free disk space (at most every 5 min, read away
+  from the main thread, so a sample carries the last reading that ended) and `getrusage` CPU time, and folds them
+  into one record per 5 minutes of foreground time and one on background entry
   (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
   `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
   `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
