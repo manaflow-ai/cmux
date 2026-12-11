@@ -52,6 +52,9 @@ public struct PaletteUiScene {
             while !settled {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
+            // Observation schedules view updates on the main actor. The model is settled above, so apply the
+            // settled rows synchronously before replacing the scroll host for bitmap capture.
+            content.render()
             content.prepareForOffscreenCapture()
         }
         return [registry, palette, scope]
