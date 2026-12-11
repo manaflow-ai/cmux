@@ -68,7 +68,10 @@ jobs:
           path: e2e
           persist-credentials: false
           submodules: false
-          sparse-checkout: scripts
+          # cloud-journey.ts, which vault-e2e.ts imports, reads tests/fixtures/model-stub/codex_stub_config.py (#75731).
+          sparse-checkout: |
+            scripts
+            tests/fixtures/model-stub
       - name: Initialize Ghostty protocol submodules
         run: git submodule update --init --depth 1 ghostty ghostty-next
       - name: Lay ci-stable scripts/ci (RFD 0284)
