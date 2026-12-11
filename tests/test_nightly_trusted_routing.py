@@ -86,6 +86,7 @@ CMUX_LINUX_JOBS = (
     # macOS matrix control decisions and retry routing are portable Linux controls;
     # only the matrix VM legs consume the selected macOS host.
     'macos-matrix-due', 'macos-matrix-nightly', 'macos-matrix-retry-route',
+    'build-nightly-remote-daemon', 'nightly-handoff-gate', 'shadow-release-publisher',
 )
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
@@ -516,7 +517,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # promote-nightly-next keeps its earlier route (a main dispatch, which the signer refuses) but ends on the
         # nightly slot's label as a literal, and its retired (if: false) acked twin shares it
         # (test_no_signing_job_reads_an_owned_runner_variable).
-        self.assertEqual(uses, ['build-nightly-ghostty-cli-helper', 'build-nightly-inputs', 'verify-final-dmg-nightly',
+        self.assertEqual(uses, ['build-nightly-ghostty-cli-helper', 'verify-final-dmg-nightly',
                                 'verify-recovered-nightly-next', 'verify-signed-nightly'])
         steps = sorted(name for name, job in DOC['jobs'].items() if 'CI_NIGHTLY_NEXT_BUILD_RUNNER' in str(job.get('steps', '')))
         # Only the build's pick offers these labels; the recovery's (find-nightly-next-recovery) offers only the
@@ -1254,10 +1255,9 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertIn('nightly_version.py marketing --track "$TRACK"', build['run'])
         self.assertIn('--next-base "$(python3 scripts/ci/nightly_version.py next-base)"', build['run'])
 
-    def test_the_daemon_takes_the_helper_pick_else_the_owned_nightly_pool(self):
-        # Nightlies never run on Blacksmith (user, Oct 30): run 41683652930 built the daemon on
-        # blacksmith-32vcpu-ubuntu-2404 because the helper pick was empty. With no helper, NEXT's first
-        # attempt takes the all-nightly reservation, and every other case our nightly-only pool.
+    def test_the_daemon_takes_the_owned_linux_control_pool(self):
+        # The daemon is a portable Go cross-compile. It shares the isolated Linux control route with the
+        # handoff and shadow controls, independent of the build-runner picker and nightly Mac variables.
         source = runs_on_text(DOC['jobs']['build-nightly-remote-daemon'], 'build-nightly-remote-daemon').removeprefix('${{').removesuffix('}}')
         mini = 'glaeda-side-std-xcode-26.6'
         base = {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
@@ -1268,14 +1268,15 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
-        self.assertEqual(evaluate(parse_expression(source), base), mini)
+        self.assertEqual(source.strip(), "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly'")
+        self.assertEqual(evaluate(parse_expression(source), base), 'cmux-need-secret-nightly')
         for changes in ({'needs.pick-nightly-build-runner.outputs.helper': ''},
                         {'needs.pick-nightly-build-runner.outputs.dedicated': mini},
                         {'github.run_attempt': 2},
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
                         {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'glaeda-nightly-only-m4pro')
+                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'cmux-need-secret-nightly')
         self.assertNotIn('RUNNER_POOLS', source)
         self.assertNotIn('blacksmith', source)
         self.assertEqual(evaluate(parse_expression(source), {**base, 'github.repository_owner': 'fork'}), 'ubuntu-24.04')

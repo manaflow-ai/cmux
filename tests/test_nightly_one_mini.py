@@ -55,6 +55,15 @@ SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-night
 # The macOS VM matrix runs on the one VM host (its own label), like the visual gate's capture host: it checks the
 # signed build in a VM of each supported macOS and builds nothing (docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md).
 VISUAL_GATE = {"route-visual-gate-nightly", "macos-matrix-nightly"}
+# These jobs intentionally retain a native macOS route: they compile/sign/verify the app or run the
+# signed nightly in a macOS VM. The portable controls and Go/web/reporting jobs are covered by LINUX_POOL_JOBS.
+NATIVE_MAC_JOBS = {
+    "build-live-code-variant", "build-nightly-app", "build-nightly-deltas", "build-nightly-ghostty-cli-helper",
+    "generate-nightly-deltas", "nightly-next-build", "nightly-next-hedge", "nightly-next-prebuild",
+    "promote-nightly-next", "promote-nightly-next-acked", "verify-final-dmg-nightly",
+    "verify-recovered-nightly-next", "verify-signed-nightly",
+}
+MACOS_MATRIX_VM_JOBS = {"macos-matrix-vm", "macos-matrix-vm-fallback"}
 # Secret-free Linux controls use the NIGHTLY's isolated Linux label in this mode too. Keep this inventory shared with
 # test_nightly_owned_minis_only so a newly moved control cannot silently fall back to a Mac mini here.
 LINUX_POOL_JOBS = set(CMUX_LINUX_JOBS)
@@ -106,7 +115,8 @@ class NightlyOneMini(unittest.TestCase):
         rng = random.Random(41900945757)
         failures = {}
         for name, job in JOBS.items():
-            if job.get("uses") or name in VISUAL_GATE or name.startswith("visual-gate-") or name == "report-visual-gate-nightly":
+            if (job.get("uses") or name in VISUAL_GATE or name in NATIVE_MAC_JOBS or name in MACOS_MATRIX_VM_JOBS
+                    or name.startswith("visual-gate-") or name == "report-visual-gate-nightly"):
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
             sources = workflow_jobs.runs_on_cells(job)
