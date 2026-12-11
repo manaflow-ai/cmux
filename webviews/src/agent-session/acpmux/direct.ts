@@ -14847,8 +14847,13 @@ export class AcpmuxDirectClient {
     return this.capabilities?.has(MEMORY_INBOX_CAPABILITY) === true || this.features.has(MEMORY_INBOX_CAPABILITY);
   }
   /// Starts `agent`'s own login on chat `sessionId`'s machine (`_acpmux/agent_login/start`; acpmux forwards a call naming a chat to its machine): the page to open, Codex's device code, and whether the page gives a code to paste back (Claude). With no `sessionId` (a new chat's, ``supportsMachineLogin``) it runs on the chat's machine itself.
-  agentLoginStart(agent: string, sessionId: string | undefined): Promise<unknown> {
-    return this.request("_acpmux/agent_login/start", { agent, ...(sessionId ? { sessionId } : {}) });
+  /// `flow: "browser"`: Codex's own Sign in with ChatGPT; none keeps the agent's usual flow.
+  agentLoginStart(agent: string, sessionId: string | undefined, flow?: "browser"): Promise<unknown> {
+    return this.request("_acpmux/agent_login/start", {
+      agent,
+      ...(sessionId ? { sessionId } : {}),
+      ...(flow ? { flow } : {}),
+    });
   }
   /// Finishes login `loginId` (`_acpmux/agent_login/finish`) with Claude's pasted `code`, or waits
   /// for Codex's approval; acpmux restarts chat `sessionId`'s agent signed in. No code in the wire log (wire.ts).
@@ -14872,11 +14877,19 @@ export class AcpmuxDirectClient {
   /// (only its owner may run it), or, with no chat named, a new Claude or ChatGPT account on this Mac
   /// (`name`: its typed name; the daemon lists it only once signed in). Returns the page and the
   /// one-time code, shown on its card only.
-  accountSignInStart(family: "github" | "claude" | "codex", sessionId?: string, name?: string): Promise<unknown> {
+  /// `flow`: Codex's browser sign-in or its one-time code (account_sign_in.rs `sign_in_flow`); none is
+  /// the daemon's default (the browser on a person's Mac).
+  accountSignInStart(
+    family: "github" | "claude" | "codex" | "antigravity",
+    sessionId?: string,
+    name?: string,
+    flow?: "browser" | "device",
+  ): Promise<unknown> {
     return this.request("_acpmux/account/sign_in", {
       family,
       ...(sessionId ? { sessionId } : {}),
       ...(name ? { name } : {}),
+      ...(flow ? { flow } : {}),
     });
   }
   /// Waits for sign-in `loginId` (`_acpmux/account/sign_in.finish`); Claude's pasted `code` with it.

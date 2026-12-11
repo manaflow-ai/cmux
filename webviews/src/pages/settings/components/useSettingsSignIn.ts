@@ -42,6 +42,8 @@ export function useSettingsSignIn(onSignedIn?: () => void): SettingsSignIn {
   signedIn.current = onSignedIn;
   const transport = useMemo<AccountSignInTransport>(
     () => ({
+      // Settings opens a clicked link in the default browser, so the card's Open sign-in page is a link.
+      pageLink: true,
       run: async (params: AccountRunParams) => {
         const reply = await store.runAccountSignIn(params);
         if (params.action === ACCOUNT_ACTIONS.finish && reply.ok && reply.value.finished?.signedIn)

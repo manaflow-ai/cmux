@@ -22,6 +22,8 @@ import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
 import { AddAccountPanel } from "./AddAccountDialog";
+import { SETTINGS_SIGN_IN } from "./addAccountDialogModel";
+import { useHarnessSignIn } from "./harnessSignIn";
 import { signsInInPlace } from "./localAccountSignIn";
 import {
   builtinConnectionIdForFamily,
@@ -83,6 +85,7 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
+  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
@@ -91,7 +94,6 @@ import {
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
-  otherTabRoutes,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
@@ -111,6 +113,10 @@ const STARRED_TAB = "\u0000starred";
 /// What an account glyph draws: an account's initial, a key for an API key, or a person for
 /// the harness's own login.
 type Face = { id: string; name: string; glyph?: "key" | "person" };
+
+/// A row of the selected harness's accounts table (QuickModelColumns' accounts panel): Account (its
+/// email under a label), Type (how it signs in), Plan, and a sign-in that ended.
+type AccountCells = { email?: string; type?: string; plan?: string; signedOut?: true };
 
 function faceOf(account: ChatAccount | undefined, fallback: string): Face {
   // A sign-in acpmux names by email (a Google account for Antigravity or Gemini CLI) draws its
@@ -1617,7 +1623,13 @@ function Columns({
   const builtinMeta = addFamily ? accounts.list?.builtins?.[addFamily] : undefined;
   const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
   const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
-  const login = customBuiltinLabel || builtinEmail || t("picker.harnessLogin");
+  // The agent's own sign-in, by account: its email, else whether it is signed in. Never "CLI login",
+  // which said neither (Leo 2026-12-10: "never say cli login, tell me the account").
+  const builtinStatus =
+    ownerHealthAuth === "signedOut" || ownerHealthAuth === "expired" || (!!owner?.note && !!owner.logIn)
+      ? t("picker.acctStatus.signedOut")
+      : t("picker.acctStatus.signedIn");
+  const login = customBuiltinLabel || builtinEmail || builtinStatus;
   const builtinFace: Face | undefined =
     (customBuiltinLabel || builtinEmail) && builtinId
       ? { id: builtinId, name: customBuiltinLabel || builtinEmail! }
@@ -1644,6 +1656,23 @@ function Columns({
       ? activeGroup.primary.account
       : undefined
     : rawActiveAccount;
+  /// One row of the harness's accounts table: its email under the name (when the name is a label),
+  /// how it signs in, its plan, and whether its sign-in ended.
+  const tableCells = (
+    group: MergedPickerAccountGroup,
+    email: string | undefined,
+    type: string | undefined,
+    plan: string | undefined,
+  ): AccountCells => ({
+    ...(email ? { email } : {}),
+    ...(type ? { type } : {}),
+    // A key or token has no plan of its own: the Type cell says what it is.
+    // The column is under the harness's name already: "Claude Ultra" reads "Ultra" there.
+    ...(plan && type !== t("turn.signIn.keyLabel")
+      ? { plan: plan.replace(/^(?:Claude|ChatGPT|Codex|SuperGrok|Grok|Copilot|Kimi)\s+/, "") || plan }
+      : {}),
+    ...(group.members.every((member) => !member.signedIn) ? { signedOut: true } : {}),
+  });
   const describeGroup = (group: MergedPickerAccountGroup) => {
     const custom = group.members
       .map((member) =>
@@ -1674,9 +1703,10 @@ function Columns({
         kind,
         face: faceOf({ ...choice, name }, name),
         apiKey: choice.kind === "direct-api-key",
+        cells: tableCells(group, emailDiffers ? email : undefined, kindLabel(choice.kind), plan),
       };
     }
-    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : builtinStatus);
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     const detail = custom
@@ -1700,6 +1730,7 @@ function Columns({
       kind: undefined,
       face: groupFace,
       apiKey: false,
+      cells: tableCells(group, emailDiffers ? email : undefined, t("picker.acctType.thisMac"), plan),
     };
   };
   const activeGroupInfo = activeGroup ? describeGroup(activeGroup) : undefined;
@@ -1817,6 +1848,10 @@ function Columns({
   }, [parked]);
   const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
   const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
+  // The agent's own sign-in on this Mac (the chat's card: its page, Copy link, a code, a key), for a
+  // CLI with one login of its own; the add panel draws it in place of a terminal tab.
+  const harnessSignIn = useHarnessSignIn();
+  const machineSignIn = owner ? harnessSignIn?.(owner.id) : undefined;
   const returnToModels = () => {
     setAccountView("closed");
     setAddPending(false);
@@ -1854,6 +1889,8 @@ function Columns({
     apiKey?: boolean;
     disabled?: boolean;
     current?: boolean;
+    /// The accounts table's cells (an account of the harness, not a sibling harness row).
+    cells?: AccountCells;
     pick(): void;
   };
   const harnessName = owner?.name ?? ownerName;
@@ -1898,6 +1935,7 @@ function Columns({
               ...(info.detail ? { detail: info.detail } : {}),
               ...(info.apiKey ? { apiKey: true } : {}),
               ...(disabled ? { disabled: true } : {}),
+              cells: info.cells,
               pick: () => void pickAccount(pickMember.routeId),
             };
           })
@@ -1906,25 +1944,34 @@ function Columns({
   const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
   const isSingleFooter = !accountsLoading && visibleAccountCount <= 1 && harnessRows.length <= 1;
   const showDirectFooterAdd = avatarShown && isSingleFooter && canAdd;
-  const addMethodsHint =
+  const addMethodsHint = t(
     addFamily === "claude"
-      ? "Browser, token, or key"
+      ? "picker.addHint.claude"
       : addFamily === "codex"
-        ? "Browser, CLI, or key"
-        : accountLogIn
-          ? "Sign in or key"
-          : "Browser or key";
+        ? "picker.addHint.codex"
+        : accountLogIn || machineSignIn
+          ? "picker.addHint.login"
+          : "picker.addHint.any",
+  );
   const addRowLabel =
     signedOut && !accountLogIn
       ? t("picker.useApiKey")
       : harnessRows.length > 0
         ? t("picker.addAccountTo", { harness: harnessName })
         : !notConnected && shortAccountBrand
-          ? `Add another ${shortAccountBrand} account`
+          ? t("picker.addAnother", { brand: shortAccountBrand })
           : t("picker.addAccount");
-  // Claude and Codex support in-place sign-in right inside the model picker: never steal focus
-  // to a terminal tab when in-place accountSignIn is available and no session auth banner owns recovery.
-  const inPlaceAdd = canAdd && !!accountSignIn && !!addFamily && signsInInPlace(addFamily) && !ownerAuthNote;
+  // Every agent this Mac signs in in place does it right inside the model picker's add panel: Claude and
+  // Codex (the daemon's account sign-in), Antigravity's Google page, another CLI's own card, and the
+  // providers whose sign-in is Settings'. Never a terminal tab when one of those is there, and never
+  // while a session auth banner owns recovery.
+  const inPlaceAdd =
+    canAdd &&
+    !!addFamily &&
+    !ownerAuthNote &&
+    ((!!accountSignIn && (signsInInPlace(addFamily) || addFamily === "antigravity")) ||
+      !!machineSignIn ||
+      SETTINGS_SIGN_IN.has(addFamily));
   const canSignIn = signedOut && !inPlaceAdd && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
   const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
@@ -1955,12 +2002,37 @@ function Columns({
   const emptyBrand = shortAccountBrand || ownerName || t("picker.account");
   const emptyAccountSub =
     addFamily === "claude"
-      ? `Connect a subscription, setup token, or API key to start using ${emptyBrand} models.`
+      ? t("picker.addEmpty.claude")
       : addFamily === "codex"
-        ? `Connect a ChatGPT account, CLI login, or API key to start using ${emptyBrand} models.`
-        : `Connect an account or API key to start using ${emptyBrand} models.`;
+        ? t("picker.addEmpty.codex")
+        : t("picker.addEmpty.any", { brand: emptyBrand });
 
   // Inline accounts view rendered directly inside the model picker frame (Quiet Footer Swap).
+  // The selected harness's accounts as a table (Lucas 2026-12-10's stacks, one column per fact): each
+  // row names the account, how it signs in, its plan, and the one in use.
+  const activeCells = activeGroupInfo?.cells;
+  const accountTable = !!activeCells || others.some((other) => !!other.cells);
+  const tableRow = (name: string, cells: AccountCells, current: boolean) => (
+    <>
+      <span className="acpmux-cols-acct-main">
+        <span className="acpmux-cols-name">{name}</span>
+        {cells.signedOut ? (
+          <span className="acpmux-cols-acct-sub" data-signed-out="">
+            {t("picker.acctStatus.signedOut")}
+          </span>
+        ) : (
+          cells.email && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{cells.email}</span>
+        )}
+      </span>
+      <span className="acpmux-cols-acct-cell">{cells.type ?? ""}</span>
+      <span className="acpmux-cols-acct-cell" data-col="plan">
+        {cells.plan ?? ""}
+      </span>
+      <span className="acpmux-cols-check" {...(current ? { "aria-label": t("picker.acctStatus.inUse") } : {})}>
+        {current && <CheckIcon />}
+      </span>
+    </>
+  );
   const accountsPanel = (
     <div className="acpmux-cols-accounts" data-testid="picker-accounts-panel">
       <header className="acpmux-cols-subhead">
@@ -1987,7 +2059,7 @@ function Columns({
             {badge ? <AgentMark agent={badge} size={16} /> : <UserIcon size={16} />}
           </span>
           <div className="acpmux-cols-acct-empty-copy">
-            <div className="acpmux-cols-acct-empty-title">No {emptyBrand} accounts yet</div>
+            <div className="acpmux-cols-acct-empty-title">{t("picker.addEmpty.title", { brand: emptyBrand })}</div>
             <div className="acpmux-cols-acct-empty-sub">{emptyAccountSub}</div>
           </div>
           <button
@@ -2003,7 +2075,9 @@ function Columns({
               else auth?.onLogin?.();
             }}
           >
-            {!offerSettingsSignIn && owner?.logInLabel ? owner.logInLabel : `Add ${emptyBrand} account`}
+            {!offerSettingsSignIn && owner?.logInLabel
+              ? owner.logInLabel
+              : t("picker.addInline", { brand: emptyBrand })}
           </button>
         </div>
       ) : (
@@ -2089,6 +2163,16 @@ function Columns({
               {harnessRows.length > 0 && (
                 <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
+              {accountTable && (
+                <div className="acpmux-cols-acct-head" aria-hidden="true">
+                  <span className="acpmux-cols-acct-head-account">{t("picker.acctCol.account")}</span>
+                  <span className="acpmux-cols-acct-cell">{t("picker.acctCol.type")}</span>
+                  <span className="acpmux-cols-acct-cell" data-col="plan">
+                    {t("picker.acctCol.plan")}
+                  </span>
+                  <span className="acpmux-cols-check" />
+                </div>
+              )}
               {!notConnected && (
                 <DrivenRow
                   tabbable
@@ -2101,16 +2185,22 @@ function Columns({
                   onPick={returnToModels}
                 >
                   <AccountTile face={face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{faceName}</span>
-                    {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check">
-                      <CheckIcon />
-                    </span>
-                  </span>
+                  {activeCells ? (
+                    tableRow(faceName, activeCells, true)
+                  ) : (
+                    <>
+                      <span className="acpmux-cols-acct-main">
+                        <span className="acpmux-cols-name">{faceName}</span>
+                        {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
+                      </span>
+                      <span className="acpmux-cols-acct-trail">
+                        {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                        <span className="acpmux-cols-check">
+                          <CheckIcon />
+                        </span>
+                      </span>
+                    </>
+                  )}
                 </DrivenRow>
               )}
               {showAccountsForOwner && accounts.switchFailed && (
@@ -2136,14 +2226,22 @@ function Columns({
                   }}
                 >
                   <AccountTile face={other.face} />
-                  <span className="acpmux-cols-acct-main">
-                    <span className="acpmux-cols-name">{other.name}</span>
-                    {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
-                  </span>
-                  <span className="acpmux-cols-acct-trail">
-                    {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
-                    <span className="acpmux-cols-check" />
-                  </span>
+                  {other.cells ? (
+                    tableRow(other.name, other.cells, false)
+                  ) : (
+                    <>
+                      <span className="acpmux-cols-acct-main">
+                        <span className="acpmux-cols-name">{other.name}</span>
+                        {other.detail && (
+                          <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>
+                        )}
+                      </span>
+                      <span className="acpmux-cols-acct-trail">
+                        {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                        <span className="acpmux-cols-check" />
+                      </span>
+                    </>
+                  )}
                 </DrivenRow>
               ))}
               {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
@@ -2185,6 +2283,7 @@ function Columns({
         backLabel={addReturnTo === "models" ? "Models" : "Accounts"}
         {...(accountSignIn ? { signIn: accountSignIn } : {})}
         {...(accountLogIn ? { logIn: () => accountLogIn(addFamily) } : {})}
+        {...(machineSignIn ? { machineSignIn } : {})}
         existing={accounts.list?.ids ?? []}
         onPendingChange={setAddPending}
         onClose={closeAdd}

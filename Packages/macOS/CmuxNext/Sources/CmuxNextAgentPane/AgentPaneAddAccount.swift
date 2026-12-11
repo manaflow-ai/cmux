@@ -8,6 +8,13 @@ import Foundation
 public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
     /// The kind of a Claude setup token's account (acpmux `RouteKind::ClaudeToken`).
     static let claudeTokenKind = "claude-token"
+    /// The kind of an API key's account (acpmux `RouteKind::DirectApiKey`).
+    static let apiKeyKind = "direct-api-key"
+
+    /// A secret acpmux reads at each spawn (`keychain:`, `env:`, `file:/`), never a key itself.
+    static func isReference(_ value: String) -> Bool {
+        value.hasPrefix("keychain:") || value.hasPrefix("env:") || value.hasPrefix("file:/")
+    }
 
     public let id: String
     public let kind: String
@@ -47,6 +54,9 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         guard let socket = model.transport.acpmuxSocket else { return AgentPaneModel.transportFailure(.noConnection) }
         if kind == Self.claudeTokenKind { return await addClaudeToken(socket: socket, keys: keys) }
+        if kind == Self.apiKeyKind, let secret = fields["secret"], !Self.isReference(secret) {
+            return await addApiKey(secret, socket: socket, keys: keys)
+        }
         do {
             var params: [String: any Sendable] = ["families": [family]]
             for (key, value) in fields where key != "family" { params[key] = value }
@@ -90,6 +100,41 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
         }
         do {
             let value = try await AcpmuxStatusClient.call(socketPath: socket, method: AcpmuxHarnessMethod.claudeTokenAdd.rawValue,
+                                                          params: params, deadline: .seconds(20), detailed: true)
+            return AgentPaneReply.success(value)
+        } catch let error as AcpmuxRPCError {
+            await keys.delete(reference, socket: socket)
+            return AgentPaneReply.failure(code: "account.failed", message: error.message)
+        } catch AcpmuxStatusClient.Failure.rpc(let message) {
+            await keys.delete(reference, socket: socket)
+            return AgentPaneReply.failure(code: "account.failed", message: message)
+        } catch {
+            await keys.delete(reference, socket: socket)
+            return AgentPaneModel.transportFailure(.noConnection)
+        }
+    }
+
+    /// The key the person pasted (the model picker's Add account, Claude or Codex): into the Keychain,
+    /// and acpmux's route writer gets only its reference, as a setup token's account does. A refused
+    /// add takes the Keychain item back out.
+    @MainActor
+    private func addApiKey(_ raw: String, socket: String, keys: any ClaudeTokenStoring) async -> [String: Any] {
+        let key = raw.filter { !$0.isWhitespace }
+        guard key.count >= 8 else {
+            return AgentPaneReply.failure(code: "account.failed", message: "That is not an API key.")
+        }
+        let reference: String
+        do { reference = try await keys.storeKey(key, family: family, socket: socket) } catch let error as AcpmuxRPCError {
+            return AgentPaneReply.failure(code: "account.failed", message: error.message)
+        } catch AcpmuxStatusClient.Failure.rpc(let message) {
+            return AgentPaneReply.failure(code: "account.failed", message: message)
+        } catch {
+            return AgentPaneReply.failure(code: "account.failed", message: "The key could not be stored in the Keychain.")
+        }
+        var params: [String: any Sendable] = ["families": [family], "secret": reference]
+        for (field, value) in fields where field != "family" && field != "secret" { params[field] = value }
+        do {
+            let value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
                                                           params: params, deadline: .seconds(20), detailed: true)
             return AgentPaneReply.success(value)
         } catch let error as AcpmuxRPCError {

@@ -8,6 +8,7 @@ import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccoun
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { SignInContext, type SignIn } from "./signIn";
+import { HarnessSignInContext, type HarnessSignIn } from "./harnessSignIn";
 import { translate } from "./i18n";
 import { settleReact } from "../../../test/support/domTeardown";
 import { modelMenuHeight, modelMenuWidth, setModelMenuHeight, setModelMenuWidth, roomAround } from "./modelMenuWidth";
@@ -289,7 +290,12 @@ function Harness({
       Model
     </QuickModelColumns>
   );
-  if (!session.signInCtx) return picker;
+  const withCard = session.harnessSignIn ? (
+    <HarnessSignInContext.Provider value={session.harnessSignIn}>{picker}</HarnessSignInContext.Provider>
+  ) : (
+    picker
+  );
+  if (!session.signInCtx) return withCard;
   const ctx: SignIn = {
     signedOut: {},
     logIn() {},
@@ -298,7 +304,7 @@ function Harness({
     },
     ...session.signInCtx,
   };
-  return <SignInContext.Provider value={ctx}>{picker}</SignInContext.Provider>;
+  return <SignInContext.Provider value={ctx}>{withCard}</SignInContext.Provider>;
 }
 
 /// The chat the menu opens on: its running model (null: the session has named none yet) and its Fast.
@@ -310,6 +316,8 @@ type Session = {
   family?: string;
   accounts?: ChatAccountList;
   accountSignIn?: ChatAccounts["signIn"];
+  /// The agent's own sign-in card on this Mac (harnessSignIn.ts), by harness id.
+  harnessSignIn?: HarnessSignIn;
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
   failSwitch?: boolean;
@@ -1178,7 +1186,7 @@ test("the inline accounts view lists active and other accounts, and Add account 
   const names = [...panel.querySelectorAll(".acpmux-cols-accounts-body [role=button] .acpmux-cols-name")].map(
     (node) => node.textContent,
   );
-  expect(names).toEqual(["Max", "CLI login", "Work key"]);
+  expect(names).toEqual(["Max", "Signed in", "Work key"]);
   const add = panel.querySelector<HTMLElement>(".acpmux-cols-add")!;
   expect(add.querySelector(".acpmux-cols-name")?.textContent).toBe("Add another Claude account");
   expect(add.querySelector(".acpmux-cols-add-hint")?.textContent).toBe("Browser, token, or key");
@@ -1254,7 +1262,7 @@ test("single-account footer splits active account from a direct + Add account bu
   const foot = popup().querySelector<HTMLElement>(".acpmux-cols-profile-foot")!;
   const trigger = profileFooter()!;
   expect(trigger.querySelector(".acpmux-cols-profile-harness")?.textContent).toBe("Claude");
-  expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("CLI login");
+  expect(trigger.querySelector(".acpmux-cols-profile-name")?.textContent).toBe("Signed in");
   expect(trigger.querySelector(".acpmux-cols-profile-chev")).toBeNull();
   expect(foot.querySelector(".acpmux-cols-profile-divider")).not.toBeNull();
   const directAdd = foot.querySelector<HTMLButtonElement>(".acpmux-cols-profile-add")!;
@@ -1318,12 +1326,12 @@ const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 a
 test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {
   await openMenu([claudeCode, sr2, codex], "medium", undefined, { ...onSr2, accounts: noRoutes });
   const footer = profileFooter()!;
-  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
+  expect(footer.getAttribute("aria-label")).not.toContain("Signed in");
   await openCard();
   const who = cardWho();
   expect(who.name).toBe("Claude Code (sr2 internal)");
   expect(who.detail).toBe("Claude Code");
-  expect(who.rows).not.toContain("CLI login");
+  expect(who.rows).not.toContain("Signed in");
 });
 
 // A chat on sr2 listed Claude Code (another harness) under "Other Claude Code accounts", and its
@@ -1404,7 +1412,7 @@ test("a Codex chat, whose sign-in acpmux does not report, keeps its own CLI logi
     accounts: { accounts: [], family: "codex" },
   });
   await openCard();
-  expect(cardWho().name).toBe("CLI login");
+  expect(cardWho().name).toBe("Signed in");
   expect(cardWho().detail).toBe("Codex");
 });
 
@@ -1420,7 +1428,7 @@ test("a bound route still names the account; the default row stays the harness l
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
   expect(cardWho().name).toBe("Max");
-  expect(cardWho().rows[0]).toBe("CLI login");
+  expect(cardWho().rows[0]).toBe("Signed in");
 });
 
 test("back to the default in this opening, the old route's reported sign-in is not shown as the login (#63167)", async () => {
@@ -1428,11 +1436,11 @@ test("back to the default in this opening, the old route's reported sign-in is n
   await openCard();
   await click(
     [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find(
-      (node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login",
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in",
     )!,
   );
   await openCard();
-  expect(cardWho().name).toBe("CLI login");
+  expect(cardWho().name).toBe("Signed in");
 });
 
 for (const [why, signIn] of [
@@ -1442,7 +1450,7 @@ for (const [why, signIn] of [
   test(`with ${why} the card keeps the harness login (#63167)`, async () => {
     await openMenu([claudeCode, codex], "medium", undefined, { accounts: noRoutes, ...(signIn ? { signIn } : {}) });
     await openCard();
-    expect(cardWho().name).toBe("CLI login");
+    expect(cardWho().name).toBe("Signed in");
     expect(cardWho().detail).toBe("Claude Code");
   });
 }
@@ -1814,7 +1822,7 @@ test("inline accounts view hides unavailable and legacy Gemini CLI routes beside
   });
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("CLI login");
+  expect(who.name).toBe("Signed in");
   expect(who.detail).toBe("Antigravity");
   expect(who.rows).toContain("Work");
   expect(who.rows).not.toContain("Antigravity");
@@ -1845,7 +1853,7 @@ test("account card hides working legacy Gemini CLI route when Antigravity is ava
   });
   await openCard();
   const who = cardWho();
-  expect(who.name).toBe("CLI login");
+  expect(who.name).toBe("Signed in");
   expect(who.detail).toBe("Antigravity");
   expect(who.rows).not.toContain("Antigravity");
 });
@@ -1980,7 +1988,7 @@ test("an entry the plan includes names that in its profile footer, never CLI log
   await openMenu([particle, claude], "medium", undefined, { family: "particle", current: "particle-Particle-1" });
   const footer = profileFooter()!;
   expect(footer.getAttribute("title")).toBe("Particle Included with your plan");
-  expect(footer.getAttribute("aria-label")).not.toContain("CLI login");
+  expect(footer.getAttribute("aria-label")).not.toContain("Signed in");
 });
 
 test("menuSizeNames: included row notes never widen the menu; only short tags measure with the name", () => {
@@ -2497,7 +2505,7 @@ test("switching back to built-in is enabled when scope is family and clears fami
   await openCard();
   const builtinRow = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
-  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in")!;
   expect(builtinRow.getAttribute("aria-disabled")).toBeNull();
   await click(builtinRow);
   expect(familyCalls.routes).toEqual([null]);
@@ -2517,7 +2525,7 @@ test("switching back to built-in stays disabled when scope is workspace", async 
   await openCard();
   const wsBuiltin = [
     ...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-accounts-body [role=button]"),
-  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "CLI login")!;
+  ].find((node) => node.querySelector(".acpmux-cols-name")?.textContent === "Signed in")!;
   expect(wsBuiltin.getAttribute("aria-disabled")).toBe("true");
 });
 
@@ -2723,11 +2731,133 @@ test("subscription rows show formatted plan or Subscription instead of OAuth", a
     },
   });
   await openCard();
-  const activeSub = accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent;
-  expect(activeSub).toBe("Claude Ultra");
+  // The harness's accounts as a table: Account | Type | Plan, the plan without the brand it is under.
+  const head = accountsPanel()!.querySelector(".acpmux-cols-acct-head");
+  expect([...head!.querySelectorAll("span")].map((cell) => cell.textContent).filter(Boolean)).toEqual([
+    "Account",
+    "Type",
+    "Plan",
+  ]);
+  const cells = (row: Element | null | undefined) =>
+    [...(row?.querySelectorAll(".acpmux-cols-acct-cell") ?? [])].map((cell) => cell.textContent);
+  expect(cells(accountsPanel()!.querySelector("[data-current]"))).toEqual(["Subscription", "Ultra"]);
   const subRow = [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
     (row) => row.querySelector(".acpmux-cols-name")?.textContent === "sub@cmux.dev",
   );
-  expect(subRow?.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("Subscription");
+  expect(cells(subRow)).toEqual(["Subscription", ""]);
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+test("an account whose sign-in ended says Signed out in its row, and an API key shows no plan", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "c1",
+      scope: "chat",
+      accounts: [
+        { id: "c1", name: "Work", kind: "direct-subscription", email: "work@cmux.dev", plan: "max" },
+        { id: "c2", name: "Home", kind: "direct-subscription", email: "home@cmux.dev", signedIn: false },
+        { id: "k1", name: "Team key", kind: "direct-api-key" },
+      ],
+    },
+  });
+  await openCard();
+  const row = (name: string) =>
+    [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row")].find(
+      (node) => node.querySelector(".acpmux-cols-name")?.textContent === name,
+    );
+  expect(row("Home")?.querySelector("[data-signed-out]")?.textContent).toBe("Signed out");
+  expect(row("Work")?.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("work@cmux.dev");
+  const keyCells = [...(row("Team key")?.querySelectorAll(".acpmux-cols-acct-cell") ?? [])].map((c) => c.textContent);
+  expect(keyCells).toEqual(["API key", ""]);
+});
+
+/// An agent's own sign-in card (cloudAgentLogin.ts `CloudSignIn`), recording its steps.
+function agentCard(agent: "grok" | "cursor" | "opencode", steps: string[]) {
+  return {
+    agent,
+    start: async () => {
+      steps.push(`start:${agent}`);
+      return {
+        loginId: `login-${agent}`,
+        url: "https://accounts.x.ai/device",
+        userCode: "WXYZ-9876",
+        needsCode: false,
+        expiresAtMs: Date.now() + 60_000,
+      } as never;
+    },
+    open: () => undefined,
+    openOnMachine: async () => false,
+    finish: async () => true,
+    apiKey: async () => true,
+    gateway: async () => false,
+    cancel: () => undefined,
+    reserve: async () => undefined,
+    resend: async () => {},
+  };
+}
+
+// A signed-out CLI with one login of its own (Grok here) signs in in the picker with its own card (its
+// page, Copy link, its device code, a key), as a chat's card does, never a terminal tab.
+test("a signed-out one-login agent's Log In opens its own card in the picker, not a terminal", async () => {
+  let terminal = 0;
+  const steps: string[] = [];
+  const grok: QuickFamily = {
+    id: "grok",
+    name: "Grok",
+    accountFamily: "grok",
+    models: [],
+    more: [],
+    note: "Signed out",
+    logIn: () => {
+      terminal += 1;
+    },
+  };
+  await openMenu([grok, claude], "medium", undefined, {
+    family: "grok",
+    current: null,
+    accounts: { accounts: [], family: "grok" },
+    harnessSignIn: (harness) => (harness === "grok" ? (agentCard("grok", steps) as never) : undefined),
+  });
+  const logIn = [...popup().querySelectorAll<HTMLElement>("[role=listbox] [role=button]")].find(
+    (node) => node.textContent === translate("harness.logIn"),
+  )!;
+  await click(logIn);
+  await settle();
+  expect(terminal).toBe(0);
+  const card = popup().querySelector<HTMLElement>('[data-testid="add-account-agent-card"]');
+  expect(card).not.toBeNull();
+  expect(popup().textContent).not.toContain("Signed in");
+});
+
+// Copilot's device code runs in Settings > Models: the picker's Log In opens its panel, which says so
+// and goes there, never a terminal tab.
+test("a signed-out Copilot's Log In opens the panel that continues in Settings, not a terminal", async () => {
+  let terminal = 0;
+  const copilot: QuickFamily = {
+    id: "copilot",
+    name: "Copilot",
+    accountFamily: "copilot",
+    models: [],
+    more: [],
+    note: "Signed out",
+    logIn: () => {
+      terminal += 1;
+    },
+  };
+  await openMenu([copilot, claude], "medium", undefined, {
+    family: "copilot",
+    current: null,
+    accounts: { accounts: [], family: "copilot" },
+  });
+  const logIn = [...popup().querySelectorAll<HTMLElement>("[role=listbox] [role=button]")].find(
+    (node) => node.textContent === translate("harness.logIn"),
+  )!;
+  await click(logIn);
+  await settle();
+  expect(terminal).toBe(0);
+  const panel = popup().querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  expect(panel.textContent).toContain("Copilot signs in from Settings > Models.");
+  expect(panel.querySelector('footer button[type="submit"]')?.textContent).toBe("Continue in Settings");
 });

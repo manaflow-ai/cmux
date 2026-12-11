@@ -490,6 +490,18 @@ pub(crate) struct Login {
     pub(crate) email: Option<String>,
 }
 
+/// Antigravity's own Google sign-in on this machine, through the shared reader
+/// (`agent_login::google_account`, which the chat's own `/status` line uses too): whether its
+/// token is there and the account's email. Never the token.
+pub(crate) fn antigravity_login() -> Login {
+    use crate::agent_login::{Agent, Cli, google_account};
+    let cli = Cli::default();
+    let store = cli.store(Agent::Antigravity);
+    let signed_in = google_account::signed_in(&cli, Agent::Antigravity, &store);
+    let email = signed_in.then(|| google_account::read(&cli, Agent::Antigravity, &store).email).flatten();
+    Login { signed_in, plan: None, email }
+}
+
 /// A Codex login folder's sign-in: its `auth.json`, and the plan and email
 /// its id token names.
 pub(crate) fn codex_login(folder: &Path) -> Login {

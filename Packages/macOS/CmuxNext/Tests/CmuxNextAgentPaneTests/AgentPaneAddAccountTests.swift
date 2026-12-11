@@ -168,6 +168,43 @@ struct AgentPaneAddAccountTests {
         #expect(keys.deleted == ["keychain:test/claude-token-1"])
     }
 
+    // The model picker's Add account: a pasted Claude or Codex API key goes to the Keychain, and
+    // acpmux's route writer gets only its reference.
+    @Test(arguments: ["claude", "codex"])
+    func aPastedApiKeyIsStoredInTheKeychainAndAddedByReference(family: String) async throws {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("k-\(UUID().uuidString).sock").path
+        let relay = try OneShotRelay(path: socket, replies: [
+            #"{"jsonrpc":"2.0","id":1,"result":{"_meta":{"acpmux":{"origin":"local"}}}}"#,
+            #"{"jsonrpc":"2.0","id":2,"result":{"id":"work-key","kind":"direct-api-key","name":"Work key"}}"#,
+        ])
+        defer { relay.stop() }
+        let model = AgentPaneModel(host: AccountNoHost(), sessionId: "session-1")
+        model.transport.acpmuxSocket = socket
+        model.transport.gestures.record(click: true)
+        let keys = MemoryKeys()
+        let request = try #require(AgentPaneAddAccount(params: [
+            "id": "work-key", "kind": "direct-api-key", "family": family, "name": "Work key", "secret": " sk-live-123\n456 ",
+        ]))
+        let reply = await request.reply(in: model, keys: keys)
+        #expect(reply["error"] == nil)
+        #expect(keys.stored == ["keychain:test/claude-token-1": "sk-live-123456"])
+        let calls = relay.requests.compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        let add = try #require(calls.first { $0["method"] as? String == "_acpmux/route/add" })
+        let params = try #require(add["params"] as? [String: Any])
+        #expect(params["secret"] as? String == "keychain:test/claude-token-1")
+        #expect(params["families"] as? [String] == [family])
+        #expect(params["kind"] as? String == "direct-api-key")
+        #expect(!relay.requests.joined().contains("sk-live"))
+        #expect(keys.deleted.isEmpty)
+    }
+
+    @Test func aKeyReferenceGoesToTheRouteWriterAsWritten() {
+        #expect(AgentPaneAddAccount.isReference("keychain:svc/acct"))
+        #expect(AgentPaneAddAccount.isReference("env:OPENAI_API_KEY"))
+        #expect(AgentPaneAddAccount.isReference("file:/Users/x/key"))
+        #expect(!AgentPaneAddAccount.isReference("sk-ant-api03-abc"))
+    }
+
     @Test func aSetupTokenForAnotherFamilyIsRefused() async throws {
         let model = AgentPaneModel(host: AccountNoHost(), sessionId: "session-1")
         model.transport.acpmuxSocket = "/tmp/never-\(UUID().uuidString).sock"

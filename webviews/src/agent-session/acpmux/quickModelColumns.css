@@ -417,6 +417,44 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   align-items: center;
   gap: var(--ds-space-2, 8px);
 }
+/* The selected harness's accounts as a table: Account | Type | Plan | in use. Fixed cells keep every
+ * row's columns aligned under the header; text cuts with an ellipsis, never wraps. */
+.acpmux-cols-acct-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px var(--acpmux-cols-inline, 8px) 4px;
+  font-size: var(--text-caption, 11px);
+  line-height: 14px;
+  color: var(--agent-muted);
+}
+.acpmux-cols-acct-head-account {
+  flex: 1 1 auto;
+  min-width: 0;
+  /* The tile's width and the row's gap: the header names the column the name starts in. */
+  padding-left: calc(24px + 10px);
+}
+.acpmux-cols-acct-cell {
+  flex: 0 0 76px;
+  width: 76px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption, 11px);
+  line-height: 14px;
+  color: var(--agent-muted);
+}
+.acpmux-cols-acct-cell[data-col="plan"] {
+  flex-basis: 56px;
+  width: 56px;
+}
+.acpmux-cols-acct-head .acpmux-cols-check {
+  flex: 0 0 14px;
+  width: 14px;
+}
+.acpmux-cols-acct-sub[data-signed-out] {
+  color: var(--cmux-app-warning, var(--agent-muted));
+}
 .acpmux-cols-acct-tag {
   font-size: var(--text-caption, 11px);
   color: var(--agent-muted);

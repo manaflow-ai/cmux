@@ -122,6 +122,7 @@ export function CloudSignIn({
   keyOnly = false,
   gateway = false,
   another = false,
+  onSignedIn,
 }: {
   signIn: SignIn;
   rowId: string | undefined;
@@ -134,6 +135,9 @@ export function CloudSignIn({
   /// The account is out of usage or turned off (cmux#55066): signing in is with another account, and
   /// its buttons are outlined, as Use another agent leads the card.
   another?: boolean;
+  /// Called once each time the card signs the agent in (a page, a pasted code, a key or the gateway):
+  /// the New Tab's agent rows read the agent's readiness again with it.
+  onSignedIn?(): void;
 }) {
   const t = useT();
   // A step's actions take their height in one frame (no height is animated, cmuxterm-hq
@@ -142,6 +146,10 @@ export function CloudSignIn({
   const [code, setCode] = useState("");
   const [key, setKey] = useState("");
   const [copied, setCopied] = useState(false);
+  // The sign-in link was copied (Copy link): to open it in another browser, profile or private window
+  // and sign in with a different account there (t3code's "Copy sign-in link", Orca's "Copy sign-in
+  // link instead").
+  const [linkCopied, setLinkCopied] = useState(false);
   // The login this card started and has not finished: cancelled when the card goes away.
   const open = useRef<string | undefined>(undefined);
   // A step that lands after the person moved on (Cancel, another try) is dropped.
@@ -151,9 +159,11 @@ export function CloudSignIn({
   // The chat's actions are rebuilt as it changes; the card cancels through the newest, and only when
   // it goes away (a rebuilt `signIn` is the same login).
   const latest = useRef(signIn);
+  const signedInCallback = useRef(onSignedIn);
   useEffect(() => {
     latest.current = signIn;
-  }, [signIn]);
+    signedInCallback.current = onSignedIn;
+  }, [signIn, onSignedIn]);
   // Going away ends every step in flight: none opens, finishes or sends after it.
   useEffect(
     () => () => {
@@ -164,12 +174,27 @@ export function CloudSignIn({
     [],
   );
   const resendable = rowId !== undefined && prompt !== undefined;
+  /// "Signed in as a@b.com · Max." when acpmux named the account, else "Signed in."
+  const signedInText = () => {
+    const who = signIn.signedInAs?.();
+    if (!who) return t("turn.signIn.done");
+    return who.plan
+      ? t("turn.signIn.signedInAsPlan", { email: who.email, plan: who.plan })
+      : t("turn.signIn.signedInAs", { email: who.email });
+  };
+  /// Codex: its device code instead of the browser page, on this click (the open login stops first).
+  const useCodeInstead = () => {
+    if (open.current) signIn.cancel(open.current);
+    open.current = undefined;
+    start("device");
+  };
 
   const signedIn = () => {
     open.current = undefined;
     setCode("");
     setKey("");
     setStage({ at: "signedIn" });
+    signedInCallback.current?.();
   };
 
   /// Sends the failed prompt again under the ticket the click reserved (never without one).
@@ -213,10 +238,10 @@ export function CloudSignIn({
     setStage({ at: "code", login });
   };
 
-  const start = () => {
+  const start = (way?: "device") => {
     const mine = ++generation.current;
     setStage({ at: "starting" });
-    void signIn.start().then(
+    void signIn.start(way).then(
       (login) => {
         if (mine !== generation.current) {
           signIn.cancel(login.loginId);
@@ -224,6 +249,7 @@ export function CloudSignIn({
         }
         open.current = login.loginId;
         setCopied(false);
+        setLinkCopied(false);
         const auto = login.autoUrl;
         if (auto) {
           // The Sign in click opens Claude's automatic page on the machine; a host that cannot opens
@@ -232,6 +258,12 @@ export function CloudSignIn({
             if (mine !== generation.current) return;
             if (!opened) {
               signIn.open(login.url);
+              // Codex's browser sign-in has no code to paste: its approve reaches this Mac's listener.
+              if (signIn.browserFirst) {
+                setStage({ at: "approve", login });
+                waitFor(login, mine);
+                return;
+              }
               setStage({ at: "code", login });
               return;
             }
@@ -345,19 +377,43 @@ export function CloudSignIn({
 
   // The page opened with the Sign in click; this opens it again (a closed tab, or a host that did
   // not open it), on its own click.
-  const pageButton = (login: LoginStart) => (
-    <button type="button" className="cv-turn-auth-action" onClick={() => signIn.open(login.url)}>
-      {t("turn.signIn.openPage")}
-    </button>
-  );
-  const machinePageButton = (login: LoginStart) => (
+  // Copy link: the same page the card opens, for another browser, profile or private window (a
+  // second account). Claude's automatic page answers on this machine's localhost, so it still signs
+  // in from any browser here.
+  const copyLinkButton = (url: string) => (
     <button
       type="button"
-      className="cv-turn-auth-action"
-      onClick={() => login.autoUrl && void signIn.openOnMachine(login.autoUrl)}
+      className="cv-turn-error__offer-link"
+      data-sign-in-action="copyLink"
+      onClick={() =>
+        void copyText(url).then(
+          () => setLinkCopied(true),
+          () => setLinkCopied(false),
+        )
+      }
     >
-      {t("turn.signIn.openPage")}
+      {linkCopied ? t("turn.copied") : t("turn.signIn.copyLink")}
     </button>
+  );
+  const pageButton = (login: LoginStart) => (
+    <>
+      <button type="button" className="cv-turn-auth-action" onClick={() => signIn.open(login.url)}>
+        {t("turn.signIn.openPage")}
+      </button>
+      {copyLinkButton(login.url)}
+    </>
+  );
+  const machinePageButton = (login: LoginStart) => (
+    <>
+      <button
+        type="button"
+        className="cv-turn-auth-action"
+        onClick={() => login.autoUrl && void signIn.openOnMachine(login.autoUrl)}
+      >
+        {t("turn.signIn.openPage")}
+      </button>
+      {copyLinkButton(login.autoUrl ?? login.url)}
+    </>
   );
   const cancelButton = (
     <button type="button" className="cv-turn-auth-action" onClick={cancel}>
@@ -389,9 +445,21 @@ export function CloudSignIn({
               type="button"
               className={another ? "cv-turn-auth-action" : "cv-turn-auth-action cv-turn-error__primary"}
               disabled={stage.at !== "idle"}
-              onClick={start}
+              onClick={() => start()}
             >
-              {another ? t("turn.failure.signInAnotherAccount") : t(pageLabel)}
+              {another
+                ? t("turn.failure.signInAnotherAccount")
+                : t(signIn.browserFirst ? "turn.signIn.chatgpt" : pageLabel)}
+            </button>
+          )}
+          {offersPage && signIn.browserFirst && (
+            <button
+              type="button"
+              className="cv-turn-error__offer-link"
+              disabled={stage.at !== "idle"}
+              onClick={() => start("device")}
+            >
+              {t("turn.signIn.useCode")}
             </button>
           )}
           {offersKey && (
@@ -434,9 +502,15 @@ export function CloudSignIn({
             {cancelButton}
           </span>
           <span className="cv-turn-signin__text">{t("turn.signIn.approve")}</span>
-          <button type="button" className="cv-turn-error__offer-link" onClick={() => pasteInstead(stage.login)}>
-            {t("turn.signIn.pasteInstead")}
-          </button>
+          {signIn.browserFirst ? (
+            <button type="button" className="cv-turn-error__offer-link" onClick={useCodeInstead}>
+              {t("turn.signIn.useCode")}
+            </button>
+          ) : (
+            <button type="button" className="cv-turn-error__offer-link" onClick={() => pasteInstead(stage.login)}>
+              {t("turn.signIn.pasteInstead")}
+            </button>
+          )}
         </div>
       );
     case "code":
@@ -589,7 +663,7 @@ export function CloudSignIn({
     case "sending":
       return (
         <span className="cv-turn-signin cv-turn-signin__row">
-          <span className="cv-turn-signin__text">{t("turn.signIn.done")}</span>
+          <span className="cv-turn-signin__text">{signedInText()}</span>
           {github}
           {resendable && (
             <button
@@ -605,7 +679,7 @@ export function CloudSignIn({
         </span>
       );
     case "sent":
-      return <span className="cv-turn-signin cv-turn-signin__text">{t("turn.signIn.done")}</span>;
+      return <span className="cv-turn-signin cv-turn-signin__text">{signedInText()}</span>;
     case "failed":
       // An acpmux (or host) without the methods: the card stays as it was without the sign-in.
       if (stage.failure === "unsupported") return null;

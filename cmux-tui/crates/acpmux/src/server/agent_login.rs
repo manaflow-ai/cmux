@@ -72,6 +72,20 @@ fn agent_of(params: &Value) -> Result<Agent, RpcError> {
     })
 }
 
+/// The account a finished sign-in in `store` is for: Claude's and Codex's email and plan from the
+/// files their CLI wrote. Nothing for other agents.
+pub(super) fn signed_in_as(agent: Agent, store: &std::path::Path) -> super::accounts::Login {
+    match agent {
+        Agent::Codex => super::accounts::codex_login(store),
+        // The default store (`~/.claude`) keeps its account in `~/.claude.json`, beside it.
+        Agent::Claude => {
+            let default = dirs::home_dir().is_some_and(|home| home.join(".claude") == store);
+            super::accounts::claude_login((!default).then_some(store))
+        }
+        _ => super::accounts::Login::default(),
+    }
+}
+
 fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
     params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty())
 }
@@ -542,9 +556,22 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 }
                 api_key = status["apiKey"].as_bool();
             }
-            let s = login::start(&machine(hub), &cli, agent, recovery.map(str::to_owned))
-                .await
-                .map_err(error)?;
+            // `flow: "browser"`: Codex's own Sign in with ChatGPT (an org's workspace can turn device
+            // codes off). No flow keeps each agent's usual one, Codex's device code included.
+            let flow = match text(params, "flow") {
+                Some("browser") => login::Flow::Browser,
+                _ => login::Flow::Default,
+            };
+            let s = login::start_in_flow(
+                &machine(hub),
+                &cli,
+                agent,
+                None,
+                recovery.map(str::to_owned),
+                flow,
+            )
+            .await
+            .map_err(error)?;
             let mut reply = json!({
                 "loginId": s.login_id,
                 "url": s.url,
@@ -589,9 +616,24 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
             } else {
                 false
             };
-            Ok(
-                json!({"signedIn": done.signed_in, "restarted": restarted, "agent": done.agent.name()}),
-            )
+            let mut reply = json!({"signedIn": done.signed_in, "restarted": restarted, "agent": done.agent.name()});
+            // Who signed in, so the card can say so ("Signed in as a@b.com · Max"): read from the
+            // login the CLI just wrote, never from the caller.
+            if done.signed_in {
+                let (agent, store) = (done.agent, done.store.clone());
+                let who = tokio::task::spawn_blocking(move || signed_in_as(agent, &store))
+                    .await
+                    .unwrap_or_default();
+                if let Some(obj) = reply.as_object_mut() {
+                    if let Some(email) = who.email {
+                        obj.insert("email".into(), json!(email));
+                    }
+                    if let Some(plan) = who.plan {
+                        obj.insert("plan".into(), json!(plan));
+                    }
+                }
+            }
+            Ok(reply)
         }
         method::MUX_AGENT_LOGIN_CANCEL => {
             let id = text(params, "loginId").ok_or_else(|| {
@@ -617,6 +659,22 @@ mod tests {
     use super::*;
     use crate::agent_credentials::{AgentCredential, CLAUDE_OAUTH};
     use crate::hub::NewRequest;
+
+    #[test]
+    fn a_finished_claude_sign_in_names_its_account_and_plan() {
+        let store = tempfile::tempdir().unwrap();
+        std::fs::write(
+            store.path().join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"alt@cmux.dev","planTier":"claude_max"}}"#,
+        )
+        .unwrap();
+        let who = signed_in_as(Agent::Claude, store.path());
+        assert_eq!(who.email.as_deref(), Some("alt@cmux.dev"));
+        assert_eq!(who.plan.as_deref(), Some("max"));
+        // An agent whose login names nobody gives nothing.
+        let none = signed_in_as(Agent::Cursor, store.path());
+        assert!(none.email.is_none() && none.plan.is_none());
+    }
 
     /// The device code sign-in a signed-out Codex launch names (`codex_device_sign_in.rs`) is
     /// started only by this machine, its app, or its owner's own machine: another person's

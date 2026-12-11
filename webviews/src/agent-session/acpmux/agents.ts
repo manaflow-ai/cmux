@@ -16,7 +16,8 @@ const KNOWN: Record<string, string> = {
   goose: "Goose",
   amp: "Amp",
   qwen: "Qwen Code",
-  copilot: "GitHub Copilot",
+  // Just "Copilot" (Leo 2026-12-10: "just say Copilot, no need for Github Copilot (copilot)").
+  copilot: "Copilot",
   aider: "Aider",
   deepseek: "DeepSeek",
   openclaw: "OpenClaw",

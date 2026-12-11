@@ -41,6 +41,14 @@ protocol ClaudeTokenStoring: Sendable {
     func store(_ token: String, socket: String) async throws -> String
     /// Takes a stored token back out by its reference (an add acpmux refused).
     func delete(_ reference: String, socket: String) async
+    /// Stores an API key FAMILY's account signs in with; answers its `keychain:` reference.
+    func storeKey(_ key: String, family: String, socket: String) async throws -> String
+}
+
+extension ClaudeTokenStoring {
+    func storeKey(_ key: String, family: String, socket: String) async throws -> String {
+        try await store(key, socket: socket)
+    }
 }
 
 struct AcpmuxClaudeTokenStore: ClaudeTokenStoring {
@@ -51,6 +59,17 @@ struct AcpmuxClaudeTokenStore: ClaudeTokenStoring {
                                                       deadline: .seconds(20), detailed: true)
         guard let reference = reply["secret"] as? String, reference.hasPrefix("keychain:") else {
             throw AcpmuxStatusClient.Failure.rpc("the token could not be stored in the Keychain")
+        }
+        return reference
+    }
+
+    func storeKey(_ key: String, family: String, socket: String) async throws -> String {
+        let account = "\(family)-key-\(UUID().uuidString.lowercased().prefix(8))"
+        let reply = try await AcpmuxStatusClient.call(socketPath: socket, method: AcpmuxHarnessMethod.connectionsSecretStore.rawValue,
+                                                      params: ["account": account, "label": "cmux \(family) API key", "secret": key],
+                                                      deadline: .seconds(20), detailed: true)
+        guard let reference = reply["secret"] as? String, reference.hasPrefix("keychain:") else {
+            throw AcpmuxStatusClient.Failure.rpc("the key could not be stored in the Keychain")
         }
         return reference
     }

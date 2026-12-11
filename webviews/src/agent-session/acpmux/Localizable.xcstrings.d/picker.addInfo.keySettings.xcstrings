@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "picker.addInfo.keySettings" : {
+      "comment" : "Model picker, Add account panel.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الصق مفتاحك في الإعدادات > النماذج. يُحفظ في سلسلة مفاتيح macOS."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zalijepite ključ u Postavke > Modeli. Čuva se u macOS privjesku za ključeve."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indsæt din nøgle i Indstillinger > Modeller. Den gemmes i macOS-nøgleringen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Füge deinen Schlüssel in Einstellungen > Modelle ein. Er liegt im macOS-Schlüsselbund."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste your key in Settings > Models. It is kept in the macOS Keychain."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pega tu clave en Ajustes > Modelos. Se guarda en el llavero de macOS."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collez votre clé dans Réglages > Modèles. Elle est conservée dans le trousseau macOS."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla la chiave in Impostazioni > Modelli. Resta nel portachiavi di macOS."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 > モデル でキーを貼り付けてください。macOS のキーチェーンに保存されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បិទភ្ជាប់សោរបស់អ្នកក្នុង ការកំណត់ > ម៉ូដែល។ វាត្រូវបានរក្សាទុកក្នុង Keychain របស់ macOS។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "설정 > 모델에 키를 붙여 넣으세요. macOS 키체인에 보관됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lim inn nøkkelen i Innstillinger > Modeller. Den lagres i macOS-nøkkelringen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wklej klucz w Ustawienia > Modele. Jest przechowywany w pęku kluczy macOS."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cole sua chave em Ajustes > Modelos. Ela fica nas Chaves do macOS."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставьте ключ в «Настройки > Модели». Он хранится в связке ключей macOS."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "วางคีย์ของคุณในการตั้งค่า > โมเดล โดยจะเก็บไว้ในพวงกุญแจของ macOS"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Anahtarınızı Ayarlar > Modeller’e yapıştırın. macOS Anahtar Zinciri’nde saklanır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вставте ключ у «Параметри > Моделі». Він зберігається у в’язці ключів macOS."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dán khóa vào Cài đặt > Mô hình. Khóa được lưu trong Chuỗi khóa macOS."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“设置 > 模型”中粘贴密钥。它保存在 macOS 钥匙串中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在「設定 > 模型」中貼上金鑰。它會保存在 macOS 鑰匙圈中。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

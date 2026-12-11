@@ -221,8 +221,14 @@ type LoginClient = Pick<
 /// (`reserve`, in the click handler); none sends without one.
 export type CloudSignIn = {
   agent: LoginAgent;
-  /// Starts the login on the machine. Throws a ``LoginFailure`` (as `{failure}`).
-  start(): Promise<LoginStart>;
+  /// Starts the login on the machine. Throws a ``LoginFailure`` (as `{failure}`). `"device"`: Codex's
+  /// device code instead of its browser page (``browserFirst``).
+  start(way?: "device"): Promise<LoginStart>;
+  /// Codex on this Mac: Sign in with ChatGPT in the browser leads (an org's workspace can turn device
+  /// codes off), and its device code is the other way in.
+  browserFirst?: boolean;
+  /// The account the last finished sign-in is for, when acpmux named it.
+  signedInAs?(): SignedInAs | undefined;
   /// Opens the sign-in page in a cmux browser tab. Right after `start` it needs no click: the host lets
   /// the start from the Sign in click open its provider page once (AgentPaneSignInPage.swift). Later opens
   /// spend their own click's gesture.
@@ -256,6 +262,18 @@ export type CloudSignIn = {
 
 export type ResendTicket = { promptId: string; ticket: string };
 
+/// Who a finished sign-in is for (`_acpmux/agent_login/finish` `email`, `plan`).
+export type SignedInAs = { email: string; plan?: string };
+
+/// The finish reply's account, when it names a plausible email.
+export function signedInAsOf(reply: unknown): SignedInAs | undefined {
+  const value = reply as { email?: unknown; plan?: unknown } | undefined;
+  const email = typeof value?.email === "string" ? value.email.trim() : "";
+  if (!email.includes("@") || email.length > 320) return undefined;
+  const plan = typeof value?.plan === "string" ? value.plan.trim() : "";
+  return plan && plan.length <= 40 ? { email, plan: plan[0]!.toUpperCase() + plan.slice(1) } : { email };
+}
+
 /// A failure the card can word.
 export class LoginStepError extends Error {
   constructor(readonly failure: LoginFailure) {
@@ -264,7 +282,7 @@ export class LoginStepError extends Error {
 }
 
 /// What ``cloudAgentLogin`` and ``localApiKeyLogin`` take.
-type LoginOptions = {
+export type LoginOptions = {
   connected: boolean;
   machineID: string | undefined;
   /// The chat runs on another machine than this Mac (chatMachine.ts): Cloud or the person's own (a
@@ -338,6 +356,16 @@ export function localAgentLogin(options: LoginOptions): CloudSignIn | undefined 
   const harness = options.harness?.split("/").pop();
   if (options.machineID || options.elsewhere || (harness !== "claude" && harness !== "codex")) return undefined;
   return agentLogin(options);
+}
+
+/// The New Tab's agent rows (newtab/PostOnboardingAgents.tsx): an agent on this Mac signs in in the
+/// same card a chat's does, with no chat named (`agent_login_machine`, ``LoginOptions/machineLogin``),
+/// for every agent acpmux signs in here (Claude Code, Codex, Antigravity's Google page, OpenCode's
+/// key), never a terminal tab. Undefined for a chat elsewhere, or a daemon that cannot sign an agent
+/// in with no chat named: the row then keeps its terminal login.
+export function newTabAgentLogin(options: LoginOptions): CloudSignIn | undefined {
+  if (options.machineID || options.elsewhere || options.machineLogin !== true) return undefined;
+  return agentLogin({ ...options, sessionId: undefined });
 }
 
 /// What a start refused for sign-in offers (App.tsx's SwitchNotice props): a start on another
@@ -420,12 +448,21 @@ function agentLogin(options: LoginOptions): CloudSignIn | undefined {
       throw new LoginStepError(loginFailure(error));
     }
   };
+  // Codex on this Mac signs in in the browser first; on another machine its page's localhost is not here.
+  const browserFirst = agent === "codex" && !options.machineID && !options.elsewhere;
+  let who: SignedInAs | undefined;
   return {
     agent,
-    start: () =>
+    ...(browserFirst ? { browserFirst } : {}),
+    signedInAs: () => who,
+    start: (way) =>
       step(async () => {
         // Every call names the chat, so acpmux forwards it to the chat's machine.
-        const reply = await client().agentLoginStart(agent, sessionId);
+        const reply = await client().agentLoginStart(
+          agent,
+          sessionId,
+          browserFirst && way !== "device" ? "browser" : undefined,
+        );
         const started = startOf(reply);
         if (!started) {
           // A page this Mac will not open: stop the login acpmux started.
@@ -451,6 +488,7 @@ function agentLogin(options: LoginOptions): CloudSignIn | undefined {
     finish: (loginId, code) =>
       step(async () => {
         const reply = (await client().agentLoginFinish(loginId, sessionId, code)) as { signedIn?: unknown } | undefined;
+        if (reply?.signedIn === true) who = signedInAsOf(reply);
         return reply?.signedIn === true;
       }),
     apiKey: (key) =>

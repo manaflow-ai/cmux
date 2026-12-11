@@ -33,6 +33,12 @@ export type AccountSignInTransport = {
   /** A host that answers a start without a sign-in (and without `terminal`): the page's older
    * (terminal) sign-in, when the start brought no fallback of its own. */
   fallback?(family: SignInFamily, account: string | null): void;
+  /** Opens the waiting sign-in's page again, where the host opened it first (the default browser).
+   * Without it the card offers neither the page nor Copy link. */
+  openPage?(url: string): void;
+  /** A host with no open of its own whose page opens a clicked link in the default browser
+   * (Settings): the card's Open sign-in page is a real link, so Open and Copy link show there too. */
+  pageLink?: true;
 };
 
 export type AccountSignInController = {
@@ -129,7 +135,11 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
         ...run,
         loginId: null,
         started: null,
-        view: { state: "signedIn", account: finished.account || null },
+        view: {
+          state: "signedIn",
+          account: finished.email || finished.account || null,
+          ...(finished.plan ? { plan: finished.plan } : {}),
+        },
       });
       timer.current = setTimeout(
         () => setRunning((now) => (now?.view.state === "signedIn" ? null : now)),
@@ -190,7 +200,13 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
         loginId: started.loginId,
         started,
         ...kept,
-        view: { state: "waiting", way: started.way, copied, url: started.url },
+        view: {
+          state: "waiting",
+          way: started.way,
+          copied,
+          url: started.url,
+          ...(Number.isFinite(started.expiresAtMs) ? { expiresAtMs: started.expiresAtMs } : {}),
+        },
       };
       setRunning(run);
       if (Number.isFinite(started.expiresAtMs)) {
@@ -241,6 +257,14 @@ export function useAccountSignIn(transport: AccountSignInTransport): AccountSign
           ),
         );
       },
+      ...(via.current.pageLink && !via.current.openPage ? { pageLink: true } : {}),
+      ...(via.current.openPage
+        ? {
+            onOpenPage: (url: string) => {
+              if (running?.view.state === "waiting") via.current.openPage?.(url);
+            },
+          }
+        : {}),
       onCancel: cancel,
       onRetry: () =>
         running && void start(running.family, running.account, running.name, running.fallback, running.flow),

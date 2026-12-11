@@ -367,9 +367,7 @@ test("Claude: one click starts the login and opens its page; paste the code, fin
   expect(calls[0]).toEqual(["start", "claude", "chat-1"]);
   // The one Sign in click opened the page too (the host lets its start open it): no second click.
   expect(opened).toEqual(["https://claude.ai/oauth/authorize?code=true"]);
-  expect(host.textContent).toContain(
-    "Approve on the sign-in page beside this window, then paste the code it shows here.",
-  );
+  expect(host.textContent).toContain("Approve on the sign-in page in your browser, then paste the code it shows here.");
   expect(button("Continue")!.getAttribute("data-sign-in-action")).toBe("continue");
   // Open sign-in page stays, quiet, to open it again.
   expect(button("Open sign-in page")!.classList.contains("cv-turn-error__primary")).toBe(false);
@@ -425,7 +423,7 @@ test("Codex: one click opens the page with its device code copied; after approva
   // The code is on the clipboard already, for the page's field.
   expect(copied).toEqual(["WXYZ-1234"]);
   expect(button("Copy")!.getAttribute("data-sign-in-action")).toBe("copy");
-  expect(host.textContent).toContain("Paste this code on the sign-in page beside this window. It's already copied.");
+  expect(host.textContent).toContain("Paste this code on the sign-in page in your browser. It's already copied.");
   expect(calls).toContainEqual(["finish", "login-2", "chat-1", undefined]);
   await act(async () => approve({ signedIn: true, restarted: true }));
   await flush();
@@ -864,9 +862,7 @@ test("Claude, no paste: a host that cannot open the machine-bound tab opens the 
   expect(onMachine).toEqual([AUTO]);
   expect(opened).toEqual([MANUAL]);
   expect(host.querySelector(".signin-paste-field")).not.toBeNull();
-  expect(host.textContent).toContain(
-    "Approve on the sign-in page beside this window, then paste the code it shows here.",
-  );
+  expect(host.textContent).toContain("Approve on the sign-in page in your browser, then paste the code it shows here.");
   // No wait for an approve that cannot come.
   expect(calls.filter((call) => call[0] === "finish")).toEqual([]);
 });
@@ -1081,4 +1077,55 @@ test("Grok's start answered unsupported (an older acpmux) leaves the card as it 
   await flush();
   expect(host.querySelector(".cv-turn-signin__error")).toBeNull();
   expect(button("Sign in to Grok")).toBeUndefined();
+});
+
+// Codex on this Mac signs in with ChatGPT in the browser first (an org's workspace can turn device codes
+// off), with its device code one click away, and the card names the account it signed in.
+const { CloudSignIn: Card } = await import("../src/agent-session/acpmux/conversation/CloudSignIn");
+const CODEX_AUTO =
+  "https://auth.openai.com/oauth/authorize?client_id=app&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=s";
+
+test("Codex here: Sign in with ChatGPT opens the browser page, Use a code instead is beside it, and the card names the account", async () => {
+  const { client, calls } = mockClient({
+    start: (_agent, _session, flow) =>
+      flow === "browser"
+        ? { loginId: "login-b", url: CODEX_AUTO, autoUrl: CODEX_AUTO, callbackPort: 1455, needsCode: false }
+        : { loginId: "login-d", url: "https://auth.openai.com/codex/device", userCode: "ABCD-1234", needsCode: false },
+    finish: () => ({ signedIn: true, email: "me@example.com", plan: "plus" }),
+  });
+  const onMachine: string[] = [];
+  const { signIn } = signInFor(client, { harness: "codex", local: true, machine: true, onMachine });
+  await act(async () => root.render(<Card signIn={signIn!} rowId={undefined} prompt={undefined} />));
+  expect(button("Sign in with ChatGPT")).toBeDefined();
+  expect(button("Use a code instead")?.className).toBe("cv-turn-error__offer-link");
+  await act(async () => button("Sign in with ChatGPT")!.click());
+  await flush();
+  await flush();
+  expect(calls[0]).toEqual(["start", "codex", "chat-1", "browser"]);
+  expect(onMachine).toEqual([CODEX_AUTO]);
+  expect(host.textContent).toContain("Signed in as me@example.com · Plus.");
+});
+
+test("Codex here: Use a code instead starts the device code, never the browser flow", async () => {
+  const { client, calls } = mockClient({
+    start: () => ({
+      loginId: "login-d",
+      url: "https://auth.openai.com/codex/device",
+      userCode: "ABCD-1234",
+      needsCode: false,
+    }),
+    finish: () => new Promise(() => undefined),
+  });
+  const { signIn } = signInFor(client, { harness: "codex", local: true, opened: [] });
+  await act(async () => root.render(<Card signIn={signIn!} rowId={undefined} prompt={undefined} />));
+  await act(async () => button("Use a code instead")!.click());
+  await flush();
+  expect(calls[0]).toEqual(["start", "codex", "chat-1", undefined]);
+  expect(host.textContent).toContain("ABCD-1234");
+});
+
+test("Codex on a Cloud machine keeps its device code: no browser flow there", async () => {
+  const { client } = mockClient();
+  const { signIn } = signInFor(client, { harness: "codex" });
+  expect(signIn!.browserFirst).toBeUndefined();
 });

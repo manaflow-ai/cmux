@@ -152,3 +152,16 @@
     transition: none;
   }
 }
+
+/* The row's sign-in card (conversation/CloudSignIn.tsx), open under its row: the same ways in as a
+ * chat's card, indented to the row's name (mark 15 + gap). */
+.nt-post-agents-signin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--nt-post-gap);
+  padding: var(--ds-space-2, 8px) var(--ds-space-1, 4px) var(--ds-space-3, 12px)
+    calc(var(--ds-space-1, 4px) + 15px + var(--nt-post-left-gap));
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  font-size: var(--text-detail, 12px);
+}

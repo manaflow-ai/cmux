@@ -580,7 +580,8 @@ export function QuickModelMenu({
   const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
   const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
   // No route bound: the sign-in acpmux reports for the chat, else the harness's own login (cmux#63167). Only on the chat's default: a bound route's sign-in is its own, and one picked here isn't reported until the agent restarts.
-  const login = t("picker.harnessLogin");
+  // Never "CLI login": the account, else whether the agent's own sign-in holds.
+  const login = t(builtinMeta?.signedIn === false ? "picker.acctStatus.signedOut" : "picker.acctStatus.signedIn");
   const defaultSignIn =
     customBuiltinLabel ||
     builtinEmail ||
@@ -1464,7 +1465,7 @@ function AccountRows({
       <MenuRadioGroup value={value} onValueChange={(next) => next !== value && onPick(next || null)}>
         {!hasAnyGroup ? (
           <MenuRadioItem value="" closeOnClick className="acpmux-quick-item" disabled={workspaceOrGlobal}>
-            <span className="acpmux-menu-label">{defaultName ?? t("picker.harnessLogin")}</span>
+            <span className="acpmux-menu-label">{defaultName ?? t("picker.acctStatus.signedIn")}</span>
           </MenuRadioItem>
         ) : grouped ? (
           <>

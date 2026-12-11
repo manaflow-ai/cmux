@@ -175,3 +175,22 @@ test("a host that ran the terminal sign-in itself gets no second one from the pa
   expect(terminals).toBe(1);
   expect(fallback).toEqual([]);
 });
+
+test("a waiting sign-in carries its expiry, and its page opens again through the host's open", async () => {
+  const h = host();
+  const opened: string[] = [];
+  const seen = await mount({ ...h.transport, openPage: (url) => opened.push(url) });
+  await act(async () => seen.now!.start("codex", "codex-1"));
+  await act(async () => h.pending[0]!(started("login-1")));
+  await settle();
+  const view = seen.now!.running?.view;
+  expect(view?.state).toBe("waiting");
+  expect(view?.state === "waiting" && typeof view.expiresAtMs).toBe("number");
+  await act(async () => seen.now!.card.onOpenPage!("https://auth.openai.com/codex/device"));
+  expect(opened).toEqual(["https://auth.openai.com/codex/device"]);
+});
+
+test("a host without an open gives the card no Open sign-in page", async () => {
+  const seen = await mount(host().transport);
+  expect(seen.now!.card.onOpenPage).toBeUndefined();
+});

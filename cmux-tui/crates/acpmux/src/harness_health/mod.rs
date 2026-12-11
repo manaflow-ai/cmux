@@ -791,6 +791,16 @@ fn rebind_cached_logins(rows: &mut [HarnessHealth], subjects: &[Subject]) {
             crate::route_account::home_var(&subject.family)
                 .and_then(|var| subject.env.get(var).map(|home| (var, Path::new(home.as_str())))),
         );
+        // A sign-in error the model probe met after the kept check ran outranks that check's
+        // "unknown": the picker offers Log In instead of a bare "Unavailable" (Kiro, installed but
+        // never `kiro-cli login`ed, showed "Unavailable" with no way forward).
+        if row.auth == Auth::Unknown
+            && let Some(error) = &subject.probe_error
+            && SIGN_IN.is_match(error)
+        {
+            row.auth = auth_failure(error);
+            row.auth_detail = Some(error.clone());
+        }
     }
 }
 

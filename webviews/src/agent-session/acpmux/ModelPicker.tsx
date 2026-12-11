@@ -404,7 +404,8 @@ function launchName(brand: string, configured: string, id: string): string {
   const canonical = agentDisplayName(id);
   if (configured !== canonical && configured !== id) return configured;
   const suffix = launchSuffix(id);
-  if (suffix) return `${brand} (${suffix})`;
+  // A suffix the name already says ("github-copilot": Copilot) adds nothing.
+  if (suffix && !brand.toLowerCase().split(/\s+/).includes(suffix.toLowerCase())) return `${brand} (${suffix})`;
   return configured === id && base ? brand : configured;
 }
 
