@@ -2,7 +2,7 @@
 """Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
   scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
-                                             [--lanes all|reconnect|chat]
+                                             [--lanes all|reconnect|chat] [--host-session NAME]
 
 GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
 reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
@@ -39,7 +39,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             (`divider.insertNew`) makes a terminal of the host, none on this Mac
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
-            R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
+            R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once, and
+            nothing the refused acts asked for (R1, R2, T6, T7) nor the loss lands on the host later (the count)
             R4 Cmd-N right after a carrier loss makes exactly one workspace, on the host
             R5 Cmd-N in a Space that shows no workspace yet, while its host connects: one new workspace (the count)
             R6 the same with no pause between entering the Space and Cmd-N: with no workspace listed at the press,
@@ -48,9 +49,11 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             R8 R6 with Cmd-W at once before the Cmd-N: the close takes the Space's first workspace on its way, and the
             Cmd-N makes exactly one: one workspace in all at the end
             R9 a window waits in an empty Space while the host connects, and the CLI's `space.newWorkspace` for that
-            Space runs while a second window is the active one (selectNextWindow): the waiting window still gets its
-            first workspace and the second window its own, two in all
-            `--lanes reconnect` runs only the setup (T1-T4) and R1-R9, for repeat runs of the reconnect checks.
+            Space runs while a second window is the active one (selectNextWindow), the link held down by the rig (its
+            next ssh stopped until the CLI's press is in): the waiting window still gets its first workspace and the
+            second window its own, two in all
+            R10 carrier losses in a loop (8): a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R10, for repeat runs of the reconnect checks.
             `--lanes chat` runs the setup, the browser lane (the host's server), the link drop and C1-C8, and judges
             C1-C8 and T8-T11 only.
 
@@ -63,10 +66,13 @@ UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`
 app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png,
 app-unified.log (the app's remote chat start and daemon timeout lines) and host-slow-requests.txt (the host daemon's
 slow request log), so a chat that never got a session or a timed-out terminal create leaves its cause.
-Exits 1 unless every check passes. The app quits and the tag's daemons stop at the end; the host's server, the
+The app uses a host cmux-tui session of its own (`--host-session`, default rs-proof-<tag>), so a proof of another tag
+that runs at the same time against the same host never adds to this run's workspace counts. Exits 1 unless every
+check passes. The app quits and the tag's daemons stop at the end (the tag's host session keeps running, as a host's default
+session does: a session that starts again lists its workspaces late, and a count would read them as new); the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
-import argparse, hashlib, json, os, plistlib, random, re, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
+import argparse, hashlib, json, os, plistlib, random, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
@@ -81,7 +87,9 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 parser.add_argument("--lanes", choices=("all", "reconnect", "chat"), default="all",
-                    help="reconnect: only the setup (T1-T4) and R1-R9; chat: the steps C1-C8 stand on, judging C1-C8 and T8")
+                    help="reconnect: only the setup (T1-T4) and R1-R10; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11")
+parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
+                    "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -90,6 +98,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUN = f"{random.randint(16**5, 16**6):x}"
 REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}-{RUN}"
+# The host session of its own: every count of host workspaces (R3-R10) reads this session only, so a proof of another
+# tag that runs at the same time against the same host (its own app, the default session) never shows as an extra one.
+HOST_SESSION = opts.host_session or re.sub(r"[^A-Za-z0-9._-]", "-", f"rs-proof-{opts.tag}")[:64]
 # One harness profile per run: two runs on one host shared `rs-proof.toml`, and the first to end removed it under the
 # other's chat (rs-chatp-4 run 10: "remote chat start failed code=agent_session.harness_missing", C1-C5 FAIL).
 HARNESS = f"rs-proof-{RUN}"
@@ -126,13 +137,14 @@ LANES = {
              "C8": "a second window shows a chat on this Mac: the Space's chat still runs on the host, the other gets nothing"},
     "reconnect": {"R1": "after remote.disconnect, the CLI's space.newWorkspace is refused and the host stays offline",
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
-                  "R3": "after a person's connect, a carrier loss reconnects by itself at once",
+                  "R3": "after a person's connect, a carrier loss reconnects by itself at once; nothing is made later",
                   "R4": "Cmd-N right after a carrier loss makes exactly one workspace, on the host",
                   "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace",
                   "R6": "entering an empty Space and Cmd-N at once, while the host connects: one new workspace in all",
                   "R7": "entering an empty Space and the CLI's space.newWorkspace at once, while the host connects: one in all",
                   "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
-                  "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all"},
+                  "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all",
+                  "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -150,6 +162,12 @@ def record(lane, cid, verdict, **evidence):
 
 
 def check(lane, cid, ok, **evidence):
+    # The rig's own ssh to the host that failed at the connection (after its retries) since the last verdict: the
+    # rig could not look, so a FAIL is UNVERIFIED (rs-int-9: one "Connection closed" on T4's `ps` failed a run).
+    lost, UNREACHED[:] = list(UNREACHED), []
+    if not ok and lost:
+        record(lane, cid, "UNVERIFIED", why="the rig's ssh could not reach the host", unreached=lost[-3:], **evidence)
+        return False
     record(lane, cid, "PASS" if ok else "FAIL", **evidence)
     return bool(ok)
 
@@ -196,18 +214,35 @@ def wait(predicate, what, seconds=30):
     return wait_until(predicate, what, timeout=seconds, interval=0.25, raise_on_timeout=False)
 
 
-def ssh(command, timeout=60):
+UNREACHED = []  # the rig's ssh calls that failed at the connection since the last verdict (check() reads them)
+SSH_CONNECTION_FAULT = re.compile(r"Connection (closed|reset|refused|timed out)|Operation timed out|kex_exchange_identification|"
+                                  r"Could not resolve hostname|No route to host|Broken pipe|ssh_exchange_identification")
+
+
+def ssh(command, timeout=60, tries=3):
+    """The rig's own command on the host. A fault of the connection itself (ssh's exit 255 with a connection error)
+    is tried again, at most `tries` times; the command's own exit is never retried. After the last try the reply is
+    `ERROR(unreachable ...)` and the next verdict is UNVERIFIED, not FAIL."""
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", opts.host, command]
-    try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return f"ERROR(timeout {timeout}s)"
-    return done.stdout.strip() if done.returncode == 0 else f"ERROR({done.returncode}): {done.stderr.strip()[-300:]}"
+    for attempt in range(1, tries + 1):
+        try:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return f"ERROR(timeout {timeout}s)"
+        if done.returncode == 0:
+            return done.stdout.strip()
+        err = done.stderr.strip()[-300:]
+        if done.returncode != 255 or not SSH_CONNECTION_FAULT.search(err):
+            return f"ERROR({done.returncode}): {err}"
+        if attempt < tries:
+            time.sleep(attempt)  # sleep-ok: a backoff for the rig's own ssh connection, never a wait on product state
+    UNREACHED.append({"t": time.time(), "command": command[:120], "stderr": err})
+    return f"ERROR(unreachable after {tries} tries): {err}"
 
 
 def machine():
     rows = rpc("remote.machines").get("machines") or []
-    return next((m for m in rows if m.get("destination") == opts.host or m.get("name") == opts.host), None)
+    return next((m for m in rows if (m.get("destination") == opts.host or m.get("name") == opts.host) and m.get("session") == HOST_SESSION), None)
 
 
 def linked():
@@ -221,9 +256,11 @@ def workspaces():
 
 def remote_workspace_ids():
     """The topology ids (ws_...) of the host's workspaces: `remote.machines` lists their store keys, and a topology
-    workspace names its key and its session."""
+    workspace names its key and its session (the last session id the row named: offline, the row has none)."""
     row = machine() or {}
-    keys, session = {w.get("id") for w in row.get("workspaces") or []}, row.get("session_id")
+    keys, session = {w.get("id") for w in row.get("workspaces") or []}, row.get("session_id") or S.get("host_session_id")
+    if row.get("session_id"):
+        S["host_session_id"] = row["session_id"]
     return {wid for wid, w in workspaces().items() if w.get("key") in keys or (session and w.get("session") == session)}
 
 
@@ -520,7 +557,7 @@ def setup_and_terminal():
     act("space.switch", {"space": "default"})
     S["local_ws"], S["local_term"] = capture_cli_env()
     note("a local terminal gives the daemon environment for the bundled CLI", keys=len(CLI_ENV), workspace=S["local_ws"])
-    act("remote.connect", {"destination": opts.host})
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
     row = wait(machine, "the host's machine row", 60)
     if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
@@ -746,11 +783,17 @@ def chat_lane():
           snapshot=shot)
 
 
+def link_ssh(tree):
+    """The ssh processes of this run's host link in `tree` (children of a `remote connect` carrier of HOST_SESSION),
+    with their carrier, as [(carrier, ssh)]: each row is (pid, ppid, args)."""
+    carriers = {r[0]: r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2] and f" --session {HOST_SESSION} " in f" {r[2]} "}
+    return [(carriers[r[1]], r) for r in tree if r[1] in carriers and "/ssh" in r[2].split()[0]]
+
+
 def carrier_ssh():
-    """The ssh process of the host's link (the app's `remote connect` carrier's child), as (pid, ppid, args)."""
-    tree = descendants(app.pid)
-    carrier = next((r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2]), None)
-    return carrier, next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
+    """The ssh process of the host's link (the app's `remote connect` carrier's child) and its carrier, as (pid, ppid, args)."""
+    found = link_ssh(descendants(app.pid))
+    return found[0] if found else (None, None)
 
 
 def probe_back(since, seconds=180):
@@ -773,6 +816,64 @@ def probe_back(since, seconds=180):
 def link_state():
     row = machine() or {}
     return str(row.get("link")), row.get("status"), row.get("detail")
+
+
+def held_link(label, during):
+    """The link dropped and held down by the rig (test-only timing): the link's ssh is ended by its pid, and the next ssh
+    the app starts for the host is stopped (SIGSTOP) as soon as it shows, so the host stays away while `during()` runs;
+    then that ssh continues (SIGCONT) and the link comes back. Returns (sample, during's result); `during` runs only
+    once a next ssh was caught (`sample["held"]`) and the app read the link down (`sample["down"]`), and every retry
+    the app starts meanwhile is held too."""
+    carrier, ssh_proc = carrier_ssh()
+    if not ssh_proc:
+        raise RuntimeError(f"{label}: no ssh process of the link under the app")
+    dropped, stopped = time.time(), []
+
+    def catch():
+        """Stops every new ssh of the link the app starts (a retry after its liveness check gives up on a held one).
+        One that exits between the read and the signal is skipped."""
+        found = [r for _, r in link_ssh(descendants(app.pid)) if r[0] != ssh_proc[0]]
+        for r in found:
+            if r[0] not in stopped:
+                try:
+                    os.kill(r[0], signal.SIGSTOP)
+                    stopped.append(r[0])
+                except ProcessLookupError:
+                    pass
+        return bool(found)
+    os.kill(ssh_proc[0], 15)
+    result, holding = None, threading.Event()
+
+    def keep_holding():  # every retry the app starts while `during()` runs is held too
+        while not holding.wait(0.2):
+            catch()
+    try:
+        caught = wait(catch, "the link's next ssh", 20)
+        # The app reads the link down only once its own liveness check gives up on the held ssh.
+        down = wait(lambda: (catch(), not linked())[1], "the link reads down", 60) if caught else None
+        if caught and down:
+            holder = threading.Thread(target=keep_holding, daemon=True)
+            holder.start()
+            try:
+                result = during()
+            finally:
+                holding.set()
+                holder.join(5)
+    finally:
+        holding.set()
+        live = {r[0] for _, r in link_ssh(descendants(app.pid))}  # a stopped pid the app ended is never signalled again
+        for pid in stopped:
+            if pid in live:
+                try:
+                    os.kill(pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+    back = probe_back(dropped)
+    connected = wait(linked, "remote.machines reads connected", 30)
+    sample = {"label": label, "pid": ssh_proc[0], "held": bool(caught), "down": bool(down), "stopped": stopped, "back": back,
+              "connected": round(time.time() - dropped, 2) if connected else None}
+    note("held link", **sample)
+    return sample, result
 
 
 def drop_carrier(label, after=None):
@@ -801,9 +902,7 @@ def outage():
     """The link drop: the ssh process of the carrier, ended by its pid, with a decoy on this Mac's PORT."""
     decoy, S["decoy_log"] = mac_static_server("DECOY-ON-THE-GUI-MAC")
     procs["decoy"] = decoy
-    tree = descendants(app.pid)
-    carrier = next((r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2]), None)
-    ssh_proc = next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
+    carrier, ssh_proc = carrier_ssh()
     note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
     S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
     dropped = S["dropped"] = time.time()
@@ -1297,9 +1396,10 @@ def chat_in_mac_workspace():
 
 def new_workspaces(before, remote_before):
     """The workspaces made since `before`: (on the host, on this Mac), each described."""
-    remote = remote_workspace_ids()
-    made = set(workspaces()) - before
-    return described(sorted(made & remote - remote_before)), described(sorted(made - remote))
+    remote, now = remote_workspace_ids(), workspaces()
+    made = set(now) - before
+    # On this Mac: no machine (a row of another host session is neither this run's host nor this Mac).
+    return described(sorted(made & remote - remote_before)), described(sorted(w for w in made - remote if not now[w].get("machine")))
 
 
 def in_background(call):
@@ -1310,7 +1410,7 @@ def in_background(call):
     return thread, box
 
 
-@owns("R4")
+@owns("R4", "R10")
 def carrier_repeats():
     """R4 (Cmd-N right after a carrier loss), then three more carrier losses for T5's times."""
     act("space.switch", {"space": S["space"]})
@@ -1330,6 +1430,44 @@ def carrier_repeats():
         alive = ssh(f"ps -o pid=,comm= -p {S['shell_pid']}")
         if not alive or alive.startswith("ERROR"):
             record("terminal", "T5", "FAIL", why=f"the host shell is gone after repeat {index + 1}", ps=alive)
+    cut_loop()
+
+
+def cut_loop(rounds=8):
+    """R10: carrier losses in a loop, in the Space that shows the host's workspaces. Even rounds are a plain loss (no
+    act: no new workspace anywhere); odd rounds press Cmd-N at once (exactly one new workspace, on the host). Each round
+    counts after the link is back and an observation window, and one count spans the whole loop (an extra that lands
+    between rounds); any extra fails the check, with the round named. A round whose link did not come back: UNVERIFIED."""
+    rounds_seen, bad, unreached = [], [], []
+    probe_back(time.time(), 60)
+    loop_before, loop_remote_before = set(workspaces()), remote_workspace_ids()
+    for index in range(rounds):
+        probe_back(time.time(), 60)
+        before, remote_before = set(workspaces()), remote_workspace_ids()
+        box = {}
+        press = index % 2 == 1
+        sample, _ = drop_carrier(f"R10-{index + 1}", after=(lambda: box.update(job=in_background(lambda: act("newTab", {"focus": True}))))
+                                 if press else None)
+        if press:
+            box["job"][0].join(60)
+        time.sleep(5)  # sleep-ok: an observation window after the link is back; the count is what the loss made
+        on_host, here = new_workspaces(before, remote_before)
+        seen = {"round": index + 1, "cmd_n": press, "new_on_host": on_host, "new_on_this_mac": here, "back": sample.get("back")}
+        rounds_seen.append(seen)
+        if sample.get("back") is None or sample.get("connected") is None:
+            unreached.append(index + 1)
+        if len(on_host) != (1 if press else 0) or here:
+            bad.append(index + 1)
+    probe_back(time.time(), 60)
+    time.sleep(5)  # sleep-ok: an observation window after the last round; the whole loop's count follows
+    loop_on_host, loop_here = new_workspaces(loop_before, loop_remote_before)
+    presses = rounds // 2
+    evidence = dict(bad_rounds=bad, unreached_rounds=unreached, rounds=rounds_seen, loop_new_on_host=len(loop_on_host),
+                    loop_new_on_this_mac=loop_here, loop_expected=presses)
+    if unreached and not bad:
+        record("reconnect", "R10", "UNVERIFIED", why="the link did not come back in a round", **evidence)
+    else:
+        check("reconnect", "R10", not bad and len(loop_on_host) == presses and not loop_here, **evidence)
 
 
 @owns("R5")
@@ -1457,38 +1595,28 @@ def two_windows_one_waits():
         return
     probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
-    box = {}
-
-    def wait_then_enter_then_cli():
-        down = wait(lambda: not linked(), "the link reads down", 5)
+    def enter_then_cli():
         in_front = front()
         switched = act("space.switch", {"space": space}, target={"kind": "window", "id": waiting})
-        ran = cli(["action", "run", "space.newWorkspace", "--space", space, "--wait"])  # at once: no read between
-        return {"down": bool(down), "front": in_front, "switch": switched, "cli": ran,
-                "listed_after_cli": sorted(set(workspaces()) - before)}
-    sample, _ = drop_carrier("R9", after=lambda: box.update(job=in_background(wait_then_enter_then_cli)))
-    thread, reply = box["job"]
-    thread.join(90)
+        listed = sorted(set(workspaces()) - before)
+        # No --wait: the CLI answers once the app took the act, which then waits for the host (held away by the rig).
+        ran = cli(["action", "run", "space.newWorkspace", "--space", space])
+        return {"front": in_front, "switch": switched, "listed_at_switch": listed, "cli": ran, "live_at_press": bool(linked())}
+    sample, got = held_link("R9", enter_then_cli)
     time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
     on_host, here = new_workspaces(before, remote_before)
-    got = reply.get("reply") or {}
+    got = got or {}
     shows = {w.get("id"): w.get("workspace") for w in rpc("debug.focus").get("windows") or []}
     evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
-    # The race of the check: the waiting window's first workspace showed after the CLI's own claim (the app's log order).
-    shown = shown_before_press(on_host, got)
     shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
-    good = len(on_host) == 2 and not here and shown_here
-    evidence["shown_before_cli"] = shown
-    if got.get("front") != second:
-        record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one at the CLI's run", **evidence)
-    elif not good:
-        check("reconnect", "R9", False, **evidence)
-    elif not got.get("down") or shown is not False:
-        record("reconnect", "R9", "UNVERIFIED", why="two in all, but the waiting window showed its first workspace before the CLI's press "
-               "(or the link read live, or the log has no order): the race was not reached", **evidence)
+    if not sample.get("held") or not sample.get("down") or not got:
+        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught, or the link never read down)", **evidence)
+    elif got.get("front") != second or got.get("live_at_press") or got.get("listed_at_switch"):
+        record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one, or the link read live at the press, "
+               "or a workspace listed at the switch: the race was not reached", **evidence)
     else:
-        check("reconnect", "R9", True, **evidence)
+        check("reconnect", "R9", len(on_host) == 2 and not here and shown_here, **evidence)
     act("space.switch", {"space": "default"}, target={"kind": "window", "id": second})  # kept for the next run (closeWindow closes the active one)
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": waiting})
 
@@ -1554,6 +1682,7 @@ def offline():
         check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
               and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
+    S["offline_before"] = (set(workspaces()), remote_workspace_ids())  # R3 counts what the refused acts made later
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
     started = sorted(set(workspaces()) - all_before - remote_workspace_ids())
@@ -1590,14 +1719,18 @@ def offline():
     if hits:
         record("browser", "B10", "FAIL", decoy_gets=hits[:5])
     # R3: a person connects again (Connect, as remote.connect), then a carrier loss reconnects by itself.
-    act("remote.connect", {"destination": opts.host})
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
     again = probe_back(time.time(), 120)
     if again is None:
         record("reconnect", "R3", "UNVERIFIED", why="the host terminal did not answer after remote.connect", machine=machine())
         return
     sample, _ = drop_carrier("R3")
-    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15 and sample.get("connected") is not None,
-          carrier=sample, note="back: the host terminal answers; connected: remote.machines reads the link connected")
+    time.sleep(5)  # sleep-ok: an observation window after the link is back; the count is what the refused acts and the loss made
+    on_host, here = new_workspaces(*S["offline_before"])
+    check("reconnect", "R3", sample.get("back") is not None and sample["back"] <= 15 and sample.get("connected") is not None
+          and not on_host and not here, carrier=sample, new_on_host=on_host, new_on_this_mac=here,
+          note="back: the host terminal answers; connected: remote.machines reads the link connected; nothing the refused "
+               "acts of R1, R2, T6 and T7 asked for lands later, and the loss makes nothing")
 
 
 try:
