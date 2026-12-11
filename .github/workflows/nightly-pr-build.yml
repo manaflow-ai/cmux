@@ -64,13 +64,18 @@ jobs:
     with:
       key: nightly-pr-build
       hold_minutes: 30
+      # The NIGHTLY's own Linux label (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL, first-served). On cmux-linux,
+      # GitHub hands each fresh runner the label's oldest job: on 2026-12-10 this coalesce (run 48663889974) waited
+      # 40+ min behind 3,365 queued cmux-linux jobs while three runners minted for it took older ones. The tip push's
+      # route and helpers take it too; a pull request's call (pr-router.yml) keeps cmux-linux.
+      runner: ${{ vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly' }}
       no_coalesce: ${{ format('{0}', vars.CI_NIGHTLY_PR_BUILD_COALESCE) == '0' }}
 
   route:
     name: nightly pr build route (advisory)
     needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && (vars.CI_NIGHTLY_PR_BUILD || '1') != '0' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && needs.coalesce.result == 'success' && needs.coalesce.outputs.run != 'false')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly') || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -174,6 +179,7 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Look up a pass with the same inputs
         id: cache
@@ -318,7 +324,7 @@ jobs:
     name: nightly rust helpers (advisory)
     needs: [route]
     if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.helpers == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && (vars.CI_NIGHTLY_LINUX_RUNNER || 'cmux-linux-nightly') || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     permissions:
       contents: read
