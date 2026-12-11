@@ -431,7 +431,7 @@
 2026-12-08T22:11:35.9148609Z   BLACKSMITH_RUNNER_MESSAGE_WAIT_MS: 168
 2026-12-08T22:11:35.9148767Z   BLACKSMITH_RUNNER_ACQUIRE_JOB_MS: 437
 2026-12-08T22:11:35.9148929Z   GITHUB_REPO_NAME: manaflow-ai/cmuxterm-hq
-2026-12-08T22:11:35.9149994Z   MAIN_RED_SKIP: {"tests-policy":["A push to main never cancels a running main run; the shard aggregate tells superseded from failed","A test that leaves a process running fails, and the process is killed (tests/child_processes.py)","Bash scripts keep here-documents out of short macOS pipes (heredoc_write hang)","Every tests/test_*.py runs in a workflow (a short allowlist only shrinks)","No installer for cmux-lawrence (or a headless role) writes a LaunchAgent (it stops with the login session)","No test writes the host's git hooks or global git config, or leaves git maintenance in its temp repos (test_tests_isolate_git_config)"]}
+2026-12-08T22:11:35.9149994Z   MAIN_RED_SKIP: {"tests-policy":["A push to main never cancels a running main run; the shard aggregate tells superseded from failed","A test that leaves a process running fails, and the process is killed (tests/child_processes.py)","Bash scripts keep here-documents out of short macOS pipes (heredoc_write hang)","Every tests/test_*.py runs in a workflow (a short allowlist only shrinks)","No installer for a person's Mac (or a headless role) writes a LaunchAgent (it stops with the login session)","No test writes the host's git hooks or global git config, or leaves git maintenance in its temp repos (test_tests_isolate_git_config)"]}
 2026-12-08T22:11:35.9151180Z   MAIN_RED_SHA: 88d6f60b56a3cb99089b15a7fd8082051eb01c28
 2026-12-08T22:11:35.9151600Z   FLEET_RULE_BASE: fc7919756571f78169b040df894cb34352014c6c
 2026-12-08T22:11:35.9151865Z   HANDBOOK_INDEX_PR: 1
@@ -842,7 +842,7 @@
 2026-12-08T22:12:19.0645456Z test_a_locked_console_restarts_without_touching_loginwindow (__main__.ConsoleUnlockGuardTest.test_a_locked_console_restarts_without_touching_loginwindow) ... ok
 2026-12-08T22:12:19.0645998Z test_a_locked_console_with_a_github_job_pauses_the_pr_runners (__main__.ConsoleUnlockGuardTest.test_a_locked_console_with_a_github_job_pauses_the_pr_runners) ... ok
 2026-12-08T22:12:19.0646503Z test_a_locked_console_with_fleet_work_drains_the_worker (__main__.ConsoleUnlockGuardTest.test_a_locked_console_with_fleet_work_drains_the_worker)
-2026-12-08T22:12:19.0646929Z 2026-11-29: cmux25..34 sat locked, never idle, so the brakes held the restart forever while their workers ... ok
+2026-12-08T22:12:19.0646929Z 2026-11-29: example-project..34 sat locked, never idle, so the brakes held the restart forever while their workers ... ok
 2026-12-08T22:12:19.0647341Z test_a_mini_whose_clock_is_unset_does_not_restart (__main__.ConsoleUnlockGuardTest.test_a_mini_whose_clock_is_unset_does_not_restart)
 2026-12-08T22:12:19.0647724Z A dead RTC puts the clock in 1970. The 6 h bound cannot mean anything then, and a reboot ... ok
 2026-12-08T22:12:19.0648185Z test_a_person_logged_in_as_someone_else_is_left_alone (__main__.ConsoleUnlockGuardTest.test_a_person_logged_in_as_someone_else_is_left_alone) ... ok
@@ -868,7 +868,7 @@
 2026-12-08T22:12:19.0657583Z test_below_the_count_nothing_is_drained (__main__.ConsoleUnlockGuardTest.test_below_the_count_nothing_is_drained) ... ok
 2026-12-08T22:12:19.0658052Z test_counts_then_restarts_a_mini_left_at_the_login_window (__main__.ConsoleUnlockGuardTest.test_counts_then_restarts_a_mini_left_at_the_login_window) ... ok
 2026-12-08T22:12:19.0658528Z test_filevault_holds_the_restart_for_a_person (__main__.ConsoleUnlockGuardTest.test_filevault_holds_the_restart_for_a_person)
-2026-12-08T22:12:19.0658911Z cmux-mac-mini, 2026-10-25: the restart stopped at the FileVault unlock screen, offline. ... ok
+2026-12-08T22:12:19.0658911Z a fleet mini, 2026-10-25: the restart stopped at the FileVault unlock screen, offline. ... ok
 2026-12-08T22:12:19.0659320Z test_fleet_work_at_the_login_window_drains_the_worker (__main__.ConsoleUnlockGuardTest.test_fleet_work_at_the_login_window_drains_the_worker) ... ok
 2026-12-08T22:12:19.0659782Z test_formatted_plutil_json_reads_the_same (__main__.ConsoleUnlockGuardTest.test_formatted_plutil_json_reads_the_same) ... ok
 2026-12-08T22:12:19.0660254Z test_hidden_ci_sessions_alone_are_still_the_login_window (__main__.ConsoleUnlockGuardTest.test_hidden_ci_sessions_alone_are_still_the_login_window) ... ok
@@ -904,7 +904,7 @@
 2026-12-08T22:12:19.0674639Z test_two_epochs_run_together_do_not_pass_the_bound (__main__.ConsoleUnlockGuardTest.test_two_epochs_run_together_do_not_pass_the_bound)
 2026-12-08T22:12:19.0675013Z 20 digits overflow shell arithmetic into a number that clears any window. ... ok
 2026-12-08T22:12:19.0675470Z test_unknown_on_the_console_is_the_login_window (__main__.ConsoleUnlockGuardTest.test_unknown_on_the_console_is_the_login_window)
-2026-12-08T22:12:19.0675905Z cmuxs-mac-mini-5, 2026-11-22: the guard took loginwindow's "unknown" session for a person and only logged ... ok
+2026-12-08T22:12:19.0675905Z example-project, 2026-11-22: the guard took loginwindow's "unknown" session for a person and only logged ... ok
 2026-12-08T22:12:19.0676126Z 
 2026-12-08T22:12:19.0676234Z ----------------------------------------------------------------------
 2026-12-08T22:12:19.0676411Z Ran 69 tests in 22.659s

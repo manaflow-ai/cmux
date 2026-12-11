@@ -9,9 +9,9 @@ request whose change selects a guard) now carries the guard, routed by the step'
 """
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,9 +24,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("fgsc", ROOT / "scripts/ci/fast_gate_static_checks.py")
-mod = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(mod)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fast_gate_static_checks as mod  # noqa: E402
 
 # cmux#77612's changed files (head e31b351be40c797a875f269ddabe0d852f23a357).
 PR_77612 = [

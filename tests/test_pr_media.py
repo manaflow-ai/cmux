@@ -947,6 +947,28 @@ class UploadTests(unittest.TestCase):
             MODULE.put_file("o/r", "pr-media", "7/shot.png", shot, "m", checked=True)
         self.assertEqual(origin.files()["7/shot.png"], PNG)
 
+    def test_a_retry_skips_a_file_already_there_byte_for_byte_and_uploads_the_rest(self):
+        # cmux#77100, 2026-12-10: a stalled run left some shots on the branch, and the retry refused the batch.
+        origin = Origin(self)
+        origin.write({"7/shot.png": PNG})
+        with tempfile.TemporaryDirectory() as scratch:
+            shot = written(scratch, "shot.png", PNG)
+            other = written(scratch, "other.png", PNG + b"2")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = MODULE.main(["--pr", "7", str(shot), str(other)], runner=FakeGh())
+            self.assertEqual(code, 0)
+            self.assertIn("already on pr-media, unchanged: 7/shot.png", out.getvalue())
+            self.assertIn("uploaded 7/other.png", out.getvalue())
+            self.assertNotIn("uploaded 7/shot.png", out.getvalue())
+            # Everything there already: no commit, and the Markdown still names every file.
+            tip = origin.files()
+            with contextlib.redirect_stdout(io.StringIO()) as again:
+                self.assertEqual(MODULE.main(["--pr", "7", str(shot), str(other)], runner=FakeGh()), 0)
+            self.assertNotIn("uploaded", again.getvalue())
+            self.assertIn("7/other.png", again.getvalue())
+            self.assertEqual(origin.files(), tip)
+        self.assertEqual((origin.files()["7/shot.png"], origin.files()["7/other.png"]), (PNG, PNG + b"2"))
+
     def test_a_refused_push_fails_with_what_the_remote_said_and_is_not_retried(self):
         origin = Origin(self)
         origin.hook("echo 'protected branch: no pushes here' >&2\nexit 1\n")
@@ -1154,6 +1176,16 @@ class ApiFallbackUploadTests(unittest.TestCase):
             self.assertEqual(origin.files()["7/shot.png"], b"old 7/shot.png")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(MODULE.main(["--pr", "7", "--force", str(shot)], runner=FakeGh()), 0)
+        self.assertEqual(origin.files()["7/shot.png"], PNG)
+
+    def test_a_file_already_there_byte_for_byte_is_skipped_through_the_api_too(self):
+        origin = self.unreachable()
+        origin.write({"7/shot.png": PNG})
+        with tempfile.TemporaryDirectory() as scratch:
+            shot = written(scratch, "shot.png", PNG)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(MODULE.main(["--pr", "7", str(shot)], runner=FakeGh()), 0)
+        self.assertIn("unchanged: 7/shot.png", out.getvalue())
         self.assertEqual(origin.files()["7/shot.png"], PNG)
 
     def test_a_path_taken_after_the_check_is_never_replaced_through_the_api(self):
@@ -1446,7 +1478,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@cmux82s Mac mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)
@@ -1480,7 +1512,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("7/02-leak.png", err)
         self.assertIn("refused", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_a_clean_capture_is_uploaded_and_checked_once(self):
         clean = written(self.scratch, "shot.png", PNG)
@@ -1511,7 +1543,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("fleet Mac mini name", err)
         self.assertIn("fleet shell prompt", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_the_gif_made_from_an_mp4_is_what_gets_checked(self):
         clip = written(self.scratch, "drag.mp4", MP4)

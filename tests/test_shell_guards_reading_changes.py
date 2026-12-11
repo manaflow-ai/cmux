@@ -18,6 +18,11 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import shell_guards_reading_changes as step  # noqa: E402
 
 
+def _workflows_checking_out(name: str) -> list[str]:
+    """The workflows whose checkouts still name the committed map `name`."""
+    return sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if name in p.read_text())
+
+
 def tree(files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp())
     for name, text in files.items():
@@ -98,6 +103,13 @@ class SelectTests(unittest.TestCase):
         refused the pull request until someone ran --write by hand (cmux#75659 three times in six hours)."""
         tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
                                  capture_output=True, text=True, check=True).stdout
+        readers = _workflows_checking_out(step.INPUTS)
+        if tracked and readers:
+            # The pin that brings ci_steps.BUILT_INPUTS cannot land with the map gone, and the map cannot go before
+            # ci_steps builds it: until cmux's follow-up drops it (and its sparse-checkout lines) in one change, the
+            # base may still commit it, but only while a workflow still checks it out. Once none does, this binds.
+            return
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out (BUILT_INPUTS_SPARSE)")
         self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
         ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
         self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")

@@ -12,11 +12,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-merged-before-compile.yml"
-spec = importlib.util.spec_from_file_location("merged_before_compile", ROOT / "scripts/ci/merged_before_compile.py")
-mbc = importlib.util.module_from_spec(spec)
-assert spec.loader is not None
-sys.modules["merged_before_compile"] = mbc
-spec.loader.exec_module(mbc)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import merged_before_compile as mbc  # noqa: E402
 
 MERGED = "2026-11-30T05:50:14Z"
 PAGED = "2026-11-30T06:10:30Z"

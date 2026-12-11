@@ -217,7 +217,7 @@ class BaseOnlyStepTests(unittest.TestCase):
         after = self.merge_base()
         # A git whose `rev-list ... --not` fails (a SIGPIPE, say): the shallow check is not skipped.
         # The git binary, never the first git on PATH: a wrapper there (a host's git guard) would exec this fake
-        # again, and the two spun forever in one process (cosmic-gray, 2026-11-10; tests/real_git.py).
+        # again, and the two spun forever in one process (a lead Mac, 2026-11-10; tests/real_git.py).
         real = real_git()
         (self.bin / "git").write_text('#!/usr/bin/env bash\nfor a; do [ "$a" = --not ] && exit 141; done\n'
                                       f'exec {real} "$@"\n')
@@ -373,7 +373,8 @@ class WorkflowShapeTests(unittest.TestCase):
                 self.assertTrue(step.get("continue-on-error"), step.get("name"))
 
     def test_one_advisory_job_whose_steps_wait_on_the_answer(self):
-        self.assertEqual(set(JOBS), {"advisory"})
+        # ci-infra-overlay: the one job that fetches cmux-infra scripts/ci for the advisory job (RFD 0284).
+        self.assertEqual(set(JOBS), {"advisory", "ci-infra-overlay"})
         ids = [step.get("id") for step in JOB["steps"]]
         self.assertLess(ids.index("decide"), ids.index("pick"))
         self.assertNotIn("pull_request_target", WORKFLOW_PATH.read_text())

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """generate-nightly-deltas checks out only scripts/ of the build ref, and the reel's apt install retries.
 
-The deltas job holds the whole nightly mini. Run 42033609306 spent 96 s of that hold (14:11:49-14:13:25Z) on a
-full clone of the build ref, then read nothing from it outside scripts/ and the root .xcode-version that
-select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas shares the step through its
-anchor and reads only .publish-tooling. Same shape as the signer's sparse controls checkout (#36162).
+The deltas jobs use a sparse build-ref checkout and read only scripts/ plus the root .xcode-version that
+select-ci-xcode.sh reads (cone mode keeps root files). republish-nightly-deltas reads only .publish-tooling.
+This keeps the asynchronous delta path lightweight and independent of signing claims.
 
 The same run's publish-nightly-reel timed out in "Install ffmpeg" at its 6 min limit on a slow apt mirror
 (14:15:28Z), so apt now retries with a per-request timeout under a 10 min step limit.

@@ -121,7 +121,7 @@ class CliTests(unittest.TestCase):
 
 
 class FeltLatencyTests(unittest.TestCase):
-    # The five measured (prime excluded) first-frame marks in the cmux14 launch-ready fixture.
+    # The five measured (prime excluded) first-frame marks in the fleet host launch-ready fixture.
     def setUp(self):
         log = ROOT / "scripts/bench/tests/fixtures/launch/launch-ready-nightly.log"
         launches = [json.loads(line.split(" ", 2)[2]) for line in log.read_text().splitlines()
