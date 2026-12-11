@@ -2,8 +2,8 @@
   "schema": "cmux.perf.sim/1",
   "profiles": {
     "baseline": {
-      "description": "The captured working day (captures/baseline-2026-11-21.json): its workspaces and panes, its streaming chats as fake agent terminals, its pages; steady layout churn.",
-      "capture": "baseline-2026-11-21",
+      "description": "A synthetic busy session with split workspaces, fake agent terminals, browser pages and steady layout churn.",
+      "capture": "baseline",
       "max_panes_per_workspace": 4,
       "busy_terminals": 0,
       "busy_sleep_s": 0.02,
@@ -19,8 +19,8 @@
       "burst_command": "seq 1 {lines} | sed 's/^/burst event /'\r"
     },
     "unreasonable": {
-      "description": "The captured working day four times over, every count multiplied, plus 32 busy output loops, a 10,000-event burst every 5 s and churn as fast as the app takes it.",
-      "capture": "baseline-2026-11-21",
+      "description": "The synthetic busy session four times over, plus 32 busy output loops, a 10,000-event burst every 5 s and churn as fast as the app takes it.",
+      "capture": "baseline",
       "scale": 4,
       "max_panes_per_workspace": 10,
       "busy_terminals": 8,

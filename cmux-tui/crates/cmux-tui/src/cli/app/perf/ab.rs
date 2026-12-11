@@ -1,12 +1,14 @@
-//! `cmux perf ab --patch SHA [--rollback] [--unsigned-daemon] [--allow-partial]`: hot-apply's
-//! plan for SHA first, then profile, hot-apply SHA with `scripts/cmux-next/hot-apply.py`,
-//! profile again, compare, and roll back when asked.
+//! `cmux app perf ab --patch SHA [--rollback] [--unsigned-daemon] [--allow-partial]`: hot-apply's
+//! plan for SHA first, then `cmux app perf doctor` over the window, hot-apply SHA with
+//! `scripts/cmux-next/hot-apply.py`, the doctor again, compare, and roll back when asked. Both
+//! doctor reports are written as `before.json` and `after.json`, so `cmux app perf compare` reads
+//! them again later.
 //!
 //! hot-apply swaps only what can go into a running app (web bundle, daemon Rust, the FFI
 //! dylib); its `plan` says what of SHA needs a build instead (Swift signatures, resources).
 //! When the plan leaves any of SHA out, the A/B would credit the whole patch with part of it,
 //! so this command refuses with the list unless `--allow-partial`; when nothing of SHA can go
-//! in live, it stops before the second profile rather than compare an unchanged app with
+//! in live, it stops before the second report rather than compare an unchanged app with
 //! itself. `--unsigned-daemon` goes to hot-apply's `plan` and `apply`: a Team-signed NIGHTLY
 //! refuses the ad-hoc-signed published daemon without it, and with it Cloud fails until
 //! rollback, so it warns and suggests `--rollback`. Over ssh the steps that need the person's
@@ -18,7 +20,8 @@ use serde_json::{Value, json};
 
 use super::super::super::OutputMode;
 use super::super::GlobalArgs;
-use super::{AbArgs, ProfileArgs};
+use super::AbArgs;
+use super::report::Report;
 
 const SCRIPT: &str = "scripts/cmux-next/hot-apply.py";
 
@@ -37,7 +40,7 @@ pub(super) struct Plan {
 }
 
 /// What of the patch the A/B would leave out: `Some` when part goes in live and part does not
-/// (the after profile would measure part of the patch), unless that is allowed.
+/// (the after report would measure part of the patch), unless that is allowed.
 pub(super) fn partial_refusal(plan: &Plan, allow_partial: bool) -> Option<&[String]> {
     (!allow_partial && !plan.parts.is_empty() && !plan.excluded.is_empty())
         .then_some(plan.excluded.as_slice())
@@ -85,8 +88,60 @@ fn hot_apply(repo: &Path, args: &[String]) -> Result<(i32, String, String), Stri
     ))
 }
 
+/// The doctor over `args.seconds`, its report written to `path` and read back as numbers.
+fn doctor(global: &GlobalArgs, args: &AbArgs, label: &str, path: &Path) -> Result<Report, Value> {
+    let mut stream = super::super::connect_command(global)?;
+    let command = super::super::perf_doctor::Command {
+        seconds: args.seconds,
+        top: super::super::perf_doctor::DEFAULT_TOP,
+        log: None,
+        record: false,
+        probe: args.probe,
+        gpu: cfg!(target_os = "macos"),
+    };
+    let report = super::super::perf_doctor::measure(global, &mut stream, &command)?;
+    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    std::fs::write(path, text).map_err(|error| {
+        super::local_error(
+            "perf.write_failed",
+            super::fill(
+                crate::localization::catalog().app_control.perf.write_failed,
+                &[("path", path.display().to_string()), ("error", error.to_string())],
+            ),
+        )
+    })?;
+    Ok(Report::from_doctor(&format!("{label} {}", args.patch), &report))
+}
+
 fn step(name: &str, ok: bool, detail: Value) -> Value {
     json!({ "step": name, "ok": ok, "detail": detail })
+}
+
+/// Record the process result, rather than treating a requested operation as completed.
+pub(super) fn record_hot_apply(
+    steps: &mut Vec<Value>,
+    name: &str,
+    result: Result<(i32, String, String), String>,
+) -> bool {
+    let (code, stdout, stderr) = match result {
+        Ok(result) => result,
+        Err(error) => (1, String::new(), error),
+    };
+    let ok = code == 0;
+    let receipt = stdout.lines().rev().find_map(|line| serde_json::from_str::<Value>(line).ok());
+    steps.push(step(
+        name,
+        ok,
+        receipt.unwrap_or_else(
+            || json!({ "exit": code, "stderr": stderr.lines().rev().take(8).collect::<Vec<_>>() }),
+        ),
+    ));
+    ok
+}
+
+/// Every completed step contributes to the command's status, in every output mode.
+pub(super) fn result_status(steps: &[Value]) -> i32 {
+    i32::from(steps.iter().any(|step| step["ok"] != true))
 }
 
 pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
@@ -135,7 +190,7 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
     if over_ssh && cfg!(target_os = "macos") {
         notes.push(messages.ab_ssh.to_owned());
     }
-    let progress = |text: String| eprintln!("cmux perf ab: {text}");
+    let progress = |text: String| eprintln!("cmux app perf ab: {text}");
     if args.unsigned_daemon {
         let mut warning = messages.ab_unsigned.to_owned();
         if !args.rollback {
@@ -145,18 +200,10 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
         notes.push(warning);
     }
 
-    let profile = |label: &str| ProfileArgs {
-        seconds: args.seconds,
-        out: Some(dir.join(format!("{label}.json"))),
-        label: Some(format!("{label} {}", args.patch)),
-        probe: args.probe,
-        probe_samples: args.probe_samples,
-    };
-
-    // The plan comes first: a patch that cannot go in whole is refused before any profiling.
+    // The plan comes first: a patch that cannot go in whole is refused before any measuring.
     let identify = super::super::connect_command(global)
         .ok()
-        .and_then(|mut stream| super::profile::call(&mut stream, "system.identify", json!({})));
+        .and_then(|mut stream| super::call(&mut stream, "system.identify", json!({})));
     let app = identify.as_ref().and_then(|i| i["app_bundle_path"].as_str()).map(str::to_owned);
     let mut app_args = Vec::new();
     if let Some(app) = &app {
@@ -213,17 +260,13 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
         messages.ab_profiling,
         &[("label", "before".into()), ("seconds", args.seconds.to_string())],
     ));
-    let before_args = profile("before");
-    let before = match super::profile::collect(global, &before_args) {
+    let before_path = dir.join("before.json");
+    let before = match doctor(global, args, "before", &before_path) {
         Ok(report) => report,
         Err(error) => return super::super::super::wire::print_local_error(&error, output, 3),
     };
-    let before_path = before_args.out.unwrap_or_default();
-    if let Err(error) = super::profile::write(&before, &before_path) {
-        return super::super::super::wire::print_local_error(&error, output, 1);
-    }
     steps.push(step("plan", true, json!({ "parts": plan.parts, "left": plan.left })));
-    steps.push(step("profile before", true, json!(before_path)));
+    steps.push(step("doctor before", true, json!(before_path)));
 
     let mut after_path = None;
     let mut applied = false;
@@ -248,56 +291,46 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
             messages.ab_applying,
             &[("sha", args.patch.clone()), ("parts", plan.parts.join(","))],
         ));
-        let (code, stdout, stderr) = match hot_apply(&repo, &apply_args) {
-            Ok(result) => result,
-            Err(error) => (1, String::new(), error),
-        };
-        applied = code == 0;
-        let receipt =
-            stdout.lines().rev().find_map(|line| serde_json::from_str::<Value>(line).ok());
-        steps.push(step(
-            "apply",
-            applied,
-            receipt.unwrap_or_else(|| json!({ "exit": code, "stderr": stderr.lines().rev().take(8).collect::<Vec<_>>() })),
-        ));
+        applied = record_hot_apply(&mut steps, "apply", hot_apply(&repo, &apply_args));
         if applied {
             progress(super::fill(
                 messages.ab_profiling,
                 &[("label", "after".into()), ("seconds", args.seconds.to_string())],
             ));
-            let after_args = profile("after");
-            match super::profile::collect(global, &after_args) {
+            let path = dir.join("after.json");
+            match doctor(global, args, "after", &path) {
                 Ok(after) => {
-                    let path = after_args.out.clone().unwrap_or_default();
-                    let wrote = super::profile::write(&after, &path).is_ok();
-                    steps.push(step("profile after", wrote, json!(path)));
+                    steps.push(step("doctor after", true, json!(path)));
                     after_path = Some(path);
                     let rows = super::compare::compare(&before, &after);
                     comparison = Some((after, rows));
                 }
-                Err(error) => steps.push(step("profile after", false, error)),
+                Err(error) => steps.push(step("doctor after", false, error)),
             }
         } else {
             notes.push(messages.ab_apply_failed.to_owned());
         }
     }
 
-    if args.rollback && applied {
+    let rolled_back = if args.rollback && applied {
         let mut rollback_args =
             vec!["rollback".to_owned(), "--socket".into(), socket.display().to_string()];
         rollback_args.extend(app_args);
-        let ok = matches!(hot_apply(&repo, &rollback_args), Ok((0, _, _)));
-        steps.push(step("rollback", ok, Value::Null));
-    }
+        record_hot_apply(&mut steps, "rollback", hot_apply(&repo, &rollback_args))
+    } else {
+        false
+    };
 
+    let exit = result_status(&steps);
     let summary = json!({
         "schema": "cmux.perf.ab/1",
+        "ok": exit == 0,
         "patch": args.patch,
         "dir": dir,
         "before": before_path,
         "after": after_path,
         "applied": applied,
-        "rolled_back": args.rollback && applied,
+        "rolled_back": rolled_back,
         "steps": steps,
         "notes": notes,
         "rows": comparison.as_ref().map(|(_, rows)| rows),
@@ -318,8 +351,11 @@ pub(super) fn run(global: &GlobalArgs, args: &AbArgs) -> i32 {
                 "{}",
                 super::fill(messages.wrote, &[("path", dir.join("ab.json").display().to_string())])
             );
-            i32::from(!applied && !plan.parts.is_empty())
+            exit
         }
-        _ => super::super::super::wire::print_local_success(&summary, output),
+        _ => {
+            let printed = super::super::super::wire::print_local_success(&summary, output);
+            if printed == 0 { exit } else { printed }
+        }
     }
 }

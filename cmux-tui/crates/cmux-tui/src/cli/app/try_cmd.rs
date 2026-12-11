@@ -71,8 +71,8 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
-mod side;
 mod team_signed;
+mod side;
 mod tip;
 use resolve::read_live;
 

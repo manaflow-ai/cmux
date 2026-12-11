@@ -1,4 +1,4 @@
-//! `cmux perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N]
+//! `cmux app perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N]
 //! [--events N] [--shape FILE]`: load on the app behind a named socket (`--app-socket` or
 //! `--socket`; it never guesses).
 //!
@@ -19,7 +19,7 @@
 //!
 //! Everything it makes lives in workspaces it made; on exit or Ctrl-C it closes exactly those
 //! and goes back to the workspace that was shown. Its state file (temp dir, per socket) lists
-//! them, and `cmux perf profile --probe` types into its terminals only.
+//! them, and `cmux app perf doctor --probe` types into its terminals only.
 
 use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
@@ -41,9 +41,8 @@ pub(super) const MAX_EVENTS: u64 = 1_000_000;
 const BUILTIN: &str = include_str!("profiles.json");
 /// The schema of a captured session (the mirror's export).
 pub(super) const CAPTURE_SCHEMA: &str = "cmux-perf-sim-profile/1";
-/// Captured sessions shipped with the binary, by the name a shape's `capture` gives.
-const CAPTURES: &[(&str, &str)] =
-    &[("baseline-2026-11-21", include_str!("captures/baseline-2026-11-21.json"))];
+/// Synthetic fixtures shipped with the binary, by the name a shape's `capture` gives.
+const CAPTURES: &[(&str, &str)] = &[("baseline", include_str!("captures/baseline.json"))];
 pub(super) const MAX_SCALE: usize = 100;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -365,7 +364,7 @@ fn state_path(socket: &Path) -> PathBuf {
     std::env::temp_dir().join(format!("cmux-perf-sim-{hash:016x}.json"))
 }
 
-/// The terminals a live `cmux perf sim` on `global`'s socket made (none when no sim runs).
+/// The terminals a live `cmux app perf sim` on `global`'s socket made (none when no sim runs).
 pub(super) fn state_terminal_tabs(global: &GlobalArgs) -> Vec<String> {
     let Ok(socket) = super::super::command_socket(global) else { return Vec::new() };
     let Ok(text) = std::fs::read_to_string(state_path(&socket.path)) else { return Vec::new() };
@@ -381,7 +380,7 @@ struct Pages {
     stop: Arc<AtomicBool>,
 }
 
-const PAGE: &str = "<!doctype html><title>cmux perf sim</title><style>body{font:14px monospace;margin:0}\
+const PAGE: &str = "<!doctype html><title>cmux app perf sim</title><style>body{font:14px monospace;margin:0}\
 .b{position:absolute;width:40px;height:40px;background:#58f;border-radius:8px;animation:m 1.2s ease-in-out infinite alternate}\
 @keyframes m{to{transform:translate(70vw,60vh) rotate(180deg)}}</style><div id=log></div><script>\
 for(let i=0;i<24;i++){const d=document.createElement('div');d.className='b';d.style.left=(i*4)+'%';d.style.animationDelay=(i*0.05)+'s';document.body.appendChild(d)}\
@@ -468,7 +467,7 @@ impl Sim<'_> {
     }
 
     fn topology(&mut self) -> Value {
-        super::profile::call(&mut self.stream, "snapshot.get", json!({}))
+        super::call(&mut self.stream, "snapshot.get", json!({}))
             .map(|s| s["topology"].clone())
             .unwrap_or(Value::Null)
     }
@@ -613,7 +612,7 @@ impl Sim<'_> {
                 }
             }
             eprintln!(
-                "cmux perf sim: workspace {}/{} ({} terminals)",
+                "cmux app perf sim: workspace {}/{} ({} terminals)",
                 index + 1,
                 shape.workspaces,
                 self.state.terminals.len()
@@ -819,7 +818,7 @@ fn run_in<'scope, 'env>(
         Ok(stream) => stream,
         Err(error) => return super::super::super::wire::print_local_error(&error, output, 3),
     };
-    let shown = super::profile::call(&mut stream, "snapshot.get", json!({})).and_then(|s| {
+    let shown = super::call(&mut stream, "snapshot.get", json!({})).and_then(|s| {
         s["topology"]["windows"]
             .as_array()
             .and_then(|w| w.first())
