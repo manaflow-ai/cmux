@@ -2516,7 +2516,7 @@ jobs:
         env:
           CMUX_NEXT_STYLE_GUARDS: warn
           CMUX_WEB_TEST_JOBS: "8"
-          CMUX_WEB_TEST_DEV_JOBS: "4"
+          CMUX_WEB_TEST_DEV_JOBS: ${{ github.base_ref == 'feat-cmux-next' && '6' || '4' }}
           CMUX_WEB_TEST_SIZED_FOR_VCPU: "16"
           CMUX_WEB_TEST_RETRIES: "0"
           SHARD: ${{ matrix.shard }}
@@ -3325,6 +3325,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.history-download.outcome == 'success'"
+        # Optional upkeep, as every step before the stuck-reds one: a missed lay never reddens a push.
+        continue-on-error: true
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
