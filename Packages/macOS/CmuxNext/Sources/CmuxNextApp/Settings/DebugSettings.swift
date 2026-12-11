@@ -24,6 +24,16 @@ extension AppControl {
             },
         ])
         #endif
+        #if DEBUG
+        // `debug.dev_knobs {preset?, set?: {key: value}, hud?, reload?}` (DEV builds only): drives the dev knobs as the
+        // page does, then answers their state (`DevKnobsService.controlJSON`).
+        service?.router.register([
+            .mainActor("debug.dev_knobs") { [weak services] call in
+                guard let services else { return .value(.null) }
+                return .value(DevKnobsControl.handle(call.params, knobs: services.devKnobs))
+            },
+        ])
+        #endif
     }
 }
 
@@ -83,6 +93,34 @@ enum DebugMainMenu {
             if let submenu = item.submenu, let found = find(title, in: submenu) { return found }
         }
         return nil
+    }
+}
+#endif
+
+#if DEBUG
+/// `debug.dev_knobs`: `{"preset": "high-load"}`, `{"set": {"net.offline": true, "daemon.delayMs": null}}`,
+/// `{"hud": true}`, `{"reload": true}` (read `dev-knobs.json` again), or `{}` to read. Every change runs
+/// before the answer; the first refused one answers `{error}` with the state.
+enum DevKnobsControl {
+    @MainActor
+    static func handle(_ params: [String: JSONValue], knobs: DevKnobsService) -> JSONValue {
+        var error: String?
+        if params["reload"]?.boolValue == true { knobs.reload() }
+        if let preset = params["preset"]?.stringValue {
+            do { try knobs.preset(preset) } catch { error = "no preset named \(preset)" }
+        }
+        if error == nil, let set = params["set"]?.objectValue {
+            for key in set.keys.sorted() {
+                do { try knobs.set(key: key, value: set[key]) } catch {
+                    error = "\(key): an unknown knob or a value that does not fit it"
+                    break
+                }
+            }
+        }
+        if let hud = params["hud"]?.boolValue { knobs.showHUD(hud) }
+        guard case .object(var fields) = knobs.controlJSON() else { return knobs.controlJSON() }
+        if let error { fields["error"] = .string(error) }
+        return .object(fields)
     }
 }
 #endif

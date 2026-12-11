@@ -154,13 +154,28 @@ public struct CmuxEgress {
         delegateQueue: OperationQueue? = nil
     ) -> URLSession {
         let copy = (configuration.copy() as? URLSessionConfiguration) ?? configuration
-        copy.protocolClasses = [gateClass(site: site)] + (copy.protocolClasses ?? [])
+        var classes: [AnyClass] = [gateClass(site: site)]
+        #if DEBUG
+        classes += debugProtocolClasses.withLockUnchecked { $0 }
+        #endif
+        copy.protocolClasses = classes + (copy.protocolClasses ?? [])
         return URLSession(
             configuration: copy,
             delegate: delegate,
             delegateQueue: delegateQueue
         )
     }
+
+    #if DEBUG
+    /// A Debug compile only (the app's DEV build): URLProtocol classes every session made after this call runs after
+    /// the gate, so a request the gate refuses never reaches them. The app's dev knobs (Debug Settings > Dev Knobs)
+    /// shape its own requests with one: offline, added latency, dropped requests. NIGHTLY and Release have no list.
+    public static func setDebugProtocolClasses(_ classes: [AnyClass]) {
+        debugProtocolClasses.withLockUnchecked { $0 = classes }
+    }
+
+    private static let debugProtocolClasses = OSAllocatedUnfairLock<[AnyClass]>(uncheckedState: [])
+    #endif
 
     /// A gated stand-in for `URLSession.shared`: the default configuration, so the shared cookie and cache storage,
     /// one session per site.

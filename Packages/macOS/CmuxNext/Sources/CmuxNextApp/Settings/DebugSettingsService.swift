@@ -169,6 +169,9 @@ final class DebugSettingsService: InternalPageProvider {
 
     private func dropModelWhenUnused() {
         guard controller == nil, !services.pageIsOpen(.debugSettings) else { return }
+        #if DEBUG
+        guard !services.devKnobs.isHUDShown else { return }
+        #endif
         sharedModel = nil
     }
 
@@ -193,9 +196,29 @@ final class DebugSettingsService: InternalPageProvider {
     /// Its own window has a standard title bar (`DebugSettingsWindowController`), so the page needs
     /// no title bar inset.
     private func webPage(model: DebugSettingsModel) -> PageWebView? {
+        #if DEBUG
+        let provider = DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes, view: .page, knobs: services.devKnobs)
+        #else
         let provider = DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes)
+        #endif
+        return webPage(provider)
+    }
+
+    #if DEBUG
+    /// The page in `view` with the dev knobs, over the shared model (the HUD's page, ``DevKnobsHUD``).
+    func makeWebPage(view: DebugSettingsPageProvider.View) -> PageWebView? {
+        let model = sharedModel ?? DebugSettingsModel(store: TunableStore.shared, descriptors: TunableCatalog.all)
+        sharedModel = model
+        return webPage(DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes, view: view, knobs: services.devKnobs))
+    }
+    #endif
+
+    private func webPage(_ provider: DebugSettingsPageProvider) -> PageWebView? {
         let native = AppPageNativeProvider(services: services, page: .debugSettings)
-        let routes = [PageRoute(prefix: "cmux.debug.tunables.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        var routes = [PageRoute(prefix: "cmux.debug.tunables.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        #if DEBUG
+        routes.append(PageRoute(prefix: DebugSettingsPageProvider.knobsPrefix, provider: provider))
+        #endif
         guard let page = PageWebView(descriptor: .debugSettings, routes: routes) else { return nil }
         native.anchor = { [weak page] in page }
         return page

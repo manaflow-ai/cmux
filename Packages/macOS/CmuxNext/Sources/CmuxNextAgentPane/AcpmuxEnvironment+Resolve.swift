@@ -86,6 +86,10 @@ nonisolated extension AcpmuxEnvironment {
         // A DEV build's own settings file and host budget (BuildStatePaths): acpmux reads them, and a
         // signed acpmux gets no other inherited variable.
         childEnvironment.merge(BuildStatePaths.childEnvironment(from: environment)) { _, file in file }
+        #if DEBUG
+        // Debug Settings > Dev Knobs' disk switch (AcpmuxDevDiskFault): the store reads its line before each write and sync.
+        if let file = AcpmuxDevDiskFault.switchFile { childEnvironment[AcpmuxDevDiskFault.environmentKey] = file }
+        #endif
         if let cli = bundledBinDirectory?.appending(path: "cmux", directoryHint: .notDirectory).path, isExecutable(cli) {
             childEnvironment["CMUX_BUNDLED_CLI_PATH"] = cli
         }

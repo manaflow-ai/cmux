@@ -188,6 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Debug Settings overrides (DEV and NIGHTLY only) before any window lays out.
         services.debugSettings.start()
+        #if DEBUG
+        services.devKnobs.start() // a DEV build's dev knobs, beside Debug Settings' file: applied at once, so a relaunch keeps them
+        #endif
         DebugTimings.markLaunch("dfl.services")
         AppActions.bind(services, laps: binderLaps, deferring: true)
         DebugTimings.markLaunch("dfl.app_actions") // AppActions.bind alone; dfl.bind adds the palette, Ghostty keybinds and terminal hooks
@@ -512,6 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                        }, mirrors: services, allowsLoopbackCapture: BrowserPageService.ciTestCaptureAllowed).install(on: router)
                     services.apps.attach(router: router)
                 }
+                #if DEBUG
+                services.devKnobs.controlSocketBound(control.socketPath) // `cmux app perf sim --app-socket`
+                #endif
                 DebugTimings.markLaunch("app.control_methods_registered"); logger.info("control socket \(self.control.socketPath ?? "", privacy: .public)")
                 services.updater.attachHealthCheck(socket: { [weak self] in self?.control.socketPath }, file: { [reporter = services.crashReporting.reporter] in reporter.captureNonFatal($0, type: $1, fingerprint: $2, tags: $3, extra: $4) })
             } catch {
@@ -590,6 +596,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         cloudBootstrap?.cancel()
         cloudBootstrap = nil
         services?.crashRecovery.applicationWillTerminate()
+        #if DEBUG
+        services?.devKnobs.stop() // the dev knobs' helper processes get SIGTERM
+        #endif
         services?.windows.recordSaver.layoutCache.flushNow() // what the quit's awaited flushes missed: one write, on this thread
         services?.crashReporting.reporter.stallSummary.close()  // the open hour's stall counts
         // The release push's socket closes and nothing reconnects (ReleasePushListener).

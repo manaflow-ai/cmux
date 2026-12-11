@@ -9,8 +9,17 @@ extension PageDescriptor {
     /// Debug Settings (cmux-page://cmux.debug-settings/, DEV and NIGHTLY builds): every tunable of
     /// the registry, drawn from data. The page writes the pasteboard for its two exports.
     static let debugSettings = PageDescriptor(
-        id: "cmux.debug-settings", resource: "debug-settings", namespaces: ["cmux.debug.tunables."],
+        id: "cmux.debug-settings", resource: "debug-settings", namespaces: namespaces,
         nativeOps: [PageNativeOp.clipboardWrite], ownsSearchField: true)
+
+    /// The page's op prefixes: the tunables, and in a DEV build the dev knobs (`cmux.debug.knobs.*`).
+    private static var namespaces: [String] {
+        #if DEBUG
+        ["cmux.debug.tunables.", DebugSettingsPageProvider.knobsPrefix]
+        #else
+        ["cmux.debug.tunables."]
+        #endif
+    }
 }
 
 /// The `cmux.debug.tunables.*` ops of the Debug Settings page, over the one ``DebugSettingsModel``
@@ -22,9 +31,23 @@ extension PageDescriptor {
 /// - `hangs.reveal {path?}` and `hangs.copy {path}`: a recent hang file (``HangFileTunables``);
 /// - stream `changed`: `{state}` after any change of the store, the view state, the theme or the
 ///   hang files.
+///
+/// A DEV build (a Debug compile) adds the dev knobs (``DevKnobsService``): the state's `devKnobs`, and
+/// `cmux.debug.knobs.set {key, value}`, `.preset {preset}`, `.profile {action: fresh | default}` and
+/// `.hud {open}`. The HUD's instance has `view: "hud"` in its state.
 @MainActor
 final class DebugSettingsPageProvider: PageProvider {
+    /// Which view of the page an instance serves: the full page, or the dev knobs HUD.
+    enum View: String {
+        case page, hud
+    }
+
+    nonisolated static let knobsPrefix = "cmux.debug.knobs."
     private let model: DebugSettingsModel
+    private let view: View
+    #if DEBUG
+    private weak var knobs: DevKnobsService?
+    #endif
     /// The watchdog's hang files, listed in the state's `hangs`.
     private let hangs: HangEpisodeRecorder?
     private var listeners: [UUID: @MainActor (JSONValue) -> Void] = [:]
@@ -37,7 +60,18 @@ final class DebugSettingsPageProvider: PageProvider {
     init(model: DebugSettingsModel, hangs: HangEpisodeRecorder?) {
         self.model = model
         self.hangs = hangs
+        self.view = .page
     }
+
+    #if DEBUG
+    /// A DEV build's page or HUD, with the dev knobs.
+    init(model: DebugSettingsModel, hangs: HangEpisodeRecorder?, view: View, knobs: DevKnobsService?) {
+        self.model = model
+        self.hangs = hangs
+        self.view = view
+        self.knobs = knobs
+    }
+    #endif
 
     /// Defense only: ends the hang watch of a provider released while a caller still listens
     /// with an `onEvent` that does not hold it. A page's router holds the provider through its
@@ -49,8 +83,44 @@ final class DebugSettingsPageProvider: PageProvider {
     private func state() -> JSONValue {
         guard case .object(var fields) = model.pageState() else { return model.pageState() }
         fields["hangs"] = HangFileTunables.pageJSON(hangs)
+        #if DEBUG
+        if let knobs { fields["devKnobs"] = knobs.pageJSON() }
+        fields["view"] = .string(view.rawValue)
+        #endif
         return .object(fields)
     }
+
+    #if DEBUG
+    /// `cmux.debug.knobs.*`, answered with the new state.
+    private func callKnobs(_ op: String, _ fields: [String: JSONValue]) throws {
+        guard let knobs else { throw PageError.unknownOp(op) }
+        do {
+            switch op {
+            case "cmux.debug.knobs.set":
+                guard let key = fields["key"]?.stringValue else { throw PageError.invalidParams("pass key") }
+                try knobs.set(key: key, value: fields["value"])
+            case "cmux.debug.knobs.preset":
+                guard let preset = fields["preset"]?.stringValue else { throw PageError.invalidParams("pass preset") }
+                try knobs.preset(preset)
+            case "cmux.debug.knobs.profile":
+                guard let action = fields["action"]?.stringValue, ["fresh", "default"].contains(action) else {
+                    throw PageError.invalidParams("pass action: fresh or default")
+                }
+                try knobs.switchProfile(action)
+            case "cmux.debug.knobs.hud":
+                knobs.showHUD(fields["open"]?.boolValue ?? true)
+            default:
+                throw PageError.unknownOp(op)
+            }
+        } catch let error as PageError {
+            throw error
+        } catch DevKnobsError.badRequest(let why) {
+            throw PageError.invalidParams(why)
+        } catch {
+            throw PageError.invalidParams("an unknown knob or preset, or a value that does not fit it")
+        }
+    }
+    #endif
 
     func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         let fields = params.objectValue ?? [:]
@@ -82,7 +152,12 @@ final class DebugSettingsPageProvider: PageProvider {
         case "cmux.debug.tunables.hangs.copy":
             return try await HangFileTunables.text(hangs, path: fields["path"]?.stringValue)
         default:
+            #if DEBUG
+            guard op.hasPrefix(Self.knobsPrefix) else { throw PageError.unknownOp(op) }
+            try callKnobs(op, fields) // the page and the HUD follow `knobs.revision` (watch()), so both show it
+            #else
             throw PageError.unknownOp(op)
+            #endif
         }
         return state()
     }
@@ -118,7 +193,12 @@ final class DebugSettingsPageProvider: PageProvider {
             pageTracking = nil // its end cancels it
             return
         }
-        pageTracking = CancellableTracking.track { model.touchPageState() } onChange: { [weak self] in
+        pageTracking = CancellableTracking.track { [weak self] in
+            self?.model.touchPageState()
+            #if DEBUG
+            _ = self?.knobs?.revision
+            #endif
+        } onChange: { [weak self] in
             // task-owner: one coalesced change event; the provider re-arms its observation there
             Task { @MainActor in self?.changed() }
         }.registration.held

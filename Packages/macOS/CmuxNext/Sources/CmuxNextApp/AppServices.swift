@@ -473,6 +473,10 @@ final class AppServices {
     let chiefSidePanel = ChiefSidePanel()  // Chief in Side Panel
     /// Debug Settings: tunable overrides and their window (DEV and NIGHTLY).
     private(set) lazy var debugSettings = DebugSettingsService(services: self)
+    #if DEBUG
+    /// Dev knobs (a Debug compile only): load, network, daemon and disk faults, the frame time overlay, data profiles.
+    private(set) lazy var devKnobs = DevKnobsService(services: self)
+    #endif
     /// Palette "Debug: Toggle Action Latency HUD" (DEV and NIGHTLY, Internal Developer Mode): the newest runs of `actionBudget`.
     private(set) lazy var actionLatencyHUD = ActionLatencyHUD(monitor: actionBudget)
     /// Quit: origin, the keep-or-end sheet and the end of the local sessions.
