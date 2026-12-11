@@ -62,9 +62,12 @@ function tree(root: string): string[] {
   return out;
 }
 
+/** cmux-machine-hygiene requires CMUX_HYGIENE_SANDBOX directly inside a real temp dir, not a nested per-job TMPDIR. */
+const SANDBOX_TMP = process.platform !== "win32" && existsSync("/tmp") ? "/tmp" : tmpdir();
+
 /** A throwaway machine full of things the script would reclaim. */
 function machine() {
-  const root = mkdtempSync(path.join(tmpdir(), "cmux-hygiene-route-"));
+  const root = mkdtempSync(path.join(SANDBOX_TMP, "cmux-hygiene-route-"));
   fixtures.push(root);
   const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");
