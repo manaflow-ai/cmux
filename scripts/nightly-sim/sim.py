@@ -378,7 +378,7 @@ class Sim:
                 js.state = "waiting"
                 js.why = route_reason
                 return True
-        if js.state == "waiting" and js.why.startswith("queued: no live runner"):
+        if js.state == "waiting" and js.why.startswith("queued:"):
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
         conc = job.get("concurrency")
@@ -449,6 +449,7 @@ class Sim:
             scenario.get("controller_key_labels"),
             scenario.get("key_labels"),
             controller.get("key_labels"),
+            controller.get("keys"),
             controller.get("labels"),
             controller.get("key"),
             runners.get("controller_key_labels"),
@@ -459,6 +460,11 @@ class Sim:
             labels = cls._label_list(candidate)
             if labels:
                 return labels
+            if isinstance(candidate, dict):
+                for value in candidate.values():
+                    labels = cls._label_list(value)
+                    if labels:
+                        return labels
         return []
 
     @classmethod
@@ -1197,7 +1203,8 @@ def render_text(result: dict, verbose: bool = False) -> str:
         lines.append(f"run {r['id']} {r['event']} {r['sha']} -> {r['conclusion']}, "
                      f"{'PUBLISHED' if r['published'] else 'no publish'}  [group {r['group']}]")
         ran = [n for n, j in r["jobs"].items() if j["state"] not in ("skipped",)]
-        lines.append(f"  ran/other: {', '.join(f'{n}={r['jobs'][n]['state']}' for n in ran)}")
+        ran_text = ", ".join(f"{n}={r['jobs'][n]['state']}" for n in ran)
+        lines.append(f"  ran/other: {ran_text}")
         if verbose:
             for n, j in r["jobs"].items():
                 if j["state"] == "skipped":
@@ -1220,7 +1227,6 @@ def main(argv=None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--no-expect", action="store_true", help="report only; do not check the scenario's expect")
     args = ap.parse_args(argv)
-    wf = load_yaml(args.workflow)
     paths = [Path(p) for p in args.scenarios] or sorted(p for p in SCENARIOS.glob("*.json")
                                                          if not p.name.startswith("_"))
     failures = 0
@@ -1228,6 +1234,10 @@ def main(argv=None) -> int:
 
     def run_one(path):
         sc = load_scenario(path)
+        workflow = Path(sc["workflow"]) if sc.get("workflow") else args.workflow
+        if sc.get("workflow") and not workflow.is_absolute():
+            workflow = path.parent / workflow
+        wf = load_yaml(workflow)
         sim = Sim(wf, sc, args.root.resolve())
         sim.simulate()
         result = sim.report()
