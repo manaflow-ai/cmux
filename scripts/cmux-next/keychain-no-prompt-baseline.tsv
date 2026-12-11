@@ -8,7 +8,6 @@
 # count, delete the row at 0. `keep` rows are prompts the person asked for
 # (their consent): mark the call `// keychain-prompt: consent` and drop the row.
 # Never raise a count or add a row.
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/AppOnboardingServices.swift	1	keep	Touch ID or password before a password import the person started
 Packages/macOS/CmuxNext/Sources/CmuxNextApp/Passwords/PasswordGates.swift	1	keep	Touch ID or password gate the person asked for to see a saved password
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Cookies/KeychainSafeStorageNames.swift	1	keep	browser import lists other browsers' Safe Storage items; the person started the import
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Cookies/SafeStorageKeys.swift	1	keep	browser import reads another browser's Safe Storage key; the prompt is the person's consent

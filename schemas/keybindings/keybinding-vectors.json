@@ -116,9 +116,9 @@
     {
       "name": "Arguments travel with the entry",
       "context": {"surfaceKind": "terminal", "terminalFocused": true},
-      "bindings": [{"key": "ctrl+k t", "command": "terminal.setTheme", "args": {"theme": "Builtin Dark"}}],
+      "bindings": [{"key": "ctrl+k t", "command": "workspace.setTheme", "args": {"theme": "Builtin Dark"}}],
       "keys": ["ctrl+k", "t"],
-      "expect": {"action": "terminal.setTheme", "args": {"theme": "Builtin Dark"}}
+      "expect": {"action": "workspace.setTheme", "args": {"theme": "Builtin Dark"}}
     },
     {
       "name": "A removal takes out the Ctrl-Tab default",

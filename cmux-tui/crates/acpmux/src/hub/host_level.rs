@@ -272,6 +272,11 @@ impl Hub {
         if !self.host_moves(session) {
             if self.pool_pressure_sleeps(session) {
                 super::pool_pressure::SHED_IDLE.min(idle)
+            } else if idle_on_load() && crate::gauges::host_overloaded() {
+                // An overloaded host (load at or over its cores) pauses its idle chats sooner:
+                // the same gate as ever (no turn, nothing queued or pending), so no turn is
+                // cut, and the next prompt, tool result or person wakes the chat.
+                super::idle_governor::period_for(self.next_event(session), idle).min(LOAD_IDLE)
             } else {
                 super::idle_governor::period_for(self.next_event(session), idle)
             }
@@ -289,6 +294,15 @@ impl Hub {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session.id.clone());
     }
+}
+
+/// The idle period while the host is overloaded (`gauges::host_overloaded`): an idle chat's
+/// harness and MCP servers exit after this long instead of the full idle period.
+pub(super) const LOAD_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// On by default; `ACPMUX_IDLE_ON_LOAD=off` (or `0`) restores the one fixed period.
+fn idle_on_load() -> bool {
+    !std::env::var("ACPMUX_IDLE_ON_LOAD").is_ok_and(|v| v == "off" || v == "0")
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

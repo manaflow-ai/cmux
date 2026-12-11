@@ -2,7 +2,7 @@
 // over a single WebSocket (no inbound port, no tunnel to set up before the first byte), hosts
 // agent harnesses with a warm pool, PTYs and exec, and streams everything back on that socket.
 
-import { installGithubWiring } from "./ext/github.ts";
+import { installGithubWiring, syncGithubEnv } from "./ext/github.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, rmdirSync } from "node:fs";
@@ -19,7 +19,7 @@ import { type Identity, ownsIdentity, watchBootFile, watchPausingMark, watchResu
 import { setControlIdentity } from "./identity.ts";
 import { modelDirect } from "./model-direct.ts";
 import { startModelProxy } from "./model-proxy.ts";
-import { termCwd } from "./term-cwd.ts";
+import { resolveTermCwd } from "./term-cwd.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -118,29 +118,51 @@ function endSession(sessionId: string) {
 }
 type TermOpen = Extract<ToMachine, { op: "term.open" }>;
 // `closing`: hung up, not gone yet. `again`: asked for once more meanwhile, so a new shell follows the old one.
-const terms = new Map<string, { proc: ReturnType<typeof Bun.spawn>; closing?: boolean; again?: TermOpen }>();
+type TermEntry = {
+  proc?: ReturnType<typeof Bun.spawn>;
+  closing?: boolean;
+  again?: TermOpen;
+  pendingInput?: Buffer[];
+  pendingResize?: { cols: number; rows: number };
+};
+const terms = new Map<string, TermEntry>();
 /** How long after a link comes up the terminals still running are named to the control plane (term.have). */
 const TERM_HAVE_MS = Number(process.env.CLOUD_TS_TERM_HAVE_MS ?? 30_000);
 /** A shell that outlives its hangup by this long is killed. */
 const TERM_KILL_MS = 3000;
 function openTerm(m: TermOpen) {
-  const shell = process.env.SHELL ?? "/bin/sh";
-  const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
-    cwd: termCwd(home, [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd]),
-    env: { ...process.env, TERM: "xterm-256color" },
-    terminal: {
-      cols: m.cols,
-      rows: m.rows,
-      data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
-    },
-  });
-  const t: { proc: typeof proc; closing?: boolean; again?: TermOpen } = { proc };
+  const t: TermEntry = { pendingInput: [] };
   terms.set(m.termId, t);
-  void proc.exited.then((code) => {
-    terms.delete(m.termId);
-    // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
-    if (t.again) return openTerm(t.again);
-    send({ op: "term.exit", termId: m.termId, code });
+  const candidates = [m.sessionId ? sessions.get(m.sessionId)?.cwd : undefined, m.sessionId ? index[m.sessionId]?.cwd : undefined, m.cwd];
+  void resolveTermCwd(home, candidates).then((cwd) => {
+    if (terms.get(m.termId) !== t) return;
+    if (t.closing) {
+      terms.delete(m.termId);
+      if (t.again) return openTerm(t.again);
+      return send({ op: "term.exit", termId: m.termId, code: 0 });
+    }
+    const shell = process.env.SHELL ?? "/bin/sh";
+    const size = t.pendingResize ?? { cols: m.cols, rows: m.rows };
+    const proc = Bun.spawn(m.cmd ?? [shell, "-l"], {
+      cwd,
+      env: { ...process.env, TERM: "xterm-256color" },
+      terminal: {
+        cols: size.cols,
+        rows: size.rows,
+        data: (_t, d) => send({ op: "term.data", termId: m.termId, data: Buffer.from(d).toString("base64") }),
+      },
+    });
+    t.proc = proc;
+    const queued = t.pendingInput ?? [];
+    t.pendingInput = undefined;
+    t.pendingResize = undefined;
+    for (const d of queued) proc.terminal?.write(d);
+    void proc.exited.then((code) => {
+      terms.delete(m.termId);
+      // Closed and opened again under the same id (its client's socket died and came back): the new shell, no exit.
+      if (t.again) return openTerm(t.again);
+      send({ op: "term.exit", termId: m.termId, code });
+    });
   });
 }
 
@@ -219,9 +241,24 @@ const LINK_SILENT_MS = Number(process.env.CLOUD_TS_LINK_SILENT_MS ?? 50_000);
 let gen = 0; // bumped on every rebind, park and forced redial, so an older socket stops retrying
 let parked = false; // link closed on purpose before a pause; a resume or a boot-file write reopens it
 let parkedTicks = 0;
+// Parked means a pause is next, so the resume is the next thing to see: look every 40 ms, not every 250 ms (up to a
+// quarter second of every wake was this tick). A frozen VM runs no timers, so the shorter tick costs nothing asleep.
+const PARKED_TICK_MS = 40;
 let retry: Timer | null = null;
 let boundRaw = "";
 let connecting = false; // a dial is in flight (attempts open, no hello yet)
+// When this agent last dialed or said hello, on both clocks: a frozen VM's monotonic clock stops and its wall clock
+// may not jump, so a link is new only when both say so.
+let linkWall = 0;
+let linkMono = -Infinity;
+const linkTouched = () => {
+  linkWall = Date.now();
+  linkMono = performance.now();
+};
+// A boot-file rewrite of the same identity comes only after a resume (the host's bind). A link or dial newer than
+// this is the resume's own (the clock check dialed already) and is kept; an older one is from before the pause.
+const REWRITE_FRESH_MS = Number(process.env.CLOUD_TS_REWRITE_FRESH_MS ?? 5_000);
+const linkFresh = () => Date.now() - linkWall < REWRITE_FRESH_MS && performance.now() - linkMono < REWRITE_FRESH_MS;
 const dbg = (s: string) => {
   if (process.env.CLOUD_TS_DEBUG) process.stderr.write(`[machine ${new Date().toISOString().slice(11, 23)}] ${s}\n`);
 };
@@ -235,8 +272,11 @@ function dial(verify: Promise<boolean> = Promise.resolve(true)) {
   ws = null;
   old?.close();
   backoff = 50;
+  const wasParked = parked;
   parked = false;
+  if (wasParked) for (const e of MACHINE_EXTS) e.unpark?.();
   connecting = true;
+  linkTouched();
   connect(g, verify, HEDGE_MS);
 }
 
@@ -300,6 +340,7 @@ function connect(g: number, verify: Promise<boolean> = Promise.resolve(true), st
         } satisfies FromMachine),
       );
       connecting = false;
+      linkTouched();
       dbg("hello sent");
       // Shells from before this link may have lost their holder with the old one (a control plane that started
       // again knows none of them). Named once clients have had time to open theirs again; the rest are closed.
@@ -350,6 +391,7 @@ function park() {
   const old = ws;
   ws = null;
   old?.close();
+  for (const e of MACHINE_EXTS) e.park?.();
 }
 
 /** The host check, started after the caller has opened its sockets (the probe forks). */
@@ -365,7 +407,10 @@ function bind(next: Identity) {
   if (key === boundRaw) {
     // The host rewrites the file after a resume too short for the clock check to see.
     if (parked) modelProxy?.woke();
-    if (parked || (!ws && !connecting)) dial();
+    // A link (or a dial) from before the pause is dead without a close: the control plane dropped it while this VM
+    // was frozen, and nothing here learns that until LINK_SILENT_MS or a clock jump the guest may never see. Kept, the
+    // resume waited for that timeout before it linked. Dial now unless the link is the resume's own.
+    if (parked || (!ws && !connecting) || !linkFresh()) dial();
     return;
   }
   // Dial at once; whether the file is this host's is checked while the socket connects (a
@@ -388,6 +433,8 @@ function bind(next: Identity) {
       process.env[k] = v;
       envChanged = true;
     }
+    // Re-sync GitHub PlatformEdge loopback proxy wiring once late boot.json env arrives.
+    if (envChanged) syncGithubEnv();
     // Harnesses warmed before the identity arrived lack its env: replace them, off the dial path.
     if (envChanged) for (const k of ACP_KINDS) acpHosts[k].shutdown();
     for (const [k, n] of next.warm === undefined ? warmTargets : parseWarm(next.warm)) hosts[k]?.fill(n);
@@ -556,18 +603,31 @@ async function handle(m: ToMachine) {
       if (!had) openTerm(m);
       return;
     }
-    case "term.input":
-      return terms.get(m.termId)?.proc.terminal?.write(Buffer.from(m.data, "base64"));
-    case "term.resize":
-      return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
+    case "term.input": {
+      const t = terms.get(m.termId);
+      if (!t) return;
+      const d = Buffer.from(m.data, "base64");
+      if (t.proc) t.proc.terminal?.write(d);
+      else t.pendingInput?.push(d);
+      return;
+    }
+    case "term.resize": {
+      const t = terms.get(m.termId);
+      if (!t) return;
+      if (t.proc) t.proc.terminal?.resize(m.cols, m.rows);
+      else t.pendingResize = { cols: m.cols, rows: m.rows };
+      return;
+    }
     case "term.close":
     {
       // The hangup a closed terminal sends: an interactive shell ignores SIGTERM, and stayed on the machine for good.
       const t = terms.get(m.termId);
       if (!t || t.closing) return;
       t.closing = true;
-      t.proc.kill("SIGHUP");
-      setTimeout(() => terms.get(m.termId) === t && t.proc.kill("SIGKILL"), TERM_KILL_MS).unref?.();
+      if (!t.proc) return;
+      const proc = t.proc;
+      proc.kill("SIGHUP");
+      setTimeout(() => terms.get(m.termId) === t && proc.kill("SIGKILL"), TERM_KILL_MS).unref?.();
       return;
     }
     case "ext": {
@@ -597,12 +657,18 @@ function must(k: string): string {
   return v;
 }
 
+let stopping = false;
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
+    if (stopping) return;
+    stopping = true;
     for (const h of Object.values(hosts)) h.shutdown();
-    for (const e of MACHINE_EXTS) e.shutdown?.();
     for (const s of sessions.values()) s.close();
-    process.exit(0);
+    // Wait briefly so extensions can finish async cleanup (e.g. unmounting both overlay and lower NFSv4 mounts)
+    // before exiting, while bounding shutdown time so a wedged command cannot keep the service alive.
+    const cap = setTimeout(() => process.exit(0), 3000);
+    (cap as { unref?: () => void }).unref?.();
+    void Promise.allSettled(MACHINE_EXTS.map((e) => e.shutdown?.())).finally(() => process.exit(0));
   });
 
 writePidFile();
@@ -625,6 +691,7 @@ if (bootFile) {
       modelProxy?.woke();
       if (id) dial(soon(id));
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 } else {
   dial();
@@ -636,6 +703,7 @@ if (bootFile) {
       dbg(`resume gap ${Math.round(gap)} ms`);
       dial();
     },
+    () => (parked ? PARKED_TICK_MS : 250),
   );
 }
 // A parked machine that is never paused redials after 30 s. A link to a control plane that

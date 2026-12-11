@@ -19,10 +19,7 @@ extension SidebarPriorityFeed {
                                    if let services { SidebarPriorityRowActions.perform(action, in: services.registry) }
                                },
                                toggleShown: { [weak services] in _ = services?.registry.perform(Self.toggleAction, invocation: ActionInvocation(origin: .user)) },
-                               openedSessions: { [weak services] in
-                                   guard let tabs = services?.agentTabs else { return [] }
-                                   return Set(tabs.listTabsScoped().compactMap { tabs.sessions[tabs.tabKey($0.key, machine: $0.machine)] ?? $0.record.session })
-                               },
+                               isOpened: { AgentPriorityChats.app.openedSessions.contains($0) },
                                openSession: { [weak services] id in if let services { Self.open(session: id, services: services) } }),
                   chats: .app)
     }
@@ -53,7 +50,10 @@ extension SidebarPriorityFeed {
             try AppearanceHandlers.requireUnmanaged(SidebarPriorityViewSetting.shownPath, context)
             context.writeSetting("toggle priority view", SidebarPriorityViewSetting.shownPath, .bool(!preferences().priorityViewShown))
         }
-        let machines = context.services.machines
+        let machines = context.services.machines, services = context.services
+        // The Priority view's open sessions, by session (one observation per tab, never a walk of every tab): a tab's page's session, else its record's.
+        AgentPriorityChats.app.openedSessions.follow(tabs: { [weak machines] in machines?.daemons.flatMap(\.store.liveTabs) ?? [] }) { [weak services] tab in
+            tab.agentSession.flatMap { record in services.flatMap { $0.agentTabs.sessions[$0.agentTabs.tabKey(tab.id, machine: $0.machines.daemon(forTab: tab).machineID)] ?? record.session } } }
         AgentPriorityChats.app.machines = .init(remote: { [weak machines] in machines?.priorityMachines ?? [] },
                                                 peer: { [weak machines] in machines?.machineName(peer: $0) },
                                                 local: { nil }) // This Mac's rows gain its name with `sidebar.showLocalMachine` (#22763).

@@ -87,10 +87,36 @@ class CompareTest(unittest.TestCase):
         self.assertEqual(shadow.LANDED_HEAD_ACTIONS, ("synchronize", "closed"))
 
 
+# Pull request workflows that start themselves on purpose and never join the plan, each with the reason. This
+# list only shrinks (test_the_deliberate_exceptions_only_shrink): a workflow leaves it when its reason no longer holds.
+DELIBERATELY_OUTSIDE = {
+    # #75813: it lints pr-router.yml itself. A pr-router.yml GitHub cannot parse starts no pr-router run, so a
+    # callee of pr-router.yml would go silent exactly when it is needed; it must start without the router.
+    "workflow-file-lint.yml": "#75813",
+    # #75390: every test file a pull request changes runs on it, or this check fails naming it. It is a required
+    # check that docs-only-fallback.yml also starts, so it is the backstop for the plan's own selection and does
+    # not depend on the plan job choosing it (#75813's reasoning: a check of the router does not run under it).
+    "changed-tests.yml": "#75390",
+}
+DELIBERATELY_OUTSIDE_MAX = 2  # only goes down
+
+
 class RatchetTest(unittest.TestCase):
+    def test_the_deliberate_exceptions_only_shrink(self):
+        self.assertLessEqual(len(DELIBERATELY_OUTSIDE), DELIBERATELY_OUTSIDE_MAX,
+                             "DELIBERATELY_OUTSIDE only shrinks: make the new workflow a pr-router.yml callee")
+        now = set(shadow.own_starts())
+        gone = sorted(set(DELIBERATELY_OUTSIDE) - now)
+        self.assertFalse(gone, f"{gone} no longer start themselves: remove them from DELIBERATELY_OUTSIDE and lower "
+                               "DELIBERATELY_OUTSIDE_MAX")
+        listed = set(json.loads((ROOT / "scripts/ci/pr_plan_outside.json").read_text(encoding="utf-8"))["outside"])
+        self.assertFalse(set(DELIBERATELY_OUTSIDE) & listed,
+                         "a deliberate exception is not a workflow waiting to join the plan: keep it out of "
+                         "pr_plan_outside.json")
+
     def test_the_workflows_outside_the_plan_only_shrink(self):
         listed = set(json.loads((ROOT / "scripts/ci/pr_plan_outside.json").read_text(encoding="utf-8"))["outside"])
-        now = set(shadow.own_starts())
+        now = set(shadow.own_starts()) - set(DELIBERATELY_OUTSIDE)
         new = sorted(now - listed)
         self.assertFalse(new, f"{new} start themselves on feat-cmux-next pull requests: add each to "
                               "scripts/ci/pr_router.json as a callee of pr-router.yml (a workflow_call trigger, no "

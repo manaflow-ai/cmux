@@ -79,6 +79,7 @@ extension TabDragSession {
         if case .window(let id, _) = drag.workspaceOutcome, services.windows.crossesKinds(ids, to: id) {
             drag.workspaceOutcome = .cancel
         }
+        drag.haptics.update(TabDragHapticSlot(drag.workspaceOutcome))
         if case .window(_, .window) = drag.workspaceOutcome, highlight == nil {
             highlight = controller?.window?.frame
         } else if case .window(_, .beside(let edge)) = drag.workspaceOutcome { highlight = controller?.besideHighlight(edge, at: point) ?? highlight }

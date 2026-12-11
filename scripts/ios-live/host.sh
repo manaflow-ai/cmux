@@ -92,7 +92,22 @@ set -euo pipefail
 # its app. The supervisor brings every free slot of the host up at the tip from the cache (fill_tick), so each slot's
 # iPhone runs the tip whether or not anyone took it. A swap still builds in the slot's own DerivedData; the warm keeper
 # keeps the first slots' DerivedData at the tip (state.json dd_base), and a take prefers such a slot.
-base_root="${IOS_LIVE_ROOT:-$HOME/ios-live}"
+# On a Mac with a separate work volume (AWS Macs: /Volumes/ephemeral0, 1.7 TB, beside a 500 GB boot volume), a new
+# host's root goes there and ~/ios-live becomes a link to it, so every path that names ~/ios-live (the client's
+# ~/ios-live/bin/SHA/host.sh, the launchd plists' IOS_LIVE_ROOT) still works and df reads the work volume.
+# 2026-12-10: aws-m4pro-7's ~/ios-live held 207 GB (pairs 65, slots 141) on its boot volume at 12 GiB free, while
+# ephemeral0 had 345 GiB free; the disk cap held all three slots and the fleet worker declined every display step
+# on boot-volume disk. An existing ~/ios-live (a directory or a link) is kept as it is.
+# IOS_LIVE_WORK_VOLUME_DIRS: the candidates, the first writable one wins (empty: always ~/ios-live in place).
+ios_live_home_root() {
+  local d
+  if [[ -e "$HOME/ios-live" || -L "$HOME/ios-live" ]]; then echo "$HOME/ios-live"; return; fi
+  for d in ${IOS_LIVE_WORK_VOLUME_DIRS-/Volumes/ephemeral0/ios-live /Volumes/ephemeral0/cmux-ci/ios-live}; do
+    if mkdir -p "$d" 2>/dev/null && [[ -w "$d" ]] && ln -s "$d" "$HOME/ios-live" 2>/dev/null; then break; fi
+  done
+  echo "$HOME/ios-live"
+}
+base_root="${IOS_LIVE_ROOT:-$(ios_live_home_root)}"
 slot="${IOS_LIVE_SLOT:-}"
 person="${IOS_LIVE_PERSON:-}"
 pair="${IOS_LIVE_PAIR:-}"
@@ -191,6 +206,20 @@ below_floor() {
 # floor_refuse WHAT: say so and exit 3. On stdout, the channel the client reads a result from (the lane-gh broker relay
 # may drop stderr): the client prints the line on its stderr, once per host, in place of "every slot is held".
 floor_refuse() { echo "ios-live: $(hostname -s): Data $data_free GiB free, under the $min_free GiB floor; $1"; exit 3; }
+# member_host: this Mac holds a build controller member's secrets (its install directory below). Such a Mac runs only
+# trusted signing work, and an ios-live slot builds and runs any agent's patch, so it takes no new slot, no test run and
+# no warm build, whatever host list names it. IOS_LIVE_MEMBER_DIR names the directory (tests); only the directory's
+# existence is checked, which a non-root user can see.
+member_dir="${IOS_LIVE_MEMBER_DIR:-/Library/Application Support/cmux-controller-member}"
+# IOS_LIVE_ROOT/no-slots: a host its operator took out of ios-live (it runs other work that needs its memory) is refused
+# the same way, with no root access needed to mark it, whatever host list still names it; a pool take moves on.
+no_slots_marker="$base_root/no-slots"
+member_host() { [[ -n "$member_dir" && -d "$member_dir" ]] || [[ -e "$no_slots_marker" ]]; }
+member_why() {
+  if [[ -e "$no_slots_marker" ]]; then echo "this host takes no ios-live work ($no_slots_marker)"
+  else echo "a build controller member holds its secrets here"; fi
+}
+member_refuse() { echo "ios-live: $(hostname -s): signing_only: $(member_why); $1"; exit 3; }
 
 # A test run's end (test-start, _test-run, test-status). aws-m4pro-1, 2026-12-04: its Data volume reached 0 bytes free,
 # the run's test-src fetch failed ("Unable to create temporary file .../tmp_pack_XXXXXX: No space left on device"), the
@@ -1221,7 +1250,7 @@ sim_create() {
     rm -f "$err"; die "simctl create $* failed (above)"
   fi
   rm -f "$err"
-  echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2
+  ( trap '' PIPE; echo "ios-live: $(date -u +%FT%TZ) simctl create: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and creating again" >&2 ) || true
   launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
   sleep 2
   simctl create "$@"
@@ -1272,7 +1301,7 @@ ensure_device() {
   if [[ -n "$model" ]]; then
     simctl delete unavailable >/dev/null 2>&1 || true  # this set only (simctl is --set "$sims")
     pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"
-    IFS=$'\t' read -r runtime dtype what <<<"$pick"
+    IFS=$'\t' read -r runtime dtype what < <(printf '%s\n' "$pick")
   fi
   # Every available device of this name, booted first: a runtime that comes back brings its old phone back beside the
   # one made while it was gone (cmux29 pair 1, 2026-12-07: CE16510A on iOS 27.2 again next to 1D4DD6FB on 27.0).
@@ -1284,7 +1313,7 @@ found = [(d.get("state") != "Booted", rt, d) for rt, devs in json.load(sys.stdin
 for _, rt, d in sorted(found, key=lambda f: f[0]):
     print("\x1f".join([d["udid"], rt, d.get("deviceTypeIdentifier", ""), d.get("state", "")]))' "$device_name")" \
     || die "simctl list devices failed; $device_name left as it is"
-  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done <<<"$rows"
+  while IFS=$'\x1f' read -r u rt ty st; do [[ -n "$u" ]] && mine+=("$u"$'\t'"$rt"$'\t'"$ty"); done < <(printf '%s\n' "$rows")
   udid=""
   if [[ -z "$model" ]]; then
     [[ ${#mine[@]} -eq 0 ]] || udid="${mine[0]%%$'\t'*}"
@@ -1292,7 +1321,7 @@ for _, rt, d in sorted(found, key=lambda f: f[0]):
     # The first that is device_pick's model on its runtime stays; every other of this name goes.
     for u in ${mine[@]+"${mine[@]}"}; do
       if [[ -z "$keep" && "${u#*$'\t'}" == "$runtime"$'\t'"$dtype" ]]; then keep="${u%%$'\t'*}"; continue; fi
-      IFS=$'\t' read -r u rt ty <<<"$u"
+      IFS=$'\t' read -r u rt ty < <(printf '%s\n' "$u")
       echo "ios-live: $device_name ($u) is ${ty##*.} on ${rt##*.}; deleting it for $what" >&2
       simctl shutdown "$u" >/dev/null 2>&1 || true
       simctl delete "$u" || die "could not delete $device_name ($u)"
@@ -1301,7 +1330,7 @@ for _, rt, d in sorted(found, key=lambda f: f[0]):
   fi
   if [[ -z "$udid" ]]; then
     [[ -n "$pick" ]] || { pick="$(device_pick)" || die "no iOS simulator runtime on this host (xcodebuild -downloadPlatform iOS)"; }
-    IFS=$'\t' read -r runtime dtype what <<<"$pick"
+    IFS=$'\t' read -r runtime dtype what < <(printf '%s\n' "$pick")
     udid="$(sim_create "$device_name" "$dtype" "$runtime")"
     echo "ios-live: made $device_name ($udid): $what" >&2
     [[ -z "$pooled" ]] || slim_device
@@ -1525,7 +1554,7 @@ app_running() {
     app_unknown="no app process, and the device's launchctl list $( ((rc == 124)) && echo "timed out after 20 s" || echo "failed (exit $rc)")"
     return 2
   fi
-  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' <<<"$listing"
+  awk -v b="UIKitApplication:$bundle_id" 'index($3, b) == 1 && $1 ~ /^[0-9]+$/ { f = 1 } END { exit !f }' < <(printf '%s\n' "$listing")
 }
 # device_tree: "PID RSS_KB" of this device's launchd_sim and everything under it (every process the
 # device runs). Matched by the device's UDID in launchd_sim's arguments, so never another device's.
@@ -1683,7 +1712,10 @@ else: print("held")' "$d/lease/owner.json" "$cap_owner" 2>/dev/null || echo free
 #     (cmux-next-ios/rust/target, which every build since the FFI cache removes anyway), then pair-e2e's kept Mac
 #     DerivedData (test-dd/mac-dd, ~14 GiB, cmux-next-ios-sim.sh), the test tree's host-side cargo target
 #     (test-src/cmux-tui/target), then test-dd. Only in a slot that is free (or the cap's own hold) and whose drive and test locks it
-#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build.
+#     takes, so no build or run is using it. Never a held slot, a pair, a person slot, a checkout or a running app's build;
+#   - a slot the cap has held for a day (parked: nobody can take it) gives up the rest first: its app and test DerivedData
+#     (dd, test-dd) and its checkouts (test-src, src), which no other phase takes, so slots held for days kept them
+#     (2026-12-08). A cold take checks it out again.
 # IOS_LIVE_MIN_FREE_GIB=0 turns the cap off with the floor; IOS_LIVE_SUPERVISE=0 leaves the holds and trims off.
 disk_py() {  # disk_py room | cap | trim
   python3 -I -c '
@@ -1695,6 +1727,7 @@ now = time.time()
 # A hold outlives a supervise pass: one app relaunch held a pass for 38 min on cmux11s-mac-mini (2026-12-04), and a
 # 10 min hold lapsed meanwhile. It is renewed once under 90 min is left, and released as soon as there is room.
 PENDING_S, HOLD_S, RENEW_S, RUN_AGE_S = 90 * 60, 2 * 3600, 90 * 60, 2 * 3600
+PARKED_S = 24 * 3600  # a cap hold this old: the slot is parked, its checkouts and DerivedData only take room
 stamp = lambda: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 def free_gib():  # df -g as below_floor reads it; None when it says nothing readable (no floor, no cap)
     try:
@@ -1840,9 +1873,15 @@ def builds(i, s):  # the kept Mac DerivedData of pair-e2e (only a rerun of its t
         cur = holder(i)  # a take since in_slot looked (its up and test runs wait for the locks held here) keeps the rest
         if done() or (cur and cur.get("owner") != cap): return
         remove(i, os.path.join(s, rel), rel)
+def parked(i, s):  # a slot the cap has held PARKED_S: nobody can take it, so nothing in it is warm for anyone
+    cur = holder(i)
+    if not cur or cur.get("owner") != cap or now - cur.get("since", now) < PARKED_S: return
+    for rel in ("dd", "test-dd", "test-src", "src"):
+        if done(): return
+        remove(i, os.path.join(s, rel), "%s (parked %.0f h)" % (rel, (now - cur.get("since", now)) / 3600))
 f0 = free_gib()
 say("start: Data %s GiB free, under the %d GiB mark (the %d GiB floor and one %d GiB cold slot)" % (f0, mark, floor, cold))
-for phase in (old_runs, leftovers, builds):
+for phase in (old_runs, parked, leftovers, builds):
     for i in sorted(slot_nums(), reverse=True):
         if done(): break
         in_slot(i, phase)
@@ -1960,6 +1999,7 @@ warm_tick() {
   local want="${IOS_LIVE_WARM_SLOTS:-$(host_conf warm_slots)}" every="${IOS_LIVE_WARM_EVERY:-$(host_conf warm_every)}" stamp="$base_root/logs/warm.stamp" n d tip base room
   want="${want:-1}"; every="${every:-1800}"
   [[ "$want" =~ ^[0-9]+$ && "$want" -gt 0 && "$every" =~ ^[0-9]+$ ]] || return 0
+  ! member_host || return 0  # no build beside a controller member's secrets (member_host)
   # Only a host that serves slots (an agent took one here), never a person-only or test host.
   [[ "${IOS_LIVE_SUPERVISE:-1}" != 0 && -d "$base_root/slots" ]] || return 0
   local asked="warm_slots=$want warm_every=$every"
@@ -2077,7 +2117,7 @@ plist_label=com.cmux.ios-live.supervise
 # disk trim removes pair-e2e's kept Mac DerivedData (test-dd/mac-dd) first.
 # 11: app_running reads the app from the host's process list (by the device's UDID in its path), asks the device's
 # launchctl only when that shows none, and a listing that times out skips the pass instead of relaunching a live app.
-supervisor_version=11
+supervisor_version=12
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -2191,6 +2231,8 @@ min_free_gib=$IOS_LIVE_MIN_FREE_GIB"
     if [[ "$(cat "$base_root/host.conf" 2>/dev/null)" != "$conf" ]]; then
       printf '%s\n' "$conf" >"$base_root/host.conf.tmp" && mv "$base_root/host.conf.tmp" "$base_root/host.conf"
     fi
+    # A controller member's Mac (member_host) takes no slot at all, not even a renewal: nothing untrusted runs there.
+    ! member_host || member_refuse "no slot here"
     # Under the Data floor only your own slot renews; a new holder is turned away (exit 3, as "every slot is held").
     if below_floor; then
       rc=0; slots_py take "${1:?slot-take OWNER [MIN] [built]}" "${2:-20}" own || rc=$?
@@ -2330,6 +2372,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     # A run grows test-src and test-dd; under the Data floor it would fill the volume (cmux10s-mac-mini, 2026-12-04: a
     # UI test's app install found no space and xcodebuild retried it for 58 min, no test run).
     ! below_floor || floor_refuse "no test run here"
+    ! member_host || member_refuse "no test run here"
     # The device (test_device unless the run names one), said before the id: the client prints it first.
     dev=""
     for a in ${args[@]+"${args[@]}"}; do case "$a" in device=*) dev="${a#device=}" ;; appstore=*) dev=appstore ;; esac; done

@@ -327,3 +327,37 @@ fn pieces_are_the_web_bundle_outputs() {
         assert!(output.contains(name), "{name} names {output}");
     }
 }
+
+#[test]
+fn an_expired_switch_file_is_refused() {
+    let pair = pair(7);
+    let keys = keys(&pair);
+    let mut payload = file(4, json!({"pages": {"serve": "bundled"}}), json!([]));
+    payload["expires_at"] = json!(1_795_350_000u64);
+    let body = envelope(&pair, &payload);
+    // Unexpired at now < expires_at: accepted.
+    let fresh = evaluate_with(
+        &json!({"envelope": body, "channel": "every-merge", "floor": 0, "active": A,
+                "kept": [], "now": 1_795_349_999u64}),
+        &keys,
+    );
+    assert_eq!(fresh["taken"], true, "{fresh}");
+    // Expired at now >= expires_at: refused.
+    let expired = evaluate_with(
+        &json!({"envelope": body, "channel": "every-merge", "floor": 0, "active": A,
+                "kept": [], "now": 1_795_350_000u64}),
+        &keys,
+    );
+    assert_eq!(expired["taken"], false, "{expired}");
+    assert_eq!(expired["refusal"]["code"], "expired", "{expired}");
+    // expires_at before published_at: malformed.
+    let mut backwards = file(5, json!({}), json!([]));
+    backwards["expires_at"] = json!(1_795_339_999u64);
+    let bad = evaluate_with(
+        &json!({"envelope": envelope(&pair, &backwards), "channel": "every-merge", "floor": 0,
+                "active": A, "kept": [], "now": 1_795_339_000u64}),
+        &keys,
+    );
+    assert_eq!(bad["taken"], false, "{bad}");
+    assert_eq!(bad["refusal"]["code"], "malformed", "{bad}");
+}
