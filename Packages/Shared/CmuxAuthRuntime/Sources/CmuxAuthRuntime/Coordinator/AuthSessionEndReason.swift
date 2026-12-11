@@ -15,7 +15,7 @@ public enum AuthSessionEndReason: String, Equatable, Sendable {
     public var endedBySelf: Bool { self != .signedOut }
 }
 
-#if DEBUG || CMUX_BENCH_HOOKS
+#if DEBUG || CMUX_BENCH_HOOKS || CMUX_DEV_AUTH
 extension AuthCoordinator {
     /// Tagged DEV builds only (`debug.cloud.end_session`, the GUI proof of the "session expired"
     /// and offline notices): ends a live session the way the runtime does when it ends by itself
