@@ -87,11 +87,11 @@ EDITS = {
                  "<InQuietRow.Provider value={true}>{children}",
                  "<InQuietRow.Provider value={true}><span style={{flex: \"none\", marginInlineEnd: 6}}>GSW</span>{children}"),
     # Over the search field: Settings has no title since Lawrence 2026-11-23 ("remove settings header"). The anchor
-    # is the sidebar's own tag, not the search field's props, which change (onRest, 2026-12-02, left this anchor
-    # matching nothing).
+    # is the search field's tag name alone: its props change (onRest, 2026-12-02, left a props anchor matching
+    # nothing), and so do the sidebar's (data-searching, #74622, left `<aside className="sidebar">` matching nothing).
     "settings": ("webviews/src/pages/settings/components/SettingsApp.tsx",
-                 '<aside className="sidebar">',
-                 '<aside className="sidebar"><span>GSW</span>'),
+                 "<SearchField ",
+                 "<span>GSW</span><SearchField "),
 }
 # Where each edit's marker draws (its "GSW" span), read in the chat pages' DOM when warm run 0 drew nothing: the
 # marker absent means the save never re-rendered the component; present means it drew out of the watched region.
@@ -728,8 +728,8 @@ class Scenario:
             width, height, _, _ = GS.probe_video(movie)
             samples, times, sw, _ = GS.frames(movie, (0, 0, width, height))
             trigger = marks.get("trigger", 1.5)
-            before_idx = [i for i, t in enumerate(times) if trigger - 0.6 <= t <= trigger - 0.1] or [0]
-            before, end = samples[before_idx[-1]], samples[max(0, len(samples) - 4)]
+            before_i, end_i, _ = GS.before_end(times, trigger)  # the same frames analyze_region compares
+            before, end = samples[before_i], samples[end_i]
             where = GS.changed_samples(before, end)
         except (OSError, ValueError, IndexError, subprocess.SubprocessError, SystemExit) as error:
             return f"the window film was not read: {str(error)[:200]}"

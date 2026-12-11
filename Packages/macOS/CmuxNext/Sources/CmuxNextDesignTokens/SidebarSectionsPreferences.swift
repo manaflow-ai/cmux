@@ -149,19 +149,19 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
-    /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
-    /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person
-    /// (a permission or a question) and one the person opened (selected); the parent chat lists them all.
-    public var showAgentSessions = false
+    /// the row of the session that started it. On by default: an explicit opt-out keeps them in the parent chat's
+    /// list, except one that waits on the person (a permission or a question) and one the person opened (selected).
+    public var showAgentSessions = true
     /// `sidebar.showColors`: the sidebar draws workspace and group colors. Off draws none (a
     /// workspace's swatch goes, its symbol or emoji stays; a group draws as one with no color)
     /// and keeps every stored color (Lawrence 2026-10-22: "need to be able to remove all
     /// workspace colors"). On by default.
     public var showColors = true
-    /// `workspaceColors.indicatorStyle` (#25653): a workspace's color as its row's dot, a leading
-    /// rail (the default, as in classic: Lawrence 2026-11-09, "red dot on left feels weird") or the
-    /// whole row's fill. `showColors` off draws none of them.
-    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .leftRail
+    /// `workspaceColors.indicatorStyle` (#25653): a workspace's color as a glass tint of its row (the
+    /// default since 2026-12-05, Lawrence's pick in #75022), its row's dot, a leading rail (classic's
+    /// look; Lawrence 2026-11-09, "red dot on left feels weird") or the whole row's fill. `showColors`
+    /// off draws none of them.
+    public var workspaceColorIndicator: WorkspaceColorIndicatorStyle = .glass
     /// `sidebar.showLocalMachine`: with more than one machine listed, this Mac's workspace rows
     /// carry its machine mark too. Off by default (Leo 2026-10-20): only another machine's rows
     /// are marked, since that is the news; this Mac is where a row runs unless it says otherwise.

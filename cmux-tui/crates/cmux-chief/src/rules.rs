@@ -199,13 +199,31 @@ pub fn wakes_as(
     mentioned || message.reply_to.as_ref().is_some_and(|r| is_mux_message(&r.message_id))
 }
 
-/// The plain text of a message (text parts joined by newlines).
+/// The plain text of a message: its text parts and the URL of each link
+/// card, in part order, joined by newlines. A link card's URL is not in
+/// any text part (Home and the line rule move it into the card), so
+/// without it a link-only message read as empty and never reached the
+/// Chief, and "<link>" then "fix this" read as just "fix this".
 pub fn message_text(message: &Message) -> String {
+    let texts: Vec<&str> = message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
     message
         .parts
         .iter()
         .filter_map(|part| match part {
             Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
+            // A URL a text part already carries is not repeated.
+            Part::LinkPreview { url, .. }
+                if !url.is_empty() && !texts.iter().any(|t| t.contains(url.as_str())) =>
+            {
+                Some(url.as_str())
+            }
             _ => None,
         })
         .collect::<Vec<_>>()

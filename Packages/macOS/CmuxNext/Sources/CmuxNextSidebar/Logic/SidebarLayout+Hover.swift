@@ -12,19 +12,22 @@ public import CoreGraphics
 /// never drops it between rows (#20315). The margin beside a row hovers nothing.
 /// Other rows (headers, empty sections, blocks) hover on their whole tile.
 extension SidebarLayout {
-    /// Main actor: `frame` is the list view's own `frame(for:)`.
+    /// Main actor: `frame` is the list view's own `frame(for:)`; `horizontalInset`
+    /// trims the hit shape to the fill the row actually draws. The trailing margin
+    /// is intentionally outside the hit shape because it contains no row controls.
     @MainActor func hoverRow(
         at point: CGPoint, current: SidebarRowKey?, frame: (SidebarRow) -> CGRect,
-        cornerRadius: CGFloat, inset: CGFloat
+        cornerRadius: CGFloat, inset: CGFloat, horizontalInset: CGFloat = 0
     ) -> SidebarRow? {
         if let row = row(at: point.y) {
             guard row.key.hasHoverPill else { return row }
-            if Self.pill(frame(row), inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
+            let fill = frame(row).insetBy(dx: max(0, horizontalInset), dy: 0)
+            if Self.pill(fill, inset: inset, cornerRadius: cornerRadius, contains: point) { return row }
             // A pointer moving off the hovered row onto another row's fill: that row, at once.
-            if let current, current != row.key, frame(row).contains(point) { return row }
+            if let current, current != row.key, fill.contains(point) { return row }
         }
         guard let current, let held = row(for: current), held.key.hasHoverPill else { return nil }
-        let band = frame(held)
+        let band = frame(held).insetBy(dx: max(0, horizontalInset), dy: 0)
         let reach = rowSpacing + inset
         guard point.x >= band.minX, point.x < band.maxX,
               point.y >= band.minY - reach, point.y < band.maxY + reach else { return nil }
@@ -51,5 +54,32 @@ extension SidebarRowKey {
         case .workspace: true
         default: false
         }
+    }
+}
+
+nonisolated extension SidebarLayout {
+    /// Row whose hit area contains `y`, or nil in padding, a section or
+    /// group gap, or the drop gap. A row's hit area is its frame plus half
+    /// the `rowSpacing` to a neighbor on each side, so consecutive rows'
+    /// hit areas meet; the pill stays inset in the frame.
+    public func row(at y: CGFloat) -> SidebarRow? {
+        guard let i = lastIndex(startingAtOrBefore: y) else { return nil }
+        if y < rows[i].maxY { return rows[i] }
+        guard i + 1 < rows.count else { return nil }
+        let gap = rows[i + 1].y - rows[i].maxY
+        guard gap > 0, gap <= rowSpacing else { return nil }
+        return y < rows[i].maxY + gap / 2 ? rows[i] : rows[i + 1]
+    }
+
+    /// Index of the last row whose top is at or above `y` (rows are sorted
+    /// by y). Binary search keeps hit testing O(log n).
+    func lastIndex(startingAtOrBefore y: CGFloat) -> Int? {
+        var low = 0
+        var high = rows.count
+        while low < high {
+            let mid = (low + high) / 2
+            if rows[mid].y <= y { low = mid + 1 } else { high = mid }
+        }
+        return low == 0 ? nil : low - 1
     }
 }

@@ -75,6 +75,27 @@ import Testing
         #expect(standard.fittingMenuSize().height == MenuMetrics.highlightInset * 2 + GlassMenuMaterial.rowHeight * 2 + GlassMenuListView.separatorHeight)
     }
 
+    @Test func standardAndCustomLooksKeepRowHighlightConcentricWithPanel() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Default", action: nil, keyEquivalent: "")
+        let glassMenu = GlassMenu(menu: menu)
+        glassMenu.applyLook(.standard)
+        glassMenu.list.load(GlassMenuRow.rows(of: menu))
+        let standardOuter = GlassMenuMaterial.menuCornerRadius
+        #expect(glassMenu.surface.cornerRadius == standardOuter)
+        let standardRow = glassMenu.list.view(at: 0) as? PopupRowView
+        #expect(standardRow?.rowLayout.fillRadius == Metrics.cornerRadius(nestedIn: standardOuter, inset: MenuMetrics.highlightInset))
+
+        var custom = MenuLook()
+        custom.cornerRadius = 14
+        custom.padding = 6
+        glassMenu.applyLook(custom)
+        glassMenu.list.load(GlassMenuRow.rows(of: menu))
+        #expect(glassMenu.surface.cornerRadius == 14)
+        let customRow = glassMenu.list.view(at: 0) as? PopupRowView
+        #expect(customRow?.rowLayout.fillRadius == Metrics.cornerRadius(nestedIn: 14, inset: 6))
+    }
+
     @Test func aFlushSubmenuMeetsTheMenuEdgeAndItsRow() {
         let card = CGRect(x: 100, y: 100, width: 240, height: 300)
         let row = CGRect(x: 108, y: 300, width: 224, height: 30)

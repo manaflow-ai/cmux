@@ -60,7 +60,7 @@ impl Kept {
     }
 
     fn due(&self) -> bool {
-        self.since.elapsed() >= self.life * 2 / 3
+        Instant::now() >= cmux_deadline::renew_point(self.since, self.life)
     }
 }
 
@@ -316,7 +316,7 @@ impl TicketCache {
                         .unwrap_or(PREMINT_RETRY);
                     self.name_peers(&answers);
                     self.seed(answers).await;
-                    (life * 2 / 3).max(PREMINT_MIN_WAIT)
+                    cmux_deadline::renew_after(life).max(PREMINT_MIN_WAIT)
                 }
                 Ok(None) => PREMINT_UNSUPPORTED_WAIT,
                 Err(_) => PREMINT_RETRY,

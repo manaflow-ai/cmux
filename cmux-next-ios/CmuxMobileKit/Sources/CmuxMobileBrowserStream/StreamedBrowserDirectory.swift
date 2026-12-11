@@ -3,6 +3,8 @@ import Foundation
 import os
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "browser-stream")
+/// The `site-data` hand-off: refusal codes only, never a value.
+private let siteDataLog = Logger(subsystem: "dev.cmux.mobile", category: "site-data")
 
 /// Streamed browser tabs while the app is linked to a Mac: one model per tab
 /// key, kept while the tab exists so the page and its history stay on the
@@ -105,6 +107,26 @@ public final class StreamedBrowserDirectory {
         for waiter in waiting.values { waiter.resume() }
     }
 
+    /// The Mac's one-shot hand-off of browser tab `tab`'s cookies and local storage for `url`'s
+    /// site (`site-data`, PROTOCOL.md): its one frame, or nil (not linked, refused, or nothing
+    /// sent). Called only after the person allowed it on this iPhone; the frame is never logged.
+    public func siteData(macID: String, tab: String, url: String, trigger: String) async -> Data? {
+        guard let link = await link(macID: macID) else { return nil }
+        let channel: any LinkChannel
+        do {
+            channel = try await link.openSiteData(tab: tab, url: url, trigger: trigger)
+        } catch {
+            siteDataLog.info("site-data refused: \((error as? LinkError)?.code ?? "error", privacy: .public)")
+            return nil
+        }
+        let frame = try? await channel.receive()
+        if frame == nil, let closed = channel.closedBy {
+            siteDataLog.info("site-data closed: \(closed.code, privacy: .public)")
+        }
+        await channel.close(code: "eof", reason: "")
+        return frame
+    }
+
     /// A Mac's link (`macID`: its own; nil: the focused Mac's), or nil when not linked.
     func link(macID: String?) async -> (any BrowserStreamOpening)? {
         if let macID, !macID.isEmpty, let macOpener { return await macOpener(macID) }
@@ -176,6 +198,7 @@ public final class StreamedBrowserDirectory {
             guard let link else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
             return try await link.openSurface(tab: tab, sink: sink)
         }
+        model.streamKind = .simulator
         model.openedHidden = { [weak self] in
             guard let self else { return }
             for shown in models.values where shown.isShown { shown.reassertShown() }

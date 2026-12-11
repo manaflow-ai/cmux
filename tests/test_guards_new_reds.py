@@ -32,7 +32,7 @@ class NewReds(unittest.TestCase):
                         results = {"_cmux_complete": False, **results}
                     path.write_text(json.dumps(results))
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def run_flaky(self, head, base, flaky):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +45,7 @@ class NewReds(unittest.TestCase):
             if flaky is not None:
                 listed.write_text("".join(f"{name}\n" for name in flaky))
             return subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", "--flaky", str(listed), *paths],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_new_red_that_flips_on_the_base_is_a_warning(self):
         # agent-pane-suggested-tasks' sent image failed now and then on the base and passed its one
@@ -109,7 +109,7 @@ class NewReds(unittest.TestCase):
                     path.write_text(json.dumps(results))
                 paths.append(str(path))
             return subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", *extra,
-                                   "--head-rerun", paths[2], paths[0], paths[1]], capture_output=True, text=True)
+                                   "--head-rerun", paths[2], paths[0], paths[1]], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_head_red_that_passes_alone_on_the_head_is_a_warning(self):
         # #27710 (run 41525196343): three gallery-frame timeouts on long head shards with no retry budget left,
@@ -164,7 +164,7 @@ class NewReds(unittest.TestCase):
                     path.write_text(json.dumps(results))
                 extra += ["--base-again", str(path)]
             mode = ["--new-files"] if new_files else ["--label", "Webview test"]
-            return subprocess.run([sys.executable, str(SCRIPT), *mode, *extra, *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *mode, *extra, *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_red_that_fails_on_another_base_replay_is_flaky_not_the_changes(self):
         # cmux#41254 (run 43006460063): the head failed the webkit stream-row overlap test twice (overlapFrames 2), the
@@ -253,11 +253,11 @@ class NewReds(unittest.TestCase):
             base.write_text(json.dumps({"test/b.test.ts": False}))
             flaky.write_text("test/c.test.ts > z\n")
             done = subprocess.run([sys.executable, str(SCRIPT), "--new-files", "--flaky", str(flaky), str(head), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             self.assertEqual(done.stdout.splitlines(), ["test/a.test.ts", "test/d.test.ts"])
             done = subprocess.run([sys.executable, str(SCRIPT), "--new-files", str(Path(tmp) / "none.json"), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual((done.returncode, done.stdout), (0, ""))
 
     def test_a_step_red_only_on_the_head_fails(self):
@@ -301,24 +301,24 @@ class NewReds(unittest.TestCase):
             base.write_text(json.dumps({f"{reached} > a": True}))
             head_path.write_text(json.dumps(head))
             marked = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"), "--mark-unreached",
-                                     str(files), str(base)], capture_output=True, text=True)
+                                     str(files), str(base)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(marked.returncode, 0, marked.stdout + marked.stderr)
             self.assertIn(f"  {cut}", marked.stdout)
             self.assertEqual(json.loads(base.read_text())["_cmux_unreached"], [cut])
             done = subprocess.run([sys.executable, str(SCRIPT), "--label", "Webview test", str(head_path), str(base)],
-                                  capture_output=True, text=True)
+                                  capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertIn(f"webview test red step (new): {reached} > a", done.stdout)
             self.assertIn(f"webview test red step (unknown): {cut} > b", done.stdout)
             self.assertIn(f"webview test red step (unknown): {cut}", done.stdout)
             self.assertNotIn(f"(new): {cut}", done.stdout)
             listed = subprocess.run([sys.executable, str(SCRIPT), "--new-files", str(head_path), str(base)],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(listed.stdout.splitlines(), [reached])
             # A replay that reached every file is left as it was.
             base.write_text(json.dumps({f"{reached} > a": True, cut: True}))
             subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"), "--mark-unreached",
-                            str(files), str(base)], check=True, capture_output=True)
+                            str(files), str(base)], check=True, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertNotIn("_cmux_unreached", json.loads(base.read_text()))
 
     def test_the_first_base_replay_never_stops_before_the_head_reds(self):
@@ -330,7 +330,7 @@ class NewReds(unittest.TestCase):
 
         def stop_at(*args):
             done = subprocess.run([sys.executable, str(ROOT / "scripts/ci/webviews_test_results.py"),
-                                   "--first-replay-stop-at", *map(str, args)], capture_output=True, text=True)
+                                   "--first-replay-stop-at", *map(str, args)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
             return done.stdout.strip()
 
@@ -383,7 +383,7 @@ class RedStepsForTheBaseRerun(unittest.TestCase):
             path = Path(tmp) / "head.json"
             if head is not None:
                 path.write_text(json.dumps(head))
-            return subprocess.run([sys.executable, str(SCRIPT), "--red-steps", str(path)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), "--red-steps", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_each_red_step_once_with_its_checks_folded_in(self):
         done = self.red({"lint": False, "ok": True, "wired :: a": False, "wired :: b": False, "wired": False,
@@ -412,7 +412,7 @@ class TipAndRedStepLines(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "head.json"
             path.write_text(json.dumps(head))
-            return subprocess.run([sys.executable, str(SCRIPT), "--tip", str(path)], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), "--tip", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_every_red_step_at_the_tip_fails(self):
         done = self.run_tip({"lint": False, "wired": True, "fleet": False})
@@ -477,7 +477,7 @@ class OneCheckCannotMaskAnother(unittest.TestCase):
                 path = Path(tmp) / f"{name}.json"
                 path.write_text(json.dumps(results))
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_every_check_runs_after_an_earlier_one_fails(self):
         head = self.results(["hosted", "fleet"])
@@ -538,7 +538,7 @@ class ANewItemInABaseRedStepIsTheChanges(unittest.TestCase):
                 if side == "base" and not base_failures:
                     run_ci_guards.failures_path(path).unlink()
                 paths.append(str(path))
-            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True)
+            return subprocess.run([sys.executable, str(SCRIPT), *paths], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def outputs(self, unwired: list[str], seed: str) -> dict[str, str]:
         found = {self.WIRED: (
@@ -689,6 +689,290 @@ class AnObjectAddressIsNotAFailureName(unittest.TestCase):
             ["Exception ignored in atexit callback: <function _remove_cached_logins_on_exit at 0x7f01c0ea2de0>"])
         self.assertEqual(head, base)
         self.assertIn("_remove_cached_logins_on_exit", head)
+
+
+class AProgressLineIsNotAFailureName(unittest.TestCase):
+    """cmux#73414 (12-06): "Validate dispatch workflow registration" failed on the base 5e1a0f8d for three workflows and
+    on the head b45b6f1e for two of them, but unittest's progress line read `FF..` on the head and `FFF..` on the base,
+    so `FF` was a name the base's failure lacked and the step was charged to the change. A runner's progress marks
+    (unittest's one letter per test, pytest's after a file) name nothing; the FAIL lines name what failed."""
+
+    STEP = "Validate dispatch workflow registration"
+    # The step's output on each side, verbatim from both runs (the checkout's path is <ROOT>).
+    BASE = """FFF..
+======================================================================
+FAIL: test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path (__main__.WorkflowsRegisteredTests.test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path) (workflow='cloud-selftest.yml')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_workflows_registered.py", line 80, in test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path
+    self.fail(f"{path.name}: add on.push.branches [feat-cmux-next] and paths "
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              f"[.github/workflows/{path.name}], or a dispatch of it answers 404")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: cloud-selftest.yml: add on.push.branches [feat-cmux-next] and paths [.github/workflows/cloud-selftest.yml], or a dispatch of it answers 404
+
+======================================================================
+FAIL: test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path (__main__.WorkflowsRegisteredTests.test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path) (workflow='ios-fast-verdict-seed.yml')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_workflows_registered.py", line 80, in test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path
+    self.fail(f"{path.name}: add on.push.branches [feat-cmux-next] and paths "
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              f"[.github/workflows/{path.name}], or a dispatch of it answers 404")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ios-fast-verdict-seed.yml: add on.push.branches [feat-cmux-next] and paths [.github/workflows/ios-fast-verdict-seed.yml], or a dispatch of it answers 404
+
+======================================================================
+FAIL: test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path (__main__.WorkflowsRegisteredTests.test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path) (workflow='signer-key-handoff.yml')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_workflows_registered.py", line 80, in test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path
+    self.fail(f"{path.name}: add on.push.branches [feat-cmux-next] and paths "
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              f"[.github/workflows/{path.name}], or a dispatch of it answers 404")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: signer-key-handoff.yml: add on.push.branches [feat-cmux-next] and paths [.github/workflows/signer-key-handoff.yml], or a dispatch of it answers 404
+
+----------------------------------------------------------------------
+Ran 3 tests in 3.891s
+
+FAILED (failures=3)"""
+    HEAD = """FF..
+======================================================================
+FAIL: test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path (__main__.WorkflowsRegisteredTests.test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path) (workflow='cloud-selftest.yml')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_workflows_registered.py", line 80, in test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path
+    self.fail(f"{path.name}: add on.push.branches [feat-cmux-next] and paths "
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              f"[.github/workflows/{path.name}], or a dispatch of it answers 404")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: cloud-selftest.yml: add on.push.branches [feat-cmux-next] and paths [.github/workflows/cloud-selftest.yml], or a dispatch of it answers 404
+
+======================================================================
+FAIL: test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path (__main__.WorkflowsRegisteredTests.test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path) (workflow='signer-key-handoff.yml')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_workflows_registered.py", line 80, in test_a_dispatch_only_workflow_registers_itself_with_a_push_on_its_own_path
+    self.fail(f"{path.name}: add on.push.branches [feat-cmux-next] and paths "
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+              f"[.github/workflows/{path.name}], or a dispatch of it answers 404")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: signer-key-handoff.yml: add on.push.branches [feat-cmux-next] and paths [.github/workflows/signer-key-handoff.yml], or a dispatch of it answers 404
+
+----------------------------------------------------------------------
+Ran 3 tests in 3.784s
+
+FAILED (failures=2)"""
+
+    def setUp(self):
+        self.cases = ANewItemInABaseRedStepIsTheChanges()
+
+    def test_the_head_failing_fewer_of_the_bases_workflows_names_nothing_new(self):
+        import guards_new_reds
+
+        head = guards_new_reds.failure_names(self.HEAD.splitlines())
+        self.assertEqual(head - guards_new_reds.failure_names(self.BASE.splitlines()), set())
+        self.assertIn("signer-key-handoff.yml", head)
+
+    def test_the_step_stays_the_bases(self):
+        done = self.cases.compare({self.STEP: self.HEAD}, {self.STEP: self.BASE})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"guard red step (base): {self.STEP}", done.stdout)
+        self.assertIn("0 guard steps red on this change, 1 red on the base too", done.stdout)
+
+    def test_a_new_workflow_beside_a_longer_progress_line_is_still_the_changes(self):
+        # The other way round: the head fails a workflow the base does not. Its progress line is longer too, but only
+        # the workflow is named as new.
+        head = self.BASE.replace("ios-fast-verdict-seed.yml", "fleet-drill.yml").replace("FFF..", "FFFF..", 1)
+        done = self.cases.compare({self.STEP: head}, {self.STEP: self.HEAD})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn(f"::error title=Guard red on this change::{self.STEP}", done.stdout)
+        self.assertIn("its head failure names what the base's does not: fleet-drill.yml, "
+                      "github/workflows/fleet-drill.yml\n", done.stdout)
+
+    def test_pytest_progress_after_a_file_names_only_the_file(self):
+        import guards_new_reds
+
+        self.assertEqual(guards_new_reds.failure_names(["tests/test_keychain.py ..F.sx  [ 50%]"]),
+                         {"tests/test_keychain.py"})
+        self.assertEqual(guards_new_reds.failure_names(["E.s.u"]), set())
+
+
+class AShortenedReprIsNotAFailureName(unittest.TestCase):
+    """cmux#75595 (12-06): "Jobs that only drive the build fleet run on Linux, not a gateway Mac" failed four tests on
+    the base fa81d8b2 and three of them on the head. unittest shortened the same list to `'cm[180 chars]ets'` on the
+    base and `'cm[148 chars]eet'` on the head (one item fewer), so `eet` (and the progress line `F.F..F`) read new.
+    A shortened word is a piece of a name; the diff lines under it name each item in full."""
+
+    STEP = "Jobs that only drive the build fleet run on Linux, not a gateway Mac"
+    # The step's output on each side, verbatim (the checkout's path is <ROOT>).
+    BASE = """FFF..F..
+======================================================================
+FAIL: test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet (__main__.GatewayJobsOnLinuxTests.test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 180, in test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet
+    self.assertEqual(sorted(REUSABLE_GATEWAY_KNOWN - refused), [], "renamed: drop it from REUSABLE_GATEWAY_KNOWN")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['ci-macos.yml#swift-package-tests'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'ci-macos.yml#swift-package-tests'
+
+- ['ci-macos.yml#swift-package-tests']
++ [] : renamed: drop it from REUSABLE_GATEWAY_KNOWN
+
+======================================================================
+FAIL: test_a_new_gateway_job_is_one_the_hook_takes (__main__.GatewayJobsOnLinuxTests.test_a_new_gateway_job_is_one_the_hook_takes)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 172, in test_a_new_gateway_job_is_one_the_hook_takes
+    self.assertEqual(sorted(refused - HOOK_UNNAMED_KNOWN), [],
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "the gateway runner's hook refuses these at Set up runner: end the job id in -fleet")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['stable-next.yml#perf-budgets'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'stable-next.yml#perf-budgets'
+
+- ['stable-next.yml#perf-budgets']
++ [] : the gateway runner's hook refuses these at Set up runner: end the job id in -fleet
+
+======================================================================
+FAIL: test_batch_swift_reads_public_results_before_using_a_private_gateway (__main__.GatewayJobsOnLinuxTests.test_batch_swift_reads_public_results_before_using_a_private_gateway)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 228, in test_batch_swift_reads_public_results_before_using_a_private_gateway
+    self.assertEqual(read["runs-on"], LINUX)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "${{ [41 chars]&& 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}" != "${{ [41 chars]&& 'ubuntu-24.04' || 'cmux-linux' }}"
+- ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+?                                                                  --------------------------
++ ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+
+
+======================================================================
+FAIL: test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks (__main__.GatewayJobsOnLinuxTests.test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 165, in test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks
+    self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "with .github/actions/fleet-client")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['cloud-move-matrix.yml#matrix-fleet', 'cm[180 chars]ets'] != []
+
+First list contains 6 additional elements.
+First extra element 0:
+'cloud-move-matrix.yml#matrix-fleet'
+
++ []
+- ['cloud-move-matrix.yml#matrix-fleet',
+-  'cmux-next-cef-shim-compile.yml#shim-compile-fleet',
+-  'cmux-next.yml#daemon-test-fleet',
+-  'cmux-next.yml#dev-release-fleet',
+-  'cmux-next.yml#swift-test-fleet',
+-  'stable-next.yml#perf-budgets'] : a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux with .github/actions/fleet-client
+
+----------------------------------------------------------------------
+Ran 8 tests in 30.168s
+
+FAILED (failures=4)"""
+    HEAD = """F.F..F..
+======================================================================
+FAIL: test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet (__main__.GatewayJobsOnLinuxTests.test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 182, in test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet
+    self.assertEqual(sorted(REUSABLE_GATEWAY_KNOWN - refused), [], "renamed: drop it from REUSABLE_GATEWAY_KNOWN")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['ci-macos.yml#swift-package-tests'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'ci-macos.yml#swift-package-tests'
+
+- ['ci-macos.yml#swift-package-tests']
++ [] : renamed: drop it from REUSABLE_GATEWAY_KNOWN
+
+======================================================================
+FAIL: test_batch_swift_reads_public_results_before_using_a_private_gateway (__main__.GatewayJobsOnLinuxTests.test_batch_swift_reads_public_results_before_using_a_private_gateway)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 230, in test_batch_swift_reads_public_results_before_using_a_private_gateway
+    self.assertEqual(read["runs-on"], LINUX)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "${{ [41 chars]&& 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}" != "${{ [41 chars]&& 'ubuntu-24.04' || 'cmux-linux' }}"
+- ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+?                                                                  --------------------------
++ ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+
+
+======================================================================
+FAIL: test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks (__main__.GatewayJobsOnLinuxTests.test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<ROOT>/tests/test_ci_gateway_jobs_on_linux.py", line 167, in test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks
+    self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                     "with .github/actions/fleet-client")
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['cloud-move-matrix.yml#matrix-fleet', 'cm[148 chars]eet'] != []
+
+First list contains 5 additional elements.
+First extra element 0:
+'cloud-move-matrix.yml#matrix-fleet'
+
++ []
+- ['cloud-move-matrix.yml#matrix-fleet',
+-  'cmux-next-cef-shim-compile.yml#shim-compile-fleet',
+-  'cmux-next.yml#daemon-test-fleet',
+-  'cmux-next.yml#dev-release-fleet',
+-  'cmux-next.yml#swift-test-fleet'] : a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux with .github/actions/fleet-client
+
+----------------------------------------------------------------------
+Ran 8 tests in 29.383s
+
+FAILED (failures=3)"""
+
+    def setUp(self):
+        self.cases = ANewItemInABaseRedStepIsTheChanges()
+
+    def test_the_head_failing_fewer_of_the_bases_tests_names_nothing_new(self):
+        import guards_new_reds
+
+        head = guards_new_reds.failure_names(self.HEAD.splitlines())
+        self.assertEqual(head - guards_new_reds.failure_names(self.BASE.splitlines()), set())
+        self.assertIn("swift-test-fleet", head)  # `#` ends a name: cmux-next.yml, then swift-test-fleet
+
+    def test_the_step_stays_the_bases(self):
+        done = self.cases.compare({self.STEP: self.HEAD}, {self.STEP: self.BASE})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("0 guard steps red on this change, 1 red on the base too", done.stdout)
+
+    def test_a_new_item_in_a_shortened_list_is_still_the_changes(self):
+        # The diff line under the shortened message names the new item in full.
+        head = self.HEAD.replace("-  'cmux-next.yml#swift-test-fleet']",
+                                 "-  'cmux-next.yml#swift-test-fleet',\n-  'cmux-next.yml#tui-test-fleet']")
+        self.assertIn("tui-test-fleet", head)
+        done = self.cases.compare({self.STEP: head}, {self.STEP: self.BASE})
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("its head failure names what the base's does not: tui-test-fleet\n", done.stdout)
+
+    def test_only_the_shortened_word_goes(self):
+        import guards_new_reds
+
+        # `#` ends a name, so `a.yml#x` names `a.yml`; the shortened `'cm[148 chars]eet']` names nothing.
+        self.assertEqual(guards_new_reds.failure_names(["AssertionError: Lists differ: ['a.yml#x', 'cm[148 chars]eet'] != []"]),
+                         {"AssertionError", "Lists", "differ", "a.yml"})
 
 
 if __name__ == "__main__":

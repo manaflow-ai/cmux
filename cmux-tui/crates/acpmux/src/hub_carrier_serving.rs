@@ -105,14 +105,11 @@ impl HubCarrier {
         crate::pause_quiet::awake().await;
         // Beside it, the nearest placed relay, held as long as this registration lives
         // (`hub_carrier_placed.rs`); none placed, none measured reachable: nothing more.
-        let _placed = match self.nearest.nearest(&answer.placed).await {
-            Some(_) => Some(self.clone().hold_placed(
-                websocket,
-                self.nearest.ranked(&answer.placed),
-                answer.clone(),
-            )),
-            None => None,
-        };
+        // One placed but none reachable yet: the hold measures again until one is.
+        self.nearest.nearest(&answer.placed).await;
+        let _placed = (!answer.placed.is_empty()).then(|| {
+            self.clone().hold_placed(websocket, self.nearest.ranked(&answer.placed), answer.clone())
+        });
         let mut first = Some(Zeroizing::new(answer.ticket.clone()));
         let mut full = rehome::Full::default();
         loop {
@@ -162,7 +159,7 @@ impl HubCarrier {
         };
         let first = Arc::new(Mutex::new(first));
         let incoming =
-            Arc::new(Incoming { carrier: self.clone(), websocket, allowed: allowed.clone() });
+            Arc::new(Incoming { carrier: self.clone(), websocket });
         // Direct circuits are admitted as this registration's relay circuits are.
         self.direct.set_incoming(&incoming);
         'serve: loop {
@@ -259,6 +256,14 @@ impl HubCarrier {
                         down_since.get_or_insert_with(tokio::time::Instant::now);
                     }
                 }
+                // Handing over (`hub_carrier_handover.rs`): the relay dropped this registration, as it
+                // does when the next daemon's registers the slot. Registering again would take the
+                // slot back from it, so this carrier stops here.
+                if self.handover.on() && !matches!(now, RegistrationState::Registered) {
+                    tracing::info!("hub carrier: the next daemon's registration replaced this one");
+                    self.handover.end();
+                    return Served::Stop;
+                }
                 let rehome_at = down_since
                     .filter(|_| relays > 1)
                     .map(|since| since + self.timings.rehome_after);
@@ -335,7 +340,7 @@ impl HubCarrier {
                 }
             })
         };
-        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket, allowed });
+        let incoming = Arc::new(Incoming { carrier: self.clone(), websocket });
         match spawn_relay_daemon_registration(
             incoming,
             RelayDaemonConfig {

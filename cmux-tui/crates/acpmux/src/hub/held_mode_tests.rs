@@ -6,7 +6,7 @@ use serde_json::json;
 /// An Antigravity-shaped harness (agy's modes, no full-access mode: cmux's synthetic
 /// `full-access` runs it in `auto`).
 fn agy_hub() -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"agy": {"argv": ["python3", fake], "family": "antigravity",
             "env": {"FAKE_AGY_MODES": "1"}}},
@@ -72,7 +72,7 @@ async fn full_access_survives_an_agent_that_offers_no_auto() {
     let last = sent(&hub, &s, "session/set_mode").last().cloned().unwrap();
     assert_eq!(last["modeId"], "accept-edits", "Full access runs on Accept edits without Auto");
     // The picker still offers it.
-    let ids: Vec<String> = s.read_meta(|m| super::super::start_mode::offered_ids(m));
+    let ids: Vec<String> = s.read_meta(super::super::start_mode::offered_ids);
     assert!(ids.iter().any(|m| m == "full-access"), "{ids:?}");
 }
 

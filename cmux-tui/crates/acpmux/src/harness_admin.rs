@@ -402,7 +402,7 @@ pub fn add(
         if path.exists() && !p.replace {
             return Err(AdminError::Exists(format!("{} exists", path.display())));
         }
-        let (id, path) = crate::cli::harness_registry::add(reg, rid, p.replace, sources, which)
+        let (id, path) = crate::harness_registry::add(reg, rid, p.replace, sources, which)
             .map_err(|e| AdminError::Invalid(format!("{e:#}")))?;
         if let Some(name) = &p.display_name {
             let text = std::fs::read_to_string(&path).map_err(failed)?;
@@ -490,7 +490,7 @@ pub fn add(
 /// already has (a built-in, a managed profile).
 pub struct EndpointKey<'a> {
     pub value: Option<&'a str>,
-    pub store: &'a dyn Fn(&crate::cli::harness_secret::StoreCommand) -> anyhow::Result<()>,
+    pub store: &'a dyn Fn(&crate::harness_secret::StoreCommand) -> anyhow::Result<()>,
     pub taken: &'a dyn Fn(&str) -> bool,
 }
 
@@ -498,7 +498,7 @@ fn never(_: &str) -> bool {
     false
 }
 
-fn no_store(_: &crate::cli::harness_secret::StoreCommand) -> anyhow::Result<()> {
+fn no_store(_: &crate::harness_secret::StoreCommand) -> anyhow::Result<()> {
     anyhow::bail!("this add stores no key")
 }
 
@@ -890,7 +890,7 @@ fn check_endpoint_key(preset: Option<&str>, has_key: bool) -> Result<(), AdminEr
 /// Keychain space (`cmux-harness/<id>/...`), or None for any other item.
 fn own_account<'a>(item: &'a str, id: &str) -> Option<&'a str> {
     let (service, account) = item.split_once('/')?;
-    if service != crate::cli::harness_secret::SERVICE
+    if service != crate::harness_secret_ref::SERVICE
         || !byo_endpoint::is_own_account(account, Some(id))
     {
         return None;
@@ -1033,7 +1033,7 @@ fn add_endpoint(
     let account = key.value.map(|_| new_generation(kind.secret_key()));
     let item = match (given, &account) {
         (Some(item), _) => Some(item),
-        (None, Some(account)) => Some(crate::cli::harness_secret::reference(&id, account)),
+        (None, Some(account)) => Some(crate::harness_secret_ref::reference(&id, account)),
         (None, None) if cmux_helper.is_some() => None,
         (None, None) => existing
             .as_ref()
@@ -1086,17 +1086,14 @@ fn add_endpoint(
     let text = crate::agent_credentials::with_stored_instance(&text, &instance);
     ensure_dir(dir)?;
     let delete = |account: &str| {
-        let _ = (key.store)(&crate::cli::harness_secret::delete_command(
-            std::env::consts::OS,
-            &id,
-            account,
-        ));
+        let _ =
+            (key.store)(&crate::harness_secret::delete_command(std::env::consts::OS, &id, account));
     };
     // The key first, in its own new item, the profile last (one atomic rename): no reader (the
     // profile watcher reloads without this lock) ever sees this profile before its key is in its
     // item, and the profile it replaces reads its own item, with its own URL, up to the rename.
     if let (Some(value), Some(account)) = (key.value, &account) {
-        crate::cli::harness_secret::store_command(std::env::consts::OS, &id, account, value)
+        crate::harness_secret::store_command(std::env::consts::OS, &id, account, value)
             .and_then(|cmd| (key.store)(&cmd))
             .map_err(|e| AdminError::Failed(format!("the key was not stored: {e:#}")))?;
     }
@@ -1357,7 +1354,7 @@ pub fn remove(
     cfg: &Config,
     sources: &ProfileSources,
     acpmux_home: &Path,
-    forget: Option<&dyn Fn(&crate::cli::harness_secret::StoreCommand) -> anyhow::Result<()>>,
+    forget: Option<&dyn Fn(&crate::harness_secret::StoreCommand) -> anyhow::Result<()>>,
 ) -> Result<Removed, AdminError> {
     remove_checked(id, cfg, sources, acpmux_home, forget, None)
 }
@@ -1368,7 +1365,7 @@ pub(crate) fn remove_checked(
     cfg: &Config,
     sources: &ProfileSources,
     acpmux_home: &Path,
-    forget: Option<&dyn Fn(&crate::cli::harness_secret::StoreCommand) -> anyhow::Result<()>>,
+    forget: Option<&dyn Fn(&crate::harness_secret::StoreCommand) -> anyhow::Result<()>>,
     revision: Option<&str>,
 ) -> Result<Removed, AdminError> {
     if !profiles::valid_id(id) {
@@ -1421,7 +1418,7 @@ pub(crate) fn remove_checked(
     let mut key_error = None;
     if let Some(forget) = forget {
         for key in endpoint_own_keys(&text, id) {
-            let cmd = crate::cli::harness_secret::delete_command(std::env::consts::OS, id, &key);
+            let cmd = crate::harness_secret::delete_command(std::env::consts::OS, id, &key);
             if let Err(e) = forget(&cmd) {
                 key_error.get_or_insert_with(|| format!("{e:#}"));
             }
@@ -1519,9 +1516,9 @@ pub fn secret_set(
     key: &str,
     value: &str,
     cfg: &Config,
-    store: &dyn Fn(&crate::cli::harness_secret::StoreCommand) -> anyhow::Result<()>,
+    store: &dyn Fn(&crate::harness_secret::StoreCommand) -> anyhow::Result<()>,
 ) -> Result<SecretStored, AdminError> {
-    use crate::cli::harness_secret::{self as secret, FileChange};
+    use crate::harness_secret::{self as secret, FileChange};
     if !profiles::valid_id(id) {
         return Err(AdminError::Invalid(format!("{id:?} is not a harness id")));
     }
