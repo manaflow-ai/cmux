@@ -610,6 +610,19 @@
         }
       },
       "build-nightly-inputs": {
+        "Bring the mirror-checkout action from the host's git mirror": {
+          "plumbing": true
+        },
+        "Check out RC inputs from the host's git mirror": {
+          "plumbing": true
+        },
+        "Confirm the exact RC input source": {
+          "plumbing": true,
+          "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
+        },
+        "Drop the mirror-borrowing git store": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -926,7 +939,7 @@
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
         },
-        "Restore pinned Node from the CI cache bucket": {
+        "Restore pinned Node 22 from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
         },
@@ -2622,6 +2635,10 @@
         "Restore pinned Node from the CI cache bucket": {
           "plumbing": true,
           "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check (#58009)"
+        },
+        "Restore pinned Node 22 from the CI cache bucket": {
+          "plumbing": true,
+          "note": "restores the signer's pinned Node toolchain; setup-node still installs on a cache miss"
         },
         "Start building in-tree acpmux for the compilation cache": {
           "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
