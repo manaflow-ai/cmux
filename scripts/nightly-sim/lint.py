@@ -296,12 +296,53 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
     return outputs
 
 
+def _script_dependencies(rel: str, root: Path, seen: set[str]):
+    """Yield workspace scripts started by a checked-in shell script.
+
+    A workflow step can start a script that starts another repository script.  Checking only the
+    command in the workflow misses the second script when an overlay is unavailable, which turns
+    a fallback run into a late exit 127.  Keep this deliberately shallow in scope by following
+    shell scripts only.  Python and JavaScript helpers are leaves here, while their direct absence
+    is still reported when a shell script invokes them.
+    """
+    if rel in seen or Path(rel).suffix not in {".sh", ".bash"}:
+        return
+    seen.add(rel)
+    path = root / rel
+    if not path.is_file():
+        return
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return
+    for path_text, code, guarded in sim.scripts_invoked(text):
+        dep = sim.repo_path(path_text)
+        if not dep or guarded:
+            continue
+        yield dep, path_text, code
+        yield from _script_dependencies(dep, root, seen)
+
+
 def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
     """Find literal script invocations that fail because the repository file is absent."""
+    seen: set[str] = set()
+    queue = []
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
         rel = _script_repo_path(job, step, path)
-        if rel and not guarded and (rel in missing or not (root / rel).exists()):
+        if rel and not guarded:
+            queue.append((rel, path, code))
+    while queue:
+        rel, path, code = queue.pop(0)
+        if rel in seen:
+            continue
+        seen.add(rel)
+        if rel in missing or not (root / rel).exists():
             yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
+            continue
+        for nested, path_text, nested_code in _script_dependencies(rel, root, set()):
+            if nested in missing or not (root / nested).exists():
+                yield f"step {step.get('name') or i!r} runs {path_text}, not in the tree: " \
+                      f"exit {nested_code} at run time"
 
 
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
