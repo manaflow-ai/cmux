@@ -15,7 +15,8 @@ from pathlib import Path
 
 import workflow_jobs
 from nightly_workflow_text import nightly_text
-from job_lists_routing import release_environment_jobs, unresolved_environment_jobs
+from job_lists_routing import (RELEASE_ENVIRONMENT_NAMES, environment_values,
+                               release_environment_jobs, unresolved_environment_jobs)
 
 ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -88,8 +89,14 @@ def release_app_jobs(jobs: dict) -> set[str]:
     """Jobs that can hold the release App's credentials: a release environment (or one that cannot
     be resolved), or a read of the credentials in any form (secrets.X, secrets['X'], any case,
     toJSON(secrets), secrets: inherit)."""
-    return (release_environment_jobs(jobs) | unresolved_environment_jobs(jobs)
-            | {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)})
+    found = set()
+    for name, job in jobs.items():
+        values, unresolved = environment_values(job)
+        # Keep checking every job's secret reads, including release-environment jobs.
+        reads_app = workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)
+        if values & RELEASE_ENVIRONMENT_NAMES or unresolved or reads_app:
+            found.add(name)
+    return found
 
 
 def unclassified_app_jobs(jobs: dict) -> set[str]:
@@ -106,11 +113,13 @@ class WorkflowTests(unittest.TestCase):
         cls.jobs = workflow_jobs.jobs(NIGHTLY)
 
     def test_every_release_app_job_is_classified(self) -> None:
-        self.assertLessEqual({"publish-nightly", "promote-nightly-next"}, release_app_jobs(self.jobs))
+        classified = release_app_jobs(self.jobs)
+        declared = set(APP_JOBS) | set(APP_TOKEN_EXEMPT)
+        self.assertLessEqual({"publish-nightly", "promote-nightly-next"}, classified)
         self.assertEqual(set(APP_JOBS) & set(APP_TOKEN_EXEMPT), set())
-        self.assertEqual(unclassified_app_jobs(self.jobs), set())
+        self.assertEqual(classified - declared, set())
         # A classified name that no longer holds the credentials is stale.
-        self.assertEqual((set(APP_JOBS) | set(APP_TOKEN_EXEMPT)) - release_app_jobs(self.jobs), set())
+        self.assertEqual(declared - classified, set())
 
     def test_a_new_release_app_job_must_be_classified(self) -> None:
         tail = "${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}"
