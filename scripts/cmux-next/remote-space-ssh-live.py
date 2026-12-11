@@ -498,7 +498,11 @@ def trust_then_session(pane, seconds=60):
             # found for 2 minutes; keep what the page drew to tell a card not drawn from a card this query misses.
             body = next(iter((chat("query", pane=pane, selector="body") or {}).get("elements") or []), {})
             shot = rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "chat-no-trust-card.png")})
-            note("no Trust folder button found", body=(body.get("text") or "")[:1500],
+            # rs-chatp-6 run 4: one acp.trust.get, answered "unknown" (undecided) after 2.1 s, and no card and no second
+            # read in 2 minutes: keep every trust frame the page sent and got.
+            wire = (chat("acp_log", pane=pane, limit=200) or {}).get("entries") or []
+            note("no Trust folder button found", trust_frames=[e for e in wire if "trust" in str(e.get("method") or "")][-12:],
+                 body=(body.get("text") or "")[:1500],
                  buttons=[e.get("text") or e.get("label") for e in (chat("query", pane=pane, selector="button").get("elements") or [])][:40],
                  snapshot=shot.get("path") or shot.get("error"))
     return got
