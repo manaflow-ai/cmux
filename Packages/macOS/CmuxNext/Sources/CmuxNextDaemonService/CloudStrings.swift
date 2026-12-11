@@ -115,7 +115,7 @@ public enum CloudStrings {
     public static var upgradeButton: String { String(localized: "cloud.upgrade.button", defaultValue: "Upgrade", table: "Cloud", bundle: .localizedModule) }
     public static var notNow: String { String(localized: "cloud.upgrade.notNow", defaultValue: "Not now", table: "Cloud", bundle: .localizedModule) }
     nonisolated public static var upgradeRequired: String {
-        String(localized: "cloud.upgrade.required", defaultValue: "No Cloud machine was created: your plan needs an upgrade. See cmux.com/pricing.", table: "Cloud", bundle: .localizedModule)
+        String(localized: "cloud.upgrade.required", defaultValue: "No Cloud machine was created: your plan needs an upgrade. See cmux.com/next/pricing.", table: "Cloud", bundle: .localizedModule)
     }
     public static var createConfirmButton: String { String(localized: "cloud.create.confirm.button", defaultValue: "Create", table: "Cloud", bundle: .localizedModule) }
     /// The create card's switch: creates the machine and stops asking (`cloud.agentsStartWithoutAsking` back on).
