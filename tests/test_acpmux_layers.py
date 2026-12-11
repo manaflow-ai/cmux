@@ -91,7 +91,7 @@ class CheckAgainstBase(unittest.TestCase):
 
     def cut(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-I", str(self.root / "scripts" / CUT.name),
+            [sys.executable, "-I", "-B", str(self.root / "scripts" / CUT.name),
              "base", "acpmux-base", *args],
             capture_output=True,
             text=True,
