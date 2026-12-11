@@ -32,7 +32,7 @@ export function ChiefTranscriptView({
       const raw = globalThis.localStorage?.getItem(storageKey);
       if (!raw) return undefined;
       const value = JSON.parse(raw) as Partial<ScrollAnchor>;
-      return typeof value.rowId === "string" && Number.isFinite(value.offset)
+      return typeof value.rowId === "string" && typeof value.offset === "number" && Number.isFinite(value.offset)
         ? { rowId: value.rowId, offset: value.offset }
         : undefined;
     } catch {
