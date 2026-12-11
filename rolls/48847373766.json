@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48847373766",
+  "recorded_at": "2026-12-11T18:39:38Z",
+  "reason": "cmux-tui 475a3f166e4f changes the image's cmux-tui (pinned 19dd756fee08)",
+  "dry_run": false,
+  "cmux_tui": "475a3f166e4f405a41c51d80e94a7d216b5d3bc4",
+  "fixes": [
+    {
+      "sha": "4510d506f06db6a0b7e13f44c81f42283911e64e",
+      "mergedAt": "2026-12-11T17:02:03Z",
+      "subject": "cmux-home-rules: cost classes in the op tables (RFD 0226 piece 2) (#71195)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T18:39:38Z",
+    "snapshot_id": "sh-a32ef796a27342b688c4d59dd9204d5b",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48847373766): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "868c35620813579350a17eae9b391ee97c23a36d",
+    "image": "cloud-native-auto-475a3f16-48847373766-1",
+    "revision": "ci-48847373766-1",
+    "at": "2026-12-11T18:39:38Z"
+  },
+  "rolled_back": false
+}
