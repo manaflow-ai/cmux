@@ -33,7 +33,7 @@ def step_script() -> str:
 
 
 class CiScriptsFetchFallback(unittest.TestCase):
-    def run_step(self, git_err: str) -> tuple[int, str, Path]:
+    def run_step(self, git_err: str, pin: str = "", only_ref_missing: str = "") -> tuple[int, str, Path]:
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
         ws = tmp / "ws"
@@ -52,8 +52,13 @@ class CiScriptsFetchFallback(unittest.TestCase):
         real_git = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
         (bin_dir / "git").write_text(
             "#!/bin/bash\n"
+            'for a; do [ "$a" = ls-remote ] && exit 128; done\n'
             'for a; do if [ "$a" = fetch ]; then\n'
-            f'  echo "git fetch" >> "{log}"; printf "%s\\n" "{git_err}" >&2; exit 128\n'
+            f'  echo "git fetch ${{@: -1}}" >> "{log}"\n'
+            # With only_ref_missing, that ref is missing and any other ref's fetch stalls (to codeload's tarball).
+            + (f'  [ "${{@: -1}}" = "{only_ref_missing}" ] || {{ echo "fatal: stalled" >&2; exit 128; }}\n'
+               if only_ref_missing else "")
+            + f'  printf "%s\\n" "{git_err}" >&2; exit 128\n'
             f'fi; done\nexec {real_git} "$@"\n'
         )
         (bin_dir / "curl").write_text(
@@ -66,8 +71,8 @@ class CiScriptsFetchFallback(unittest.TestCase):
         for f in bin_dir.iterdir():
             f.chmod(0o755)
         env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(ws),
-               "RUNNER_TEMP": str(tmp / "rt"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
-               "CI_INFRA_PIN": ""}
+               "RUNNER_TEMP": str(tmp / "rt"), "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"), "GITHUB_ENV": str(tmp / "env"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
+               "CI_INFRA_PIN": pin}
         done = subprocess.run(["bash", "-c", step_script()], env=env, capture_output=True, text=True, timeout=120)
         self._log = log.read_text() if log.exists() else ""
         return done.returncode, done.stdout + done.stderr, ws
@@ -90,6 +95,19 @@ class CiScriptsFetchFallback(unittest.TestCase):
         self.assertIn("credential: none", out)
         self.assertIn("::", out)
         del code  # #79177 made the overlay fail-soft: the exit is 0 or 1 depending on that; the message is the contract
+
+    def test_a_missing_pin_takes_ci_stable_never_the_in_tree_copy(self):
+        """A hand-set vars.CI_INFRA_PIN GitHub does not have (a cmux-infra sha, never published to cmux) took the
+        in-tree scripts/ci, which lacks the nightly-steps decide calls: exit 127 (run 48612366996, 2026-12-10)."""
+        pin = "a" * 40
+        code, out, ws = self.run_step("fatal: remote error: upload-pack: not our ref " + pin, pin=pin, only_ref_missing=pin)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self._log.count("git fetch " + pin), 1)
+        self.assertIn("git fetch refs/heads/ci-infra/stable", self._log)
+        self.assertIn("codeload.github.com/manaflow-ai/cmux/tar.gz/refs/heads/ci-infra/stable", self._log)
+        self.assertIn("taking ci-infra/stable instead", out)
+        self.assertNotIn("this job runs its in-tree scripts/ci", out)
+        self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "new\n")
 
 
 if __name__ == "__main__":
