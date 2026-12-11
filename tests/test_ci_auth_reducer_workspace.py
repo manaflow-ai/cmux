@@ -137,12 +137,14 @@ class ScopedPrefill(unittest.TestCase):
         self.script.write_text("# usage: source-cache-cargo.sh [--lock NONEMPTY_LOCKFILE]\n", encoding="utf-8")
         with patch("auth_reducer_workspace.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run:
             self.assertTrue(prefill_projected_sources(self.root, self.lock))
-            run.assert_called_once_with(["bash", str(self.script), "--lock", str(self.lock)],
-                                        cwd=self.root, timeout=20, check=False)
+            run.assert_called_once_with(["timeout", "-k", "5s", "20s", "bash", str(self.script),
+                                         "--lock", str(self.lock)], cwd=self.root, check=False)
 
     def test_prefill_failure_uses_normal_locked_cargo_and_missing_lock_fails(self):
         self.script.write_text("# usage: source-cache-cargo.sh [--lock NONEMPTY_LOCKFILE]\n", encoding="utf-8")
-        with patch("auth_reducer_workspace.subprocess.run", side_effect=subprocess.TimeoutExpired("bash", 20)):
+        with patch("auth_reducer_workspace.subprocess.run", return_value=subprocess.CompletedProcess([], 124)):
+            self.assertFalse(prefill_projected_sources(self.root, self.lock))
+        with patch("auth_reducer_workspace.subprocess.run", side_effect=OSError("timeout unavailable")):
             self.assertFalse(prefill_projected_sources(self.root, self.lock))
         with patch("auth_reducer_workspace.subprocess.run", return_value=subprocess.CompletedProcess([], 1)):
             self.assertFalse(prefill_projected_sources(self.root, self.lock))

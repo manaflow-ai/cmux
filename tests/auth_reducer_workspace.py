@@ -227,9 +227,11 @@ def prefill_projected_sources(root, lock):
         print("auth source prefill: scoped wrapper unavailable; using Cargo's locked resolution", flush=True)
         return False
     try:
-        result = subprocess.run(["bash", str(script), "--lock", str(lock)],
-                                cwd=root, timeout=20, check=False)
-    except (OSError, subprocess.TimeoutExpired) as error:
+        # GNU timeout on the Linux witness bounds the whole prefill process group,
+        # including fetch_crates.py and its children, rather than only the shell.
+        result = subprocess.run(["timeout", "-k", "5s", "20s", "bash", str(script), "--lock", str(lock)],
+                                cwd=root, check=False)
+    except OSError as error:
         print(f"auth source prefill: {error}; using Cargo's locked resolution", flush=True)
         return False
     if result.returncode:

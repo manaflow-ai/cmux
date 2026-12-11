@@ -174,7 +174,9 @@ jobs:
           set -euo pipefail
           git ls-files -t -- cmux-tui/crates/acpmux/Cargo.toml | grep -Fx 'S cmux-tui/crates/acpmux/Cargo.toml'
           test ! -e cmux-tui/crates/acpmux/Cargo.toml
+          rm -f "$RUNNER_TEMP/auth-sparse-receipt.json"
           python3 -I tests/auth_reducer_workspace.py --write-sparse-receipt "$RUNNER_TEMP/auth-sparse-receipt.json"
+          test -s "$RUNNER_TEMP/auth-sparse-receipt.json"
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
