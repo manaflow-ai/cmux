@@ -885,6 +885,8 @@ concurrency:
 # Why: note-553
 jobs:
   ci-infra-overlay:
+    # Why: 2026-12-11-overlay-inline.md
+    if: ${{ github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next
@@ -1150,11 +1152,42 @@ jobs:
           [[ -z "${key:-}" ]] || echo "$key" > .git/cmux-pool-key
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: needs.ci-infra-overlay.result != 'skipped'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # Why: 2026-12-11-overlay-inline.md
+      - name: Lay ci-infra/stable scripts/ci here (pull request)
+        id: ovl
+        if: needs.ci-infra-overlay.result == 'skipped'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          ref=ci-infra/stable; [[ "${PIN:-}" =~ ^[0-9a-f]{40}$ ]] && ref=$PIN
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git && git sparse-checkout set --no-cone /scripts/ci/
+          for t in 1 2 3; do
+            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+              mkdir -p "$GITHUB_WORKSPACE/scripts/ci" && cp -R scripts/ci/. "$GITHUB_WORKSPACE/scripts/ci/" && echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT" && echo "laid ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD)"; exit 0
+            fi; sleep $((t * 3))
+          done
+          echo "::warning::ci-infra/stable fetch failed: this commit's own scripts/ci runs (RFD 0284)"
+      - name: Upload it for this run's jobs
+        if: steps.ovl.outputs.ref != ''
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-cmux-next
+          path: ${{ runner.temp }}/ci-infra/scripts/ci
+          retention-days: 1  # retention-class: handoff
+          include-hidden-files: true
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -4897,10 +4930,7 @@ jobs:
           echo "ACPMUX_HOME=$RUNNER_TEMP/acpmux-home" >> "$GITHUB_ENV"
           echo "ACPMUX_SOCKET=" >> "$GITHUB_ENV"
       - name: Install checkout tools
-        # Each update is bounded at 80 s and each install at 150 s. `timeout` kills apt-get but not the dpkg it
-        # started, so a cut install leaves dpkg running with the lock: on 2026-12-06 tries 2 and 3 failed at once with
-        # "Could not get lock /var/lib/dpkg/lock. It is held by process 184 (dpkg)" and base went red on
-        # "cmux-next generated files". DPkg::Lock::Timeout makes the next try wait for that dpkg to finish.
+        # Why: 2026-12-11-apt-dpkg-lock.md
         timeout-minutes: 12
         run: dpkg -s git python3 curl ca-certificates >/dev/null 2>&1 || for try in 1 2 3; do timeout 80 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 150 sudo -n apt-get install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=60 -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync, or the 80 s bound cut dpkg mid-unpack?), finishing dpkg and updating again"; timeout 120 sudo -n dpkg --configure -a || true; sleep 15; done
       - name: Checkout
@@ -6282,9 +6312,7 @@ jobs:
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
-          # next-cache-writer environment, which this job does not enter, so they were always empty here and
-          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
+          # Why: 2026-12-11-acpmux-tree-cache-read-only.md
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
         run: bash -e scripts/ci/cmux-next-steps/cmux-scheme-compile-build-in-tree-acpmux-for-the-app-bundle.sh
@@ -6914,9 +6942,7 @@ jobs:
         if: steps.dev-product.outputs.hit != 'true'
         env:
           CMUX_NEXT_ACPMUX_ARCHS: arm64
-          # acpmux-tree-cache.sh restores through the public URL. No save credentials: they are secrets of the
-          # next-cache-writer environment, which this job does not enter, so they were always empty here and
-          # tests/test_ci_pull_request_caches_are_read_only.py refuses a job naming them outside it.
+          # Why: 2026-12-11-acpmux-tree-cache-read-only.md
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_BUCKET: cmux-ci-cache-next
         run: bash -e scripts/ci/cmux-next-steps/dev-landing-compile-build-in-tree-acpmux-for-the-app-bundle.sh
