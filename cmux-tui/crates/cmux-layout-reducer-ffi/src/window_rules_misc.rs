@@ -4,9 +4,9 @@
 //! `window_update_*`, `window_editors_*`, `window_keybind_*`, `window_server_*`, `window_crash_*`, `window_sidebar_group_drag_*`, `window_tab_strip_drag_*`, `window_run_banner_*`): their tables and refusals.
 
 use cmux_window_rules::{
-    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_page,
-    keybind_route, launch, launch_recovery, notification_policy, notifications, remote, restore,
-    run_banner, screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
+    appearance, browser, cloud_pairing, crash_report, editors, files, history, keybind_route,
+    launch, launch_recovery, notification_policy, notifications, remote, restore, run_banner,
+    screen_share, server, sidebar_group_drag, tab_strip_drag, update_idle,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -371,11 +371,6 @@ pub(crate) fn respond_misc(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, 
             value(launch_recovery::plan(request.previous.as_ref()))?
         }
         // The registry action a Ghostty keybind runs (`keybind_route::route`); `route` null: unbound.
-        // Where the Keyboard Shortcuts page writes a change (`keybind_page::plan`): cmux.json, a family move, an alternate.
-        b"window_keybind_page_plan" => {
-            let facts: keybind_page::Facts = read(request)?;
-            value(keybind_page::plan(&facts))?
-        }
         b"window_keybind_route" => {
             let action: keybind_route::Action = read(request)?;
             json!({ "route": keybind_route::route(&action) })
