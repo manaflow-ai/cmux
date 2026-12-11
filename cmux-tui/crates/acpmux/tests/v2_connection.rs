@@ -565,7 +565,8 @@ fn v2_pr09_listen_start() {
     eprintln!("v2.pr09.listen_start fixtures built in {:?}", built.elapsed());
     let runtime = tokio::runtime::Runtime::new().expect("gate runtime");
     let (mut sides, mut forced) = ([vec![], vec![]], 0);
-    let mut phases = [None, None];
+    // The startup phases of each side's slowest start: where a tail went.
+    let mut phases = [(0, None), (0, None)];
     for round in 0..ROUNDS {
         for side in [round % 2, 1 - round % 2] {
             let home = if side == 0 { &small } else { &god };
@@ -576,7 +577,10 @@ fn v2_pr09_listen_start() {
                 let read = runtime.block_on(async {
                     tokio::time::timeout(Duration::from_secs(30), after_ready(&daemon.socket)).await
                 });
-                phases[side] = Some(read.expect("after-ready reads timed out"));
+                let read = read.expect("after-ready reads timed out");
+                if daemon.startup.as_nanos() >= phases[side].0 {
+                    phases[side] = (daemon.startup.as_nanos(), Some(read));
+                }
                 forced += usize::from(daemon.stop());
             }
             sides[side].push(samples);
@@ -586,7 +590,7 @@ fn v2_pr09_listen_start() {
     gate_rounds::report("v2.pr09.listen_start", &[("small", &small_rounds), ("god", &god_rounds)]);
     let (small_p95, god_p95) = (best_p95(&small_rounds), best_p95(&god_rounds));
     let god_p95_all = all_p95(&god_rounds);
-    eprintln!("v2.pr09.listen_start last phases small={:?} god={:?}", phases[0], phases[1]);
+    eprintln!("v2.pr09.listen_start slowest phases small={:?} god={:?}", phases[0], phases[1]);
     let line = json!({
         "name": "v2.pr09.listen_start",
         "small_p95": small_p95,
