@@ -29,7 +29,9 @@ pub mod caps {
 }
 
 /// What a phone of `mode` can do. `live_input`: SimulatorKit's HID transport
-/// loaded (simulators then take touches, keys and buttons and stream live).
+/// loaded (simulators then take touches, keys and buttons, stream live, and
+/// answer the accessibility tree through CoreSimulator's accessibility bridge,
+/// which loads with the same Xcode).
 /// `android`: the Android SDK was found (else Android phones can do nothing).
 pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool) -> u64 {
     use caps::*;
@@ -45,7 +47,11 @@ pub fn capabilities(mode: PhoneMode, live_input: bool, android: bool) -> u64 {
                 | LOCATION
                 | LOCALE
                 | APPS;
-            if live_input { base | TOUCH | KEYBOARD | BUTTONS | LIVE_SCREEN } else { base }
+            if live_input {
+                base | TOUCH | KEYBOARD | BUTTONS | LIVE_SCREEN | ACCESSIBILITY
+            } else {
+                base
+            }
         }
         PhoneMode::Device => SCREENSHOT | RECORD_VIDEO,
         PhoneMode::VirtualMachine => 0,
