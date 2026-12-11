@@ -542,9 +542,17 @@ impl Hub {
             let defaults_env = cfg.defaults_for(&harness).env;
             admit_remote_profile(&cfg, &harness, &mut profile, &defaults_env, Some(&folder))?;
         }
-        session.meta.lock_or_recover().cwd = folder.clone();
+        // The folder the caller named stays the chat's folder (lexically absolute): a name that is a
+        // symlink (`~/Projects/app` -> a versioned folder elsewhere) must not become its target. The
+        // checks above ran on the resolved folder. A restart that named the link used to store the
+        // target, which could be a folder holding the agent's program, and every prompt bounced.
+        let kept = std::path::absolute(cwd)
+            .ok()
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| folder.clone());
+        session.meta.lock_or_recover().cwd = kept.clone();
         self.save_meta_answered(&session)?;
-        Ok(folder)
+        Ok(kept)
     }
 }
 
@@ -579,7 +587,20 @@ mod tests {
     #[test]
     fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
         let dir = tempfile::tempdir().unwrap();
-        let gateway = dir.path().join("gateway");
+        // A launcher is known by its program name (`codex_app_server::is_launcher`): a file named
+        // anything else is no launcher, so its start would be refused `remote.mode_not_asking`.
+        // The fixture takes the first name `is_launcher` matches from its own source, so the test
+        // names none itself and follows the list when it changes.
+        let source = include_str!("../codex_app_server.rs");
+        let launcher = source
+            .split("pub fn is_launcher(")
+            .nth(1)
+            .and_then(|body| body.split("matches!(name, \"").nth(1))
+            .and_then(|names| names.split('"').next())
+            .expect(
+                "codex_app_server::is_launcher matches a program name: `matches!(name, \"..\"`",
+            );
+        let gateway = dir.path().join(launcher);
         std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
@@ -712,5 +733,30 @@ mod tests {
             }
             Err(e) => assert!(!e.message.contains("chat's folder"), "{}", e.message),
         }
+    }
+
+    /// `session restart --cwd LINK`: the chat keeps LINK, not the folder it points at.
+    #[tokio::test]
+    async fn restart_cwd_keeps_the_folder_a_symlink_was_named_by() {
+        let home = tempfile::tempdir().unwrap();
+        let release = home.path().join("versions/abc");
+        std::fs::create_dir_all(&release).unwrap();
+        let link = home.path().join("Projects/app");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&release, &link).unwrap();
+        let mut cfg = crate::config::Config::default();
+        cfg.store.mode = crate::config::StoreMode::Memory;
+        let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+        let hub = Hub::new(cfg, store);
+        let meta: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "lane", "name": "lane", "harness": "codex",
+            "cwd": home.path(), "status": "closed", "createdAt": 1, "updatedAt": 2,
+        }))
+        .unwrap();
+        hub.store.save(&meta).unwrap();
+        let session = hub.insert_test_session(meta);
+        let kept = hub.set_restart_cwd("lane", link.to_str().unwrap()).await.unwrap();
+        assert_eq!(kept, link);
+        assert_eq!(session.read_meta(|m| m.cwd.clone()), link);
     }
 }

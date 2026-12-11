@@ -40,7 +40,7 @@ nightly_host_root_take() {
   fi
   head="$(git rev-parse HEAD)"
   # The host's last built commit may be another slot's; bring its objects here so the clean rules
-  # can diff against it (nightly_build_state.py). A failed fetch only means a clean build.
+  # can name what changed since it (nightly_build_state.py change_note). A failed fetch changes only that note.
   if git -C "$root/src" rev-parse -q --verify HEAD >/dev/null 2>&1; then
     git -c core.hooksPath=/dev/null fetch --no-recurse-submodules -q --no-tags "$root/src" "+HEAD:refs/nightly-host/last-built" 2>/dev/null || true
   fi

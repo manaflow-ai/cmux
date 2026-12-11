@@ -110,6 +110,100 @@ pub(crate) struct AppControlMessages {
     pub health: HealthMessages,
     /// `cmux app perf doctor` (cli/app/perf_doctor.rs).
     pub perf_doctor: PerfDoctorMessages,
+    /// `cmux app perf compare|ab|sim` and the doctor's `--probe`/`--gpu` lines (cli/app/perf.rs).
+    pub perf: PerfMessages,
+}
+
+/// `cmux app perf compare|ab|sim`: compare doctor reports, A/B a hot-applied patch, and load. Metric keys, units, source
+/// names and JSON keys stay English; `{name}` placeholders are filled by cli/app/perf.rs.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PerfMessages {
+    /// Usage text.
+    pub usage: &'static str,
+    /// A bad `--seconds`: `{max}`.
+    pub seconds: &'static str,
+    /// A bad `--events`.
+    pub events: &'static str,
+    /// `--scale` out of range.
+    pub scale: &'static str,
+    /// No such sim profile: `{name}`.
+    pub unknown_profile: &'static str,
+    /// A file could not be read: `{path}`, `{error}`.
+    pub unreadable: &'static str,
+    /// Not a `cmux app perf doctor` report: `{path}`.
+    pub not_a_report: &'static str,
+    /// A sim shape file that does not parse: `{path}`.
+    pub bad_shape: &'static str,
+    /// A report could not be written: `{path}`, `{error}`.
+    pub write_failed: &'static str,
+    /// Where the report went: `{path}`.
+    pub wrote: &'static str,
+    /// `--probe-samples` out of range.
+    pub probe_samples: &'static str,
+    /// The probe rounds ran past the window: `{rounds}`, `{elapsed}`, `{seconds}`.
+    pub note_probe_extended: &'static str,
+    /// `--probe` found no sim terminal to type into.
+    pub note_no_sim_terminal: &'static str,
+    /// Compare verdict.
+    pub verdict_fixed: &'static str,
+    /// Compare verdict.
+    pub verdict_broke: &'static str,
+    /// Compare verdict.
+    pub verdict_within: &'static str,
+    /// Compare verdict.
+    pub verdict_over: &'static str,
+    /// Compare verdict.
+    pub verdict_better: &'static str,
+    /// Compare verdict.
+    pub verdict_worse: &'static str,
+    /// Compare verdict.
+    pub verdict_same: &'static str,
+    /// Compare verdict.
+    pub verdict_unmeasured: &'static str,
+    /// Compare verdict: a side's p95 came from too few samples.
+    pub verdict_low_n: &'static str,
+    /// The low-n verdict with its counts: `{before}`, `{after}`.
+    pub verdict_low_n_detail: &'static str,
+    /// `{before}`, `{after}`.
+    pub compare_header: &'static str,
+    /// `{fixed}`, `{broke}`, `{better}`, `{worse}`, `{over}`.
+    pub compare_summary: &'static str,
+    /// `cmux app perf doctor --probe`: the interactions line's head: `{rounds}`, `{budget}`.
+    pub doctor_interactions: &'static str,
+    /// `cmux app perf doctor --gpu`: `{avg}`, `{peak}`, `{samples}`.
+    pub doctor_gpu: &'static str,
+    /// `cmux app perf sim` without a named socket.
+    pub sim_needs_socket: &'static str,
+    /// `{profile}`, `{from}`, `{seconds}`, `{events}`.
+    pub sim_start: &'static str,
+    /// The PTY cap: `{max}`, `{used}`, `{headroom}`, `{cap}`, `{wanted}`, `{terminals}`.
+    pub sim_pty_cap: &'static str,
+    /// The build ended: `{build_s}`, `{terminals}`, `{seconds}`.
+    pub sim_built: &'static str,
+    /// The build hit its deadline: `{build_s}`, `{terminals}`, `{seconds}`.
+    pub sim_built_cut: &'static str,
+    /// No checkout with hot-apply.py.
+    pub ab_no_repo: &'static str,
+    /// Over ssh on macOS.
+    pub ab_ssh: &'static str,
+    /// `{label}`, `{seconds}`.
+    pub ab_profiling: &'static str,
+    /// `{error}`.
+    pub ab_plan_failed: &'static str,
+    /// A part that needs a build: `{kind}`, `{why}`.
+    pub ab_left: &'static str,
+    /// Nothing of the patch goes in live.
+    pub ab_nothing_live: &'static str,
+    /// `{sha}`, `{parts}`.
+    pub ab_applying: &'static str,
+    /// hot-apply failed.
+    pub ab_apply_failed: &'static str,
+    /// The plan leaves part of the patch out: `{sha}`, `{parts}`, `{files}`.
+    pub ab_partial: &'static str,
+    /// `--unsigned-daemon` breaks Cloud until rollback.
+    pub ab_unsigned: &'static str,
+    /// `--unsigned-daemon` without `--rollback`.
+    pub ab_unsigned_rollback: &'static str,
 }
 
 /// `cmux app perf doctor`: where the app's frames, CPU and memory go over one window. The JSON keys
@@ -553,7 +647,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         unhealthy: "unhealthy: a check failed",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.",
+        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--probe [--probe-samples <1-500>]] [--gpu] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.\n--probe also drives tab, workspace, sidebar, palette and typing through the window and times each (p50, p95,\nagainst 16.7 ms); --gpu adds the host's GPU busy, sampled each second (macOS). cmux app perf compare|ab|sim:\nsee cmux app perf --help.",
         title: "perf doctor",
         frames: "frames",
         input: "input",
@@ -574,6 +668,51 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         no_app: "no cmux app around this CLI: run the CLI bundled in the app, or set CMUX_BUNDLE_ID",
         empty: "no launches recorded yet in {path}",
         unreadable: "cannot read {path}: {error}",
+    },
+    perf: PerfMessages {
+        usage: "usage: cmux app perf compare BEFORE.json AFTER.json\n       cmux app perf ab --patch SHA [--rollback] [--seconds N] [--probe] [--probe-samples N] [--out-dir DIR] [--repo DIR] [--parts web,rust,ffi] [--unsigned-daemon] [--allow-partial]\n       cmux app perf sim [--profile baseline|unreasonable] [--scale N] [--seconds N] [--build-seconds N] [--events N] [--shape FILE.json]\n  compare  two `cmux app perf doctor --json` reports (or --log files: their last report) side by side, with\n           the change and a verdict per row against a 120 Hz frame (8.33 ms)\n  ab       runs the doctor, hot-applies SHA (scripts/cmux-next/hot-apply.py), runs it again and compares;\n           --rollback undoes it\n  sim      drives load on the app behind --app-socket or --socket (required) and closes what it made on exit\nSee docs/cmux-next/perf-loop.md.",
+        seconds: "--seconds takes a whole number from 1 to {max}",
+        events: "--events takes a whole number from 1 to 1000000",
+        scale: "--scale takes a whole number from 1 to 100",
+        unknown_profile: "no sim profile named {name}: use baseline, unreasonable, a file in $CMUX_PERF_SIM_DIR (~/.local/share/cmux-perf-sim/), or --shape FILE",
+        unreadable: "cannot read {path}: {error}",
+        not_a_report: "{path} is not a cmux app perf doctor report",
+        bad_shape: "{path} is not a sim shape (see docs/cmux-next/perf-loop.md)",
+        write_failed: "cannot write {path}: {error}",
+        wrote: "wrote {path}",
+        probe_samples: "--probe-samples takes a whole number from 1 to 500",
+        note_probe_extended: "--probe took {rounds} rounds and ran {elapsed} s, past the {seconds} s asked, to get its samples",
+        note_no_sim_terminal: "--probe typed into no terminal: run `cmux app perf sim` on this socket to give it terminals of its own",
+        verdict_fixed: "FIXED",
+        verdict_broke: "BROKE",
+        verdict_within: "within",
+        verdict_over: "over",
+        verdict_better: "better",
+        verdict_worse: "worse",
+        verdict_same: "same",
+        verdict_unmeasured: "unmeasured",
+        verdict_low_n: "low-n",
+        verdict_low_n_detail: "low-n (n {before} -> {after}), no verdict",
+        compare_header: "cmux app perf compare: {before} -> {after}",
+        compare_summary: "{fixed} fixed, {broke} broke, {better} better, {worse} worse, {over} over budget after",
+        doctor_interactions: "interactions ({rounds} rounds, budget {budget} ms)",
+        doctor_gpu: "GPU (host-wide): {avg}% average, {peak}% peak over {samples} samples",
+        sim_needs_socket: "cmux app perf sim needs the app named: pass --app-socket PATH (or --socket PATH); it never picks an app for you",
+        sim_start: "cmux app perf sim: profile {profile} ({from}), {seconds} s, {events} lines a burst; Ctrl-C stops and cleans up",
+        sim_pty_cap: "cmux app perf sim: {max} PTYs on this host, {used} in use, {headroom} kept free: at most {cap} terminals (the shape asks for {wanted}, building {terminals})",
+        sim_built: "cmux app perf sim: built in {build_s} s ({terminals} terminals); running {seconds} s from now",
+        sim_built_cut: "cmux app perf sim: build cut short at {build_s} s (--build-seconds) with {terminals} terminals; running {seconds} s from now",
+        ab_no_repo: "no cmux checkout here with scripts/cmux-next/hot-apply.py: run from one or pass --repo DIR",
+        ab_ssh: "Over ssh: hot-apply cannot restart sessions (--restart-sessions) from here; the daemon swap and web bundle still go in.",
+        ab_profiling: "measuring {label} for {seconds} s",
+        ab_plan_failed: "hot-apply.py plan failed: {error}",
+        ab_left: "needs a build, not in this A/B: {kind}: {why}",
+        ab_nothing_live: "Nothing of this patch can go into the running app; build it and measure that build instead. No after report was taken.",
+        ab_applying: "applying {sha} ({parts})",
+        ab_apply_failed: "hot-apply.py apply failed; no after report was taken (see steps in the JSON)",
+        ab_partial: "hot-apply.py plan puts only {parts} of {sha} into the running app and leaves this out, so the A/B would measure part of the patch:\n{files}\nBuild it and profile that build, or pass --allow-partial to A/B the live part alone.",
+        ab_unsigned: "--unsigned-daemon: this app is Team-signed and the published daemon is ad hoc, so the app verifies no connection to it: Cloud machines, Cloud starts and every user-origin call fail until `scripts/cmux-next/hot-apply.py rollback`.",
+        ab_unsigned_rollback: "Pass --rollback to put the signed daemon back when the A/B is done.",
     },
     version: VersionLabels {
         cli: "CLI",
