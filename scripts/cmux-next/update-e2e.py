@@ -41,7 +41,7 @@ app's `updates.status` build, the feed's expected build) and fails unless all th
 
   scripts/cmux-next/update-e2e.py [--channel nightly|stable] [--feed URL] [--from BUILD] [--to BUILD] [--click] [--idle] [--keep]
 """
-import argparse, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
+import argparse, http.client, json, os, plistlib, re, shutil, socket, subprocess, sys, tempfile, time, urllib.error, urllib.request
 from collections import deque
 
 # nightly-next ships as cmux NIGHTLY (.github/workflows/nightly.yml, track nightly-next: bundleId
@@ -211,6 +211,46 @@ def fetch(url, timeout=600):
     return urllib.request.urlopen(urllib.request.Request(url, headers=USER_AGENT), timeout=timeout)
 
 
+# A feed or DMG GET that fails in transport (a connect or read timeout, a reset, a refused or dropped connection,
+# a failed name lookup) or with a 5xx is tried again: run 48686913014 lost a whole 40-minute stable e2e to one
+# 30 s connect timeout to the appcast. A 4xx, or any other error, is the answer and fails at once. FETCH_TRIES
+# tries with FETCH_BACKOFF s, then 2 x FETCH_BACKOFF s between them, so the feed read ends within 3 x 30 s + 15 s.
+# (scripts/ci/deadline_http.py bounds one call but does not retry, and this step checks out only this file.)
+FETCH_TRIES = 3
+FETCH_BACKOFF = 5
+_TRANSIENT = (TimeoutError, socket.timeout, ConnectionError, socket.gaierror, http.client.IncompleteRead,
+              http.client.RemoteDisconnected)
+
+
+def transient(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code >= 500
+    if isinstance(error, urllib.error.URLError):
+        return isinstance(error.reason, _TRANSIENT)
+    return isinstance(error, _TRANSIENT)
+
+
+def with_retry(what, call):
+    """call(), tried again (printed) after a transient failure, at most FETCH_TRIES times in all."""
+    for attempt in range(1, FETCH_TRIES + 1):
+        try:
+            return call()
+        except Exception as error:
+            if attempt == FETCH_TRIES or not transient(error):
+                raise
+            pause = FETCH_BACKOFF * attempt
+            print(f"fetch retry: {what}: {error!r} (try {attempt} of {FETCH_TRIES}); trying again in {pause} s",
+                  flush=True)
+            time.sleep(pause)
+
+
+def fetch_bytes(url, timeout):
+    def get():
+        with fetch(url, timeout=timeout) as response:
+            return response.read()
+    return with_retry(url, get)
+
+
 # The channels a Nightly app accepts (scripts/ci/nightly_next_launch_smoke.py NIGHTLY_CHANNELS): no channel,
 # cmux-next-stable or cmux-next. A Dev-ring (cmux-next-dev) or Canary-only item is never offered to a Nightly app,
 # so it is never the build an update is expected to reach, nor the one installed before it.
@@ -218,7 +258,7 @@ NIGHTLY_CHANNELS = (None, "cmux-next-stable", "cmux-next")
 
 
 def feed_items():
-    xml = fetch(opts.feed, timeout=30).read().decode()
+    xml = fetch_bytes(opts.feed, timeout=30).decode()
     items = []
     for item in re.findall(r"<item>.*?</item>", xml, re.S):
         channel = re.search(r"<sparkle:channel>\s*([^<]*?)\s*</sparkle:channel>", item)
@@ -238,8 +278,12 @@ def feed_items():
 def install(item, folder):
     dmg = os.path.join(folder, "build.dmg")
     print(f"downloading {item['url']}")
-    with fetch(item["url"]) as response, open(dmg, "wb") as out:
-        shutil.copyfileobj(response, out, 1 << 20)
+
+    def download():
+        # "wb": a retry starts the file over.
+        with fetch(item["url"]) as response, open(dmg, "wb") as out:
+            shutil.copyfileobj(response, out, 1 << 20)
+    with_retry(item["url"], download)
     mount = os.path.join(folder, "mnt")
     os.makedirs(mount, exist_ok=True)
     attach = run("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg, timeout=300)

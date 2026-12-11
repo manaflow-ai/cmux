@@ -12,11 +12,15 @@ GitHub holds, so no client-side skip gets past it.
 
 Refused: a GitHub App bot (NAME[bot]@users.noreply.github.com) other than ALLOWED_BOTS,
 <noreply@anthropic.com> (the account "claude", which never signs), and an address whose domain has no dot
-(a test fixture's identity). A merge commit is skipped: a base branch merged into the pull request
-(the lander's update-branch) adds no authored change. Exit 1 when any commit is refused.
+(a test fixture's identity). A merge commit by such an author passes only when it is clean: two parents and a tree
+equal to `git merge-tree --write-tree` of them (glaeda land's local merge of the base in a repository that takes no
+update-branch, cmux#79806 at 831bf99, adds no authored change). A merge that resolves a conflict or carries any other
+change is that author's content and is refused, so the exemption cannot carry code past the CLA. A merge by a person who
+can sign passes as before. Exit 1 when any commit is refused.
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -50,7 +54,7 @@ def from_api(path: str) -> list[dict]:
         while i < len(text) and text[i].isspace():
             i += 1
     return [{"sha": c["sha"], "name": c["commit"]["author"]["name"], "email": c["commit"]["author"]["email"],
-             "merge": len(c.get("parents") or []) > 1} for c in pages]
+             "parents": [p["sha"] for p in c.get("parents") or []]} for c in pages]
 
 
 def from_git(rng: str) -> list[dict]:
@@ -59,16 +63,63 @@ def from_git(rng: str) -> list[dict]:
     commits = []
     for line in out.splitlines():
         sha, name, email, _ = line.split("\0")
-        commits.append({"sha": sha, "name": name, "email": email, "merge": parent_count(sha) > 1})
+        commits.append({"sha": sha, "name": name, "email": email, "parents": parent_shas(sha)})
     return commits
 
 
-def parent_count(sha: str) -> int:
+def parent_shas(sha: str) -> list[str]:
     """The parents the commit object names. %P reads none for a commit at a shallow clone's boundary, so the depth-2
     checkout's PR head, the lander's merge of the base, read as a bot's own commit (cmux#79529, run 48643143791, when
     the commits API was rate-limited); the raw object keeps its parent lines."""
     raw = subprocess.run(["git", "cat-file", "commit", sha], check=True, capture_output=True, text=True).stdout
-    return sum(1 for line in raw.split("\n\n", 1)[0].splitlines() if line.startswith("parent "))
+    return [line.split()[1] for line in raw.split("\n\n", 1)[0].splitlines() if line.startswith("parent ")]
+
+
+def git(*args: str) -> str | None:
+    res = subprocess.run(["git", *args], capture_output=True, text=True)
+    return res.stdout.strip() if res.returncode == 0 else None
+
+
+def merge_base(p1: str, p2: str) -> str | None:
+    """The merge base: from local history, else GitHub's compare (the depth-2 checkout holds no history)."""
+    base = git("merge-base", p1, p2)
+    if base:
+        return base
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not repo:
+        return None
+    # GH_TOKEN runs out under load (cmux#79369); GH_TOKEN_FALLBACK has its own rate pool.
+    tokens = [t for t in (os.environ.get("GH_TOKEN"), os.environ.get("GH_TOKEN_FALLBACK")) if t] or [None]
+    for token in tokens:
+        env = dict(os.environ, GH_TOKEN=token) if token else None
+        res = subprocess.run(["gh", "api", f"repos/{repo}/compare/{p1}...{p2}", "--jq", ".merge_base_commit.sha"],
+                             capture_output=True, text=True, env=env)
+        out = res.stdout.strip()
+        if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", out):
+            return out
+    return None
+
+
+def unclean_merge(sha: str, parents: list[str]) -> str | None:
+    """None when the merge adds nothing beyond its parents: its tree is what git merges them to with no conflict."""
+    if len(parents) != 2:
+        return f"a merge of {len(parents)} parents is not a clean two-parent merge"
+    need = [sha, *parents]
+    if any(git("cat-file", "-e", f"{c}^{{commit}}") is None for c in need):
+        git("fetch", "-q", "--no-tags", "--depth=1", "origin", *need)
+    base = merge_base(*parents)
+    if not base:
+        return "its parents' merge base could not be read, so it is not shown to be a clean merge"
+    if git("cat-file", "-e", f"{base}^{{commit}}") is None:
+        git("fetch", "-q", "--no-tags", "--depth=1", "origin", base)
+    res = subprocess.run(["git", "merge-tree", "--write-tree", f"--merge-base={base}", *parents],
+                         capture_output=True, text=True)
+    tree = git("rev-parse", f"{sha}^{{tree}}")
+    if res.returncode != 0 or not tree:
+        return "its parents do not merge cleanly, so it carries a conflict resolution"
+    if res.stdout.split("\n", 1)[0].strip() != tree:
+        return "its tree differs from the clean merge of its parents, so it carries its own change"
+    return None
 
 
 def main(argv=None) -> int:
@@ -80,7 +131,10 @@ def main(argv=None) -> int:
     commits = from_api(args.api) if args.api else from_git(args.commits)
     bad = 0
     for c in commits:
-        why = None if c["merge"] else refusal(c["email"])
+        why = refusal(c["email"])
+        if why and len(c["parents"]) > 1:
+            unclean = unclean_merge(c["sha"], c["parents"])
+            why = f"a merge by an author who cannot sign: {unclean}" if unclean else None
         if why:
             bad += 1
             print(f"::error title=commit author::{c['sha'][:12]} by {c['name']} <{c['email']}>: {why}; {FIX}")
