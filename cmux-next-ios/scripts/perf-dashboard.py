@@ -45,6 +45,7 @@ from urllib.parse import parse_qs, urlparse
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 KEEP = 7200  # samples in memory: two hours at one a second
+SEEN = 2 * KEEP  # seconds remembered so that one sent twice is kept once
 MAX_BODY = 2 * 1024 * 1024
 NAME = re.compile(r"^[A-Za-z0-9._:/ -]{1,64}$")
 SCENARIO = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -171,11 +172,25 @@ class Store:
         self.device = {}
         self.last_rt = 0.0
         self.total = 0
+        # The seconds already kept, newest last: a post the app gave up on (3 s) may still have arrived, and
+        # its next try sends the same seconds again (2026-12-11: one in five rows of a run through a forwarded
+        # port was a second kept before; four phone seconds were kept five times each).
+        self.seen = collections.OrderedDict()
         os.makedirs(directory, exist_ok=True)
         self._reload()
 
     def _path(self, when=None):
         return os.path.join(self.directory, time.strftime("samples-%Y%m%d.jsonl", time.localtime(when)))
+
+    def _first(self, device, sample):
+        """Whether this second of this session is new here (call with the lock held)."""
+        key = ((device or {}).get("session"), sample.get("t"))
+        if key in self.seen:
+            return False
+        self.seen[key] = True
+        if len(self.seen) > SEEN:
+            self.seen.popitem(last=False)
+        return True
 
     def _reload(self):
         """A restart keeps the last two hours: read them back from today's file."""
@@ -193,6 +208,8 @@ class Store:
                         continue
                     sample = clean_sample(row.get("sample")) if isinstance(row, dict) else None
                     if sample is None or number(row.get("rt")) is None or row["rt"] < horizon:
+                        continue
+                    if not self._first(clean_device(row.get("device")), sample):
                         continue
                     self.seq += 1
                     sample["seq"], sample["rt"] = self.seq, row["rt"]
@@ -212,7 +229,7 @@ class Store:
         with self.lock:
             for item in raw[:600]:
                 sample = clean_sample(item)
-                if sample is None:
+                if sample is None or not self._first(device, sample):
                     continue
                 lines.append(json.dumps({"rt": round(now, 3), "device": device, "sample": sample}, separators=(",", ":")))
                 self.seq += 1

@@ -137,6 +137,21 @@ class PerfDashboardCollector(unittest.TestCase):
         self.assertEqual(json.loads(self.get(f"/samples?since={got['next']}"))["samples"], [])
         self.assertIn("112.5", self.get("/export.csv"))
 
+    def test_a_second_sent_twice_is_kept_once(self):
+        # The app posts again what it had no answer for within 3 s; the first post may have arrived all the same.
+        now = time.time()
+        device = {"model": "iPhone17,4", "session": "abcd1234"}
+        first = {"v": 1, "device": device, "samples": [self.sample(now - 2), self.sample(now - 1)]}
+        again = {"v": 1, "device": device, "samples": [self.sample(now - 2), self.sample(now - 1), self.sample(now)]}
+        self.assertEqual((self.post("/ingest", first), self.post("/ingest", again)), (200, 200))
+        self.assertEqual(len(json.loads(self.get("/samples?since=0"))["samples"]), 3)
+        with open(os.path.join(self.directory, os.listdir(self.directory)[0])) as handle:
+            self.assertEqual(len(handle.read().splitlines()), 3, "the file has each second once")
+        # Another launch's second at the same instant is its own.
+        other = {"v": 1, "device": {"model": "iPhone17,4", "session": "ffff0000"}, "samples": [self.sample(now)]}
+        self.assertEqual(self.post("/ingest", other), 200)
+        self.assertEqual(len(json.loads(self.get("/samples?since=0"))["samples"]), 4)
+
     def test_what_held_the_main_thread_is_kept_within_bounds(self):
         # A second with a stall, as PerfDashboardCore.sample() writes it since the stall sampler posts too.
         now = time.time()

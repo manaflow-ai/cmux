@@ -55,6 +55,12 @@ import Testing
     @Test func aNameIsCutToAReadableLength() {
         #expect(PerfStallSampler.short("protocol witness for Foo.bar() in conformance Baz") == "Foo.bar() in conformance Baz")
         #expect(PerfStallSampler.short(String(repeating: "x", count: 400)).count == 140)
+        // An optimized build's copies of a function are the function.
+        #expect(PerfStallSampler.short("function signature specialization <Arg[1] = Dead> of static Foo.bar(ms: Swift.Double) -> ()")
+            == "static Foo.bar(ms: Swift.Double) -> ()")
+        #expect(PerfStallSampler.short("function signature specialization <Arg[0] = Owned To Guaranteed> of generic specialization <Swift.Array<Swift.Int>> of Foo.baz<A>(A) -> ()")
+            == "Foo.baz<A>(A) -> ()")
+        #expect(PerfStallSampler.short("generic specialization Foo.bar()") == "Foo.bar()")
         #expect(PerfStallSampler.demangle("$s4main3fooyyF") == "main.foo() -> ()")
         #expect(PerfStallSampler.demangle("objc_msgSend") == "objc_msgSend")
     }

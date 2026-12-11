@@ -416,8 +416,19 @@ final class PerfStallSampler: Sendable {
     /// A demangled name without its generic and closure detail, cut to a readable length.
     static func short(_ symbol: String) -> String {
         var text = symbol
-        for lead in ["protocol witness for ", "partial apply forwarder for ", "reabstraction thunk helper ", "merged ", "specialized ", "generic specialization "] {
+        for lead in ["protocol witness for ", "partial apply forwarder for ", "reabstraction thunk helper ", "merged ", "specialized "] {
             if text.hasPrefix(lead) { text.removeFirst(lead.count) }
+        }
+        // A copy the optimizer made for some arguments reads `function signature specialization
+        // <Arg[1] = Dead> of NAME` (and one inside another): the function is what follows, and
+        // the lead would use up the length a long name needs.
+        for _ in 0..<4 {
+            guard let lead = ["generic specialization ", "function signature specialization "].first(where: { text.hasPrefix($0) }) else { break }
+            if let of = text.range(of: "> of ") {
+                text.removeSubrange(text.startIndex..<of.upperBound)
+            } else {
+                text.removeFirst(lead.count)
+            }
         }
         if text.count > 140 { text = String(text.prefix(137)) + "..." }
         return text
