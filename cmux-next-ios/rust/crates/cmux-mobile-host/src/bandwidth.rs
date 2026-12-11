@@ -120,14 +120,16 @@ pub fn watch(
                     }
                     (meter.get_or_insert_with(Windows::new).tick(link.bandwidth_reading()), false)
                 }
-                // The window so far belongs to the path it travelled.
-                changed = path.changed() => {
-                    if changed.is_err() {
+                // The window so far belongs to the path it travelled. A path that will not
+                // change again (its sender is gone) waits for the link's close instead.
+                () = async {
+                    if path.changed().await.is_err() {
                         std::future::pending::<()>().await;
                     }
+                } => {
                     (meter.as_mut().and_then(|meter| meter.flush(tokio::time::Instant::now())), false)
                 }
-                _ = closed.wait_for(Option::is_some) => {
+                () = async { let _ = closed.wait_for(Option::is_some).await; } => {
                     (meter.as_mut().and_then(|meter| meter.flush(tokio::time::Instant::now())), true)
                 }
             };
