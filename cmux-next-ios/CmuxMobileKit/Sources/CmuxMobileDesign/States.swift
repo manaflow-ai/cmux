@@ -280,8 +280,10 @@ extension View {
 
     /// Shows a toast for 3 s under the screen's navigation bar and a page's top banner
     /// (``ToastTopEdge``), or the top safe area without either. One at a time; newest replaces.
-    public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>) -> some View {
-        overlay(alignment: .top) { ToastHost(toast: toast) }
+    /// `screen` names what is on screen under it (a tab, a stack's depth): when it changes while a
+    /// toast stays up, the toast moves under the new screen's bar.
+    public func cmuxMobileToast(_ toast: Binding<CmuxMobileToast?>, screen: AnyHashable? = nil) -> some View {
+        overlay(alignment: .top) { ToastHost(toast: toast, screen: screen) }
     }
 }
 
@@ -349,6 +351,8 @@ enum BannerDismissal {
 /// is never serialized, so the descriptor stays inside CmuxMobileDesign.
 private struct ToastHost: View {
     @Binding var toast: CmuxMobileToast?
+    /// What is on screen under the toast (``View/cmuxMobileToast(_:screen:)``).
+    let screen: AnyHashable?
     /// Where the current toast starts below the host's top (``ToastTopEdge``): under the screen's
     /// navigation bar and a page's top banner, never on the bar's row over its title and buttons.
     /// The toast shows once its own inset is measured.
@@ -380,7 +384,7 @@ private struct ToastHost: View {
             }
         }
         .background(alignment: .top) {
-            ToastTopProbe(toastID: toast?.id) { id, inset in placement = Placement(id: id, inset: inset) }
+            ToastTopProbe(toastID: toast?.id, screen: screen) { id, inset in placement = Placement(id: id, inset: inset) }
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
