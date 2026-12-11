@@ -5,8 +5,11 @@
 import { pageError, type PageClient, type PageHandler } from "../shared/pageClient";
 import { MockPageStreams } from "../shared/pageStreams";
 import { formatNumber } from "./TunableControl";
+import type { MockDevKnobs } from "./mockDevKnobs";
 import {
   DebugTunablesOps,
+  DevKnobsOps,
+  type DevKnobValue,
   type DebugSettingsState,
   type HangsInfo,
   type TunableControl,
@@ -220,6 +223,10 @@ export class MockDebugTunablesProvider implements PageClient {
   /** Set to make every call reject as if the host went away. */
   offline = false;
   hangs: HangsInfo = SAMPLE_HANGS;
+  /** A DEV build's dev knobs; absent, as in NIGHTLY, the page shows none. */
+  devKnobs?: MockDevKnobs;
+  /** `hud`: the page as the floating dev knobs HUD. */
+  view?: "page" | "hud";
   private readonly changed = new Set<(data: unknown, seq: number) => void>();
   private readonly handlers = new Map<string, PageHandler>();
   private seq = 0;
@@ -290,6 +297,24 @@ export class MockDebugTunablesProvider implements PageClient {
         return { text: `cmux main-thread hang\n${String(fields.path)}` } as R;
       case "cmux.app.clipboard.write":
         return {} as R;
+      case DevKnobsOps.set:
+      case DevKnobsOps.preset:
+      case DevKnobsOps.profile:
+      case DevKnobsOps.hud: {
+        const knobs = this.devKnobs;
+        if (!knobs) throw pageError("cmux.protocol.unknown_op", op);
+        try {
+          if (op === DevKnobsOps.set) knobs.set(String(fields.key), (fields.value ?? null) as DevKnobValue | null);
+          else if (op === DevKnobsOps.preset) knobs.applyPreset(String(fields.preset));
+          else if (op === DevKnobsOps.profile)
+            // The app relaunches on the profile; the mock only names it.
+            knobs.profile = fields.action === "fresh" ? `fresh-${Math.floor(Date.now() / 1000)}` : "default";
+          else knobs.hudOpen = fields.open === true;
+        } catch (error) {
+          throw pageError("cmux.protocol.invalid_params", error instanceof Error ? error.message : String(error));
+        }
+        break;
+      }
       default:
         throw pageError("cmux.protocol.unknown_op", op);
     }
@@ -353,6 +378,8 @@ export class MockDebugTunablesProvider implements PageClient {
       visible: visible.length,
       notice: this.notice,
       hangs: this.hangs,
+      ...(this.devKnobs ? { devKnobs: this.devKnobs.state() } : {}),
+      ...(this.view ? { view: this.view } : {}),
       sections: this.sections.map((section) => ({
         ...section,
         count: rows.filter((row) => row.section === section.id).length,

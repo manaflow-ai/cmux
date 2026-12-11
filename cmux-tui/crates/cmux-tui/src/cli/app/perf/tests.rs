@@ -293,6 +293,40 @@ fn perf_parse_accepts_each_verb() {
     );
 }
 
+/// The argv the Dev Knobs' Fake Agents start (cmux-config dev_knobs.rs `Plan::new`): the global
+/// `--app-socket` after the verb, the knob's largest scale and a day's `--seconds`, the most taken.
+#[test]
+fn the_dev_knobs_sim_argv_parses() {
+    let argv = words(&[
+        "app",
+        "perf",
+        "sim",
+        "--app-socket",
+        "/tmp/cmux-dev.sock",
+        "--profile",
+        "unreasonable",
+        "--scale",
+        "20",
+        "--seconds",
+        "86400",
+    ]);
+    let (global, command) = crate::cli::parse_globals(&argv).ok().expect("the globals parse");
+    assert_eq!(global.app_socket.as_deref(), Some(std::path::Path::new("/tmp/cmux-dev.sock")));
+    assert_eq!(command[..3], words(&["app", "perf", "sim"])[..]);
+    assert_eq!(
+        super::parse(&command[2..]).unwrap(),
+        Command::Sim(SimArgs {
+            profile: "unreasonable".into(),
+            seconds: 86_400,
+            build_seconds: super::DEFAULT_SIM_BUILD_SECONDS,
+            events: None,
+            shape: None,
+            scale: 20,
+        })
+    );
+    assert!(super::parse(&words(&["sim", "--seconds", "86401"])).is_err());
+}
+
 #[test]
 fn probe_option_is_off_unless_asked() {
     assert_eq!(super::probe_option(false, None).unwrap(), None);

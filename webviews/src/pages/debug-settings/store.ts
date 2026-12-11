@@ -5,7 +5,14 @@
 import { isPageError, type PageClient } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
-import { CLIPBOARD_WRITE, DebugTunablesOps, type DebugSettingsState, type TunableValue } from "./types";
+import {
+  CLIPBOARD_WRITE,
+  DebugTunablesOps,
+  DevKnobsOps,
+  type DebugSettingsState,
+  type DevKnobValue,
+  type TunableValue,
+} from "./types";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
@@ -121,6 +128,26 @@ export class DebugSettingsStore {
     return this.intent(DebugTunablesOps.reset, target);
   }
 
+  /** Sets one dev knob; null resets it to its default. Rust validates it and answers the state. */
+  setKnob(key: string, value: DevKnobValue | null): Promise<void> {
+    return this.intent(DevKnobsOps.set, { key, value });
+  }
+
+  /** Applies a catalog preset (`off` resets every knob). */
+  applyPreset(preset: string): Promise<void> {
+    return this.intent(DevKnobsOps.preset, { preset });
+  }
+
+  /** Relaunches the app on a fresh empty data profile, or back on the build's own. */
+  switchProfile(action: "fresh" | "default"): Promise<void> {
+    return this.intent(DevKnobsOps.profile, { action });
+  }
+
+  /** Opens or closes the floating dev knobs HUD. */
+  showHud(open: boolean): Promise<void> {
+    return this.intent(DevKnobsOps.hud, { open });
+  }
+
   /** Copies the changed values (`json`) or Swift defaults (`swift`); the app sets the notice. */
   copy(format: "json" | "swift"): Promise<void> {
     return this.copyFrom(DebugTunablesOps.export, { format });
@@ -168,9 +195,11 @@ export class DebugSettingsStore {
     if (!this.client) return;
     const generation = ++this.generation;
     try {
-      const state = await this.client.call<DebugSettingsState>(op, params);
+      const state = await this.client.call<DebugSettingsState | null>(op, params);
       if (generation !== this.generation) return;
-      this.accept(state);
+      // A dev knobs op may answer only `{}` (a relaunch, the HUD); its state comes on `changed`.
+      if (isState(state)) this.accept(state);
+      else if (this.snapshot.error) this.set({ error: undefined });
     } catch (error) {
       // A refused search must not hold the field: the app's query shows again.
       if (op === DebugTunablesOps.viewSet) this.pendingQuery = undefined;
@@ -188,6 +217,10 @@ export class DebugSettingsStore {
     this.snapshot = { ...this.snapshot, ...patch };
     for (const listener of this.listeners) listener();
   }
+}
+
+function isState(value: unknown): value is DebugSettingsState {
+  return typeof value === "object" && value !== null && Array.isArray((value as DebugSettingsState).groups);
 }
 
 function failure(error: unknown): Partial<DebugSettingsSnapshot> {

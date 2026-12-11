@@ -349,7 +349,6 @@ impl LocalStore {
 
 /// Writes `line` whole to `file`, through the tests' fault seams.
 fn write(file: &File, line: &[u8]) -> Result<()> {
-    #[cfg(debug_assertions)]
     super::disk_fault::write()?;
     let mut file = file;
     #[cfg(test)]

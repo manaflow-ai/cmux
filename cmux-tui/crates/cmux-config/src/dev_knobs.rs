@@ -355,9 +355,9 @@ pub const KNOBS: &[Knob] = &[
         key: "log.daemon",
         section: "logging",
         title: "Daemon Log",
-        help: "The terminal daemon's log level.",
+        help: "The terminal daemon's fault-layer log lines (it has no runtime log level yet).",
         kind: Kind::Choice(LOG_LEVELS),
-        wired: Wired::Live,
+        wired: Wired::Partial,
         consumer: "daemon",
     },
     Knob {
