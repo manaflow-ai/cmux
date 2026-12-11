@@ -162,6 +162,12 @@ fn a_helper_id_is_an_agent_not_a_commit() {
             ("e1719a86f3b24c0d", "agent e1719a86f3b24c0d")
         ])
     );
+    // The reply that wrote the short id is read too: it keeps the whole id the tool result named.
+    store.observe(Some("c"), &utf16("Sent the fix to helper e1719a86; e1719a86 merged it"));
+    assert_eq!(
+        ids(&mut store, "c", "e1719a86 finished"),
+        pairs(&[("e1719a86", "agent e1719a86f3b24c0d")])
+    );
     // Another chat's helpers are not this one's.
     assert_eq!(ids(&mut store, "d", "e1719a86 finished"), pairs(&[]));
 }

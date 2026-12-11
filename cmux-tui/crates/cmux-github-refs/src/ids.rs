@@ -293,15 +293,23 @@ impl Store {
             return;
         }
         let Some(index) = self.intern_agent(id, &key) else { return };
+        let agents = &self.agents;
         let Some(state) = self.chats.get_mut(chat as usize) else { return };
         let prefix = key.get(..8).filter(|prefix| {
             key.len() > 8 && prefix.bytes().all(|b| b.is_ascii_hexdigit()) && !key.contains('/')
         });
         let mut changed = false;
         for key in [Some(key.as_str()), prefix].into_iter().flatten() {
-            if state.agents.get(key) != Some(&index) {
-                state.agents.insert(key.to_owned(), index);
-                changed = true;
+            // A short id a reply wrote ("helper e1719a86") never displaces the whole id a tool
+            // result named under it (`agentId: e1719a86f3b24c0d`).
+            let fuller =
+                |kept: u32| agents.get(kept as usize).is_some_and(|kept| kept.len() > id.len());
+            match state.agents.get(key) {
+                Some(&kept) if kept == index || fuller(kept) => {}
+                _ => {
+                    state.agents.insert(key.to_owned(), index);
+                    changed = true;
+                }
             }
         }
         if changed {

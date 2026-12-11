@@ -792,7 +792,7 @@ impl Store {
     }
 
     /// The repository of at least four in five of the distinct numbers of `digits` digits the chat
-    /// named up to `upto`, and at least two of them. One pass over what the chat named: a chat names
+    /// named up to `upto`, and at least three of them (two numbers are too few to call a chat's own). One pass over what the chat named: a chat names
     /// a few hundred numbers, and a draw resolves only the bare ones nothing else named.
     fn dominant(state: &Chat, digits: u32, upto: u32) -> Option<RepoId> {
         const SLOTS: usize = 8;
@@ -817,7 +817,7 @@ impl Store {
             }
         }
         let (repo, count) = counts.iter().take(used).copied().max_by_key(|&(_, count)| count)?;
-        (count >= 2 && count * 5 >= total * 4).then_some(repo)
+        (count >= 3 && count * 5 >= total * 4).then_some(repo)
     }
 
     /// Forgets what `chat` named (its rows are read again), keeping its folder.

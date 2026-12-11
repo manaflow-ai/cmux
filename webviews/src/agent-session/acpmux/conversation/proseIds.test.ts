@@ -4,7 +4,11 @@ import { expect, test } from "bun:test";
 import { proseIds } from "./proseIds";
 
 const ids = (text: string, repository?: string, quietCommits = false) =>
-  proseIds(text, { repository, quietCommits }).map(({ kind, text, href }) => ({ kind, text, href }));
+  proseIds(text, { repository, quietCommits }).map((id) => ({
+    kind: id.kind,
+    text: id.text,
+    href: "href" in id ? id.href : undefined,
+  }));
 
 test("the screenshot's sentence links its build", () => {
   expect(ids("Merged cmux#39931; it ships in build 4270949510401, live now.", "teamleaderleo/leo-workspace")).toEqual([

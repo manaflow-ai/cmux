@@ -122,7 +122,9 @@ export function proseIds(text: string, options: ProseIdOptions = {}): ProseId[] 
 
 /** The repository the last reference ending before `at` names. */
 function repositoryBefore(at: number, before: readonly ProseId[]): string | undefined {
-  const reference = before.filter((id) => id.kind === "reference" && id.end <= at).at(-1);
+  const reference = before
+    .filter((id): id is Extract<ProseId, { kind: "reference" }> => id.kind === "reference" && id.end <= at)
+    .at(-1);
   const repo = reference ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(reference.href)?.[1] : undefined;
   return repo === NO_REPOSITORY ? undefined : repo;
 }
