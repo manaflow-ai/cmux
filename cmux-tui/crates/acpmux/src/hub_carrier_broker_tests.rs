@@ -39,6 +39,7 @@ fn a_relative_broker_socket_is_misconfigured() {
 
 fn small() -> Limits {
     Limits {
+        ping_slots: 2,
         cheap_slots: 4,
         bulk_slots: 2,
         caller_cheap_inflight: 4,
@@ -72,8 +73,9 @@ fn a_create_takes_the_reserve_when_routine_calls_hold_every_bulk_slot() {
 
 #[test]
 fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
+    assert_eq!(classify(br#"{"op":"ping","check_push":false}"#).cost, Cost::Ping);
+    assert_eq!(classify(br#"{"op":"ping","lane":"x"}"#).cost, Cost::Ping);
     let cheap = [
-        r#"{"op":"ping","check_push":false}"#,
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
@@ -189,6 +191,27 @@ fn cheap_calls_have_slots_bulk_calls_cannot_take() {
     for _ in 0..4 {
         std::mem::forget(budget.admit("m", "l2", Cost::Cheap, now).unwrap());
     }
+}
+
+/// 2026-12-11: every ping the forwards sent got "busy: this lane already has its share
+/// of cheap calls running" while the lane's long reads held its cheap share, so the forward read
+/// the busy owner as down and failed over. A ping has slots of its own: with the lane's (and the
+/// machine's) cheap slots all held, a ping is admitted, and pings in turn never take a read's.
+#[test]
+fn a_ping_is_admitted_while_the_lanes_cheap_share_is_held() {
+    let budget = Budget::new(small());
+    let now = Instant::now();
+    let read = || budget.admit("m", "", Cost::Cheap, now);
+    let reads: Vec<_> = (0..4).map(|_| read().unwrap()).collect();
+    assert_eq!(read().unwrap_err().why, Refused::CallerInflight);
+    let p1 = budget.admit("m", "", Cost::Ping, now).unwrap();
+    let _p2 = budget.admit("m", "other", Cost::Ping, now).unwrap();
+    // A flood of pings is bounded by its own slots, and leaves the reads' alone.
+    assert_eq!(budget.admit("m", "x", Cost::Ping, now).unwrap_err().why, Refused::MachineSlots);
+    drop(reads);
+    assert!(read().is_ok());
+    drop(p1);
+    assert!(budget.admit("m", "x", Cost::Ping, now).is_ok());
 }
 
 #[test]
