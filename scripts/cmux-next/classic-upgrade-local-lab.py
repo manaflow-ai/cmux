@@ -1858,6 +1858,7 @@ def cmd_menubar(args: argparse.Namespace) -> int:
             next_build=args.next_build,
             port=args.port,
             universal=args.universal,
+            preserve_next_signature=False,
         )
         prepare_lab(prepare_args)
     if not MENUBAR_SWIFT.is_file():
