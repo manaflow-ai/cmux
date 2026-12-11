@@ -24,6 +24,9 @@ public enum ZeroTrial {
         ("chat.openLand", "resting"),
         // Read once a launch.
         ("chat.nativeKinds", "sized"),
+        ("chat.editedCard", "reserved"),
+        ("chat.openArrival", "rise"),
+        ("chat.openEmpty", "known"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
