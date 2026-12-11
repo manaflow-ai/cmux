@@ -14,8 +14,11 @@ extension HomeChiefSettingsView {
         view.widthAnchor.constraint(equalTo: target.widthAnchor).isActive = true
     }
 
-    /// Centered header, as Messages' info panel draws its contact: a 56 pt avatar, the bold name (a click
-    /// edits it inline), and quiet single-line host subtitle.
+    /// The host line's face: the system's small size (11 pt), as a popover's subtitle.
+    static var placeFont: NSFont { Typography.system(size: TypeScale.caption, weight: TypeScale.regular) }
+
+    /// Centered header, as a popover's contact header: a 48 pt avatar, the semibold name (a click edits it
+    /// inline), and a quiet single-line host subtitle in the system's small size.
     func buildHeader() {
         avatarButton.target = self
         avatarButton.action = #selector(showPictureMenu)
@@ -52,18 +55,18 @@ extension HomeChiefSettingsView {
             self?.commitEditing()
         }
 
-        place.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        place.font = Self.placeFont
         place.ink = .secondary
         place.lineBreakMode = .byTruncatingTail
         place.maximumNumberOfLines = 1
         place.stringValue = HomeEngineStrings.runsHere
 
-        hostSeparator.font = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        hostSeparator.font = Self.placeFont
         hostSeparator.ink = .tertiary
         hostSeparator.isHidden = true
         hostSeparator.setAccessibilityElement(false)
 
-        hostSwitch.textFont = Typography.system(size: TypeScale.detail, weight: TypeScale.regular)
+        hostSwitch.textFont = Self.placeFont
         hostSwitch.ink = .secondary
         hostSwitch.isHidden = true
         hostSwitch.setAccessibilityIdentifier("cmux.home.chief.switchHost")
@@ -77,12 +80,12 @@ extension HomeChiefSettingsView {
         headerView.orientation = .vertical
         headerView.alignment = .centerX
         headerView.spacing = 0
-        headerView.edgeInsets = NSEdgeInsets(top: 18, left: 14, bottom: 10, right: 14)
+        headerView.edgeInsets = NSEdgeInsets(top: 16, left: 14, bottom: 8, right: 14)
         headerView.translatesAutoresizingMaskIntoConstraints = false
         for view in [avatarButton, nameControl, hostLine] as [NSView] {
             headerView.addArrangedSubview(view)
         }
-        headerView.setCustomSpacing(8, after: avatarButton)
+        headerView.setCustomSpacing(6, after: avatarButton)
         headerView.setCustomSpacing(1, after: nameControl)
         NSLayoutConstraint.activate([
             nameControl.widthAnchor.constraint(equalTo: headerView.widthAnchor, constant: -28),

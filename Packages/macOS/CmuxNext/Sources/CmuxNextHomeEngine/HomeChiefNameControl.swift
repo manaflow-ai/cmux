@@ -21,8 +21,9 @@ final class HomeChiefNameControl: NSView {
     static let pillPadding: CGFloat = 8
     /// The pencil and its gap, outside the pill: kept empty on the leading side too, so the name centers.
     static var pencilMargin: CGFloat { pencilGap + pencilSide }
-    /// The name's face: the heading size, bold, as Messages' info panel names a contact.
-    static var font: NSFont { Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis) }
+    /// The name's face: the system's title size (15 pt), semibold, as a popover titles its subject
+    /// (cmux issue 78073: the 20 pt heading read as a web page's).
+    static var font: NSFont { Typography.system(size: TypeScale.title, weight: TypeScale.emphasis) }
 
     let nameBox: ThemedFieldBox
     let displayButton: PillButton

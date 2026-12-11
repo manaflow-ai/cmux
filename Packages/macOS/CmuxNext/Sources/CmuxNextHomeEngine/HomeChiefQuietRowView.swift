@@ -80,8 +80,9 @@ final class HomeChiefMicroHeader: NSView {
 @MainActor
 final class HomeChiefQuietRowView: NSView {
     static let minHeight: CGFloat = 34
-    /// A row in one of the popover's cards (``HomeChiefFormGroup/init(list:)``).
-    static let cardHeight: CGFloat = 36
+    /// A row in one of the popover's lists (``HomeChiefFormGroup/init(list:)``): a regular pop-up button and
+    /// the system's spacing around it, as a popover's form row.
+    static let cardHeight: CGFloat = 32
     static let horizontalPadding: CGFloat = 8
     static let verticalPadding: CGFloat = 3
 
@@ -90,12 +91,12 @@ final class HomeChiefQuietRowView: NSView {
     var showsHoverFill = true {
         didSet { applyTheme() }
     }
-    private weak var pickerChild: HomeChiefQuietPopUpButton?
+    /// The row's picker: a click anywhere on the row opens its menu, as a form row's does.
+    private weak var pickerChild: NSPopUpButton?
     private var hover: PointerHover?
     private var isHovering = false {
         didSet {
             guard isHovering != oldValue else { return }
-            pickerChild?.isRowHovering = isHovering
             applyTheme()
         }
     }
@@ -133,7 +134,7 @@ final class HomeChiefQuietRowView: NSView {
         control.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         addSubview(control)
-        if let picker = control as? HomeChiefQuietPopUpButton {
+        if let picker = control as? NSPopUpButton {
             pickerChild = picker
         }
         NSLayoutConstraint.activate([
@@ -152,7 +153,7 @@ final class HomeChiefQuietRowView: NSView {
         applyTheme()
     }
 
-    /// A row of one of the popover's cards: 36 pt high, no hover fill.
+    /// A row of one of the popover's lists: 32 pt high, no hover fill (the picker is the control).
     static func card(title: String, control: NSView) -> HomeChiefQuietRowView {
         let row = HomeChiefQuietRowView(title: title, control: control, minHeight: cardHeight)
         row.showsHoverFill = false
