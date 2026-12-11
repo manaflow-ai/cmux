@@ -80,6 +80,48 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
+# (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
+# environment variable still wins. A lean slot is for a Mac with a small disk: it shares the fleet mirror's objects,
+# caps the CAS and cargo target small, keeps no DerivedData snapshot, and lets keep-warm build down to a 20 GiB floor.
+# It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
+# a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
+HOST_ENV = Path.home() / ".config/cmux-loop/env"
+SIZES = {
+    "full": {},
+    "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+             "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
+}
+
+
+def read_host_env(path: Path = HOST_ENV) -> dict[str, str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip().startswith("LOOP_"):
+            out[key.strip()] = value.strip()
+    return out
+
+
+def write_host_env(size: str, path: Path = HOST_ENV) -> None:
+    """Record SIZE's knobs for every later loop run on this Mac (none for full: the file goes)."""
+    knobs = SIZES[size]
+    if not knobs:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# loop setup --size {size}\n" + "".join(f"{k}={v}\n" for k, v in sorted(knobs.items())),
+                    encoding="utf-8")
+
+
+for _key, _value in read_host_env().items():
+    os.environ.setdefault(_key, _value)
+
 REMOTE_SCRIPT = "~/.cache/cmux-loop/loop.py"
 # The fleet toolchain store holds the node and bun the webviews build needs; launchd and ssh shells lack it, so a
 # slot build failed "the webviews app build needs node 22.18 or newer on PATH (found: none)" (2026-12-08).
@@ -494,6 +536,7 @@ def cmd_pick(args) -> int:
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
           "--placement", args.placement, "--build", args.build] + (["--track", args.track] if args.track else [])
+    op += ["--size", args.size] if args.size else []
     if args.branch:
         op += ["--branch", args.branch]
     remember_host(args.host)
@@ -1003,15 +1046,19 @@ def ensure_checkout(p, branch: str | None) -> None:
     co = p["checkout"]
     if not (co / ".git").exists():
         co.parent.mkdir(parents=True, exist_ok=True)
+        lean = os.environ.get("LOOP_CLONE") == "shared"
         if Path(FLEET_MIRROR).is_dir():
-            log(f"clone from the fleet mirror {FLEET_MIRROR}")
-            run(["git", "clone", "--reference", FLEET_MIRROR, "--dissociate", "--no-checkout",
+            # A lean slot keeps the mirror as its alternate (no copy of the 7 GB of objects); a full one dissociates.
+            log(f"clone from the fleet mirror {FLEET_MIRROR}" + (", sharing its objects" if lean else ""))
+            run(["git", "clone", "--reference", FLEET_MIRROR, *([] if lean else ["--dissociate"]), "--no-checkout",
                  "--branch", "feat-cmux-next", FLEET_MIRROR, str(co)], timeout=1800)
             git(p, "remote", "set-url", "origin", ORIGIN)
         else:
             log("no fleet mirror here: a blobless clone from GitHub")
-            run(["git", "clone", "--filter=blob:none", "--no-checkout", "--branch", "feat-cmux-next", ORIGIN, str(co)],
-                timeout=3600)
+            # HTTP/1.1: an HTTP/2 stream cancelled mid-pack ("curl 92 ... CANCEL") failed the clone and the checkout's
+            # blob fetch alike; kept in the clone's config.
+            run(["git", "-c", "http.version=HTTP/1.1", "clone", "--filter=blob:none", "--no-checkout",
+                 "--config", "http.version=HTTP/1.1", "--branch", "feat-cmux-next", ORIGIN, str(co)], timeout=3600)
         git(p, "config", "receive.denyCurrentBranch", "ignore")
     if branch:
         run(["git", "-C", str(co), "fetch", "--no-recurse-submodules", "origin", f"+{branch}:refs/remotes/origin/{branch}"],
@@ -1078,6 +1125,13 @@ def sync_submodules(p) -> None:
             git(p, "config", f"submodule.{name}.url", upstream, check=False)
     res = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
               check=False, timeout=1200)
+    if res.returncode != 0:
+        # A Mac's fleet submodule mirror can lag the pinned commit ("not our ref"): the slot's ghostty-next stayed
+        # empty and its cargo build failed on a missing build.zig. Fall back to the URLs in .gitmodules.
+        log(f"submodules from the fleet mirror failed ({(res.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
+        git(p, "submodule", "sync", "--quiet", check=False)
+        res = run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
+                  check=False, timeout=1800)
     if stale := stale_submodules(p):
         tail = ((res.stderr or "") + (res.stdout or ""))[-1500:]
         raise RuntimeError(f"submodule(s) {', '.join(stale)} not at the commit HEAD pins after the update: {tail}")
@@ -1790,6 +1844,13 @@ def descendants(root: int) -> list[int]:
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
+    if getattr(args, "size", None):
+        write_host_env(args.size)
+        os.environ.update(SIZES[args.size])
+        apply_size_bounds()
+        state["size"] = args.size
+        if args.size == "lean":
+            args.build = "live"  # one DerivedData seat: the one Swift edits patch
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
                  checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
                  track=getattr(args, "track", None) or state.get("track") or "latest-ish")
@@ -2158,6 +2219,17 @@ TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+
+
+def apply_size_bounds() -> None:
+    """Re-read the disk bounds after setup --size changed the environment in this same run."""
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
+    DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+    CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
+    CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+    SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
 def free_gb(path: Path | None = None) -> float:
@@ -3063,6 +3135,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
     s.add_argument("--track", choices=["latest-ish", "tip"], default=None,
                    help="what keep-warm moves an idle slot to: latest-ish (default, published daemons) or the tip itself")
+    s.add_argument("--size", choices=sorted(SIZES), default=None,
+                   help="lean: a small-disk Mac (shared-object clone, small caps, the 20 GiB floor), kept for every later "
+                        "loop run there; full: the default bounds (default: what the Mac already has)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -3142,6 +3217,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--placement", default="parked")
     s.add_argument("--build", default="debug")
     s.add_argument("--track", default=None)
+    s.add_argument("--size", choices=sorted(SIZES), default=None)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")

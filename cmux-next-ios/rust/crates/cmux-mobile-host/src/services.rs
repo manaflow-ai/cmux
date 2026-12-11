@@ -1107,7 +1107,7 @@ fn daemon_exposure_refusal(
 /// the line is long enough to gain (`link_deflate::frame`), else the line as it is. The envelope
 /// carries the line's text without its newline: the phone reads where it ends from its header.
 async fn daemon_frame(deflate: bool, line: Vec<u8>) -> Bytes {
-    if !deflate || line.len() < crate::link_deflate::MIN_BYTES {
+    if !deflate || line.len() < crate::link_deflate::DAEMON_MIN_BYTES {
         return Bytes::from(line);
     }
     let text_end = if line.last() == Some(&b'\n') { line.len() - 1 } else { line.len() };
@@ -2694,7 +2694,7 @@ mod session_exposure_queue_tests {
         use flate2::read::DeflateDecoder;
         use std::io::Read as _;
         let line = page_line(200);
-        assert!(line.len() >= crate::link_deflate::MIN_BYTES);
+        assert!(line.len() >= crate::link_deflate::DAEMON_MIN_BYTES);
         let framed = daemon_frame(true, line.clone()).await;
         assert_eq!(framed[0], crate::link_deflate::MARKER);
         let text_len = u32::from_be_bytes(framed[1..5].try_into().unwrap()) as usize;
@@ -2716,7 +2716,7 @@ mod session_exposure_queue_tests {
         assert_eq!(&daemon_frame(true, small.clone()).await[..], &small[..]);
         let large = page_line(200);
         assert_eq!(&daemon_frame(false, large.clone()).await[..], &large[..]);
-        let mut binary = vec![0xFF; crate::link_deflate::MIN_BYTES + 10];
+        let mut binary = vec![0xFF; crate::link_deflate::DAEMON_MIN_BYTES + 10];
         binary.push(b'\n');
         assert_eq!(&daemon_frame(true, binary.clone()).await[..], &binary[..]);
     }
