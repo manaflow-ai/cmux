@@ -1,0 +1,57 @@
+name: Close the Nightly failure issue
+on:
+  workflow_call:
+    inputs:
+      runner_label: {type: string, required: true}
+      head_sha: {type: string, required: true}
+      release_tag: {type: string, required: true}
+      app_name: {type: string, required: true}
+permissions: {}
+jobs:
+  close-nightly-failure-issue:
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 15 * 60 ))" >> "$GITHUB_ENV"'
+      - name: Close the nightly failure issue
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          HEAD_SHA: ${{ inputs.head_sha }}
+          CHANNEL_RELEASE_TAG: ${{ inputs.release_tag }}
+          CHANNEL_APP_NAME: ${{ inputs.app_name }}
+        with:
+          script: |
+            const jobEnd = Number(process.env.JOB_END_EPOCH) * 1000 - 90 * 1000;
+            const deadline = Math.min(Date.now() + 10 * 60 * 1000, Number.isFinite(jobEnd) && jobEnd > 0 ? jobEnd : Infinity);
+            github.hook.wrap('request', async (request, options) => {
+              for (let attempt = 1; ; attempt += 1) {
+                try { return await request(options); } catch (error) {
+                  const h = (error.response && error.response.headers) || {};
+                  if (!((error.status === 403 || error.status === 429) && (h['x-ratelimit-remaining'] === '0' || h['retry-after'] !== undefined || /rate limit/i.test(String(error.message)))) || Date.now() >= deadline) throw error;
+                  const want = Number(h['retry-after']) * 1000 || Number(h['x-ratelimit-reset']) * 1000 - Date.now() + 2000 || 60000 * attempt;
+                  if (want > deadline - Date.now()) {
+                    error.rateLimitedUntil = new Date(Date.now() + want).toISOString().slice(11, 16) + 'Z';
+                    throw error;
+                  }
+                  const ms = Math.max(5000, Math.min(want, deadline - Date.now()));
+                  core.warning(`GitHub API rate limited (${error.status}) on ${options.method} ${options.url}; retrying in ${Math.round(ms / 1000)} s`);
+                  await new Promise((resolve) => setTimeout(resolve, ms));
+                }
+              }
+            });
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            try {
+              const open = await github.rest.issues.listForRepo({ owner, repo, labels: `${process.env.CHANNEL_RELEASE_TAG}-failure`, state: 'open', per_page: 10 });
+              for (const issue of open.data) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: `${process.env.CHANNEL_APP_NAME} publish succeeded again on ${process.env.HEAD_SHA}: ${runUrl}` });
+                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+              }
+            } catch (error) {
+              if (!error.rateLimitedUntil) throw error;
+              core.warning(`Failure issue left open: rate-limited (${error.status}) until ${error.rateLimitedUntil}. The build is published; the next published run closes it.`, {title: 'GitHub rate limit'});
+            }

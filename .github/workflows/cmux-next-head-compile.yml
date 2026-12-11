@@ -102,6 +102,12 @@ jobs:
           persist-credentials: false
           submodules: false
           fetch-depth: 1
+          # The coordinator only reads Git history and CI scripts. Source trees
+          # are checked out by the fleet workers at the requested commit.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /.gitmodules
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -132,7 +138,7 @@ jobs:
           {
             echo "### cmux-next head compile plan"
             echo
-            echo "Since \`$base\`: $(git diff --name-only "$base" "$HEAD_SHA" | wc -l | tr -d ' ') files, plan \`$plan\`."
+            echo "Since \`$base\`: $(git diff --no-renames --name-only "$base" "$HEAD_SHA" | wc -l | tr -d ' ') files, plan \`$plan\`."
           } >> "$GITHUB_STEP_SUMMARY"
           { echo "base=$base"; echo "head=$HEAD_SHA"; echo "checks=$checks"; } >> "$GITHUB_OUTPUT"
 
