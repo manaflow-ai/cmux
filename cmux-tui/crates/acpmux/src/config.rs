@@ -1845,7 +1845,7 @@ pub struct Config {
     /// `laneGhCarrier`: the machines (names in the hub's address book, in order of preference)
     /// whose lane-gh broker this lane machine reaches over the held carrier link instead of the
     /// broker's `ssh -R` forward (RFD 0060 Weft move 3). Set, the daemon holds the forward
-    /// `acpmux machine broker-forward` runs, at [`crate::cli::host_broker_forward::held_socket_path`]
+    /// `acpmux machine broker-forward` runs, at [`crate::host_broker_forward::held_socket_path`]
     /// (`~/.cache/lane-gh/carrier.sock`), and an agent session it starts gets `LANE_GH_SOCKET` set
     /// to it while one owner's broker answered its last progress check; with none answering, a new
     /// session keeps `lane-gh`'s default (the `ssh -R` socket). Unset (the default): nothing

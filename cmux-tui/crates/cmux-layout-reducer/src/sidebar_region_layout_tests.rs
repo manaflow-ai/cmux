@@ -110,6 +110,36 @@ fn a_pinned_section_stored_as_a_grid_still_draws_rows() {
     assert!((rows[1].frame.min_y() - rows[0].frame.max_y() - m.row_gap).abs() < 0.01);
 }
 
+/// Hide Label on a list item (the Chief row in Home's section, a pinned tile) draws its icon alone on the
+/// rows' glyph column, and Show Label brings the full row back (Leo 2026-12-10: "hide label doesnt do anything").
+#[test]
+fn a_list_item_with_its_label_hidden_draws_its_icon_alone() {
+    let m = standard();
+    let shown = Item::new("itm_home", ItemRef::new("app", "cmux/home"), true);
+    let hidden = Item::new("itm_home", ItemRef::new("app", "cmux/home"), false);
+    for look in [LookVariant::Quiet, LookVariant::Card, LookVariant::Lines] {
+        let top = |item: &Item| section(TOP_SECTION, None, vec![item.clone()]).with_untitled();
+        let row = |item: &Item| {
+            make(&band(vec![top(item)], 240.0, look, m))
+                .rows
+                .into_iter()
+                .find(|r| r.kind.item() == Some("itm_home"))
+                .expect("the item draws")
+        };
+        let full = row(&shown);
+        assert!(matches!(full.kind, RowKind::Item { .. }), "{look:?}: {:?}", full.kind);
+        let icon = row(&hidden);
+        assert!(matches!(icon.kind, RowKind::Tile { .. }), "{look:?}: {:?}", icon.kind);
+        assert_eq!((icon.frame.width, icon.frame.height), (m.row_height, m.row_height), "{look:?}");
+        assert_eq!(icon.frame.y, full.frame.y, "{look:?}: the icon keeps the row's place");
+        assert_eq!(
+            icon.frame.x,
+            full.frame.x + m.glyph_column.unwrap() - m.row_height / 2.0,
+            "{look:?}"
+        );
+    }
+}
+
 #[test]
 fn a_band_rows_trim_is_none_on_a_card() {
     let item = Item::new("itm_column_band", ItemRef::new("builtin", "home"), true);

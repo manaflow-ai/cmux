@@ -33,8 +33,18 @@ tests/test_gh_merge_green.py). It:
 Exit 0 pass or skip, 1 the merge commit does not compile or the head does not merge, 3 stale (the head moved, or
 the tip changed this pull request's files during the compile: run it again), 4 an unreviewed fork's compile inputs (the
 lander refuses until the head is reviewed: compiling runs its code), 75 no verdict (GitHub or the fleet did not
-answer: the lander warns and goes on, the post-merge check scripts/ci/merged_before_compile.py still runs). The last
-stdout line is the verdict as JSON; the errors also go to stderr.
+answer, after the gate's own retries: the lander does not merge). The last stdout line is the verdict as JSON; the
+errors also go to stderr.
+
+No verdict for an infra reason is retried here, never handed to the lander as a choice. On 2026-12-07 the gate gave
+no verdict on cmux#76452, #76597 and #76603 (the fleet job's push of the merge commit failed; fixed in the fleet's
+client), and each lander merged past exit 75 with LAND_JUDGE_OVERRIDE. Now a fleet job with no verdict
+runs again (only that job: a leg that passed is kept; a job that timed out is not sent again, since it may still
+run on the fleet), a merge commit that could not be made or pushed, or a
+GitHub read before the compile that failed, runs the whole check again on a fresh read, and a read of the tip after
+the compile is read again (the compile's verdict stands): NO_VERDICT_ATTEMPTS tries in all with backoff
+(NO_VERDICT_BACKOFF_S), and only a retry that ends inside NO_VERDICT_BUDGET_S starts (a compiling one counts
+COMPILE_TIMEOUT_S). Exit 75 comes only after that, and it means "not merged".
 
 What is left: a pull request that merges during the compile and breaks this one without sharing a file with it, or
 in the seconds between this check and `gh pr merge`. The post-merge `cmux-next/compile` status and
@@ -46,17 +56,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gh_pages  # noqa: E402
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 from cmux_next_fast_gates import RUST_COMPILE_PATHS, SWIFT_COMPILE_PATHS  # noqa: E402
 
 SWIFT = re.compile(SWIFT_COMPILE_PATHS)
@@ -68,9 +81,47 @@ FAILED_LINE = re.compile(r"^compile check \S+: failed\b", re.M)
 PASSED_LINE = re.compile(r"^compile check \S+: passed\b", re.M)
 ERROR_LINE = re.compile(r"^\s*\[[^\]]+\] .*\berror\b.*$", re.M)
 COMPILE_TIMEOUT_S = 40 * 60
+# A fleet job that timed out may still be queued or running on the fleet: sending it again adds load when the fleet
+# has none to spare, so only a job that never got a verdict for another reason (its push, the controller) runs again.
+TIMED_OUT = re.compile(r"\btime[ds]? ?out\b", re.I)
+# The gate's own retries of an infra no-verdict (module docstring): attempts in all, the wait before each retry, and the
+# wall time a retry is planned to end in: one that compiles starts only when its wait and COMPILE_TIMEOUT_S still fit.
+# The fetch, push and GitHub reads around a compile are not counted, so the bound is close, not exact.
+NO_VERDICT_ATTEMPTS = 3
+NO_VERDICT_BACKOFF_S = (60.0, 180.0)
+NO_VERDICT_BUDGET_S = 80 * 60
 
 Api = Callable[[str], Any]
 Compile = Callable[[Sequence[str]], "tuple[int, str]"]
+Sleep = Callable[[float], None]
+Clock = Callable[[], float]
+
+
+class Retry:
+    """The retry budget of one gate run: NO_VERDICT_ATTEMPTS tries, NO_VERDICT_BACKOFF_S between them, and no retry
+    that could run past NO_VERDICT_BUDGET_S. SLEEP and CLOCK are injected (tests pass a fake clock)."""
+
+    def __init__(self, attempts: int = NO_VERDICT_ATTEMPTS, backoff: Sequence[float] = NO_VERDICT_BACKOFF_S,
+                 budget: float = NO_VERDICT_BUDGET_S, sleep: Sleep = time.sleep, clock: Clock = time.monotonic):
+        self.attempts, self.budget, self.sleep, self.clock = max(1, attempts), budget, sleep, clock
+        # A negative or non-finite wait would raise in sleep or never end: 0 s and dropped.
+        self.backoff = [max(0.0, float(x)) for x in backoff if math.isfinite(float(x))]
+        self.start = clock()
+        self.tries: list[str] = []  # why each retry ran, for the verdict's record
+
+    def again(self, why: str, takes: float = COMPILE_TIMEOUT_S) -> bool:
+        """Whether one more try may start, counting every try of this run (a whole check, one fleet job or one GitHub
+        read); waits its backoff first when it may. TAKES is the longest the try can run: it must end in the budget."""
+        n = 1 + len(self.tries)
+        if n >= self.attempts:
+            return False
+        wait = self.backoff[min(n - 1, len(self.backoff) - 1)] if self.backoff else 0.0
+        if self.clock() - self.start + wait + takes > self.budget:
+            return False
+        print(f"merged compile: no verdict ({why}); try {n + 1} of {self.attempts} in {wait:.0f} s", file=sys.stderr)
+        self.tries.append(why)
+        self.sleep(wait)
+        return True
 
 
 def compile_inputs(paths: Iterable[str]) -> dict[str, bool]:
@@ -135,6 +186,10 @@ class Conflict(Exception):
     """The head does not merge cleanly with the tip."""
 
 
+class NoCheckout(RuntimeError):
+    """There is no clone to make the merge commit in: a new try cannot change that, so it is not retried."""
+
+
 class Merger:
     """Makes the merge commit of a head with the tip when GitHub's is old, and shares it with the build fleet: a
     custom ref (MERGE_REF, one per commit), which starts no workflow (workflows run on branch and tag pushes) and
@@ -150,10 +205,12 @@ class Merger:
 
     def make(self, number: int, base: str, tip: str, head: str) -> str:
         if not self.repo_dir:
-            raise RuntimeError("no cmux checkout to make the merge commit in (--repo-dir)")
+            raise NoCheckout("no cmux checkout to make the merge commit in (--repo-dir)")
         # Objects only: no ref or FETCH_HEAD is written, so landers in other worktrees of the same clone never race.
-        fetched = self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q", self.remote,
-                           f"refs/heads/{base}", f"refs/pull/{number}/head")
+        fetched = pr_head_ref.fetch_pull_heads(
+            lambda specs: self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q",
+                                   self.remote, *specs),
+            [f"refs/heads/{base}", pr_head_ref.spec(number)], {int(number): head})
         if fetched.returncode:
             raise RuntimeError(f"git fetch {base} and #{number}: {fetched.stderr.strip()[:300]}")
         for sha in (tip, head):
@@ -200,8 +257,24 @@ MERGE_REF = "refs/cmux-ci/merge-check/{n}/{sha}"
 
 
 def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], *, api: Api,
-          compile_check: Compile, merger: Any = None) -> dict[str, Any]:
-    """The verdict for merging HEAD of pull request NUMBER into BASE now."""
+          compile_check: Compile, merger: Any = None, retry: Retry | None = None) -> dict[str, Any]:
+    """The verdict for merging HEAD of pull request NUMBER into BASE now. An infra no-verdict (a GitHub read or the
+    merge commit's making or push failed) runs the check again on a fresh read, within RETRY's budget; a fleet job
+    with no verdict is run again inside finish."""
+    retry = retry or Retry()
+    while True:
+        verdict = check_once(repo, number, head, base, changed, api=api, compile_check=compile_check, merger=merger,
+                             retry=retry)
+        if not verdict.pop("transient", False) or not retry.again(verdict["why"]):
+            break
+    if retry.tries:
+        verdict["retried"] = list(retry.tries)
+    return verdict
+
+
+def check_once(repo: str, number: int, head: str, base: str, changed: Iterable[str], *, api: Api,
+               compile_check: Compile, merger: Any = None, retry: Retry | None = None) -> dict[str, Any]:
+    """One try of check. A verdict whose "transient" is true is an infra no-verdict that a new try may settle."""
     changed = [p for p in changed if p]
     between = getattr(merger, "files_between", None)
     local: Local | None = (lambda old, new: between(base, old, new)) if between else None
@@ -230,7 +303,9 @@ def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], 
                     old = f"GitHub's merge commit {merge[:12]} was made on {parents[0][:12]}, and {why}"
     except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
             subprocess.SubprocessError) as error:
-        return {**out, "verdict": "unknown", "why": f"cannot read GitHub: {error}"}
+        # A 404 (a wrong repository or pull request) answers the same on every try.
+        return {**out, "verdict": "unknown", "why": f"cannot read GitHub: {error}",
+                "transient": "HTTP 404" not in str(error)}
     if old:
         # GitHub remakes a pull request's merge commit lazily: #73676's was 22 commits behind the tip (2026-12-03).
         if merger is None:
@@ -242,23 +317,46 @@ def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], 
                                                                                 else [])],
                     "why": f"head {head[:12]} does not merge cleanly with {base} {tip[:12]}"}
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as error:
-            return {**out, "verdict": "unknown", "why": f"{old}, and making one failed: {error}"}
+            return {**out, "verdict": "unknown", "why": f"{old}, and making one failed: {error}",
+                    "transient": not isinstance(error, NoCheckout)}
         out["made"] = True
     out["merge"] = merge
     try:
         return finish(repo, base, head, changed, routes, merge, tip, out, api=api, compile_check=compile_check,
-                      local=local)
+                      local=local, retry=retry)
     finally:
         if out["made"]:
-            merger.drop(number, merge)
+            # A slow or failed delete of the merge-check ref must not replace the verdict with a traceback (exit 1).
+            try:
+                merger.drop(number, merge)
+            except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+                print(f"merged compile: could not delete the merge-check ref of {merge[:12]}: {error}",
+                      file=sys.stderr)
 
 
 def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[str, bool], merge: str, tip: str,
-           out: dict[str, Any], *, api: Api, compile_check: Compile, local: Local | None = None) -> dict[str, Any]:
+           out: dict[str, Any], *, api: Api, compile_check: Compile, local: Local | None = None,
+           retry: Retry | None = None) -> dict[str, Any]:
     calls = fleet_calls(merge, routes)
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
         results = list(pool.map(compile_check, calls))
     verdicts = [parse_fleet(code, text) for code, text in results]
+
+    def again_() -> list[int]:
+        """The legs to send again: no verdict, and not a timeout (TIMED_OUT)."""
+        return [i for i, (what, _) in enumerate(verdicts) if what == "unknown"
+                and results[i][0] != 124 and not TIMED_OUT.search(results[i][1])]
+    # A job with no verdict (the fleet unreachable, its push failed) runs again, alone: a leg that passed keeps its
+    # pass, and a red leg refuses at once.
+    retry = retry or Retry(attempts=1)
+    while (not any(what == "fail" for what, _ in verdicts)
+           and len(again_()) == sum(what == "unknown" for what, _ in verdicts) > 0
+           and retry.again("the build fleet gave no verdict: " + "; ".join(
+               e for what, errors in verdicts if what == "unknown" for e in errors[-1:]))):
+        again = again_()
+        with ThreadPoolExecutor(max_workers=len(again)) as pool:
+            for i, result in zip(again, pool.map(compile_check, [calls[i] for i in again])):
+                results[i], verdicts[i] = result, parse_fleet(*result)
     out["compiled"] = {" ".join(c[3:c.index("--recipe-version")]): what for c, (what, _) in zip(calls, verdicts)}
     failed = [errors for what, errors in verdicts if what == "fail"]
     if failed:
@@ -272,16 +370,21 @@ def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[
     # Swift merges an hour: refusing on any compile input that lands meanwhile could refuse forever. A tip that
     # changed a file this pull request changes (cmux#73209 and cmux#73303 both changed CloudMoveCore.swift) is
     # stale; other moves pass, and the post-merge compile of the merge commit covers them.
-    try:
-        now = tip_of(api, repo, base)
-        if now != tip:
-            why = touches_compile(api, repo, tip, now, only=changed, local=local)
-            if why:
-                return {**out, "verdict": "stale", "tip": now,
-                        "why": f"{base} moved to {now} during the compile, and {why}"}
-    except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
-            subprocess.SubprocessError) as error:
-        return {**out, "verdict": "unknown", "why": f"cannot read GitHub after the compile: {error}"}
+    # A failed read here reads the tip again; the compile's verdict stands (a whole new try would compile again).
+    while True:
+        try:
+            now = tip_of(api, repo, base)
+            if now != tip:
+                why = touches_compile(api, repo, tip, now, only=changed, local=local)
+                if why:
+                    return {**out, "verdict": "stale", "tip": now,
+                            "why": f"{base} moved to {now} during the compile, and {why}"}
+            break
+        except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
+                subprocess.SubprocessError) as error:
+            why = f"cannot read GitHub after the compile: {error}"
+            if not retry.again(why, takes=120):
+                return {**out, "verdict": "unknown", "why": why}
     return {**out, "verdict": "pass", "why": f"merge commit {merge[:12]} compiles"}
 
 
@@ -300,6 +403,20 @@ def fleet_runner(cmux_ci: str) -> Compile:
             return 124, f"{cmux_ci} {' '.join(args)}: {error}"
         return done.returncode, done.stdout + done.stderr
     return run
+
+
+def retry_from_env(env: Mapping[str, str]) -> Retry:
+    """The run's retry budget; MERGED_COMPILE_NO_VERDICT_BACKOFF_S ("60,180") and MERGED_COMPILE_NO_VERDICT_ATTEMPTS
+    change it (tests set the backoff to 0)."""
+    backoff, attempts = list(NO_VERDICT_BACKOFF_S), NO_VERDICT_ATTEMPTS
+    try:
+        if env.get("MERGED_COMPILE_NO_VERDICT_BACKOFF_S"):
+            backoff = [float(x) for x in env["MERGED_COMPILE_NO_VERDICT_BACKOFF_S"].split(",") if x.strip()]
+        if env.get("MERGED_COMPILE_NO_VERDICT_ATTEMPTS"):
+            attempts = int(env["MERGED_COMPILE_NO_VERDICT_ATTEMPTS"])
+    except ValueError:
+        pass
+    return Retry(attempts=attempts, backoff=backoff)
 
 
 def checkout(given: str | None) -> str:
@@ -348,7 +465,9 @@ def main(argv: list[str] | None = None) -> int:
         verdict = {**empty, "verdict": "unknown", "why": "no cmux-ci client on PATH"}
     else:
         verdict = check(a.repo, a.pr, a.head, a.base, changed, api=gh_api, compile_check=fleet_runner(cmux_ci),
-                        merger=Merger(checkout(a.repo_dir)))
+                        merger=Merger(checkout(a.repo_dir)), retry=retry_from_env(os.environ))
+    if verdict["verdict"] == "unknown" and verdict.get("retried"):
+        verdict["why"] += f" (after {1 + len(verdict['retried'])} tries)"
     print(f"merged compile: {verdict['verdict']}: {verdict['why']}", file=sys.stderr)
     for line in verdict["errors"]:
         print(f"  {line}", file=sys.stderr)

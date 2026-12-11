@@ -292,7 +292,7 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "auto-resume-nightly-notarization.yml#generate-deltas": {
-      "class": "apple-signing-release",
+      "class": "apple-app-build",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "auto-resume-nightly-notarization.yml#staple-outer": {
@@ -579,11 +579,8 @@
     "nightly.yml#nightly-next-one": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#build-nightly-deltas": "apple-signing-release",
-    "nightly.yml#generate-nightly-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
+    "nightly.yml#build-nightly-deltas": "apple-app-build",
+    "nightly.yml#generate-nightly-deltas": "apple-app-build",
     "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
     "nightly.yml#promote-nightly-next": {
       "class": "apple-signing-release",
@@ -778,6 +775,10 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "mac-move-matrix.yml#matrix-fleet": {
+      "class": "apple-gui",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "cmux-next-crash-notice.yml#notice": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
@@ -791,10 +792,6 @@
       "picker_followup": "Kept in the maintainers' notes."
     },
     "cmux-next-ios-kit.yml#kit-sim-pool-mac": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "cmux-next-ios-try-ahead.yml#build-ahead": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
@@ -874,10 +871,7 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#nightly-next-deltas": {
-      "class": "apple-signing-release",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
+    "nightly.yml#nightly-next-deltas": "apple-app-build",
     "nightly.yml#published-build": {
       "class": "portable-checks"
     },
@@ -910,6 +904,10 @@
     },
     "cmux-next-ui-shells.yml#build-fleet": {
       "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": {
+      "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "first-run-decisions-check.yml#app-fleet": {

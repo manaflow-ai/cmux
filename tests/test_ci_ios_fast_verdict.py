@@ -726,7 +726,8 @@ class WorkflowTest(unittest.TestCase):
                          "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
-        runner = self.jobs["ios-fast-runner"]
+        runner = dict(self.jobs["ios-fast-runner"])
+        runner["steps"] = [s for s in runner["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
         self.assertEqual(runner["steps"][1]["id"], "plan")
