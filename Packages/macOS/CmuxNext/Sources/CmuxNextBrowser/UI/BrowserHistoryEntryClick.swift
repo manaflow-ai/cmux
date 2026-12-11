@@ -17,12 +17,20 @@ public nonisolated struct BrowserHistoryEntryClick {
         return (BrowserLinkRulesFFI.link("history_entry_open", request) as? String).flatMap(BrowserNewTabDisposition.init(ruleName:))
     }
 
-    /// How a History page row opens: `newTab` (the page asked for one) or the click's new tab, and
-    /// whether that tab opens in the background (a middle click or Cmd-click, through `newTab(flags:...)`).
-    @MainActor public static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool) -> (newTab: Bool, background: Bool) {
+    /// How a History page row opens: `newTab` (the page asked for one) or the click's new tab.
+    /// `nil` keeps the entry in the current tab. The complete disposition is returned so custom
+    /// `browser.links.*` choices such as link placement and new window survive the History page path.
+    @MainActor public static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool) -> BrowserNewTabDisposition? {
+        opening(newTab: newTab, button: button, command: command, shift: shift, mapping: personMapping)
+    }
+
+    @MainActor static func opening(newTab: Bool, button: Int, command: Bool, shift: Bool,
+                                   mapping: BrowserLinkClickMapping) -> BrowserNewTabDisposition? {
         let flags: NSEvent.ModifierFlags = [command ? .command : [], shift ? .shift : []]
-        guard button == 2 || command, let disposition = Self.newTab(flags: flags, button: button, mapping: personMapping) else { return (newTab, false) }
-        return (true, disposition == .backgroundTab)
+        if button == 2 || command, let disposition = Self.newTab(flags: flags, button: button, mapping: mapping) {
+            return disposition
+        }
+        return newTab ? .foregroundTab : nil
     }
 
     /// The person's `browser.links.*` (the App sets the Chromium runtime's copy, as WebKit's).
