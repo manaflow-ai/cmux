@@ -65,6 +65,32 @@ git reset -q --hard "$base"; repair d
 out="$(GH_STUB_NO_LABEL=1 run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "no label lost the pull request: $out"
 [[ "$(grep -c '^pr create' "$tmp/gh.log")" == 2 ]] || fail "no retry without the label: $(cat "$tmp/gh.log")"
 
+# 7. The proposal branch is made at a feat-cmux-next commit, so GitHub checks its workflow files against main's,
+#    which a token without workflows refuses ("Unable to determine if workflow can be created or updated due to
+#    timeout; `workflows` scope may be required": runs 48784309749 and 48818380861, every proposal since it shipped).
+#    Its pushes go with SOURCES_TOKEN (the sources-branch token, which holds workflows) when the run has one, as
+#    base-autofix-land.sh's sources branch does; without it, TOKEN as before.
+real_git="$(command -v git)"
+cat > "$tmp/bin/git" <<STUB
+#!/usr/bin/env bash
+if [[ " \$* " == *" push "* ]]; then printf '%s\n' "\${GIT_CONFIG_VALUE_0:-none}" >> "$tmp/push-auth.log"; fi
+exec "$real_git" "\$@"
+STUB
+chmod +x "$tmp/bin/git"
+auth() { printf 'AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$1" | base64 | tr -d '\n')"; }
+rm -f "$GH_STUB_OPEN"; : > "$tmp/push-auth.log"
+git reset -q --hard "$base"; repair e
+out="$(TOKEN=push-tok SOURCES_TOKEN=src-tok run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "sources token: $out"
+[[ -s "$tmp/push-auth.log" ]] || fail "no push seen"
+! grep -vxF "$(auth src-tok)" "$tmp/push-auth.log" >/dev/null \
+  || fail "a proposal push went without SOURCES_TOKEN: $(cat "$tmp/push-auth.log")"
+: > "$tmp/push-auth.log"
+git reset -q --hard "$base"; repair f
+out="$(TOKEN=push-tok run)"; grep -qx "proposed=7" < <(printf '%s\n' "$out") || fail "no sources token: $out"
+! grep -vxF "$(auth push-tok)" "$tmp/push-auth.log" >/dev/null \
+  || fail "without SOURCES_TOKEN a push did not use TOKEN: $(cat "$tmp/push-auth.log")"
+rm -f "$tmp/bin/git"
+
 # 6. The decision in the workflow: push=refused proposes instead of repairing nothing. The Linux repair jobs
 #    still run into it; only the jobs that push straight to the branch (Mac exports, graph, pin) stay skipped.
 workflow="$here/../../../.github/workflows/cmux-next-base-autofix.yml"
@@ -80,4 +106,7 @@ done
 grep -qF 'if [[ "$PUSH_REFUSED" == refused ]]; then' "$workflow" || fail "the push step does not branch on push=refused"
 grep -qF 'scripts/cmux-next/base-autofix-propose.sh "$remote" feat-cmux-next "$HEAD_SHA"' "$workflow" \
   || fail "a refused push does not propose the repair"
+# shellcheck disable=SC2016 # the workflow's own text
+grep -qF 'SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}' "$workflow" \
+  || fail "the push step does not pass the sources-branch token"
 echo ok
