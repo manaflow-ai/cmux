@@ -222,6 +222,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// after it is first placed there (its rows are measured into place as it opens, I36), and after
     /// every row is laid out again at another width or text size (`ChatFollowChase.openSeconds`).
     private var landsAtOnceUntil: CFTimeInterval = 0
+    /// `chat.openArrival` `rise`: a turn began under rows already drawn while the chat lands at once
+    /// (`landsAtOnceUntil`): the chat rises to it, until that rise ends.
+    private var risesInOpen = false
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -257,6 +260,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
         list.reloaded = { [weak self] in self?.keepTopIntent() }
+        list.turnBegan = { [weak self] in
+            // Rows that have been on screen for a few frames (the window began when they were placed):
+            // before that nothing of the chat was drawn at its old place, and it lands as it opens.
+            guard let self, self.positionedInitially, self.surface.following else { return }
+            let since = CACurrentMediaTime() - (self.landsAtOnceUntil - ChatFollowChase.openSeconds)
+            if since > 0.05, since < ChatFollowChase.openSeconds { self.risesInOpen = true }
+            #if DEBUG
+            ChatShiftRecorder.cause(String(format: "began since=%.3f rises=%d", since, self.risesInOpen ? 1 : 0))
+            #endif
+        }
         list.onReopen = { [weak self] in
             guard let self else { return }
             self.endFoldHold(force: true)
@@ -821,11 +834,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let target = bottomOffset.y
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
-        let landsAtOnce = reducesMotion() || view.window == nil || CACurrentMediaTime() < landsAtOnceUntil
+        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen)
             // Mounted beside the tab on screen, or just back from there with two seconds of the
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
         if landsAtOnce, chase?.mode != .jump {
+            #if DEBUG
+            // A landing of more than a snap, and which rule asked for it (`ChatShiftRecorder`'s cause).
+            if target - y > 40 {
+                ChatShiftRecorder.cause(String(format: "land %.0f win=%.2f off=%d shown=%.2f rm=%d", Double(target - y), landsAtOnceUntil - CACurrentMediaTime(),
+                                               surface.pageOffScreen ? 1 : 0, min(9, CACurrentMediaTime() - surface.pageShownAt), reducesMotion() ? 1 : 0))
+            }
+            #endif
             stopChase()
             return target
         }
@@ -902,6 +922,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     private func landAtOnceForAWhile() {
         landsAtOnceUntil = CACurrentMediaTime() + ChatFollowChase.openSeconds
+        risesInOpen = false
     }
 
     private func startChase(_ mode: ChatFollowChase.Mode) {
@@ -926,6 +947,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         if let chase { noteMotion("chase", detail: "stop \(chase.mode)") }
         #endif
+        // The rise to a turn that began as the chat opened is over (`risesInOpen`): what is left of
+        // the open window lands at once again.
+        if chase != nil { risesInOpen = false }
         chase = nil
     }
 
@@ -2168,7 +2192,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// Reduce Motion: a jump lands at once, with the transcript shown
     /// throughout. Tests set it.
-    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+    var reducesMotion: () -> Bool = {
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION=1`: the follow moves as on a phone, on a simulator whose
+        // Reduce Motion is on (the fleet's are: a bench run there landed every new turn at once).
+        if ChatListEngine.benchFollowMotion { return false }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
 
     /// Each step the chase draws, with the time it covers (its frame's, at most
     /// `ChatFollowChase.maxFrameSeconds`): the follow's speed by its own clock (tests).

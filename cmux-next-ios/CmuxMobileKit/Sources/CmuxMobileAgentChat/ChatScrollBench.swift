@@ -350,7 +350,7 @@ final class ChatScrollBench: NSObject {
     private var lastRowMove: CGFloat = 0
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
-    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped"]
+    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0

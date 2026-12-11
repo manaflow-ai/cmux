@@ -2,6 +2,7 @@ import Foundation
 #if os(iOS)
 import CmuxSpinner
 import CmuxTabsKit
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileScreenSharing
@@ -157,6 +158,7 @@ public struct WorkspaceScreen: View {
 
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+            .modifier(RestingBottomBar())
             .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
@@ -644,9 +646,20 @@ extension WorkspaceTabsSource {
 
 #if DEBUG
 /// The rest bench hears the tabs screen's body passes through the list probe's counts.
+/// `devswitch.tabs.pageInsets` `placed`: tells the tabs kit the root tab bar under it is on its way out
+/// (`cmuxRootTabBarHidden`, false unless the switch is on), so its pages rest on the window's own bottom.
+private struct RestingBottomBar: ViewModifier {
+    @Environment(\.cmuxRootTabBarHidden) private var hidden
+
+    func body(content: Content) -> some View {
+        content.tabsKitBottomBarLeaves(hidden)
+    }
+}
+
 public enum WorkspacePageProbe {
     @MainActor public static func install() {
         TabsKitBodyProbe.onBody = { note("tabs.body.\($0)") }
+        TabsKitBodyProbe.onInputs = { ChatOpenTrace.note($0) }
     }
 
     /// The tabs an open workspace shows changed: which tab (the one on screen or another) and which

@@ -27,6 +27,9 @@ public enum ChatOpenTrace {
     private static var frameSpans: [String: Double] = [:]
     private static var counts: [String: Double] = [:]
     private static var frameCounts: [String: Double] = [:]
+    /// Notes in the order they came, each with the frame of the window it fell in (`note`).
+    private static var sequence: [String] = []
+    private static var frameIndex = 0
     private static var depth = 0
     private static var outermostCPU = 0.0
     /// The chat on screen (the open bench's composer steps drive its composer).
@@ -76,6 +79,16 @@ public enum ChatOpenTrace {
         #endif
     }
 
+    /// A step whose order matters (the insets a page's body saw, one after the other): kept in
+    /// order with the frame it fell in, 80 a window at most.
+    @inline(__always)
+    public static func note(_ text: @autoclosure () -> String) {
+        #if DEBUG && os(iOS)
+        guard isOn, sequence.count < 80 else { return }
+        sequence.append("f\(frameIndex) " + text())
+        #endif
+    }
+
     /// A step that timed itself (it may run off the main actor's sight, in a layout or a cache):
     /// `cpu` milliseconds of the main thread go to `name`, one run.
     @inline(__always)
@@ -97,6 +110,8 @@ public enum ChatOpenTrace {
         frameSpans = [:]
         counts = [:]
         frameCounts = [:]
+        sequence = []
+        frameIndex = 0
         depth = 0
         outermostCPU = 0
         isOn = true
@@ -108,9 +123,13 @@ public enum ChatOpenTrace {
             frameSpans.removeAll(keepingCapacity: true)
             frameCounts.removeAll(keepingCapacity: true)
             outermostCPU = 0
+            frameIndex += 1
         }
         return (frameSpans, outermostCPU, frameCounts)
     }
+
+    /// The notes of the window so far, in order.
+    static var notes: [String] { sequence }
 
     /// Ends the trace: each span as `[cpu ms, wall ms, runs]`, and the counts.
     static func finish() -> (spans: [String: [Double]], counts: [String: Double]) {

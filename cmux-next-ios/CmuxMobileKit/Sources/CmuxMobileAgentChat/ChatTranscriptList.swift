@@ -981,6 +981,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let edgeSpinners = ChatEdgeSpinners()
     /// Called at the end of each reload, after the reader's rows are held where they were.
     var reloaded: (() -> Void)?
+    /// `chat.openArrival` `rise`: a live change (not a replay) put rows under every row the list
+    /// showed: a turn began. Called before the rows are applied.
+    var turnBegan: (() -> Void)?
     /// An edge waits for a page: the spinners are placed again as the list scrolls.
     private var edgeWaits = false
     /// Steady: turns built but not in the list yet.
@@ -1414,6 +1417,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
               let shown = shownTurns[base.lastTurn], shownIDs.count == base.prefixRows + shown.ids.count,
               layout.items.count == shownIDs.count, source.frame() == nil else { return nil }
         let sameTurns = builtAtChange != nil && builtAtChange == storeChanges.value
+        #if DEBUG
+        // A diff landed since the last whole build (an edited-files card takes its counts): this reload is whole.
+        if builder.diffMovedSinceTail { ChatPerfSignal.count("chat.tailDiffWhole") }
+        #endif
         guard let rows = builder.buildTail(turns: turns, last: shownLast ?? storeLast, pendingPermission: store.pendingPermission,
                                            askOpen: store.pendingPermission != nil || store.pendingQuestion != nil,
                                            permissionBarHidden: surface.permissionBarHidden,
@@ -2791,10 +2798,35 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // and SwiftUI, or a streaming block that became a list) is reloaded.
             if let was = lookup.shownPool[id], was != lookup.pool(for: id) { reloadIDs.append(id) } else { reconfigure.append(id) }
         }
+        // The list's rows with this reload's: the tail path's `ids` are the last turn's, after the
+        // first `prefixRows` of `shownIDs`.
+        let firstOwn = tail?.prefixRows ?? 0
+        let rowsNow = firstOwn + ids.count
         #if DEBUG
         let rowsBefore = shownIDs.count
+        #if DEBUG
+        // The rows this reload puts into a list that had rows, by kind (`ChatShiftRecorder`'s cause).
+        var wentIn = ""
+        if ChatShiftRecorder.isWanted, rowsBefore > 0, rowsNow > rowsBefore, rowsNow - rowsBefore <= 12 {
+            let had = Set(shownIDs[firstOwn...])
+            wentIn = " [" + ids.filter { !had.contains($0) }.map { String($0.prefix(2)) }.joined(separator: ",") + "]"
+        }
+        #endif
         var sprung = false
         #endif
+        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, rowsNow > shownIDs.count {
+            // The tail path: every row before the turn is kept, so with none of the turn's own kept
+            // the last row kept is the one before the turn.
+            let had = Set(shownIDs[firstOwn...])
+            var under = false
+            if let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
+                if let lastKept = ids.lastIndex(where: had.contains) { under = firstNew > lastKept } else { under = firstOwn > 0 }
+            }
+            #if DEBUG
+            ChatShiftRecorder.cause("arrival under=\(under) replay=\(store.lastChangeWasReplay)")
+            #endif
+            if under, !store.lastChangeWasReplay { turnBegan?() }
+        }
         // The tail path's `ids` are the last turn's, and the rows before them are `shownIDs`' as they are.
         let idsChanged: Bool
         if let tail {
@@ -2920,7 +2952,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", (tail?.prefixRows ?? 0) + ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", rowsNow - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring" : ""))
         #endif
         // The next reload may be of the last turn alone: every turn is in the list (none waits, none
         // is held, no frame row), and no turn before the last has a row without its height.

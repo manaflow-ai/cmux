@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import Foundation
 
 /// One cell of the agent chat transcript: the session line, a prompt bubble, one block
@@ -274,6 +275,9 @@ final class ChatTranscriptBuilder {
         return rows
     }
 
+    /// The diff cache changed since the last whole build: `buildTail` gives nil (the bench counts these).
+    var diffMovedSinceTail: Bool { keepsTail && tailValid && tailDiffVersion != diffs.version }
+
     /// `build` for turns that differ from the last build's in their last turn alone: that turn's
     /// rows, built as `build` builds them, with no other turn looked at. Nil when anything `build`
     /// gives another turn may have changed (a turn before the last, the number of turns, the last
@@ -368,6 +372,32 @@ final class ChatTranscriptBuilder {
         }
         return out
     }
+
+    /// `devswitch.chat.editedCard` `reserved` (`CMUX_MOBILE_CHAT_EDITED_CARD` says it for one DEBUG launch).
+    static var reservesEditedCard: Bool {
+        #if DEBUG
+        if let bench = benchEditedCard { return bench == "reserved" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.editedCard")) == "reserved"
+    }
+    #if DEBUG
+    private static let benchEditedCard = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_EDITED_CARD"]
+    #endif
+
+    /// The turn's edited-files card before its diff is made: one file per path in first-edit order
+    /// (`AgentTurn.diffFiles`'s order), no lines. Its height is the finished card's; the counts are
+    /// not drawn (`ChatNativeWidgets.editedFiles`).
+    static func pendingChanges(_ turn: AgentTurn) -> DiffChangeSet? {
+        var seen = Set<String>()
+        var files: [DiffFile] = []
+        for edit in turn.edits where seen.insert(edit.path).inserted {
+            files.append(DiffFile(path: edit.path, status: edit.oldText == nil ? .added : .modified, lines: [], hasFullContext: false))
+        }
+        return files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turn.id)", title: "Changes", subtitle: pendingSubtitle, files: files)
+    }
+
+    /// What marks a card made by `pendingChanges` (a change set's subtitle is not drawn on the card).
+    nonisolated static let pendingSubtitle = "This turn (diff pending)"
 
     private func buildTurn(_ turn: AgentTurn, context: ChatTurnContext) -> (rows: [ChatRow], waitsForDiff: Bool) {
         var rows: [ChatRow] = []
@@ -570,6 +600,11 @@ final class ChatTranscriptBuilder {
                 break
             case .none:
                 waits = true
+                // `devswitch.chat.editedCard` `reserved`: the card stands where it will, at its height
+                // (one line per file, which the edits' paths say), until the diff lands in place.
+                if Self.reservesEditedCard, let pending = Self.pendingChanges(turn) {
+                    add("f-\(turnID)", .editedFiles(pending), gap: nextGap + 4)
+                }
             }
         }
         // The turn's footer, as the Mac's (turns.ts `isEmptyFooter`): a turn that said nothing and ran

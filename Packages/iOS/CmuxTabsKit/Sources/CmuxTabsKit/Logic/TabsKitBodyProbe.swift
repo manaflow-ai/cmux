@@ -8,5 +8,12 @@ public enum TabsKitBodyProbe {
     @MainActor public static var onBody: ((String) -> Void)?
 
     @MainActor static func note(_ name: String) { onBody?(name) }
+
+    /// The inputs a body ran with, in order (the open bench's trace of a page's insets).
+    @MainActor public static var onInputs: ((String) -> Void)?
+
+    @MainActor static func inputs(_ text: @autoclosure () -> String) {
+        if let onInputs { onInputs(text()) }
+    }
 }
 #endif
