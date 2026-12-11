@@ -340,11 +340,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// The static archive `finish_link` links from a prefix's `lib`: zig installs it as
 /// `ghostty-vt-static.lib` on Windows and `libghostty-vt.a` elsewhere.
 fn vt_static_lib(target: &str) -> &'static str {
-    if target.contains("windows") {
-        "ghostty-vt-static.lib"
-    } else {
-        "libghostty-vt.a"
-    }
+    if target.contains("windows") { "ghostty-vt-static.lib" } else { "libghostty-vt.a" }
 }
 
 /// Copies a cached prefix whose recorded key matches into `prefix`; false on any miss or error.
