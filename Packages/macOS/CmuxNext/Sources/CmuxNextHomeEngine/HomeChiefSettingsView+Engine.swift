@@ -22,7 +22,6 @@ extension HomeChiefSettingsView {
             // This Mac's acpmux harnesses, for a brain that runs here (a paired server's are its own).
             if let self, source.isLocal {
                 listedAnswer = await listHarnesses()
-                setUp = await setUpHarnesses()
                 catalog = await listModels().map(Self.daemonJSON) ?? catalog
             }
             let result = await Task.detached { () async -> Result<HomeChiefSnapshot, HomeChiefEngineError> in
@@ -179,8 +178,8 @@ extension HomeChiefSettingsView {
     static let connectModels = "__connect-models__"
 
     /// The Harness picker as Settings > Chief's Backend menu (``HomeChiefBackendList``): this Mac's
-    /// backends, only the set-up ones, Claude Code selected while none is chosen, and Connect other
-    /// models… last. A brain on another host lists the brain's own harnesses.
+    /// backends (every one the model picker lists that a Chief can run on), Claude Code selected
+    /// while none is chosen, and Connect other models… last. A brain on another host lists the brain's own harnesses.
     func fillHarness(_ snapshot: HomeChiefSnapshot, _ shown: HomeChiefEngineTitles) {
         let titles = Dictionary(shown.harnesses.map { ($0.value, $0.title) }, uniquingKeysWith: { first, _ in first })
         let list: [HomeChiefBackendList.Backend] = if source.isLocal, let listedAnswer {
@@ -195,7 +194,7 @@ extension HomeChiefSettingsView {
                 )
             }
         }
-        let menu = HomeChiefBackendList.options(list, setUp: source.isLocal ? setUp : nil, harness: snapshot.harness)
+        let menu = HomeChiefBackendList.options(list, harness: snapshot.harness)
         harness.removeAllItems()
         for row in menu.rows {
             // Added as items, not by title: two ids can read as one name, and addItem(withTitle:) keeps only one.
