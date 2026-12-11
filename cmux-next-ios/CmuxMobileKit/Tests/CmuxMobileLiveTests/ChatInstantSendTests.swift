@@ -192,7 +192,7 @@ import Testing
         #expect(store.turns.map(\.id) == ["t1"])
         #expect(store.turns.map(\.prompt) == ["once"])
         #expect(Set(mac.prompts.map(\.promptID)) == [promptID], "the same id every time it goes")
-        #expect(mac.prompts.dropFirst().allSatisfy(\.resend), "again only as a resend, which acpmux runs once")
+        #expect(mac.prompts.dropFirst().allSatisfy { $0.resend }, "again only as a resend, which acpmux runs once")
         #expect(source.shown.isEmpty)
         #expect(store.returnedDraft == nil)
     }
@@ -284,7 +284,7 @@ import Testing
         #expect(store.turns.map(\.id) == ["t1"])
         #expect(store.turns.map(\.prompt) == ["keep going"])
         #expect(Set(mac.prompts.map(\.promptID)) == [promptID])
-        #expect(mac.prompts.dropFirst().allSatisfy(\.resend))
+        #expect(mac.prompts.dropFirst().allSatisfy { $0.resend })
         #expect(source.shown.isEmpty)
         #expect(store.returnedDraft == nil)
     }
