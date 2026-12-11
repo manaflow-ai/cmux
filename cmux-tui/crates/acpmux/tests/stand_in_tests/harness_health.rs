@@ -1,8 +1,8 @@
 //! Agent CLI health (hq #1875): `_acpmux/harness/health` reads each harness's
 //! installed version, install channel, newest version, sign-in and update
 //! command. Fake installs stand in for each channel (npm, a read-only npm
-//! prefix, Homebrew, bun, Claude's native installer, a standalone binary, a
-//! missing one), and a loopback server stands in for the npm registry and the
+//! prefix, Homebrew, bun, Claude's, Antigravity's and Codex's own installers, a
+//! standalone binary, a missing one), and a loopback server stands in for the npm registry and the
 //! Homebrew API, so nothing reaches the network.
 
 // Unix only until the Windows port runs the daemon (cmux::local_socket).
@@ -337,6 +337,30 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     std::fs::write(&agy, "#!/bin/sh\necho '1.5.20'\n").unwrap();
     std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
     profile(&user, "antigravity", &format!("command = \"{}\"\nargs = [\"acp\"]\n", agy.display()));
+    // OpenAI's Codex installer: each release under `~/.codex/packages/standalone/releases`,
+    // `current` linked to one, `~/.local/bin/codex` linked through it, with its own
+    // `codex update`, whose newest version is the installer's latest GitHub release.
+    let codex_packages = home.join(".codex/packages/standalone");
+    let codex_release = codex_packages.join("releases/0.153.4-aarch64-apple-darwin");
+    let codex_cli = home.join(".local/bin/codex");
+    std::fs::create_dir_all(codex_release.join("bin")).unwrap();
+    std::fs::write(codex_release.join("bin/codex"), "#!/bin/sh\necho 'codex-cli 0.153.4'\n")
+        .unwrap();
+    std::fs::set_permissions(
+        codex_release.join("bin/codex"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    symlink(&codex_release, codex_packages.join("current")).unwrap();
+    symlink(codex_packages.join("current/bin/codex"), &codex_cli).unwrap();
+    profile(
+        &user,
+        "codex-cli",
+        &format!(
+            "command = \"{}\"\nargs = [\"app-server\"]\n[auth]\ncheck = [\"/usr/bin/true\"]\n",
+            codex_cli.display()
+        ),
+    );
     // A standalone binary whose check fails.
     let grok = root.join("tools/grok");
     program(&root.join("tools/grok-1.2.3"), &grok, "grok 1.2.3");
@@ -357,6 +381,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         ("/claude/stable", json!("2.0.9")),
         ("/brew/formula/gemini-cli.json", json!({"versions": {"stable": "0.10.1"}})),
         (antigravity_manifest(), json!({"version": "1.5.24", "url": "https://x.test/agy.tar.gz"})),
+        ("/codex/releases/latest", json!({"tag_name": "rust-v0.177.1", "prerelease": false})),
     ]);
 
     let sources = ProfileSources { user_dir: Some(user.clone()), ..ProfileSources::none() };
@@ -497,6 +522,20 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     assert_eq!(r["update"]["argv"], json!([agy.to_string_lossy(), "update"]), "{r}");
     assert_eq!(r["update"]["elevated"], false, "{r}");
 
+    let r = row(&reply, "codex-cli");
+    assert_eq!(
+        (r["channel"].as_str(), r["package"].as_str()),
+        (Some("native"), Some("@openai/codex")),
+        "{r}"
+    );
+    assert_eq!(
+        (r["version"].as_str(), r["latest"].as_str(), r["outdated"].as_bool()),
+        (Some("0.153.4"), Some("0.177.1"), Some(true)),
+        "{r}"
+    );
+    assert_eq!(r["update"]["argv"], json!([codex_cli.to_string_lossy(), "update"]), "{r}");
+    assert_eq!(r["update"]["elevated"], false, "{r}");
+
     let r = row(&reply, "grok");
     assert_eq!(
         (r["channel"].as_str(), r["version"].as_str(), r["auth"].as_str()),
@@ -511,7 +550,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
 
     // One request per source, none for the standalone binary.
     let first = asked.lock().unwrap().clone();
-    assert_eq!(first.len(), 6, "{first:?}");
+    assert_eq!(first.len(), 7, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
     // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
     let saved = async {
@@ -535,7 +574,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         (Some("0.4.0"), Some(false)),
         "{r}"
     );
-    assert_eq!(asked.lock().unwrap().len(), 6, "asked again: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 7, "asked again: {:?}", asked.lock().unwrap());
 
     // A plain browser page (Web) reads the rows as last checked, the same rows
     // the app just read, and runs nothing: no refresh, latest check or
@@ -552,7 +591,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     ] {
         web.call(method::MUX_HARNESS_HEALTH, params.clone()).await.expect_err("web ran a check");
     }
-    assert_eq!(asked.lock().unwrap().len(), 6, "web asked a source: {:?}", asked.lock().unwrap());
+    assert_eq!(asked.lock().unwrap().len(), 7, "web asked a source: {:?}", asked.lock().unwrap());
     let mut peer = Client::open(&hub, Origin::Peer);
     let auth = peer.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("peer cached auth");
     assert_eq!(row(&auth, "codex")["auth"], row(&read, "codex")["auth"]);
