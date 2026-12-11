@@ -10,8 +10,9 @@ from pathlib import Path
 import re
 import unittest
 
-from nightly_workflow_text import nightly_text
+from nightly_workflow_text import inline_scripts
 ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 
 def job(text: str, name: str) -> str:
     start = text.index(f"\n  {name}:\n")
@@ -30,7 +31,7 @@ def step(text: str, name: str) -> str:
 
 
 class NightlyShelfWarmTarget(unittest.TestCase):
-    shelf = job(nightly_text(), "check-nightly-app-store-shelf")
+    shelf = job(inline_scripts(WORKFLOW.read_text(encoding="utf-8")), "check-nightly-app-store-shelf")
 
     def test_stable_target_dir_comes_before_the_seed_restore(self) -> None:
         warm = "- name: Keep the shelf build in the runner's stable target dir"
