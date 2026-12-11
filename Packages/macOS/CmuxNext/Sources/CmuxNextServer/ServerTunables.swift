@@ -26,8 +26,15 @@ public nonisolated enum ServerTunables {
         help: "Adds sample Cloud, SSH and server machines (connected, connecting and offline) to the Machines section.",
         default: false, code: "ServerTunables.machinesFixture")
 
+    /// 100 sample machines joined by this Mac's DEV builds (`<host name>-<build tag>`, two online): the pile a Mac that
+    /// ran many signed-in DEV builds lists, for checking the Hosts section folds it (``MachineSectionRow/devBuildFixtures(host:)``).
+    public static let machinesDevBuildsFixture = Tunable<Bool>.toggle(
+        "machines.section.devBuildsFixture", section, "Sample DEV build joins",
+        help: "Adds 100 machines named after this Mac's host name and a build tag (two online) to the Machines and Hosts sections.",
+        default: false, code: "ServerTunables.machinesDevBuildsFixture")
+
     public static var all: [TunableDescriptor] {
         [agentAllowRegister.descriptor,
-         machinesStyle.descriptor, machinesFixture.descriptor]
+         machinesStyle.descriptor, machinesFixture.descriptor, machinesDevBuildsFixture.descriptor]
     }
 }
