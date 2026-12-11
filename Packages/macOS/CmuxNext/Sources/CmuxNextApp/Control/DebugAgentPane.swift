@@ -37,7 +37,7 @@ import WebKit
 /// `select_session` (`session`), `pick_folder` (`cwd`: the folder chip's pick), `compose_send` (`text`: the
 /// composer's own Return, so a new chat with Cloud picked starts on a Cloud machine), `run_mode` (`mode`:
 /// `persistent`, `sandboxed` or `cloud`, the run row's pick; omitted reads it), `answer_permission` (`option`, `allow`,
-/// `decision`), `toast` (`text`: a pane toast), `open_changes` (the latest turn's changes view), `set_files` (`paths`, `selector` default
+/// `decision`), `toast` (`text`: a pane toast), `open_changes` (the latest turn's changes view), `drop_files` (`paths`: a Finder drop), `set_files` (`paths`, `selector` default
 /// `.acpmux-attach-input`: the composer's file input gets those files as a pick in Chromium's open panel),
 /// `models` (the harness's models), `set_model` (`model`, `effort`), `layout_watch` (`ms`, `tolerance`; layoutWatch.ts),
 /// `readiness` (page body, transcript and composer metrics), `cloud_auth` (the native
@@ -55,8 +55,7 @@ import WebKit
 /// bridge as a native row click (DEBUG capture tours only).
 @MainActor
 enum DebugAgentPane {
-    /// Long enough for a 5000-turn load seed and a waited fling of up to ~25 s.
-    static let deadline: Duration = .seconds(60)
+    static let deadline = AgentPaneView.debugVerbDeadline
 
     private static let functions: [String: String] = [
         "seed_rows": "seedRows", "fling": "startFling", "fling_stats": "flingStats",
@@ -79,20 +78,6 @@ enum DebugAgentPane {
         if userVerbs.contains(action) { gestures.record(click: action == "answer_permission") }
     }
 
-    /// Runs `fn(...args)` on the page and returns its result as JSON text. A page still loading
-    /// gets up to 5 s for its debug hook, on timers: animation frames never come to a page that
-    /// draws nothing yet (a chat restored behind its workspace), and that wait held the call to
-    /// the 60 s deadline.
-    static let script = """
-        let debug = window.cmuxAcpmuxDebug;
-        for (const end = Date.now() + 5000; !debug && Date.now() < end;) {
-            await new Promise((resolve) => setTimeout(resolve, 50));
-            debug = window.cmuxAcpmuxDebug;
-        }
-        if (!debug || typeof debug[fn] !== "function") return JSON.stringify({ error: "the page has no cmuxAcpmuxDebug." + fn });
-        return JSON.stringify((await debug[fn](...args)) ?? null);
-        """
-
     static func handle(_ params: [String: JSONValue], _ services: AppServices?) async -> JSONValue {
         guard let services else { return .object(["error": .string("no app services")]) }
         let pane: String
@@ -114,27 +99,12 @@ enum DebugAgentPane {
             // Which engine shows the chat (the `agent.chromium` spike measures both).
             return .object(["pane": .string(pane), "engine": .string(view.engineName)])
         }
-        if action == "composer_focused" {
-            // Read only: whether the chat's composer has the page's caret (Cmd-L in a chat, keyboard-parity-e2e.py).
-            let script = """
-                const field = document.querySelector('.acpmux-composer [contenteditable="true"], .acpmux-composer textarea');
-                return !!field && document.activeElement === field;
-                """
-            let focused = (try? await view.callPageScript(script)) as? Bool ?? false
-            return .object(["pane": .string(pane), "focused": .bool(focused), "native": .bool(view.debugHoldsKeyboard)])
-        }
+        if action == "composer_focused" { return await view.debugComposerFocus(pane: pane) }
         if action == "focus_composer" {
-            // The chat's pane takes the app's focus, the chat the keyboard and its composer the caret, in
-            // either engine, for typing benches (focus elsewhere would take the keyboard back).
+            // The pane owns focus; its page owns the composer inspection in both engines.
             _ = services.registry.perform("pane.focus", invocation: ActionInvocation(target: ActionTargetRef(kind: .pane, id: pane), origin: .script))
             view.focusChat()
-            let script = """
-                const field = document.querySelector('.acpmux-composer [contenteditable="true"], .acpmux-composer textarea');
-                field?.focus();
-                return !!field && document.activeElement === field;
-                """
-            let focused = (try? await view.callPageScript(script)) as? Bool ?? false
-            return .object(["pane": .string(pane), "focused": .bool(focused)])
+            return await view.debugComposerFocus(pane: pane, requestFocus: true)
         }
         if action == "crash_notice" {
             // The notice a page that keeps crashing shows; {"press": "reload"} presses its Reload first.
@@ -217,8 +187,8 @@ enum DebugAgentPane {
         if action == "click" {
             return await DebugAgentPaneClick.click(params, pane: pane, view: view, services: services)
         }
-        if action == "set_files" {
-            return .object(["pane": .string(pane), "error": await view.debugSetFiles(selector: params["selector"]?.stringValue ?? ".acpmux-attach-input", paths: params["paths"]?.arrayValue?.compactMap(\.stringValue) ?? []).map(JSONValue.string) ?? .null]) }
+        if action == "set_files" || action == "drop_files" { let paths = params["paths"]?.arrayValue?.compactMap(\.stringValue) ?? [] // drop_files: a Finder drop's two halves (AgentPaneView+DropFocus.swift)
+            return .object(["pane": .string(pane), "error": await (action == "drop_files" ? view.debugDropFiles(paths: paths) : view.debugSetFiles(selector: params["selector"]?.stringValue ?? ".acpmux-attach-input", paths: paths)).map(JSONValue.string) ?? .null]) }
         if action == "hover" { return await DebugAgentPaneClick.hover(params, pane: pane, view: view) }
         if action == "pacer" { return .object(["pane": .string(pane), "pacer": JSONValue(foundation: view.debugPacerState) ?? .null]) }
         if action == "inspector" || action == "menu_item" { return action == "inspector" ? await view.debugToggleInspector(open: params["open"]?.boolValue, pane: pane) : view.debugRunMenuItem(title: params["title"]?.stringValue ?? "", pane: pane) }
@@ -232,7 +202,9 @@ enum DebugAgentPane {
             return .object(["error": .string("unknown action; use seed_rows, fling, fling_stats, perf_stats, tick_watch, typing_stats, reset_typing, close_menus, open_menu, acp_log, acp_log_export, chat_state, send_prompt, new_chat, select_session, pick_folder, compose_send, run_mode, toast, answer_permission, open_changes, set_model, models, stream, layout_watch, idle_probe, readiness, cloud_auth, engine, focus_composer, composer_focused, click, query, open_subagent, resize_probe, pid, full_rate, gesture_state, session_info_action or inspector")])
         }
         do {
-            let result = try await view.callPageScript(script, arguments: ["fn": function, "args": AgentPaneDebugAutomationArguments(action: action, parameters: params).values])
+            let result = try await AgentPaneView.callDebugVerb(function, args: AgentPaneDebugAutomationArguments(action: action, parameters: params).values) {
+                try await view.callPageScript($0, arguments: $1, timeout: $2)
+            }
             guard let text = result as? String,
                   let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]),
                   let value = JSONValue(foundation: object) else {

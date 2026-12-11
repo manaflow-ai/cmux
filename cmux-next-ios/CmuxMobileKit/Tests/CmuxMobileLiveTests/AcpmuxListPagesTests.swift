@@ -160,9 +160,44 @@ import Testing
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.sessions.count == 250)
+        #expect(hub.listWhole)
         // The rest is read in pages, each with the cursor of the one before.
         #expect(mac.methods == ["initialize", "_acpmux/watch", "_acpmux/sessions", "_acpmux/sessions"])
         await bound.value
+    }
+
+    /// A Cloud machine's chats (CLOUD-4): a chat the phone was asked to open that is not in the
+    /// first page is listed once the older pages are read, and the list is whole only then.
+    @Test func aPreferredOlderChatIsListedOnceTheWholeListIsRead() async throws {
+        let mac = Self.mac()
+        defer { mac.release() }
+        let hub = AcpmuxHub()
+        let events = Events(hub)
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        #expect(hub.sessions["s200"] == nil && !hub.listWhole)
+
+        mac.release()
+        #expect(await events.loaded(atLeast: 250) == 250)
+        #expect(hub.listWhole)
+        #expect(hub.sessions["s200"] != nil)
+        #expect(hub.sessions["gone"] == nil)
+        await bound.value
+    }
+
+    /// A read of older chats that stopped short never marks the list whole: the asked-for chat
+    /// may be on a page not read.
+    @Test func aStoppedReadNeverMarksTheListWhole() async throws {
+        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
+        mac.release()
+        let hub = AcpmuxHub()
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
+        await hub.restOfList?.value
+        #expect(!hub.listWhole)
+        await bound.value
+        await hub.bind(nil)
     }
 
     /// A chat a notice told while the rest was read keeps the notice's newer state, and one
@@ -310,6 +345,29 @@ import Testing
         let rows = try #require(value?["result"]?["sessions"]?.arrayValue)
         #expect(rows.count == 400)
         #expect(rows.last?["sessionId"]?.stringValue == "s399")
+    }
+
+    /// The Mac compresses messages from 1 KiB (2026-12-10; 16 KiB before): a chat's row notice of a
+    /// few KB, a reply of a few KB and one just over 1 KiB all read from one frame, in order, with
+    /// text messages between them.
+    @Test func smallEnvelopesReadLikeLargeOnes() {
+        var joiner = AcpmuxConnection.MessageJoiner()
+        func notice(_ pad: Int, _ seq: Int) -> Data {
+            Data(#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"seq":\#(seq),"session":{"sessionId":"s1","preview":"\#(String(repeating: "word ", count: pad / 5))"}}}"#.utf8)
+        }
+        for (index, pad) in [1_100, 2_000, 6_000, 12_000, 15_900].enumerated() {
+            let text = notice(pad, index)
+            let bytes = Self.envelope(text)
+            #expect(bytes.count < AcpmuxConnection.MessageJoiner.chunk)
+            let value = joiner.push(bytes)
+            #expect(value?["method"]?.stringValue == "_acpmux/session_changed")
+            #expect(value?["params"]?["seq"]?.numberValue == Double(index))
+            #expect(joiner.push(Data(#"{"jsonrpc":"2.0","method":"between"}"#.utf8))?["method"]?.stringValue == "between")
+        }
+        joiner.replyIDs = [7]
+        let reply = Data(#"{"jsonrpc":"2.0","id":7,"result":{"pad":"\#(String(repeating: "a b ", count: 800))"}}"#.utf8)
+        #expect(joiner.push(Self.envelope(reply))?["id"]?.numberValue == 7)
+        #expect(joiner.takeClaimed() == 7)
     }
 
     /// An envelope that inflates to more or less than its header says is refused, and the

@@ -8,13 +8,20 @@ Version, Policy, print preview and DevTools, plus the routed pages (History, Boo
 New Tab). For each it saves a page screenshot and a screen capture, and reads the page:
 its text through shadow roots, and on a WebUI page every loadTimeData string that is
 empty (a string the trim emptied that the page still reads shows up here).
+Print preview and DevTools open by keys to the page's child window, which exists only with in-tree pages off (on by
+default): the app launches with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py).
 
   cef-pak-render-check.py --tag T --app "<...>/cmux DEV T.app" --out DIR
 Fleet: scripts/measure/cef-pak-render.sh builds the app and runs this.
-The report is DIR/report.json; it always exits 0 once the app came up, so the
-artifact comes back; read the report and the screenshots.
+The report is DIR/report.json; it always exits 0 once the app came up with in-tree
+pages off, so the artifact comes back; read the report and the screenshots.
 """
-import argparse, http.server, json, os, socketserver, subprocess, sys, tempfile, threading, time, zlib
+import argparse, hashlib, http.server, json, os, socketserver, subprocess, sys, tempfile, threading, time, zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line before the app's end never skips it)
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -151,11 +158,32 @@ def screen(name):
     return path if os.path.exists(path) else None
 
 
+def screen_hash():
+    """A hash of the whole screen now, to see a window open, close or finish drawing."""
+    path = os.path.join(OUT, ".probe-screen.png")
+    subprocess.run(["screencapture", "-x", path], capture_output=True, timeout=30)
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def screen_changed_and_settled(before, what, timeout=20.0):
+    """Wait until the screen differs from `before`, then until it stops changing (best effort: log and go on)."""
+    if not wait_until(lambda: screen_hash() != before, f"the screen to change for {what}", timeout=timeout,
+                      interval=0.3, raise_on_timeout=False):
+        print(f"note: the screen never changed for {what}", flush=True)
+    wait_stable(screen_hash, f"the screen with {what}", timeout=timeout, interval=0.3, raise_on_timeout=False)
+
+
 def visit(name, url, settle=4.0):
     row = {"name": name, "url": url}
     row["navigate"] = cli("browser", "page", "navigate", url)
     cli("browser", "page", "wait", "--load-state", "complete", "--timeout-ms", "15000", timeout=30)
-    time.sleep(settle)  # test harness: WebUI pages render after load
+    # WebUI pages render after load: wait until the page read has text and stops changing (best effort, the
+    # report records whatever the page shows by then).
+    wait_until(lambda: cli("browser", "page", "eval", READ_PAGE)[0] == 0, f"{name} to answer a page read",
+               timeout=max(10.0, settle * 3), interval=0.2, raise_on_timeout=False)
+    wait_stable(lambda: cli("browser", "page", "eval", READ_PAGE), f"{name}'s rendered text",
+                timeout=max(10.0, settle * 3), interval=0.3, raise_on_timeout=False)
     code, out = cli("browser", "page", "eval", READ_PAGE)
     try:
         row["page"] = json.loads(json.loads(out)) if out.startswith('"') else json.loads(out)
@@ -179,16 +207,29 @@ def main():
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
+    # Print preview and DevTools open by keys to the page's child window (key(): debug.key target page), which exists
+    # only with in-tree pages off, and they are on by default.
+    in_tree_mode.apply("off", env)
     log = open(os.path.join(OUT, f"app-{TAG}.log"), "a")
     app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     report = {"tag": TAG, "host": os.uname().nodename, "base": BASE, "rows": []}
     try:
         if not wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 120):
-            print("the tagged app did not come up", flush=True)
+            safe_print("the tagged app did not come up", flush=True)
             return False
-        time.sleep(3)  # test harness: first workspace
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            safe_print(in_tree_problem, flush=True)
+            report["error"] = in_tree_problem
+            return False
+        # The first workspace: a pane exists, then the surfaces stop changing.
+        wait_until(lambda: any(w.get("panes") for w in (rpc("debug.surfaces") or {}).get("windows") or []),
+                   "the first workspace's pane", timeout=30, interval=0.2, raise_on_timeout=False)
+        wait_stable(lambda: rpc("debug.surfaces"), "the first workspace's surfaces", timeout=15, interval=0.2,
+                    raise_on_timeout=False)
         report["open"] = cli("browser", "open", BASE + "/page.html")
-        time.sleep(5)  # test harness: CEF starts and the first page loads
+        # CEF starts and the first page loads.
+        cli("browser", "page", "wait", "--load-state", "complete", "--timeout-ms", "30000", timeout=45)
         report["ua"] = cli("browser", "page", "eval", "navigator.userAgent")
         rows = report["rows"]
         for name, url in (("plain", BASE + "/page.html"), ("pdf", BASE + "/doc.pdf"),
@@ -206,13 +247,16 @@ def main():
         rows.append(visit("downloads-after", "chrome://downloads/"))
         # Print preview (Cmd-P) over a plain page, and DevTools (Cmd-Opt-I).
         visit("plain-again", BASE + "/page.html", settle=1.0)
+        before = screen_hash()
         report["print_key"] = key("p", ["command"])
-        time.sleep(6)  # test harness: print preview renders its first page
+        screen_changed_and_settled(before, "print preview's first page")
         report["print_screen"] = screen("print-preview")
+        before = screen_hash()
         key("Escape", [])
-        time.sleep(1)
+        screen_changed_and_settled(before, "print preview closed", timeout=10)
+        before = screen_hash()
         report["devtools_key"] = key("i", ["command", "option"])
-        time.sleep(6)  # test harness: DevTools loads its frontend
+        screen_changed_and_settled(before, "DevTools' frontend")
         report["devtools_screen"] = screen("devtools")
         report["cef"] = rpc("debug.cef")
         return True

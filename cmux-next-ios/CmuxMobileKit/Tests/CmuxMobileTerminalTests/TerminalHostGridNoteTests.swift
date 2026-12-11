@@ -347,7 +347,8 @@ import UIKit
         let rowsDown = rig.screen.hostLayout.visibleRows
 
         // The soft keyboard shows and settles (UIKit's notifications, in this
-        // app's screen coordinates): the TUI gets the rows above the composer.
+        // app's screen coordinates): the page's rows for the TUI are the rows
+        // above it (Aziz, 2026-12-04); another device's grid is shown as it is.
         let screen = rig.window.screen.bounds
         let shown = CGRect(x: screen.minX, y: screen.maxY - 336, width: screen.width, height: 336)
         let hidden = CGRect(x: screen.minX, y: screen.maxY, width: screen.width, height: 336)
@@ -364,10 +365,10 @@ import UIKit
         post(UIResponder.keyboardWillShowNotification, shown)
         post(UIResponder.keyboardDidChangeFrameNotification, shown)
         post(UIResponder.keyboardDidShowNotification, shown)
-        try await TerminalPredictionInputTests.waitUntil(2) { rig.screen.hostLayout.visibleRows < rowsDown }
+        rig.screen.view.setNeedsLayout()
+        rig.screen.view.layoutIfNeeded()
         let rowsUp = rig.screen.hostLayout.visibleRows
-        try #require(rowsUp < rowsDown, "the TUI kept its \(rowsDown) keyboard-down rows (the keyboard never settled)")
-        try #require(rowsUp > 13, "only \(rowsUp) rows above the composer: no room for the note")
+        #expect(rowsUp < rowsDown, "the keyboard did not give the TUI the rows above it \(rowsDown) -> \(rowsUp)")
 
         try await TerminalPredictionInputTests.waitUntil(2) { rig.visibleLabel(note) != nil }
         let view = rig.screen.view!

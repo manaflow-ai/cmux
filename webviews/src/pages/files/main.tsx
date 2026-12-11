@@ -4,6 +4,7 @@ import "../shared/desktop";
 import { createRoot } from "react-dom/client";
 import { createPageClient, type PageClient } from "../shared/pageClient";
 import { createStrings } from "../shared/i18n";
+import { TooltipProvider } from "../../ui/Tooltip";
 import table from "./generated/strings.json";
 import { FilesPage } from "./FilesPage";
 import { MockFilesProvider } from "./mockProvider";
@@ -16,7 +17,12 @@ export function mountFilesPage(root: HTMLElement, client: PageClient | null = de
   const strings = createStrings(table);
   document.documentElement.lang = strings.language;
   document.title = strings.t("files.page.title");
-  createRoot(root).render(<FilesPage store={store} strings={strings} />);
+  // The page's tooltips wait the app's hover delay and share its warm group, as title tooltips did.
+  createRoot(root).render(
+    <TooltipProvider>
+      <FilesPage store={store} strings={strings} />
+    </TooltipProvider>,
+  );
   void store.start();
   // Coming back to the tab lists the open folders again: an agent may have changed them.
   document.addEventListener("visibilitychange", () => {

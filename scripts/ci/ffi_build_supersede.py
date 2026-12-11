@@ -80,6 +80,15 @@ def supersede(request: Request, repo: str, own_id: int, branch: str, log: Callab
     return cancelled
 
 
+def _refused(error: BaseException) -> str:
+    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
+    try:
+        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return str(error)
+    return describe(error)
+
+
 def github_request(token: str, api: str) -> Request:
     def request(method: str, path: str) -> Any:
         req = urllib.request.Request(api.rstrip("/") + path, method=method, headers={
@@ -106,7 +115,7 @@ def main(env: Mapping[str, str] = os.environ) -> int:
     try:
         supersede(github_request(token, env.get("GITHUB_API_URL", "https://api.github.com")), repo, own_id, branch)
     except (urllib.error.URLError, OSError, ValueError) as error:
-        print(f"::warning::ffi_build_supersede: {error}; an older waiting build may still hold the group")
+        print(f"::warning::ffi_build_supersede: {_refused(error)}; an older waiting build may still hold the group")
     return 0
 
 

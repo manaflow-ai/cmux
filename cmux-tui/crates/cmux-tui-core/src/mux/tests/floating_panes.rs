@@ -11,6 +11,7 @@ use std::path::PathBuf;
 mod acts;
 mod follow;
 mod load;
+mod mark_columns;
 
 pub(crate) fn open_restart_mux(root: &Path, session: &str) -> Arc<Mux> {
     Mux::from_workspace_registry(
@@ -80,10 +81,7 @@ fn live_list(mux: &Mux) -> Vec<Floating<PanePublicId>> {
         state.workspaces[0].screens[0]
             .floating
             .iter()
-            .map(|entry| Floating {
-                pane: state.panes[&entry.pane].public_id.clone(),
-                frame: entry.frame,
-            })
+            .map(|entry| Floating::plain(state.panes[&entry.pane].public_id.clone(), entry.frame))
             .collect()
     })
 }
@@ -100,10 +98,7 @@ fn live_screen(mux: &Mux, screen: &ScreenPublicId) -> (Vec<Floating<PanePublicId
         let list = screen
             .floating
             .iter()
-            .map(|entry| Floating {
-                pane: state.panes[&entry.pane].public_id.clone(),
-                frame: entry.frame,
-            })
+            .map(|entry| Floating::plain(state.panes[&entry.pane].public_id.clone(), entry.frame))
             .collect::<Vec<_>>();
         let rows = screen.layout_columns.iter().map(|column| column.rows.len()).collect::<Vec<_>>();
         (list, rows)
@@ -124,10 +119,8 @@ fn floating_panes_persist_across_restart() {
     let low = restore_pane_id(3);
     let moved = FloatFrame { x: 100_000, y: 200_000, w: 400_000, h: 500_000 };
     let centered = FloatFrame { x: 200_000, y: 200_000, w: 600_000, h: 600_000 };
-    let expected = vec![
-        Floating { pane: right.clone(), frame: moved },
-        Floating { pane: low.clone(), frame: centered },
-    ];
+    let expected =
+        vec![Floating::plain(right.clone(), moved), Floating::plain(low.clone(), centered)];
     assert!(stored_list(&root, &session).is_empty(), "the fixture has no floating pane");
 
     let mux = open_restart_mux(&root, &session);
@@ -142,8 +135,7 @@ fn floating_panes_persist_across_restart() {
         .unwrap();
     assert_eq!(outcome.frame, Some(centered));
     assert_eq!(live_list(&mux), expected);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     assert_eq!(stored_list(&root, &session), expected, "the store keeps the order and the frames");
 
@@ -158,8 +150,7 @@ fn floating_panes_persist_across_restart() {
         .float_pane_as(&Actor::Daemon, live_pane(&mux, &low), FloatMode::Off, None, None)
         .unwrap();
     assert_eq!(outcome.frame, None);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     assert_eq!(stored_list(&root, &session), expected[..1].to_vec());
     std::fs::remove_dir_all(root).unwrap();
@@ -172,30 +163,23 @@ fn floating_pane_records_load_by_the_rules() {
     let (root, session) = seed("rules", |screen| {
         screen.floating = vec![
             // A pane that is not a pane of this screen: an older build closed it.
-            Floating { pane: restore_pane_id(77), frame: FloatFrame::centered(600_000, 600_000) },
+            Floating::plain(restore_pane_id(77), FloatFrame::centered(600_000, 600_000)),
             // A frame that reaches past the screen and is too small.
-            Floating {
-                pane: low.clone(),
-                frame: FloatFrame { x: 950_000, y: 0, w: 10, h: 400_000 },
-            },
-            Floating { pane: right.clone(), frame: FloatFrame::centered(500_000, 500_000) },
+            Floating::plain(low.clone(), FloatFrame { x: 950_000, y: 0, w: 10, h: 400_000 }),
+            Floating::plain(right.clone(), FloatFrame::centered(500_000, 500_000)),
             // A second entry of one pane: the table has one record for each pane, so it is not written.
-            Floating { pane: low.clone(), frame: FloatFrame::centered(300_000, 300_000) },
+            Floating::plain(low.clone(), FloatFrame::centered(300_000, 300_000)),
         ];
     });
     let expected = vec![
-        Floating { pane: low, frame: FloatFrame { x: 850_000, y: 0, w: 150_000, h: 400_000 } },
-        Floating {
-            pane: right,
-            frame: FloatFrame { x: 250_000, y: 250_000, w: 500_000, h: 500_000 },
-        },
+        Floating::plain(low, FloatFrame { x: 850_000, y: 0, w: 150_000, h: 400_000 }),
+        Floating::plain(right, FloatFrame { x: 250_000, y: 250_000, w: 500_000, h: 500_000 }),
     ];
     assert_eq!(stored_list(&root, &session), expected);
 
     let mux = open_restart_mux(&root, &session);
     assert_eq!(live_list(&mux), expected);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -233,14 +217,12 @@ fn floating_panes_in_the_store_follow_a_focus_and_a_close() {
     let expected = live_list(&mux);
     assert_eq!(order(&expected), [low]);
     assert_eq!(stored_list_of(&mux), expected, "after the close of a floating pane");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     assert_eq!(stored_list(&root, &session), expected, "the store at rest");
     let mux = open_restart_mux(&root, &session);
     assert_eq!(live_list(&mux), expected, "a restart loads the same list");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -270,8 +252,7 @@ fn floating_pane_refuses_a_pane_of_a_column_with_rows() {
     let right = live_pane(&mux, &restore_pane_id(4));
     mux.float_pane_as(&Actor::Daemon, right, FloatMode::On, None, None).unwrap();
     assert_eq!(live_list(&mux).len(), 1);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -294,8 +275,7 @@ fn floating_pane_refuses_a_member_of_a_stack() {
     let low = live_pane(&mux, &restore_pane_id(3));
     mux.float_pane_as(&Actor::Daemon, low, FloatMode::On, None, None).unwrap();
     assert_eq!(live_list(&mux).len(), 1);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -326,8 +306,7 @@ fn floating_pane_floats_beside_rows_that_new_row_made() {
     let expected = live_list(&mux);
     assert_eq!(expected.len(), 1);
     assert_eq!(stored_list_of(&mux), expected, "after the float");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     assert_eq!(stored_list(&root, &session), expected, "the store at rest");
     let mux = open_restart_mux(&root, &session);
@@ -338,7 +317,6 @@ fn floating_pane_floats_beside_rows_that_new_row_made() {
     mux.float_pane_as(&Actor::Daemon, low, FloatMode::Off, None, None).unwrap();
     assert!(live_list(&mux).is_empty(), "the request after the restart commits");
     assert_eq!(second_column_rows(&mux), 2, "the rows stay");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
