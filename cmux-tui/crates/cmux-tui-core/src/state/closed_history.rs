@@ -981,6 +981,9 @@ impl Mux {
     /// directory); every other record becomes a new tab, in the splits the
     /// screen had when its record has them, else in order in one pane.
     /// Answers the pane the screen focuses.
+    /// `first`: the screen's first surface, the record's first terminal (made by
+    /// `first_terminal_spawn`), else its first tab (a screen with no terminal) or,
+    /// for a record with no tab, a new terminal.
     fn fill_screen(
         self: &Arc<Self>,
         actor: &Actor,
@@ -1003,10 +1006,11 @@ impl Mux {
             self.rename_screen_as(actor, slot, name.to_string());
         }
         let tabs = screen["tabs"].as_array().cloned().unwrap_or_default();
-        let reused = tabs.iter().position(|tab| tab["kind"] == "terminal");
-        if let Some(reused) = reused {
-            self.restore_tab_details(actor, first, &tabs[reused])?;
+        let terminal = tabs.iter().position(|tab| tab["kind"] == "terminal");
+        if let Some(terminal) = terminal {
+            self.restore_tab_details(actor, first, &tabs[terminal])?;
         }
+        let reused = terminal.or_else(|| Self::page_first(screen).then_some(0));
         // A record with its layout comes back in its splits.
         if let Some(shape) = super::closed_screen_layout::Shape::of(screen) {
             let (made, focus) = self.rebuild_screen(actor, first, reused, screen, &shape)?;
@@ -1116,11 +1120,17 @@ impl Mux {
             }
             None => false,
         };
-        let create = || self.new_workspace_with_spawn_as(actor, name, spawn, size);
+        // A first screen with no terminal (a chat, a page) starts from its first tab in an
+        // empty workspace: a terminal made to hold the place stayed as a tab it never had.
+        let page_first = screens.first().filter(|screen| Self::page_first(screen));
+        let create = || match page_first {
+            Some(screen) => self.reopen_first_tab_in_new_workspace(actor, name, &screen["tabs"][0]),
+            None => Ok(self.new_workspace_with_spawn_as(actor, name, spawn, size)?.id),
+        };
         let first = if known { NewWorkspacePlacement::Bottom.scoped(create)? } else { create()? };
         let (workspace, key) = self
             .with_state(|state| {
-                let (index, _) = state.screen_of(state.pane_of(first.id)?)?;
+                let (index, _) = state.screen_of(state.pane_of(first)?)?;
                 Some((state.workspaces[index].id, state.workspaces[index].key.clone()))
             })
             .context("reopened workspace is missing")?;
@@ -1130,32 +1140,116 @@ impl Mux {
         let mut focus = Vec::with_capacity(screens.len());
         for (index, screen) in screens.iter().enumerate() {
             let surface = if index == 0 {
-                first.clone()
+                first
             } else {
                 let (spawn, _seed, size) = self.first_terminal_spawn(screen);
-                self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?
+                self.new_screen_named_as(actor, Some(workspace), None, spawn, size)?.id
             };
-            focus.push(self.fill_screen(actor, surface.id, screen, reopened)?);
+            focus.push(self.fill_screen(actor, surface, screen, reopened)?);
         }
-        // The screen that was shown is shown again, with its focused pane.
-        if let Some(pane) = record["active_screen"]
+        // The screen that was shown is shown again, with its focused pane. A workspace made
+        // empty (`page_first`) is shown only now, with its page in: never empty on screen.
+        let shown = record["active_screen"]
             .as_u64()
             .and_then(|index| usize::try_from(index).ok())
             .and_then(|index| focus.get(index))
-        {
+            .or_else(|| focus.first().filter(|_| page_first.is_some()));
+        if let Some(pane) = shown {
             self.focus_pane_as(actor, *pane);
         }
         self.restore_workspace_presentation(actor, workspace, &record["presentation"]);
         if screens.is_empty() {
             let pane = self
-                .with_state(|state| state.pane_of(first.id))
+                .with_state(|state| state.pane_of(first))
                 .context("new workspace has no pane")?;
             let (workspace, screen) = self.public_screen_of_pane(pane)?;
             reopened.note_workspace(workspace);
             reopened.screens.push(screen);
-            reopened.tabs.push(self.public_tab_of(first.id)?);
+            reopened.tabs.push(self.public_tab_of(first)?);
         }
         Ok(())
+    }
+
+    /// Whether a closed screen record holds tabs and no terminal, its first tab a page that can
+    /// be a new workspace's first tab: it comes back with no terminal of its own (a chat's Undo).
+    fn page_first(screen: &Value) -> bool {
+        let Some(tabs) = screen["tabs"].as_array() else { return false };
+        tabs.first().is_some_and(|tab| tab["kind"] == "browser" && tab["remote"].is_null())
+            && !tabs.iter().any(|tab| tab["kind"] == "terminal")
+    }
+
+    /// An empty workspace named `name`, not shown yet, with the closed page `tab` as its first
+    /// tab, under the tab's own id. Returns that tab's surface.
+    fn reopen_first_tab_in_new_workspace(
+        self: &Arc<Self>,
+        actor: &Actor,
+        name: Option<String>,
+        tab: &Value,
+    ) -> anyhow::Result<SurfaceId> {
+        let mutation = WorkspaceMutation::local("cmux-tui-closed-reopen", actor.clone());
+        let created = self.resource_create_empty_workspace_selected(
+            Self::ordinary_resource_selectors(),
+            name,
+            &format!("closed-reopen-{}", crate::workspace_registry::new_uuid_v4()),
+            None,
+            &mutation,
+            crate::state::home_store::EmptyWorkspaceMark::None,
+            false,
+        )?;
+        let public = created.result["workspace"]
+            .as_str()
+            .context("the reopened workspace's creation named no workspace")?
+            .to_string();
+        let workspace = self
+            .with_state(|state| {
+                state
+                    .workspaces
+                    .iter()
+                    .find(|candidate| candidate.public_id.as_str() == public)
+                    .map(|candidate| candidate.id)
+            })
+            .context("the reopened workspace is missing")?;
+        let surface = tab_strip::reopen_identity::scoped(
+            tab["tab_id"].as_str(),
+            || -> anyhow::Result<SurfaceId> {
+                if tab.get("conversation").is_some_and(|value| !value.is_null()) {
+                    let record = ConversationTabRecord::from_wire(&tab["conversation"])
+                        .context("the closed conversation tab has no valid record")?;
+                    let target = ConversationTabTarget::Workspace(workspace);
+                    return Ok(self
+                        .new_conversation_tab_as(actor, target, record, None, None, None)?
+                        .surface
+                        .id);
+                }
+                Ok(match frontend_browser_record(tab) {
+                    Some(record) => {
+                        self.new_frontend_browser_tab_in_workspace_as(
+                            actor,
+                            workspace,
+                            record,
+                            Default::default(),
+                        )?
+                        .id
+                    }
+                    None => {
+                        let url = tab["url"].as_str().unwrap_or("about:blank").to_string();
+                        self.new_browser_tab_in_workspace_with_fields_as(
+                            actor,
+                            url,
+                            workspace,
+                            Default::default(),
+                        )?
+                        .id
+                    }
+                })
+            },
+        )?;
+        if frontend_browser_record(tab).is_some() {
+            self.restore_frontend_browser_history(surface, tab);
+        }
+        note_created(surface);
+        self.restore_tab_details(actor, surface, tab)?;
+        Ok(surface)
     }
 }
 
