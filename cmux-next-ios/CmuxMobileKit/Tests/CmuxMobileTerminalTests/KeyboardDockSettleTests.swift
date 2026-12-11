@@ -86,8 +86,14 @@ import UIKit
         #expect(abs(view.convert(view.bounds, to: window).maxY - screen.maxY) < 0.5)
 
         // A few display frames later the bar sits on the keyboard.
+        // At least 0.5 s and 20 display frames (a slow simulator host draws fewer per second),
+        // at most 5 s.
         let frames = FrameCounter()
-        try await Task.sleep(for: .milliseconds(500))
+        let start = ContinuousClock.now
+        while ContinuousClock.now - start < .seconds(5),
+              ContinuousClock.now - start < .milliseconds(500) || frames.count < 20 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         frames.stop()
         bar.layer.removeAllAnimations()
         let barBottom = bar.convert(bar.bounds, to: window).maxY
