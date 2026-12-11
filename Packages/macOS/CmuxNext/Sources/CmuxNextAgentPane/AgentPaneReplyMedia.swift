@@ -1,4 +1,5 @@
 import CmuxEgress
+import CmuxNextCompat
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
@@ -173,7 +174,7 @@ extension AgentPaneModel {
             let attached = inRoots?.place == .root ? nil : paths.resolveVideo(src).flatMap { $0.place == .root && !$0.isFolder ? $0 : nil }
             guard let resolved = attached ?? inRoots else { return nil }
             let regular = resolved.place == .root
-                && (try? URL(fileURLWithPath: resolved.path).resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+                && (try? URL(fileURLWithPath: resolved.path).blockingResourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
             return (resolved, attached != nil, regular)
         }
         guard let found else { return Self.replyFailure(.pathInvalid) }
