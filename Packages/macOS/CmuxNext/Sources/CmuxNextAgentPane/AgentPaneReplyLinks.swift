@@ -145,6 +145,24 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
         case .inspectPullRequest(let url, let cached):
             return respondToPullRequest(url, cached: cached)
         case .openIn(let url, let browserId):
+            if browserId == "default" {
+                guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+                guard let preferred = browsers.defaultApplication(for: url) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                let preferredID = Bundle(url: preferred)?.bundleIdentifier
+                let ownID = choices.ownBundle.flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let isCmux = preferred.standardizedFileURL == choices.ownBundle?.standardizedFileURL
+                    || (preferredID != nil && preferredID == ownID)
+                if isCmux {
+                    guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
+                    return AgentPaneReply.success()
+                }
+                guard browsers.openInForeground(url, withApplicationAt: preferred) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                return AgentPaneReply.success()
+            }
             if browserId == "cmux" {
                 guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
                 guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
@@ -273,7 +291,7 @@ extension AgentPaneModel {
             return open() ? AgentPaneReply.success() : Self.replyFailure(.openFailed)
         case .listBrowsers, .inspectPullRequest, .openIn:
             // A Cloud chat's sign-in page opens on the Sign in click that started its login.
-            let signInPage: URL? = if case .openIn(let url, "cmux") = request { url } else { nil }
+            let signInPage: URL? = if case .openIn(let url, let browserId) = request, browserId == "cmux" || browserId == "default" { url } else { nil }
             return replyLinks.respond(toCard: request, consumeGesture: {
                 signInPage.map(transport.takeSignInPage) == true || transport.gestures.consume()
             }, openInCmux: onOpenPreview)
