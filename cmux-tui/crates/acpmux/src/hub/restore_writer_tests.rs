@@ -9,6 +9,8 @@ fn a_chat_journal_is_appended_in_one_place() {
     // `hub/transfer.rs` with the staged prefix it writes after.
     let allowed = [
         "hub/mod.rs",
+        // `append_record_locked`, moved out of `hub/mod.rs` with the rest of the append path.
+        "hub/event_append.rs",
         "hub/journal_restore.rs",
         "hub/transfer.rs",
         "hub/transfer_precopy.rs",

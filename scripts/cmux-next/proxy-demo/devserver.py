@@ -14,6 +14,10 @@ Standard library only. It serves:
                     show whether it came through the workspace proxy
   GET  /healthz     "ok"
 
+With --hop-log FILE, every GET appends one JSON line to FILE: the path, the
+peer address and the process that opened the connection (the proof that a
+page came through the session daemon, scripts/cmux-next/remote-space-ssh-live.py).
+
 The server binds 127.0.0.1 by default: the browser pane must reach it through
 the workspace route (plans/cmux-next/workspace-proxy-DESIGN.md), never through
 a LAN address.
@@ -103,6 +107,7 @@ class State:
         self.cond = threading.Condition()
         self.last_viewport: str | None = None
         self.started = time.strftime("%H:%M:%S")
+        self.hop_log: Path | None = None
 
     def bump(self, size_text: str | None = None) -> None:
         with self.cond:
@@ -199,6 +204,18 @@ def is_daemon(name: str) -> bool:
     return name == "cmux" or name.startswith("cmux-tui")
 
 
+def daemon_owner(owner: str | None) -> bool:
+    """is_daemon for a name:pid owner. On Linux the session daemon re-executes through /proc/self/exe, so its name
+    reads `exe`: its executable decides."""
+    name, _, pid = (owner or "").rpartition(":")
+    if is_daemon(name):
+        return True
+    try:
+        return name == "exe" and Path(os.readlink(f"/proc/{int(pid)}/exe")).name.startswith("cmux-tui")
+    except (OSError, ValueError):
+        return False
+
+
 def hop_summary(peer: str, headers: dict[str, str], owner: str | None = None) -> dict[str, object]:
     """Describe how a request reached the server.
 
@@ -209,8 +226,7 @@ def hop_summary(peer: str, headers: dict[str, str], owner: str | None = None) ->
     """
     seen = {k: v for k, v in headers.items() if k.lower() in PROXY_HEADERS}
     loopback = peer.startswith("127.") or peer in ("::1", "::ffff:127.0.0.1")
-    owner_name = (owner or "").rpartition(":")[0]
-    via_daemon = is_daemon(owner_name)
+    via_daemon = daemon_owner(owner)
     if seen:
         summary = "proxy headers reached the server: " + ", ".join(sorted(seen))
     elif not loopback:
@@ -244,6 +260,12 @@ def make_handler(state: State):
             self.wfile.write(body)
 
         def do_GET(self) -> None:  # noqa: N802
+            if state.hop_log is not None:
+                peer, peer_port = self.client_address[0], self.client_address[1]
+                owner = peer_owner(peer, peer_port, self.server.server_address[1])
+                line = json.dumps({"t": time.time(), "path": self.path, "peer": peer, "owner": owner})
+                with state.hop_log.open("a") as log:
+                    log.write(line + "\n")
             if self.path in ("/", "/index.html"):
                 index = state.root / "index.html"
                 body = index.read_bytes() if index.is_file() else PAGE.replace("__STARTED__", state.started).encode()
@@ -315,9 +337,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="file the tmux size monitor writes (shown on the page)")
     parser.add_argument("--port-file", type=Path, default=None, help="write the bound port here")
     parser.add_argument("--poll", type=float, default=0.3)
+    parser.add_argument("--hop-log", type=Path, default=None, help="append one JSON line per GET: path, peer, owner")
     args = parser.parse_args(argv)
 
     state = State(args.root.resolve(), args.size_file)
+    state.hop_log = args.hop_log
     httpd = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     httpd.daemon_threads = True
     port = httpd.server_address[1]

@@ -35,8 +35,8 @@ extension PaneController {
         case .duplicate(let id): newTerminalTab(cwd: tab(id)?.cwd)
         // The speaker click runs Mute Tab, the menu's, palette's and CLI's one path.
         case .toggleAudioMute(let id):
-            _ = services.registry.perform(BrowserTabAudio.toggleActionID,
-                                          invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id.rawValue), origin: .user))
+            _ = services.registry.perform(BrowserTabAudio.toggleActionID, invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id.rawValue), origin: .user))
+        case .openPort(let id): _ = tab(id).map { services.machineLinks.openPort(of: $0, from: self) } // as a Cmd-click on its printed address
         // A tab's double-click runs Toggle Pane Zoom on this pane, Cmd-Shift-Return's one path.
         case .toggleZoom:
             _ = services.registry.perform(PaneToolbar.zoom, invocation: Self.zoomInvocation(pane: paneKey, machineID: daemon.machineID))
@@ -119,7 +119,7 @@ extension PaneController {
     /// (NEW-TERMINAL-INHERITS-CWD).
     func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running program: [String]? = nil, named name: String? = nil,
                         typingAhead page: String? = nil, keep: Bool? = nil,
-                        fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
+                        fromSelectedTab: Bool = false, onSelectedTabsComputer: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
@@ -133,22 +133,23 @@ extension PaneController {
         // Nothing opens in Home's dock: without a placement of the caller's, the tab moves beside it.
         let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
         let handle = pane.handle
+        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine in its folder, or the named one (cx-2s5t);
+        // also the person's command typed into a new terminal here (`onSelectedTabsComputer`: New Tab from Text, a cmux.json command), D3.
+        if fromSelectedTab || onSelectedTabsComputer, page == nil, program == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
+            if homePlacement { HomeDockOpens.cancel(pane, services: services) }
+            return
+        }
         // From an agent tab, the agent's cwd (#16620), asked when the tab is made.
         let agent = cwd == nil && fromSelectedTab && !daemonResolvesCwd ? selectedAgentView : nil
         // A selected agent chat's exact folder at once (NewTerminalStart.folder); the page's own
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
-        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
-        if fromSelectedTab, text == nil, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
-            if homePlacement { HomeDockOpens.cancel(pane, services: services) }
-            return
-        }
         let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
         guard let connection = daemon.connection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
-            return
+            return services.registry.refuse(services.remoteTerminals.notConnected(daemon))
         }
         let intent = self.workspace?.beginFocusIntent()
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.

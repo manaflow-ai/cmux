@@ -13,11 +13,11 @@ enum PeerApprovalsApp {
     @MainActor static func approver() -> AgentPanePeerApprover {
         let service = (Bundle.main.bundleIdentifier ?? "com.cmuxterm.app.next") + ".mac-approver"
         let key = AcpmuxMacApprover(keychainService: CodeSigningTeam.current() == nil ? nil : service)
-        guard let binary = try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment) else { return .init(key: key) }
+        guard let binary = try? DaemonLauncher.bundledBinary() else { return .init(key: key) }
         return AgentPanePeerApprover(key: key) { peer, daemon in
             // The person's ssh environment, and the daemon the pane talks to (a DEV or tagged
             // build's own acpmux home), which knows the peer and holds this Mac's key.
-            let cli = HostCLI(binary: binary) { await SSHService.environment().merging(daemon) { _, own in own } }
+            let cli = HostCLI(binary: binary) { await TerminalEnvironment.ssh().merging(daemon) { _, own in own } }
             return await enrolled(peer, cli: cli)
         }
     }

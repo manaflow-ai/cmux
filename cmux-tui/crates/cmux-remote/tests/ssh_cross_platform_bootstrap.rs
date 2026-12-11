@@ -801,3 +801,37 @@ async fn ssh_probe_reads_a_missing_binary_when_the_server_always_exits_0() {
         assert!(matches!(probe, Ok(None)), "{said:?}: {probe:?}");
     }
 }
+
+/// A Windows host whose operator placed another build of cmux-tui.exe: the
+/// bootstrap attaches to it (the link protocol matches) and never runs the
+/// POSIX installer there, which a cmd or PowerShell login shell cannot run.
+#[tokio::test]
+async fn ssh_bootstrap_attaches_to_a_windows_host_build_without_installing() {
+    let directory = tempfile::tempdir().unwrap();
+    let probe = serde_json::json!({
+        "app": "cmux-tui", "version": "0.0.1-windows-operator",
+        "distribution_version": "0.0.1-windows-operator", "build_identity": "another-build",
+        "remote_protocol": REMOTE_PROTOCOL_VERSION, "os": "windows", "arch": "x86_64",
+        "capabilities": ["remote-link-strict-flags"],
+    });
+    let script = directory.path().join("ssh");
+    write_executable(
+        &script,
+        format!(
+            r#"#!/bin/sh
+case "$*" in
+  *"remote-probe --json"*) printf '%s' '{probe}' ;;
+  *) echo "'uname' is not recognized as an internal or external command," >&2; exit 1 ;;
+esac
+"#
+        ),
+    );
+    let mut config =
+        SshBootstrapConfig::defaults("host", BUILD_IDENTITY, DISTRIBUTION_VERSION, None);
+    config.ssh_binary = script.to_string_lossy().into_owned();
+    config.remote_binary = "cmux-tui".into();
+    assert_eq!(
+        SshBootstrapper::new(config).unwrap().ensure_installed().await.unwrap(),
+        BootstrapOutcome::AlreadyInstalled
+    );
+}

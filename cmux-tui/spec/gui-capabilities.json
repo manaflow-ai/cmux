@@ -157,6 +157,18 @@
       "`new-frontend-browser-tab {pane, split}`: a browser tab in a new split, in one daemon",
       "commit and one `pane-added` delta (a link opened to the right never shows in its pane first)."
     ]},
+    {"case": "remoteTerminalTabSplit", "wire": "remote-terminal-tab-split-v1", "tier": "optional", "doc": [
+      "`new-remote-terminal-tab {pane, split}`: a tab of another computer's terminal in a new split, in one",
+      "daemon commit and one `pane-added` delta (a split from that terminal shows before the computer answers)."
+    ]},
+    {"case": "remoteObjectTabs", "wire": "remote-object-tabs-v1", "tier": "optional", "doc": [
+      "`new-remote-tab {kind, id}`: one reference tab for another computer's terminal or detached",
+      "conversation; a conversation reference is tab kind `conversation` with `remote` and no record."
+    ]},
+    {"case": "detachedConversations", "wire": "detached-conversations-v1", "tier": "optional", "doc": [
+      "`new-detached-conversation` and `detached-conversation`: a chat with no tab on this computer that",
+      "another computer's layout shows; the agent-session verbs reach it by its surface."
+    ]},
     {"case": "workspaceFirstTab", "wire": "workspace-first-tab-v1", "tier": "optional", "doc": [
       "`create-workspace {first_tab}`: a workspace and its first browser tab in one request (a new",
       "browser workspace never holds a terminal first)."
@@ -358,6 +370,10 @@
       "Personal state kept only on the home (local) session",
       "(plans/cmux-next/data-model.md): a remote daemon never needs these.",
       "Per-terminal themes in personal state (`set-personal-terminal`)."
+    ]},
+    {"case": "personalWorkspaceMachine", "wire": "personal-workspace-machine-v1", "tier": "optional", "doc": [
+      "The cmux Cloud machine that owns a workspace, in personal state",
+      "(`set-workspace-machine`, `list-personal.workspace_machines`)."
     ]},
     {"case": "browserProfiles", "wire": "browser-profiles-v1", "tier": "optional", "doc": [
       "Browser profile records in personal state (plans/cmux-next/data-model.md 5)."

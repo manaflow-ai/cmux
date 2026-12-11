@@ -23,9 +23,9 @@ enum RoomHandlers {
         bind("space.newWindow") { invocation in
             let room = try context.room(invocation)
             let windows = context.services.windows
-            let windowID = UUID().uuidString.lowercased()
+            let windowID = UUID().uuidString.lowercased(), daemon = try context.services.remoteSpaces.coordinator.spawnDaemon(for: room.id, windowID: windowID, refusal: ActionFailure(message: WorkspaceVerbStrings.machineNotConnected))
             windows.state(for: windowID).enterProfile(room.id)
-            Task { await windows.createWorkspace(into: windowID, newTabPage: invocation.origin == .user) }
+            Task { await windows.createWorkspace(on: daemon, into: windowID, newTabPage: invocation.origin == .user) }
         }
         // Open Space in New Window (spaces-overhaul-DESIGN.md rule 4): the new window shows the space and the
         // window it came from keeps it. It takes the space's workspaces no window showing the space lists,
@@ -33,13 +33,13 @@ enum RoomHandlers {
         bind("space.openInNewWindow") { invocation in
             let room = try context.room(invocation)
             let windows = context.services.windows
-            let windowID = UUID().uuidString.lowercased()
-            let adoptable = windows.adoptableWorkspaces(in: room.id, for: windowID)
+            let windowID = UUID().uuidString.lowercased(), adoptable = windows.adoptableWorkspaces(in: room.id, for: windowID)
             windows.state(for: windowID).enterProfile(room.id)
             if adoptable.isEmpty {
                 // Its workspaces show in another window: the new window is one more view of them (rule 6), never a new workspace beside them.
                 if windows.openView(id: windowID, of: room.id) != nil { return }
-                Task { await windows.createWorkspace(into: windowID, newTabPage: invocation.origin == .user) }
+                let daemon = try context.services.remoteSpaces.coordinator.spawnDaemon(for: room.id, windowID: windowID, refusal: ActionFailure(message: WorkspaceVerbStrings.machineNotConnected))
+                Task { await windows.createWorkspace(on: daemon, into: windowID, newTabPage: invocation.origin == .user) }
             } else {
                 windows.openWindow(id: windowID, workspaces: adoptable)
             }
@@ -50,13 +50,9 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             try context.services.windows.bringSpace(room.id, into: context.window(invocation).state)
         }
-        bind("space.newWorkspace") { invocation in
-            let room = try context.room(invocation)
-            let windows = context.services.windows
-            let target = windows.targetWindow(preferring: windows.active?.state.id)
-            var spawn = WorkspaceSpawn(profile: room.id)
-            spawn.opensNewTabPage = invocation.origin == .user
-            Task { _ = try? await windows.createWorkspace(spawn, into: target) }
+        bind("space.newWorkspace") { invocation in // New Workspace with the Space named: its one path (Cloud, a host on its way, a first one on its way)
+            var asNew = invocation; let room = try context.room(invocation)
+            (asNew.target, asNew.arguments) = (nil, (["profile": .string(room.id.rawValue), "focus": invocation["focus"], "activate": invocation["activate"]] as [String: ActionValue?]).compactMapValues { $0 }); AppActions.newWorkspace(context.services, asNew)
         }
         bind("space.rename") { invocation in
             let room = try context.room(invocation)
@@ -117,7 +113,7 @@ enum RoomHandlers {
                 }
                 return
             }
-            let patch = try RoomDefaultsArguments.patch(invocation)
+            let patch = try RoomDefaultsArguments.patch(invocation, onThisMac: !context.services.remoteSpaces.coordinator.resolution(for: room.id).isRemote)
             context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { patch.applied(to: $0) }
         }
         // Destructive: the palette asks first (RoomConfirmation.clearDefaultsPrompt); automation passes `confirm`.
@@ -125,6 +121,9 @@ enum RoomHandlers {
             let room = try context.room(invocation)
             context.services.roomDefaults.apply(to: room.id, on: context.services.machines.local) { RoomDefaultsArguments.Patch.clear.applied(to: $0) }
         }
+        bind("space.setComputer") { try context.services.remoteSpaces.computers.setComputer($0) }
+        bind("space.setFolder") { try context.services.remoteSpaces.computers.setFolder($0) }
+        context.services.remoteSpaces.computers.installChoices()
         bind("space.delete") { invocation in
             let room = try context.room(invocation)
             let moveTo = try context.optionalRoom(invocation["moveTo"])?.id

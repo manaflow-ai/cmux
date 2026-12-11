@@ -1,6 +1,7 @@
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextWindowRules
 
 /// The pane an agent chat that a script or agent asks for opens in (#23016): a pane named by id,
@@ -53,6 +54,11 @@ struct AgentChatPlacement {
         workspace.screens.flatMap(\.panes).first { $0.id == found.pane }.map { AgentChatPlacement(pane: $0, workspace: workspace, daemon: daemon) }
     }
 
+    /// The tab a new chat here starts beside: the one a window shows in the pane, else the pane's default tab.
+    @MainActor func selectedTab(_ services: AppServices) -> TabModel? {
+        services.paneController(for: pane)?.selectedTab ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil)
+    }
+
     /// The folder a new chat here starts in: the caller's, the workspace's agent folder, else the
     /// pane's selected tab's (as New Agent Chat inherits it, #16620; `chat::cwd`).
     @MainActor func cwd(_ given: String?) -> String? {
@@ -66,7 +72,8 @@ struct AgentChatPlacement {
     @MainActor func openTab(seed: AgentPaneSeed, selects: Bool, services: AppServices) throws -> ActionResultWork {
         let pending: AgentTabPending
         do {
-            pending = try services.agentTabs.open(in: pane.handle, of: daemon, seed: AgentPaneSeedSource(seed))
+            let place = try services.remoteTerminals.chatPlace(besides: selectedTab(services), home: daemon)
+            pending = try services.agentTabs.open(in: pane.handle, of: daemon, seed: AgentPaneSeedSource(seed), place: place)
         } catch let refusal as AgentTabRefusal {
             throw ActionFailure(message: refusal.message)
         }
@@ -108,11 +115,12 @@ struct AgentChatPlacement {
     @MainActor func openChat(_ invocation: ActionInvocation, peer: String?, context: AppActionContext) async
         -> Result<[String: ActionResultValue], ActionWorkFailure> {
         do {
+            let place: RemoteChatPlace = try peer == nil ? context.services.remoteTerminals.chatPlace(besides: selectedTab(context.services), home: daemon) : .here
             var requested = AgentHandlers.seed(for: invocation)
             requested.host = peer
-            if peer == nil { requested.cwd = cwd(requested.cwd) }
+            if peer == nil { requested.cwd = place.machine == nil ? cwd(requested.cwd) : place.folder }
             let pending = try context.services.agentTabs.open(in: pane.handle, of: daemon,
-                                                              seed: AgentPaneSeedSource(requested))
+                                                              seed: AgentPaneSeedSource(requested), place: place)
             let created = try await pending.value()
             if invocation.allowsViewChange {
                 CloudHandlers.reveal(created.surface, in: pane, workspaceID: workspace.id, context)

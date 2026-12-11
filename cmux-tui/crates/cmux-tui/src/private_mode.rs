@@ -68,6 +68,11 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
         // The terminal scroll-integrity probe (scroll_probe.rs) against any
         // daemon socket: local, SSH or Cloud
         // (scripts/measure/terminal-scroll-stress-linux.sh).
+        // An SSH host terminal's `BROWSER` (own_build_helpers/host_url_open.rs).
+        #[cfg(unix)]
+        Some(crate::own_build_helpers::host_url_open::MODE) => {
+            Some(crate::own_build_helpers::host_url_open::run(args.get(1..).unwrap_or_default()))
+        }
         #[cfg(unix)]
         Some(crate::scroll_probe::MODE) => {
             Some(crate::scroll_probe::run(args.get(1..).unwrap_or_default()))

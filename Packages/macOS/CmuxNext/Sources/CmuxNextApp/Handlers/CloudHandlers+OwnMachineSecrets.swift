@@ -4,6 +4,7 @@ import CmuxNextAgentActivity
 import CmuxNextAgentPane
 import CmuxNextCloud
 import CmuxNextCompat
+import CmuxNextDaemon
 import CmuxNextRemote
 import CmuxNextWakeups
 import Foundation
@@ -101,7 +102,7 @@ extension CloudHandlers {
             }
             let values = try await KeychainSecrets().values(items)
             let word = CloudMachineSecrets.randomHex()
-            let link = SSHMachineSecrets.link(to: destination, environment: await SSHService.environment(), word: word)
+            let link = SSHMachineSecrets.link(to: destination, environment: await TerminalEnvironment.ssh(), word: word)
             let count: Int
             do {
                 count = try await CloudMachineSecrets.deliver(values, over: link, receiverAt: SSHMachineSecrets.receiverPath,

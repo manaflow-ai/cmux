@@ -61,9 +61,9 @@ enum WindowInvariants {
     }
 
     /// The page fields of one window in `debug.windows`.
-    /// `page` is the window state's top page, `shown_page` the one drawn.
+    /// `page` is the window state's top page, `shown_page` the one drawn, `drawn` the workspace drawn (nil: a page or the waiting view).
     static func pageFields(state: WindowState?, controller: WindowController?) -> [String: JSONValue] {
-        ["page": state?.page.map { .string($0.rawValue) } ?? .null,
+        let drawn: JSONValue = controller?.content.map { .string($0.workspace.id) } ?? .null; return ["page": state?.page.map { .string($0.rawValue) } ?? .null, "drawn": drawn,
          "shown_page": controller?.shownTopPage.map { .string($0.rawValue) } ?? .null]
     }
 

@@ -86,7 +86,7 @@ extension CloudHandlers {
                     }
                     return nil
                 }
-                let run = SSHChatMoveRun(executable: acpmux.executable, environment: await SSHService.environment().merging(acpmux.childEnvironment) { $1 })
+                let run = SSHChatMoveRun(executable: acpmux.executable, environment: await TerminalEnvironment.ssh().merging(acpmux.childEnvironment) { $1 })
                 var outcome = await run.run(chat, to: target, peers: peers, options: options)
                 if case .needsConfirmation(let code, let dirty) = outcome {
                     guard interactive else { return ActionWorkFailure(SSHChatMoveStrings.message(outcome)) }

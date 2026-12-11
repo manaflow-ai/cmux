@@ -359,6 +359,7 @@ extension AgentPaneRequest {
         case "attachment.sourceIcon":
             if let bundleId = params?["bundleId"] as? String, AttachmentSource.isBundleId(bundleId) { self = .attachmentSourceIcon(bundleId) }
             else { self = .unsupported(method) }
+        case "pane.tabRowTools.popupClosed": self = AgentPaneTabRowPopups.request(params) ?? .unsupported(method)
         case "harness.symbol":
             if let name = params?["name"] as? String, HarnessSymbolImages.isSymbolName(name) { self = .harnessSymbol(name) }
             else { self = .unsupported(method) }

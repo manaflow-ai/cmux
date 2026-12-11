@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750'
+IR_SHA256 = 'f3356857d22c62145551e9187e79a33a8629e01e65ef5ac302401af1b8fe55fd'
 
 
 @dataclass(frozen=True)
@@ -1581,6 +1581,17 @@ COMMANDS = {
             'surface': CommandFieldMetadata(12, 'shared-sizing-v1'),
         },
     ),
+    'detached-conversation': CommandMetadata(
+        'detached-conversation',
+        'control',
+        12,
+        'detached-conversations-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'id': CommandFieldMetadata(None, None),
+        },
+    ),
     'device-setup': CommandMetadata(
         'device-setup',
         'local-admin',
@@ -2430,6 +2441,18 @@ COMMANDS = {
             'workspace': CommandFieldMetadata(None, None),
         },
     ),
+    'new-detached-conversation': CommandMetadata(
+        'new-detached-conversation',
+        'control',
+        12,
+        'detached-conversations-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'harness': CommandFieldMetadata(None, None),
+            'id': CommandFieldMetadata(None, None),
+        },
+    ),
     'new-frontend-browser-tab': CommandMetadata(
         'new-frontend-browser-tab',
         'control',
@@ -2500,6 +2523,25 @@ COMMANDS = {
             'width': CommandFieldMetadata(None, None),
         },
     ),
+    'new-remote-tab': CommandMetadata(
+        'new-remote-tab',
+        'control',
+        12,
+        'remote-object-tabs-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'cols': CommandFieldMetadata(None, None),
+            'id': CommandFieldMetadata(None, None),
+            'kind': CommandFieldMetadata(None, None),
+            'pane': CommandFieldMetadata(None, None),
+            'rows': CommandFieldMetadata(None, None),
+            'session_id': CommandFieldMetadata(None, None),
+            'session_name': CommandFieldMetadata(None, None),
+            'split': CommandFieldMetadata(None, 'remote-object-tabs-v1'),
+            'title': CommandFieldMetadata(None, None),
+        },
+    ),
     'new-remote-terminal-tab': CommandMetadata(
         'new-remote-terminal-tab',
         'control',
@@ -2513,6 +2555,7 @@ COMMANDS = {
             'rows': CommandFieldMetadata(None, None),
             'session_id': CommandFieldMetadata(None, None),
             'session_name': CommandFieldMetadata(None, None),
+            'split': CommandFieldMetadata(None, 'remote-terminal-tab-split-v1'),
             'terminal_id': CommandFieldMetadata(None, None),
             'title': CommandFieldMetadata(None, None),
         },
@@ -3698,6 +3741,21 @@ COMMANDS = {
         None,
         {
             'title': CommandFieldMetadata(None, None),
+        },
+    ),
+    'set-workspace-machine': CommandMetadata(
+        'set-workspace-machine',
+        'control',
+        12,
+        'personal-workspace-machine-v1',
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'environment': CommandFieldMetadata(None, None),
+            'machine': CommandFieldMetadata(None, None),
+            'session_id': CommandFieldMetadata(None, None),
+            'step': CommandFieldMetadata(None, None),
+            'workspace_key': CommandFieldMetadata(None, None),
         },
     ),
     'set-workspace-metadata': CommandMetadata(

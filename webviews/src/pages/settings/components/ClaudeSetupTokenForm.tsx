@@ -59,6 +59,7 @@ function ClaudeTokenStatus({ claude, busy, run }: { claude: ClaudeTokenState; bu
 
 export function ClaudeSetupTokenForm({
   state,
+  compact = false,
   unavailable,
   busy,
   run,
@@ -67,6 +68,8 @@ export function ClaudeSetupTokenForm({
   onCancel,
 }: {
   state: ClaudeTokenState | undefined;
+  /** Beside another form's Connect: only the paste disclosure and a running run's status. */
+  compact?: boolean;
   unavailable?: string;
   busy: boolean;
   run: Run;
@@ -85,10 +88,10 @@ export function ClaudeSetupTokenForm({
   }, [saved, onDone]);
   return (
     <div className="accounts-form" data-models-claude-token="">
-      <p className="row-help">{t("settingsWindow.models.claude.help")}</p>
+      {!compact && <p className="row-help">{t("settingsWindow.models.claude.help")}</p>}
       {running || claude.error ? (
         <ClaudeTokenStatus claude={claude} busy={busy || !!unavailable} run={run} />
-      ) : (
+      ) : compact ? null : (
         <div className="accounts-buttons">
           <Button
             type="button"
@@ -109,6 +112,19 @@ export function ClaudeSetupTokenForm({
       )}
       <details className="models-claude-paste" data-models-claude-paste="">
         <summary className="row-help">{t("connect.pasteToken")}</summary>
+        {compact && !running && !claude.error && (
+          <div className="accounts-buttons">
+            <Button
+              type="button"
+              className="button"
+              data-models-action="connectClaudeToken"
+              disabled={busy || !!unavailable}
+              onClick={() => void run({ action: "connectClaudeToken" })}
+            >
+              {t("connect.claude.button")}
+            </Button>
+          </div>
+        )}
         <ClaudeTokenForm busy={busy || running} run={run} onDone={onDone} onCancel={onCancel} />
       </details>
     </div>

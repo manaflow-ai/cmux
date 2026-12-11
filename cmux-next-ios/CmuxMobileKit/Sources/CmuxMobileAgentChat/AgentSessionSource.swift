@@ -89,7 +89,8 @@ public enum AgentSessionEvent: Hashable, Sendable {
     /// The daemon retried the failed turn under a new attempt id.
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
-    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date)
+    /// `stopCause`: what stopped it (acpmux hub/stop_cause.rs), nil when the record names none.
+    case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date, stopCause: String? = nil)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)

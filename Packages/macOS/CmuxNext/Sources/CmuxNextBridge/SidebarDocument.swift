@@ -53,6 +53,8 @@ public final class SidebarDocument {
     }
     /// The document item that places sidebar workspace `id`.
     public func item(workspace id: String) -> String? { docMachines.item(workspace: id) }
+    /// Whether the document archives sidebar workspace `id`'s row.
+    public func isArchived(workspace id: String) -> Bool { item(workspace: id).map { store?.records.isArchived(item: $0) == true } ?? false }
 
     /// The document has applied a change `shown` does not show yet (rebuilt a hop later), and `shown` does not place
     /// `workspace` (of `session`): `sections` would list it after every placed row for that hop. Only while `shown`

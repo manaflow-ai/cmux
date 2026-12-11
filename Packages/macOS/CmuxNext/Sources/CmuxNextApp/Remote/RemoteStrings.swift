@@ -36,7 +36,10 @@ enum RemoteStrings {
         String(format: String(localized: "remote.failed.newWorkspace", defaultValue: "Couldn’t create a workspace on %1$@: %2$@",
                               table: "Remote", bundle: .module.inAppLanguage), name, String(describing: error))
     }
+    static func chatNeedsComputerWorkspace(_ name: String) -> String { String(format: String(localized: "remote.failed.chatNeedsComputerWorkspace", defaultValue: "A new chat on %@ opens only in a workspace on that computer for now.", table: "Remote", bundle: .module.inAppLanguage), name) }
+    static func chatNeedsUpdate(_ name: String) -> String { String(format: String(localized: "remote.failed.chatNeedsUpdate", defaultValue: "Update cmux on %@ to start this chat.", table: "Remote", bundle: .module.inAppLanguage), name) }
     static func notConnected(_ name: String) -> String { String(format: String(localized: "remote.failed.notConnected", defaultValue: "%@ is not connected yet.", table: "Remote", bundle: .module.inAppLanguage), name) }
+    static var computerUnknown: String { String(localized: "remote.failed.computerUnknown", defaultValue: "cmux does not know which computer this terminal runs on, so nothing new opens beside it.", table: "Remote", bundle: .module.inAppLanguage) }
     static func invalidDestination(_ text: String, _ error: SSHDestinationError?) -> String {
         if error == .password {
             return String(localized: "remote.failed.password", defaultValue: "cmux never takes passwords. Use your SSH key or agent.", table: "Remote", bundle: .module.inAppLanguage)
@@ -86,6 +89,14 @@ enum RemoteStrings {
             return String(format: String(localized: "remote.install.treeNotPublished",
                                          defaultValue: "This build's cmux-tui (tree %@) is not published, so it cannot be installed on the machine. Use a build whose cmux-tui is published.",
                                          table: "Remote", bundle: .module.inAppLanguage), String(key.prefix(12)))
+        case .commitNotPublished(let commit):
+            return String(format: String(localized: "remote.install.commitNotPublished",
+                                         defaultValue: "This build's cmux-tui (commit %@) is not published, so it cannot be installed on the machine. Use a build whose cmux-tui is published.",
+                                         table: "Remote", bundle: .module.inAppLanguage), String(commit.prefix(12)))
+        case .publishedBuildBehind(let own, let published):
+            return String(format: String(localized: "remote.install.publishedBuildBehind",
+                                         defaultValue: "The machine already runs cmux-tui %1$@, the published build this app installs, and it lacks features this app needs. This app's own cmux-tui (commit %2$@) is not published, so nothing was installed. Use a build whose cmux-tui is published.",
+                                         table: "Remote", bundle: .module.inAppLanguage), String(published.prefix(12)), String(own.prefix(12)))
         case .unrunnable(let detail):
             return String(format: String(localized: "remote.install.unrunnable", defaultValue: "The downloaded cmux-tui does not run on this machine: %@", table: "Remote", bundle: .module.inAppLanguage), detail)
         case .notWritable(let detail):

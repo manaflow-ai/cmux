@@ -40,6 +40,7 @@ extension WorkspaceContentController {
         case .setRowHeights(let column, let heights, let fit):
             setRowHeights(column, heights: heights, fit: fit)
         case .newRow(let below, let height):
+            if opensOnTabsComputer(below, edge: .bottom) { return }
             guard daemon.supports(DaemonCapability.rows.rawValue), let handle = handles.panes[below] else {
                 return services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.rows.rawValue))
             }
@@ -69,10 +70,13 @@ extension WorkspaceContentController {
         case .dropTab(let tabID, let target):
             drop(tabID, on: target)
         case .newColumn(let after, _):
+            if opensOnTabsComputer(after, edge: .right) { return }
             newColumn(after: after, options: SpawnOptions(cwd: panes[after]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: after), workspace: workspace.key))
         case .newColumnLeft(let pane, _):
+            if opensOnTabsComputer(pane, edge: .left) { return }
             newColumn(after: pane, left: true, options: SpawnOptions(cwd: panes[pane]?.selectedTab?.cwd, size: workspaceProjectedNewColumnTerminalSize(self, after: pane, left: true), workspace: workspace.key))
         case .split(let pane, let axis):
+            if opensOnTabsComputer(pane, edge: axis == .horizontal ? .right : .bottom) { return }
             guard let handle = handles.panes[pane], let model = daemon.store.pane(handle) else { return }
             let cwd = panes[pane]?.selectedTab?.cwd
             let direction: SplitDirection = axis == .horizontal ? .right : .down
@@ -95,6 +99,13 @@ extension WorkspaceContentController {
                 services.registry.refuse(reason)
             }
         }
+    }
+
+    /// A new pane beside another computer's terminal runs on that computer in its folder (remote-spaces-DESIGN.md D3): a
+    /// split on `edge` of `pane` there, not a column or row (a reference tab has no column-of-its-own path yet).
+    private func opensOnTabsComputer(_ pane: LayoutPaneID, edge: PaneEdge) -> Bool {
+        guard let controller = panes[pane] else { return false }
+        return services.remoteTerminals.openTerminal(besides: controller.selectedTab, in: controller.pane, home: daemon, cwd: nil, edge: edge)
     }
 
     /// A new terminal column right of `after` (left with `left`), its shell spawned with `options`
@@ -255,8 +266,8 @@ extension WorkspaceContentController: DividerWorkspace {
             guard PaneBrowserTabOpener(controller: pane).opensInSplit else { return RefusalStrings.dividerBrowser }
             // A tab the CLI, MCP or a script opens is an agent's, as TabLifecycle.newBrowser marks it (plans/cmux-next/browser.md).
             let agentDriven = [.cli, .mcp, .script].contains(origin)
-            pane.newBrowserTab(split: BrowserTabSplitRequest(direction: horizontal ? .right : .down, insertion: insertion,
-                                                             agentDriven: agentDriven) { _ in })
+            let split = BrowserTabSplitRequest(direction: horizontal ? .right : .down, insertion: insertion, agentDriven: agentDriven) { _ in }
+            if !pane.services.remoteTerminals.openBrowser(nil, engine: nil, besides: pane.selectedTab, in: pane, then: { [weak pane] in if let pane { PanePlacementRouting.moveToSplit(AppActionContext(services: pane.services), $0, of: pane.pane, direction: horizontal ? .right : .down) } }) { pane.newBrowserTab(split: split) } // D3: an adopted page cannot open in a split; it moves to one
         case .newTabPage: NewTabPage.split(pane, edge: horizontal ? .right : .bottom, insertion: insertion)
         case .agentChat: // the sizing shows with its pane, goes with a refusal (as a New Tab page split's)
             let sizing = layoutModel.showSplitSizing(insertion.sizing), model = layoutModel

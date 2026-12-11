@@ -434,6 +434,9 @@ fn dispatch_command(
         Command::NewRemoteTerminalTab(p) => remote_terminal_tabs_wire::create(mux, &actor, p),
         Command::UpdateRemoteTerminalTab(p) => remote_terminal_tabs_wire::update(mux, p),
         Command::RemoteTerminalSnapshot(p) => remote_terminal_tabs_wire::snapshot(mux, p),
+        Command::NewRemoteTab(p) => remote_terminal_tabs_wire::create_object(mux, &actor, p),
+        Command::NewDetachedConversation(p) => detached_conversations_wire::create(mux, client, p),
+        Command::DetachedConversation(p) => detached_conversations_wire::get(mux, client, p),
         Command::NewBrowserTab { url, pane, cols, rows } => {
             cmd_tabs::new_browser_tab(mux, actor, url, pane, cols, rows)
         }
@@ -911,6 +914,9 @@ fn dispatch_command(
         }
         Command::SetPersonalTerminal { session_id, terminal_key, theme } => {
             cmd_profiles::set_personal_terminal(mux, session_id, terminal_key, theme)
+        }
+        command @ Command::SetWorkspaceMachine { .. } => {
+            cmd_profiles::set_workspace_machine(mux, command)
         }
         Command::ListWorkspaceGroups => cmd_workspaces::list_workspace_groups(mux),
         Command::CreateWorkspaceGroup { name, group, color, collapsed, index } => {

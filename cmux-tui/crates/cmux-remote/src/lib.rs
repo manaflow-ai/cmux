@@ -1,5 +1,9 @@
 //! Native remote runtime for cmux-tui.
 
+// A Windows host build serves the link and mux control only: the Unix-only services (terminal
+// bytes, the acpmux bridge, process groups) leave their helpers unused there.
+#![cfg_attr(windows, allow(dead_code, unused_imports, unused_mut))]
+
 pub mod acpmux_bridge;
 #[cfg(unix)]
 pub mod admin;
@@ -14,6 +18,9 @@ pub mod http;
 pub mod identity;
 pub mod link;
 pub mod link_ports;
+mod link_probe;
+#[cfg(windows)]
+pub mod local_socket_windows;
 #[cfg(all(test, unix))]
 mod lock_keeper_tests;
 pub mod network_watch;
@@ -36,10 +43,13 @@ pub mod resume_pipe;
 pub mod secret_file;
 pub mod secure_directory;
 pub mod service;
+mod service_window;
 pub mod services;
 pub mod session;
 mod ssh_args;
 pub mod switch_duplicate;
+mod tunnel_pacing;
+pub mod tunnel_resume;
 pub use ssh_artifacts::{
     LinuxPin, PinnedPayload, SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY, pinned_linux_payload, pinned_linux_pin,

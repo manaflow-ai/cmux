@@ -143,7 +143,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { appStartDetail } from "./cloud-chat-matrix.ts";
-import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2WriteFile } from "./cloud-journey-v2-start.ts";
+import { startV2First, V2_SIZE, v2CallAs, v2CreateThread, v2Delete, v2Exec, v2FirstTextMarks, v2Prewarm, v2Reply, v2Serves, v2WaitThread, v2ClaimReady, v2WriteFile } from "./cloud-journey-v2-start.ts";
 import { codeword, deviceHome as memoryDeviceHome, follow as memoryFollow, PROMPT as MEMORY_PROMPT, push as memoryPush, PUSH_STEP as MEMORY_PUSH_STEP, REPLY_STEP as MEMORY_REPLY_STEP, replyNamesCodeword } from "./cloud-memory-codeword.ts";
 import { collectGuestDiagnostics, guestFailedStep, type GuestDiagnostics } from "./cloud-journey-guest-diagnostics.ts";
 import { authDetail, authReading, FIRST_RUN_AUTH_STEP, FIRST_RUN_FLOW_STEP, FIRST_RUN_FORK_STEP, flowCommand, flowDetail, flowProblem, forkProblem, forkJobReading, FORK_JOB, forkRetryable, MACHINE_AUTH, PLANT_LOGINS, UNPLANT_LOGINS } from "./cloud-journey-first-run.ts";
@@ -4311,7 +4311,7 @@ export type ProbeExtra = {
   /** How the chat started: "v2" (the cloud-v2 standby claim, cloud-journey-v2-start.ts) or "v1" (the machine create). */
   start_via?: "v2" | "v1";
   /** The v2 start's own facts: its control-plane path (pool, warm, cold), whether it took the standby it asked for, the wait. */
-  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; fallback?: string } | null;
+  v2_start?: { path: string | null; took_standby: boolean; standby_state: string; standby_wait_ms: number; stub_ms?: number; claim_readback?: boolean; fallback?: string } | null;
   spare_fallback?: string | null;
   spare_skips?: Record<string, number> | null;
   claimed_spare?: boolean | null;
@@ -8134,7 +8134,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const claim = await v2CreateThread(call, { agent: "claude", size: V2_SIZE, usePool: true, mode: "bypassPermissions", title: `cloud journey ${tag} claim`, clientRef: `${tag}-claim` });
         threads.push(claim.id);
         const created = since();
-        const claimed = await v2WaitThread(call, claim.id, (t) => Boolean(t.machineId) && t.marks.machine_ready !== undefined, { budgetMs: 180_000 });
+        const { thread: claimed, readback } = await v2ClaimReady(call, claim, { budgetMs: 180_000 });
         v2Machine = claimed.machineId!;
         // The clock stops here until thread two's POST: the stub write below is the journey's own (v2FirstTextMarks).
         const claimedAt = since();
@@ -8164,7 +8164,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         const tookStandby = Boolean(standby.machineId && standby.machineId === v2Machine);
         probeExtra.start_via = "v2";
         // stub_ms: the journey's stub write, outside the first-text clock; wall time from create is first_text + stub_ms.
-        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms };
+        probeExtra.v2_start = { path, took_standby: tookStandby, standby_state: standby.state, standby_wait_ms: standby.waited_ms, stub_ms, claim_readback: readback };
         probeExtra.claimed_spare = tookStandby;
         pending.push({ step: "create machine", status: "pass", ms: created, detail: `v2 start: POST /v1/threads answered in ${created} ms; machine claimed ${claimed.marks.machine_claimed ?? "?"} ms, ready ${claimed.marks.machine_ready ?? "?"} ms, path ${path ?? "?"}${tookStandby ? ", the standby it asked for" : standby.machineId ? ", not the standby it asked for" : ""}` });
         pending.push({ step: "model stub on the machine", status: "pass", ms: stubbed - claimedAt, detail: `the shared model stub at 127.0.0.1:${port}, nonce ${nonce}, written through v2 exec after the claim; ${stub_ms} ms outside the first-text clock (v2_start.stub_ms)` });

@@ -830,7 +830,7 @@ public final class SidebarModel {
         o.flattensMachines = !groupsByComputer
         let listed = sections.compactMap(\.machine)
         if let machines = RustSidebarModel.listMachines(listed, cache: machineMarks, attention: { Strings.attentionStatus($0) != nil },
-                                                         groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine) {
+                                                         groupsByComputer: groupsByComputer, showsLocalMachine: showsLocalMachine, defaultMachine: profiles.first(where: { $0.id == activeProfileID })?.computer) {
             for at in machines.statusLabelsAt where listed.indices.contains(at) {
                 o.machineStatusLabels[listed[at].id] = Strings.attentionStatus(listed[at].status)
             }

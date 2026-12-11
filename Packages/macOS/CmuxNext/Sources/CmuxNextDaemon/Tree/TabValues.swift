@@ -19,7 +19,9 @@ public enum TabKind: Sendable, Hashable, Codable {
         case "pty": self = .pty
         case "browser": self = .browser
         case "remote-terminal": self = .remoteTerminal
-        case "conversation": self = .conversation
+        // A reference to a detached conversation on another session (`remote-object-tabs-v1`) is a chat tab here;
+        // `TabSnapshot.remote` names it and ``RemoteTerminalRef/conversation`` gives its chat record.
+        case "conversation", "remote-conversation": self = .conversation
         default: self = .other(rawValue)
         }
     }

@@ -1281,6 +1281,12 @@ export interface DetachClientRequest extends CmuxRequestBase {
 }
 export type DetachClientResult = T.EmptyResult;
 
+/** Protocol v12; authority: control. */
+export interface DetachedConversationRequest extends CmuxRequestBase {
+  cmd: "detached-conversation";
+}
+export type DetachedConversationResult = T.JsonValue;
+
 /** Protocol v12; authority: local-admin. */
 export interface DeviceSetupRequest extends CmuxRequestBase {
   cmd: "device-setup";
@@ -1907,6 +1913,14 @@ export type NewConversationTabResult = {
 };
 
 /** Protocol v12; authority: control. */
+export interface NewDetachedConversationRequest extends CmuxRequestBase {
+  cmd: "new-detached-conversation";
+  /** The agent the chat runs, as agent-session-start takes it. */
+  "harness"?: (string) | null;
+}
+export type NewDetachedConversationResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface NewFrontendBrowserTabRequest extends CmuxRequestBase {
   cmd: "new-frontend-browser-tab";
   "activate"?: boolean;
@@ -1969,6 +1983,22 @@ export interface NewPaneRightRequest extends CmuxRequestBase {
 export type NewPaneRightResult = T.PaneSurfaceResult;
 
 /** Protocol v12; authority: control. */
+export interface NewRemoteTabRequest extends CmuxRequestBase {
+  cmd: "new-remote-tab";
+  "cols"?: (number) | null;
+  /** What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1). */
+  "kind": "terminal" | "conversation";
+  "pane"?: (T.Id) | null;
+  "rows"?: (number) | null;
+  "session_id": string;
+  "session_name": string;
+  /** With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it. */
+  "split"?: (T.ConversationTabSplit) | null;
+  "title"?: (string) | null;
+}
+export type NewRemoteTabResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface NewRemoteTerminalTabRequest extends CmuxRequestBase {
   cmd: "new-remote-terminal-tab";
   "cols"?: (number) | null;
@@ -1976,6 +2006,8 @@ export interface NewRemoteTerminalTabRequest extends CmuxRequestBase {
   "rows"?: (number) | null;
   "session_id": string;
   "session_name": string;
+  /** With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it. */
+  "split"?: (T.ConversationTabSplit) | null;
   "terminal_id": string;
   "title"?: (string) | null;
 }
@@ -2820,6 +2852,17 @@ export interface SetWindowTitleRequest extends CmuxRequestBase {
 export type SetWindowTitleResult = T.EmptyResult;
 
 /** Protocol v12; authority: control. */
+export interface SetWorkspaceMachineRequest extends CmuxRequestBase {
+  cmd: "set-workspace-machine";
+  "environment"?: (string) | null;
+  "machine"?: (string) | null;
+  "session_id"?: (string) | null;
+  "step": T.WorkspaceMachineStep;
+  "workspace_key": string;
+}
+export type SetWorkspaceMachineResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
 export interface SetWorkspaceMetadataRequest extends CmuxRequestBase {
   cmd: "set-workspace-metadata";
   "color"?: (string) | null;
@@ -3387,6 +3430,7 @@ export type CmuxRequest =
   | DeleteWorkspaceGroupRequest
   | DetachAttachedViewRequest
   | DetachClientRequest
+  | DetachedConversationRequest
   | DeviceSetupRequest
   | ExportLayoutRequest
   | FeedLocalHandoffAbortRequest
@@ -3453,9 +3497,11 @@ export type CmuxRequest =
   | MoveWorkspaceToGroupRequest
   | NewBrowserTabRequest
   | NewConversationTabRequest
+  | NewDetachedConversationRequest
   | NewFrontendBrowserTabRequest
   | NewPaneRequest
   | NewPaneRightRequest
+  | NewRemoteTabRequest
   | NewRemoteTerminalTabRequest
   | NewRowRequest
   | NewScreenRequest
@@ -3545,6 +3591,7 @@ export type CmuxRequest =
   | SetTerminalTailPinRequest
   | SetViewportPaneWidthRequest
   | SetWindowTitleRequest
+  | SetWorkspaceMachineRequest
   | SetWorkspaceMetadataRequest
   | ShellReadRequest
   | ShellRunRequest
@@ -4507,6 +4554,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "detached-conversation": {
+    request: DetachedConversationRequest;
+    result: DetachedConversationResult;
+    authority: "control";
+    since: 12;
+    capability: "detached-conversations-v1";
+    stream: null;
+  };
   "device-setup": {
     request: DeviceSetupRequest;
     result: DeviceSetupResult;
@@ -5035,6 +5090,14 @@ export interface CmuxCommandDefinitionMap {
     capability: "conversation-tabs-v1";
     stream: null;
   };
+  "new-detached-conversation": {
+    request: NewDetachedConversationRequest;
+    result: NewDetachedConversationResult;
+    authority: "control";
+    since: 12;
+    capability: "detached-conversations-v1";
+    stream: null;
+  };
   "new-frontend-browser-tab": {
     request: NewFrontendBrowserTabRequest;
     result: NewFrontendBrowserTabResult;
@@ -5057,6 +5120,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 9;
     capability: "viewport-splits-v1";
+    stream: null;
+  };
+  "new-remote-tab": {
+    request: NewRemoteTabRequest;
+    result: NewRemoteTabResult;
+    authority: "control";
+    since: 12;
+    capability: "remote-object-tabs-v1";
     stream: null;
   };
   "new-remote-terminal-tab": {
@@ -5769,6 +5840,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 6;
     capability: null;
+    stream: null;
+  };
+  "set-workspace-machine": {
+    request: SetWorkspaceMachineRequest;
+    result: SetWorkspaceMachineResult;
+    authority: "control";
+    since: 12;
+    capability: "personal-workspace-machine-v1";
     stream: null;
   };
   "set-workspace-metadata": {

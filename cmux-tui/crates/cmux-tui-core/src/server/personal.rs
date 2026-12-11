@@ -324,6 +324,16 @@ pub(super) fn set_terminal(
     Ok(json!({"terminal": terminal, "changed": changed}))
 }
 
+pub(super) fn set_workspace_machine(
+    mux: &Mux,
+    key: &str,
+    step: crate::workspace_registry::WorkspaceMachineStep,
+) -> anyhow::Result<Value> {
+    let (workspace_machine, _changed) =
+        mux.personal_mutation(|registry| registry.set_workspace_machine(key, step))?;
+    Ok(json!({"workspace_machine": workspace_machine}))
+}
+
 #[cfg(test)]
 #[path = "session_icon_tests.rs"]
 mod session_icon_tests;

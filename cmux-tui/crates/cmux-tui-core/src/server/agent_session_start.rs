@@ -990,8 +990,7 @@ pub(crate) fn keyed_restart_reason(status: Option<&Value>) -> Value {
 
 /// Ok when `surface` is an unbound agent tab whose record names this store.
 pub(super) fn startable(mux: &Mux, surface: SurfaceId) -> Result<(), Refusal> {
-    let runtime = mux.surface(surface).ok_or(Refusal::UnknownTab)?;
-    match mux.conversation_tab_of(&runtime) {
+    match crate::server::detached_conversations_wire::agent_record_of(mux, surface) {
         Some(ConversationTabRecord::AgentSession { host, session, .. })
             if host == store_host(mux) =>
         {
@@ -1588,7 +1587,7 @@ fn start_and_bind(
     let actor = super::super::origin_gate::connection_actor(mux, client);
     let _rebinding = mux.control_clients().agent_sessions.rebinding();
     let bound = mux
-        .bind_conversation_tab_session_as(&actor, params.surface, &session, None, harness)
+        .bind_started_chat(&actor, params.surface, &session, harness)
         .map_err(|_| end(startable(mux, params.surface).err().unwrap_or(Refusal::Refused)));
     timings.bind = Some(ms_since(bind));
     let (record, _) = bound?;

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "settings.cloud.spaceIdlePauseMinutes.help": {
+      "comment": "Settings > Cloud: help text for Pause Idle Space Machines After.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Cloud machine that a workspace in a Cloud Space started pauses after this many minutes with no one attached and no agent running. It resumes when you open the workspace."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "يتوقف جهاز Cloud الذي بدأته مساحة عمل في مساحة Cloud مؤقتًا بعد هذا العدد من الدقائق دون اتصال أي أحد ودون تشغيل أي وكيل. ويستأنف العمل عند فتح مساحة العمل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud mašina koju je pokrenuo radni prostor u Cloud prostoru pauzira se nakon ovoliko minuta bez povezanih korisnika i bez pokrenutog agenta. Nastavlja kada otvorite radni prostor."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En Cloud-maskine, som et arbejdsområde i et Cloud-Space har startet, sættes på pause efter så mange minutter uden nogen tilsluttet og uden kørende agent. Den fortsætter, når du åbner arbejdsområdet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Eine Cloud-Maschine, die ein Workspace in einem Cloud-Space gestartet hat, pausiert nach so vielen Minuten ohne verbundene Person und ohne laufenden Agenten. Sie läuft weiter, wenn du den Workspace öffnest."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Una máquina de Cloud que inició un espacio de trabajo de un espacio Cloud se pausa tras estos minutos sin nadie conectado y sin ningún agente en ejecución. Se reanuda al abrir el espacio de trabajo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Une machine Cloud démarrée par un espace de travail d’un espace Cloud se met en pause après ce nombre de minutes sans personne connecté ni agent en cours. Elle reprend à l’ouverture de l’espace de travail."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Una macchina Cloud avviata da uno spazio di lavoro in uno spazio Cloud va in pausa dopo questi minuti senza nessuno collegato e senza agenti in esecuzione. Riprende quando apri lo spazio di lavoro."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud スペースのワークスペースが起動した Cloud マシンは、接続しているユーザーも実行中のエージェントもない状態がこの分数続くと一時停止します。ワークスペースを開くと再開します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ម៉ាស៊ីន Cloud ដែលកន្លែងធ្វើការក្នុង Cloud Space បានចាប់ផ្ដើម នឹងផ្អាកបន្ទាប់ពីចំនួននាទីនេះ ដោយគ្មាននរណាភ្ជាប់ និងគ្មានភ្នាក់ងារកំពុងដំណើរការ។ វាបន្តនៅពេលអ្នកបើកកន្លែងធ្វើការ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 스페이스의 워크스페이스가 시작한 Cloud 머신은 연결된 사용자와 실행 중인 에이전트가 없는 상태로 이 시간(분)이 지나면 일시 정지됩니다. 워크스페이스를 열면 다시 시작됩니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En Cloud-maskin som et arbeidsområde i et Cloud-Space startet, settes på pause etter så mange minutter uten noen tilkoblet og uten agent som kjører. Den fortsetter når du åpner arbeidsområdet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Maszyna Cloud uruchomiona przez obszar roboczy w przestrzeni Cloud zostaje wstrzymana po tylu minutach bez podłączonych osób i bez działającego agenta. Wznawia działanie po otwarciu obszaru roboczego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uma máquina do Cloud iniciada por um espaço de trabalho de um espaço Cloud é pausada após esses minutos sem ninguém conectado e sem agente em execução. Ela é retomada quando você abre o espaço de trabalho."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машина Cloud, запущенная рабочим пространством в пространстве Cloud, приостанавливается через указанное число минут, если никто не подключён и не работает ни один агент. Она возобновляется, когда вы открываете рабочее пространство."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เครื่อง Cloud ที่พื้นที่ทำงานใน Cloud Space เริ่มไว้จะหยุดชั่วคราวหลังจากผ่านไปตามจำนวนนาทีนี้โดยไม่มีผู้เชื่อมต่อและไม่มีเอเจนต์ทำงาน และจะทำงานต่อเมื่อคุณเปิดพื้นที่ทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bir Cloud alanındaki çalışma alanının başlattığı Cloud makinesi, bağlı kimse ve çalışan ajan olmadan bu kadar dakika geçince duraklar. Çalışma alanını açtığınızda devam eder."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Машина Cloud, яку запустив робочий простір у просторі Cloud, призупиняється через вказану кількість хвилин, якщо ніхто не підключений і не працює жоден агент. Вона відновлюється, коли ви відкриваєте робочий простір."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Máy Cloud do một không gian làm việc trong Cloud Space khởi động sẽ tạm dừng sau số phút này khi không có ai kết nối và không có tác tử nào chạy. Máy tiếp tục khi bạn mở không gian làm việc."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 空间中的工作区启动的 Cloud 机器在无人连接且无代理运行达到此分钟数后暂停。打开该工作区时会恢复运行。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cloud 空間中的工作區啟動的 Cloud 機器在無人連線且無代理執行達到此分鐘數後暫停。開啟該工作區時會恢復執行。"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

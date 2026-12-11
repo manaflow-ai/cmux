@@ -53,14 +53,14 @@ enum DebugAgentPaneClick {
         if view.debugShowsChromium {
             // The pane's gesture monitor judges a real click in the page window before Chromium gets it; the
             // DevTools press is the page's half only, so the monitor gets its native mouse down first.
-            judgeChromiumClick(x: x, y: y, pane: pane, view: view, services: services)
+            let judged = judgeChromiumClick(x: x, y: y, pane: pane, view: view, services: services)
             // The click's instant: the release, which fires the page's click, not the press's DevTools round trip before it.
             let pressed = await view.debugPress(x: x, y: y, beforeRelease: willDeliver)
             let page = (try? await view.callPageScript(report)) as? String
             let pageObject = page.flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any] }
             return .object([
                 "pane": .string(pane), "clicked": .bool(pressed), "tag": (found["tag"] as? String).map(JSONValue.string) ?? .null,
-                "x": .number(x), "y": .number(y), "delivered": .string("devtools"),
+                "x": .number(x), "y": .number(y), "delivered": .string("devtools"), "judged": judged,
                 "gesture_available": .bool(view.model.transport.gestures.debugState.available),
                 "page_events": .array(((pageObject?["events"] as? [String]) ?? []).map(JSONValue.string)),
             ])
@@ -121,15 +121,11 @@ enum DebugAgentPaneClick {
         ])
     }
 
-    /// A native left mouse down at `x`,`y` (CSS pixels) in the Chromium page window of `pane` (``DebugKey/pageWindow(of:in:)``,
-    /// the window `debug.key {target: page}` delivers to), judged by the pane's gesture monitor as a real one is.
-    private static func judgeChromiumClick(x: Double, y: Double, pane: String, view: AgentPaneView, services: AppServices) {
-        guard let controller = services.windows.controllers.first(where: { $0.window === view.window }),
-              let page = DebugKey.pageWindow(of: pane, in: controller), let screen = view.debugChromiumScreenPoint(x: x, y: y),
-              let down = NSEvent.mouseEvent(with: .leftMouseDown, location: page.convertPoint(fromScreen: screen), modifierFlags: [],
-                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.windowNumber,
-                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return }
-        view.judge(down, eventWindow: page)
+    /// The host's half of the click (``AgentPaneView/debugJudgeChromiumPress(x:y:fallback:)``), else in the window
+    /// `debug.key {target: page}` delivers to (``DebugKey/pageWindow(of:in:)``): true, or why it left no gesture.
+    private static func judgeChromiumClick(x: Double, y: Double, pane: String, view: AgentPaneView, services: AppServices) -> JSONValue {
+        let controller = services.windows.controllers.first { $0.window === view.window }
+        return view.debugJudgeChromiumPress(x: x, y: y) { controller.flatMap { DebugKey.pageWindow(of: pane, in: $0) } }.map(JSONValue.string) ?? .bool(true)
     }
 
     /// Moves the page's pointer to `x`,`y` in CSS pixels: pointer and mouse out of the element it

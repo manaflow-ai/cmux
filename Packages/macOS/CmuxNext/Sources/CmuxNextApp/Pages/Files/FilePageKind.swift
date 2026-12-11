@@ -1,4 +1,5 @@
 import CmuxNextDesign
+import CmuxNextFiles
 import CmuxNextIcons
 import CmuxNextPages
 import Foundation

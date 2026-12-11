@@ -42,7 +42,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     private(set) lazy var reservedContent = WorkspaceSpareSlot<WorkspaceContentController>(owner: "WorkspaceSpare", on: services.mainWork, wanted: { [weak self] in
         self.map { $0.services.windows.active === $0 && $0.content != nil && $0.services.daemon.reservesWorkspace && $0.services.windows.deferredWindows.isEmpty && $0.services.memoryPressure.allowsWarming() } ?? false
     }, reserve: { [weak self] in
-        self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon)), targetSize: windowSinglePaneContentSize($0)) }
+        self.flatMap { $0.services.agentTabs.reserveWorkspace(on: $0.services.daemon, cwd: WorkspaceSpawn().startFolder(roomFolder: $0.services.machines.local.store.profile($0.state.profileID)?.defaults(on: $0.services.daemon, home: $0.services.machines.local)?.cwd, local: true, daemonDefault: NewTerminalStart.defaultFolder(on: $0.services.daemon)), targetSize: windowSinglePaneContentSize($0)) }
     }, build: { [weak self] model in
         self.map { window in BenchSpans.measure("cmdN.reserved.build.init") { WorkspaceContentController(workspace: model, daemon: window.services.daemon, services: window.services, state: window.state, parked: true, parentThemeScope: window.themeScope) } }
     }, mount: { [weak self] content in
@@ -255,7 +255,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
 
     /// Reads what `showWorkspace` depends on (the request, each machine's workspace list): O(machines), no id list.
     private static func readShowInputs(_ state: WindowState, machines: MachineRegistry, windows: WindowManager) {
-        _ = (state.workspaceID, state.page, state.machineID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value)
+        _ = (state.workspaceID, state.page, state.machineID, state.profileID, multiViewEnabled, LayoutTunables.dockedWorkspaces.value, windows.services.remoteSpaces.coordinator.resolution(for: state.profileID).isHost) // the Space and its computer: the fallback's filter, the host wait
         _ = windows.registry.members(of: state.id)
         for daemon in machines.daemons { _ = (daemon.store.isLoaded, daemon.store.workspaces.count) }
     }
@@ -280,10 +280,10 @@ final class WindowController: NSWindowController, NSWindowDelegate {
         if state.page.map(showTopPage) == true { return arrangeOnScreen() }
         if let requested, let (workspace, daemon) = machines.workspace(id: requested) { return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
         if let requested, services.windows.claims.awaits(requested, in: state.id) { return content == nil ? showConnecting() : () }  // keeps the request
-        let members = services.windows.registry.members(of: state.id)
+        let members = WindowProfiles.shown(services.windows.registry.members(of: state.id), profile: state.profileID, machines: machines, registry: services.windows.registry) // only what the Space shows (the reconcile's rule): an empty Space never shows another Space's workspace (remote-spaces-DESIGN.md D3)
         if let (workspace, daemon) = members.lazy.compactMap({ machines.workspace(id: $0) }).first { state.shownVia = "showWorkspace-fallback"; return showsHomePage(instead: workspace) ? () : show(workspace, on: daemon) }
-        // Keep what is shown (it stays until the manager closes or refills this window); a window with nothing yet waits.
-        if content == nil { showConnecting() }
+        // Keep what is shown (it stays until the manager closes or refills this window), but not another Space's workspace while a host's Space waits for its first (D3): parked, the waiting view shows.
+        if let shown = content, !members.contains(shown.workspace.id), services.remoteSpaces.coordinator.resolution(for: state.profileID).isHost { park(shown); content = nil; showConnecting(); return arrangeOnScreen() }; if content == nil { showConnecting() }
     }
 
     /// The local daemon's first connection, connecting or unavailable, until a workspace shows.

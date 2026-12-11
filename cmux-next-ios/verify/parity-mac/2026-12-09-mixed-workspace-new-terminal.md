@@ -1,0 +1,7 @@
+# Mixed workspaces: a split, tab, New Tab page terminal or New Chat from another computer's tab starts on that computer, and a Space on another computer marks the rows that are not on it
+
+- Section: Spaces
+- Mac sends: a terminal: `create-terminal {detached, terminal_id}` on the tab's own computer and `new-remote-terminal-tab` on the workspace's (with `split`, `remote-terminal-tab-split-v1`, the split shows before that computer answers, on any side); a chat: `new-detached-conversation {id}` on the tab's own computer (`detached-conversations-v1`) and `new-remote-tab {kind: "conversation", id}` on the workspace's (`remote-object-tabs-v1`), then `agent-session-start` and `agent-session-attach` on the tab's own computer by the conversation's surface there (`detached-conversation {id}`); the row mark is drawn from the Mac's personal Space computer
+- Phone: none
+- State: exception (Mac-only for now)
+- Notes: The phone shows remote-terminal tabs as the daemon lists them but makes no new terminal or chat of another computer in a workspace, and has no Space computer yet (2026-12-08-remote-spaces.md). A `remote-conversation` tab is not opened as a chat on the phone yet. Follow-up: the phone's new terminal or chat from a remote tab asks that tab's computer, with the same "not connected" and "update cmux on <computer>" refusals, and opens a `remote-conversation` tab by `detached-conversation {id}` on that computer.

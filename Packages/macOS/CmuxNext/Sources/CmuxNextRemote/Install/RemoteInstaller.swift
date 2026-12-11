@@ -47,7 +47,10 @@ public struct RemoteInstaller: Sendable {
             return try RemoteInstallPlan(commit: commit, artifact: artifact, manifest: CmuxTUIManifest.decode(data), remoteBinary: remoteBinary)
         }
         let noManifest = RemoteInstallError.downloadFailed("manifest: HTTP \(status)")
-        guard status == 404, let treeKey, RemoteInstallPlan.isHex(treeKey, count: 40) else { throw noManifest }
+        guard status == 404 else { throw noManifest }
+        guard let treeKey, RemoteInstallPlan.isHex(treeKey, count: 40) else {
+            throw RemoteInstallError.commitNotPublished(commit: commit.lowercased())
+        }
         let (sourceStatus, sourceData) = try await get(RemoteInstallPlan.treeSourceURL(key: treeKey))
         guard sourceStatus == 200 else { throw sourceStatus == 404 ? RemoteInstallError.treeNotPublished(key: treeKey) : noManifest }
         guard let tree = try? CmuxTUITreeSource.decode(sourceData) else {

@@ -14,6 +14,7 @@
     "ConversationSummary": "ConversationSummary",
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
+    "ConversationTabSplit": "ConversationTabSplit",
     "NameSource": "WorkspaceNameSource",
     "SplitDirection": "SplitDirection",
     "ViewAttachmentOutcome": "LeaseOutcome"
@@ -768,6 +769,13 @@
       }
     },
     "Profiles": {
+      "enums": {
+        "WorkspaceMachineStep": {
+          "doc": [
+            "One life step of a workspace's cmux Cloud machine (`set-workspace-machine`)."
+          ]
+        }
+      },
       "requests": {
         "create-browser-profile": {
           "name": "CreateBrowserProfileRequest",
@@ -938,6 +946,21 @@
             }
           },
           "response": "EmptyResponse"
+        },
+        "set-workspace-machine": {
+          "name": "SetWorkspaceMachineRequest",
+          "doc": [
+            "`set-workspace-machine` (`personal-workspace-machine-v1`): one life step of the cmux Cloud machine that owns a",
+            "workspace; `claim` needs `machine` and `environment`, `running` needs `session_id`."
+          ],
+          "order": [
+            "workspace_key",
+            "step",
+            "machine",
+            "environment",
+            "session_id"
+          ],
+          "response": "WorkspaceMachineResult"
         },
         "create-personal-group": {
           "name": "CreatePersonalGroupRequest",
@@ -2440,6 +2463,55 @@
           "name": "RemoteTerminalSnapshotRequest",
           "response": "hand-written"
         },
+        "new-remote-tab": {
+          "name": "NewRemoteTabRequest",
+          "doc": [
+            "`new-remote-tab` (`remote-object-tabs-v1`): a tab of another session's terminal or detached",
+            "conversation (`kind`, `id`) in `pane`; with `split`, in a new pane split from `pane`."
+          ],
+          "order": [
+            "session_id",
+            "session_name",
+            "kind",
+            "id",
+            "pane",
+            "title",
+            "cols",
+            "rows",
+            "split"
+          ],
+          "fields": {
+            "kind": {
+              "type": "String"
+            },
+            "cols": {
+              "type": "Int"
+            },
+            "rows": {
+              "type": "Int"
+            }
+          },
+          "response": "hand-written"
+        },
+        "new-detached-conversation": {
+          "name": "NewDetachedConversationRequest",
+          "doc": [
+            "`new-detached-conversation` (`detached-conversations-v1`): a chat with no tab on this session,",
+            "under the client-minted `id`; the same id again answers the one it made."
+          ],
+          "order": [
+            "id",
+            "harness"
+          ],
+          "response": "hand-written"
+        },
+        "detached-conversation": {
+          "name": "DetachedConversationRequest",
+          "doc": [
+            "`detached-conversation` (`detached-conversations-v1`): a detached conversation's surface and session."
+          ],
+          "response": "hand-written"
+        },
         "close-pane": {
           "name": "ClosePaneRequest",
           "doc": [
@@ -2527,7 +2599,8 @@
           "name": "NewRemoteTerminalTabRequest",
           "doc": [
             "`new-remote-terminal-tab`: a remote-terminal tab in `pane` (default: the",
-            "active pane of the active workspace)."
+            "active pane of the active workspace); with `split`, in a new pane split from",
+            "`pane` (`remote-terminal-tab-split-v1`)."
           ],
           "order": [
             "session_id",
@@ -2536,7 +2609,8 @@
             "pane",
             "title",
             "cols",
-            "rows"
+            "rows",
+            "split"
           ],
           "fields": {
             "terminal_id": {
@@ -5078,9 +5152,10 @@
             "remote": {
               "type": "RemoteTerminalRef",
               "lenient": true,
-              "when": "kind == .remoteTerminal",
+              "when": "kind == .remoteTerminal || kind == .conversation",
               "doc": [
-                "The terminal a `remote-terminal` tab references (`remote-terminal-tabs-v1`)."
+                "The terminal a `remote-terminal` tab references (`remote-terminal-tabs-v1`), or the detached",
+                "conversation a `conversation` tab with no record references (`remote-object-tabs-v1`)."
               ]
             },
             "conversation": {

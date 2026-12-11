@@ -10,12 +10,16 @@ extension DaemonConnection {
         }
     }
 
-    /// A remote-terminal tab for `ref` in `pane` (home session).
+    /// A remote-terminal tab for `ref` in `pane` (home session); with `split`, in a new pane split from `pane`
+    /// (`remote-terminal-tab-split-v1`).
     @discardableResult
     public func newRemoteTerminalTab(_ ref: RemoteTerminalRef, in pane: PaneID?, title: String? = nil,
-                                     size: CellSize? = nil) async throws -> NewRemoteTerminalTabRequest.Response {
+                                     size: CellSize? = nil, split: ConversationTabSplit? = nil) async throws -> NewRemoteTerminalTabRequest.Response {
         try requireRemoteTerminalTabs()
-        return try await request(NewRemoteTerminalTabRequest(ref, pane: pane, title: title, size: size))
+        if split != nil, identity?.supports(DaemonCapability.remoteTerminalTabSplit.rawValue) != true {
+            throw DaemonError.missingCapabilities([DaemonCapability.remoteTerminalTabSplit.rawValue])
+        }
+        return try await request(NewRemoteTerminalTabRequest(ref, pane: pane, title: title, size: size, split: split))
     }
 
     /// Stores the placeholder's title and snapshot (bounded to 64 KiB).
@@ -34,12 +38,14 @@ extension DaemonConnection {
     }
 
     /// A new kept terminal with no tab on this session (its only view
-    /// lives in another session's layout): `create-terminal {detached}`.
-    public func createDetachedTerminal(cwd: String? = nil, size: CellSize? = nil) async throws -> CreateDetachedTerminalRequest.Response {
+    /// lives in another session's layout): `create-terminal {detached}`, under `terminalID` when the caller chose it
+    /// (a reference tab that names it already shows).
+    public func createDetachedTerminal(cwd: String? = nil, size: CellSize? = nil,
+                                       terminalID: TerminalID? = nil) async throws -> CreateDetachedTerminalRequest.Response {
         guard identity?.supports(DaemonCapability.detachedTerminals.rawValue) == true else {
             throw DaemonError.missingCapabilities([DaemonCapability.detachedTerminals.rawValue])
         }
-        let terminal = TerminalID.generate()
+        let terminal = terminalID ?? TerminalID.generate()
         var env = await terminalEnvironment(nil)
         if identity?.supports(DaemonCapability.terminalEnv.rawValue) == true {
             env = (env ?? [:]).merging(Self.placementEnvironment(workspace: nil, terminal: terminal)) { _, placement in placement }

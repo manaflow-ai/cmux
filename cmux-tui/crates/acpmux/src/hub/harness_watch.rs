@@ -423,14 +423,31 @@ fn source_files(sources: &ProfileSources) -> Vec<PathBuf> {
     files
 }
 
-/// A path's size and modification time.
-type Stamp = (u64, Option<std::time::SystemTime>);
+/// A path's size, modification time and access: its mode bits and owner (Unix; 0 elsewhere).
+/// Windows: an access-list change is not seen (no reload until another change) until the daemon runs there.
+/// The access is part of what a profile holds: a profile that another user could change is
+/// refused (`read_profile_file`), and `chmod go-w` (the fix its diagnostic names) changes
+/// neither the size nor the modification time, so a print without it skipped the reload and
+/// the profile stayed refused until some other change (a profile written, then made
+/// owner-only more than a burst later: "harness_missing" for a profile that was on disk).
+type Stamp = (u64, Option<std::time::SystemTime>, u32, u32);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let access = {
+        use std::os::unix::fs::MetadataExt;
+        (meta.mode(), meta.uid())
+    };
+    #[cfg(not(unix))]
+    let access = (0, 0);
+    Some((meta.len(), meta.modified().ok(), access.0, access.1))
+}
 
 /// What the profile sources hold: each source folder's entries with their
-/// size and modification time (None for a missing folder), and cmux.json's.
-/// A folder on the way to a missing source folder is not in it.
+/// size, modification time and access (None for a missing folder), and
+/// cmux.json's. A folder on the way to a missing source folder is not in it.
 fn sources_print(sources: &ProfileSources) -> Vec<(PathBuf, Option<Stamp>)> {
-    let stamp = |path: &Path| std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()));
     let mut print = Vec::new();
     for dir in sources.folders() {
         print.push((dir.clone(), stamp(dir)));

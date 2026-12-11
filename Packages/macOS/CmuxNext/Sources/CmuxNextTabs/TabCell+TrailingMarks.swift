@@ -5,7 +5,7 @@ import QuartzCore
 /// indicator for the right side", "nothing should ever be on the left side besides the favicon").
 /// The leading slot draws only the favicon or the tab's icon. Every mark draws in one trailing
 /// cluster at the end of the title, left of the x, in one order, left to right: the presence dot,
-/// the profile dot, the machine badge, the theme swatch, the loading indicator, the speaker,
+/// the profile dot, the machine badge, a terminal's port mark, the theme swatch, the loading indicator, the speaker,
 /// then the unread or status mark at the far right. The unread dot and a status share one mark
 /// (`badgeColor`, or a status icon set's glyph), so a tab never draws two.
 ///
@@ -14,7 +14,7 @@ import QuartzCore
 extension TabCell {
     /// The trailing cluster, right to left (the order above, reversed).
     enum TrailingMark: CaseIterable {
-        case state, count, audio, loading, theme, machine, profile, presence
+        case state, count, audio, loading, theme, port, machine, profile, presence
     }
 
     /// Lays the trailing cluster out from `titleEnd` leftward; returns where the title must end.
@@ -65,6 +65,7 @@ extension TabCell {
             case .audio: end = layoutAudioBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .loading: if !spinnerInSlot { end = layoutTrailingSpinner(end: end, midY: midY) }
             case .theme: end = layoutThemeBadge(titleX: titleX, titleEnd: end, midY: midY)
+            case .port: end = portMark.layout(titleX: titleX, titleEnd: end, midY: midY, pixel: pixel)
             case .machine: end = layoutMachineBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .profile: end = layoutProfileBadge(titleX: titleX, titleEnd: end, midY: midY)
             case .presence: end = layoutPresenceDot(titleX: titleX, titleEnd: end, midY: midY)
@@ -77,6 +78,15 @@ extension TabCell {
             setStatusMark(layer, shown: shown, was: before[ObjectIdentifier(layer)] ?? (shown ? 1 : 0), animated: animated)
         }
         return end
+    }
+
+    /// Hides the badges a titled tab draws beside its title (they have no place on the icon).
+    func hideTrailingBadges() {
+        for badge in [machineLayer, machineIconLayer, profileLayer, presenceLayer, audioLayer, audioBackgroundLayer, portMark.box] { badge?.opacity = 0 }
+        if let countPillLayer {
+            countPillLayer.removeAnimation(forKey: "opacity")
+            countPillLayer.opacity = 0
+        }
     }
 
     /// Where the count pill's slot ends: left of the x's slot even while that slot is empty, so neither the hovered

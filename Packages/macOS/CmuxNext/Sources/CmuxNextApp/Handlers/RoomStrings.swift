@@ -27,14 +27,9 @@ nonisolated enum RoomStrings {
     static var iconArgumentRequired: String { text("rooms.refusal.iconRequired", "an icon argument (SF Symbol name or one emoji) is required") }
     static var roomArgumentRequired: String { text("rooms.refusal.roomRequired", "a space argument is required") }
     static var alreadyInRoom: String { text("rooms.refusal.alreadyInRoom", "the workspace is already in that space") }
-    static var envMustBeObject: String { text("rooms.refusal.envMustBeObject", "env must be a JSON object of strings") }
     static var defaultsArgumentRequired: String {
         text("rooms.refusal.defaultsRequired", "a cwd or env argument is required; pass both empty to clear the defaults")
     }
-    static var defaultsMustBeText: String {
-        text("rooms.refusal.defaultsMustBeText", "cwd and env take text; pass one empty (--cwd= or --env=) to clear it")
-    }
-    static var cwdMustBeAbsolute: String { text("rooms.refusal.cwdMustBeAbsolute", "cwd must be an absolute directory or start with ~") }
     static func clearDefaultsTitle(_ name: String) -> String {
         String(format: text("rooms.clearDefaultsTitle", "Clear the terminal defaults of “%@”?"), name)
     }

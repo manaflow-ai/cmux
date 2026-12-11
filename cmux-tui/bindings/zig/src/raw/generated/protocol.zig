@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750";
+pub const ir_sha256 = "f3356857d22c62145551e9187e79a33a8629e01e65ef5ac302401af1b8fe55fd";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -3036,7 +3036,7 @@ pub const Tab = struct {
     program_status: wire.Field(ShownProgramStatus) = .absent,
     /// How the tab relaunches after a restart.
     relaunch: wire.Field(JsonValue) = .absent,
-    /// A remote terminal tab's record.
+    /// A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record.
     remote: ?JsonValue = null,
     short_id: ?[]const u8 = null,
     size: wire.Nullable(Size),
@@ -4098,6 +4098,33 @@ pub const WorkspaceGroup = struct {
     id: []const u8,
     index: u64,
     name: []const u8,
+};
+
+pub const WorkspaceMachineStep = enum {
+    claim,
+    running,
+    pause,
+    @"resume",
+    delete,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "claim")) return .claim;
+        if (std.mem.eql(u8, value, "running")) return .running;
+        if (std.mem.eql(u8, value, "pause")) return .pause;
+        if (std.mem.eql(u8, value, "resume")) return .@"resume";
+        if (std.mem.eql(u8, value, "delete")) return .delete;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .claim => "claim",
+            .running => "running",
+            .pause => "pause",
+            .@"resume" => "resume",
+            .delete => "delete",
+        };
+    }
 };
 
 pub const WorkspaceMutationResult = struct {
@@ -6997,6 +7024,26 @@ pub fn detachClient(client: anytype, request: DetachClientRequest) !wire.Decoded
     );
 }
 
+pub const DetachedConversationRequest = struct {
+    /// The detached conversation id.
+    id: []const u8,
+};
+
+pub const DetachedConversationResult = JsonValue;
+
+pub fn detachedConversation(client: anytype, request: DetachedConversationRequest) !wire.Decoded(DetachedConversationResult) {
+    return client.callTyped(
+        DetachedConversationResult,
+        .{
+            .name = "detached-conversation",
+            .authority = "control",
+            .since = 12,
+            .capability = "detached-conversations-v1",
+        },
+        request,
+    );
+}
+
 pub const DeviceSetupRequest = struct {
     /// Turn on the agents permission (the person's click in the app).
     allow_agents: ?bool = null,
@@ -8533,6 +8580,28 @@ pub fn newConversationTab(client: anytype, request: NewConversationTabRequest) !
     );
 }
 
+pub const NewDetachedConversationRequest = struct {
+    /// The agent the chat runs, as agent-session-start takes it.
+    harness: wire.Field([]const u8) = .absent,
+    /// Client-minted id: 32 lowercase hex digits. The same id again answers the conversation it made (replayed: true).
+    id: []const u8,
+};
+
+pub const NewDetachedConversationResult = JsonValue;
+
+pub fn newDetachedConversation(client: anytype, request: NewDetachedConversationRequest) !wire.Decoded(NewDetachedConversationResult) {
+    return client.callTyped(
+        NewDetachedConversationResult,
+        .{
+            .name = "new-detached-conversation",
+            .authority = "control",
+            .since = 12,
+            .capability = "detached-conversations-v1",
+        },
+        request,
+    );
+}
+
 pub const NewFrontendBrowserTabRequest = struct {
     activate: ?bool = null,
     after: wire.Field(Id) = .absent,
@@ -8670,12 +8739,65 @@ pub fn newPaneRight(client: anytype, request: NewPaneRightRequest) !wire.Decoded
     );
 }
 
+pub const NewRemoteTabRequestKind = enum {
+    terminal,
+    conversation,
+
+    pub fn fromWire(value: []const u8) !@This() {
+        if (std.mem.eql(u8, value, "terminal")) return .terminal;
+        if (std.mem.eql(u8, value, "conversation")) return .conversation;
+        return error.UnknownEnumValue;
+    }
+
+    pub fn toWire(self: @This()) []const u8 {
+        return switch (self) {
+            .terminal => "terminal",
+            .conversation => "conversation",
+        };
+    }
+};
+
+pub const NewRemoteTabRequest = struct {
+    cols: wire.Field(u16) = .absent,
+    /// The terminal host id or detached conversation id: 32 lowercase hex digits.
+    id: []const u8,
+    /// What the tab references on that session: a terminal (by its host id) or a detached conversation (detached-conversations-v1).
+    kind: NewRemoteTabRequestKind,
+    pane: wire.Field(Id) = .absent,
+    rows: wire.Field(u16) = .absent,
+    session_id: []const u8,
+    session_name: []const u8,
+    /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+    split: wire.Field(ConversationTabSplit) = .absent,
+    title: wire.Field([]const u8) = .absent,
+};
+
+pub const NewRemoteTabResult = JsonValue;
+
+pub fn newRemoteTab(client: anytype, request: NewRemoteTabRequest) !wire.Decoded(NewRemoteTabResult) {
+    return client.callTyped(
+        NewRemoteTabResult,
+        .{
+            .name = "new-remote-tab",
+            .authority = "control",
+            .since = 12,
+            .capability = "remote-object-tabs-v1",
+            .fields = &.{
+                .{ .name = "split", .since = null, .capability = "remote-object-tabs-v1" },
+            },
+        },
+        request,
+    );
+}
+
 pub const NewRemoteTerminalTabRequest = struct {
     cols: wire.Field(u16) = .absent,
     pane: wire.Field(Id) = .absent,
     rows: wire.Field(u16) = .absent,
     session_id: []const u8,
     session_name: []const u8,
+    /// With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it.
+    split: wire.Field(ConversationTabSplit) = .absent,
     terminal_id: []const u8,
     title: wire.Field([]const u8) = .absent,
 };
@@ -8690,6 +8812,9 @@ pub fn newRemoteTerminalTab(client: anytype, request: NewRemoteTerminalTabReques
             .authority = "control",
             .since = 12,
             .capability = "remote-terminal-tabs-v1",
+            .fields = &.{
+                .{ .name = "split", .since = null, .capability = "remote-terminal-tab-split-v1" },
+            },
         },
         request,
     );
@@ -10691,6 +10816,29 @@ pub fn setWindowTitle(client: anytype, request: SetWindowTitleRequest) !wire.Dec
             .authority = "control",
             .since = 6,
             .capability = null,
+        },
+        request,
+    );
+}
+
+pub const SetWorkspaceMachineRequest = struct {
+    environment: wire.Field([]const u8) = .absent,
+    machine: wire.Field([]const u8) = .absent,
+    session_id: wire.Field([]const u8) = .absent,
+    step: WorkspaceMachineStep,
+    workspace_key: []const u8,
+};
+
+pub const SetWorkspaceMachineResult = JsonValue;
+
+pub fn setWorkspaceMachine(client: anytype, request: SetWorkspaceMachineRequest) !wire.Decoded(SetWorkspaceMachineResult) {
+    return client.callTyped(
+        SetWorkspaceMachineResult,
+        .{
+            .name = "set-workspace-machine",
+            .authority = "control",
+            .since = 12,
+            .capability = "personal-workspace-machine-v1",
         },
         request,
     );
@@ -13647,7 +13795,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 319;
+pub const command_count: usize = 323;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13763,6 +13911,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "delete-workspace-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "detach-attached-view", .authority = "frontend", .since = 10, .capability = "view-attachment-detach-v1", .stream = null },
     .{ .name = "detach-client", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "detached-conversation", .authority = "control", .since = 12, .capability = "detached-conversations-v1", .stream = null },
     .{ .name = "device-setup", .authority = "local-admin", .since = 12, .capability = "device-setup-v1", .stream = null },
     .{ .name = "export-layout", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "feed-local-handoff-abort", .authority = "local-admin", .since = 12, .capability = "feed-local-owner-v1", .stream = null },
@@ -13829,9 +13978,11 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "move-workspace-to-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
     .{ .name = "new-browser-tab", .authority = "control", .since = 5, .capability = null, .stream = null },
     .{ .name = "new-conversation-tab", .authority = "control", .since = 12, .capability = "conversation-tabs-v1", .stream = null },
+    .{ .name = "new-detached-conversation", .authority = "control", .since = 12, .capability = "detached-conversations-v1", .stream = null },
     .{ .name = "new-frontend-browser-tab", .authority = "control", .since = 12, .capability = "frontend-browser-tabs-v1", .stream = null },
     .{ .name = "new-pane", .authority = "control", .since = 9, .capability = null, .stream = null },
     .{ .name = "new-pane-right", .authority = "control", .since = 9, .capability = "viewport-splits-v1", .stream = null },
+    .{ .name = "new-remote-tab", .authority = "control", .since = 12, .capability = "remote-object-tabs-v1", .stream = null },
     .{ .name = "new-remote-terminal-tab", .authority = "control", .since = 12, .capability = "remote-terminal-tabs-v1", .stream = null },
     .{ .name = "new-row", .authority = "control", .since = 12, .capability = "rows-v1", .stream = null },
     .{ .name = "new-screen", .authority = "control", .since = 5, .capability = null, .stream = null },
@@ -13921,6 +14072,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "set-terminal-tail-pin", .authority = "control", .since = 12, .capability = "terminal-tail-pin-v1", .stream = null },
     .{ .name = "set-viewport-pane-width", .authority = "control", .since = 9, .capability = "viewport-column-resize-v1", .stream = null },
     .{ .name = "set-window-title", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "set-workspace-machine", .authority = "control", .since = 12, .capability = "personal-workspace-machine-v1", .stream = null },
     .{ .name = "set-workspace-metadata", .authority = "control", .since = 12, .capability = "workspace-metadata-v1", .stream = null },
     .{ .name = "shell-read", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },
     .{ .name = "shell-run", .authority = "control", .since = 12, .capability = "shell-runs-v1", .stream = null },

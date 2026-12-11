@@ -33,9 +33,13 @@ enum TabLifecycle {
         )
         if invocation.origin == .user, opensWorkspace, case let windows = ctx.services.windows,
            let windowID = ctx.activeWindow?.state.id {
-            let daemon = ctx.services.daemon(for: focused)
             let selected = ctx.services.paneController(for: focused)?.selectedTab
-            let start = cwd ?? NewTerminalStart.uninherited(.window, services: ctx.services, daemon: daemon, besides: selected)
+            // From another computer's terminal: the workspace and its terminal on that computer, in its folder (D3).
+            let origin = ctx.services.remoteTerminals.origin(of: selected, home: ctx.services.daemon(for: focused))
+            if case .notConnected(let name) = origin { return ctx.refuse(RemoteStrings.notConnected(name)) }
+            if case .unknown = origin { return ctx.refuse(RemoteStrings.computerUnknown) }
+            let daemon = origin.remote?.daemon ?? ctx.services.daemon(for: focused)
+            let start = cwd ?? origin.remote?.folder ?? NewTerminalStart.uninherited(.window, services: ctx.services, daemon: daemon, besides: selected)
                 ?? NewTerminalStart.inherited(besides: selected, in: focused, services: ctx.services) ?? selected?.cwd ?? focused.tabs.first?.cwd
             ctx.registry.track(Task {
                 _ = try? await windows.createWorkspace(WorkspaceSpawn(cwd: start, keep: keep == true), on: daemon, into: windowID)
@@ -333,7 +337,7 @@ enum TabLifecycle {
             // No URL given: a blank tab on the New Tab page, never an address the selected tab
             // shows (#37384: a terminal's or a chat's localhost link looked like the last closed tab
             // coming back). Only Reopen Closed Tab brings a closed tab's address back.
-            controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then)
+            if !ctx.services.remoteTerminals.openBrowser(url, engine: engine, besides: ctx.services.paneController(for: invoked)?.selectedTab, in: controller, background: background, placementOwner: homePlacement, then: then) { controller.newBrowserTab(url: url, engine: engine, background: background, placementOwner: homePlacement, then: then) } // another computer's terminal or chat: that computer's tab
             return
         }
         openOffscreen(ctx, pane: pane, url: url, engine: engine, profile: nil, then: agentTab)

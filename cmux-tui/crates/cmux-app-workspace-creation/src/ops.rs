@@ -12,7 +12,7 @@
 //! | `workspace_creation_spawn_placement` | `{setting, placing}` | [`SpawnPlacement`] |
 //! | `workspace_creation_spawn_from_invocation` | [`InvocationArgs`] | [`Spawn`] |
 //! | `workspace_creation_spawn_facts` | `{spawn, local, tabs}` | `{plainNewTabPage, showsBeforeDaemon, opensPage}` |
-//! | `workspace_creation_start_folder` | `{spawn, roomFolder?, local, daemonDefault?, home}` | `{cwd?}` |
+//! | `workspace_creation_start_folder` | `{spawn, roomFolder?, local, roomOnDaemon?, daemonDefault?, home}` | `{cwd?}` |
 //! | `workspace_creation_terminal_start` | `{spawn, facts}` | [`TerminalStart`] |
 //! | `workspace_creation_new_terminal_workspace` | `{workspace, request}` | the applied request |
 //! | `workspace_creation_create_plan` | `{terminalFirst, makesWorkspaceWithTerminal}` | [`CreatePlan`] |
@@ -132,6 +132,9 @@ struct StartFolderRequest {
     room_folder: Option<String>,
     #[serde(default)]
     local: bool,
+    /// The daemon is the room's computer; absent: `local` (an app from before the field).
+    #[serde(default)]
+    room_on_daemon: Option<bool>,
     #[serde(default)]
     daemon_default: Option<String>,
     #[serde(default)]
@@ -277,10 +280,21 @@ pub fn call(op: &str, request: Value) -> Result<Value, OpError> {
             }))
         }
         "start_folder" => {
-            let StartFolderRequest { spawn, room_folder, local, daemon_default, home } =
-                parse(request)?;
-            let cwd =
-                spawn.start_folder(room_folder.as_deref(), local, daemon_default.as_deref(), &home);
+            let StartFolderRequest {
+                spawn,
+                room_folder,
+                local,
+                room_on_daemon,
+                daemon_default,
+                home,
+            } = parse(request)?;
+            let cwd = spawn.start_folder_on(
+                room_folder.as_deref(),
+                room_on_daemon.unwrap_or(local),
+                local,
+                daemon_default.as_deref(),
+                &home,
+            );
             Ok(json!({ "cwd": cwd }))
         }
         "terminal_start" => {

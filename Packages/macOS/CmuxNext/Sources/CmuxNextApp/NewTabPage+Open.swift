@@ -64,10 +64,10 @@ extension NewTabPage {
         // A moved page (another pane, workspace or window) acts in the pane that shows it now; it
         // opened its pick in the pane it left, or nowhere once that pane closed. Its folder stays
         // the one the page shows (`page.cwd`), as a split's page does.
-        let machineID = pane.daemon.machineID, cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services)
+        let machineID = pane.daemon.machineID, cloud = CloudChatFocus.cloudChat(shownBy: pane.selectedTab, services: services), source = pane.selectedTab
         var handler = Self.handler(services, cwd: cwd) { [weak pane, weak services] key, request in
             guard let target = services.flatMap({ Self.hosting(key, $0, onMachine: machineID) }) ?? pane else { return }
-            if let cloud, Self.opensOnCloud(request, chat: cloud, in: target, services: target.services, close: closingPage(key, in: target)) { return }
+            if Self.opensOffPane(key, request, cloud: cloud, besides: source, in: target) { return }
             BenchSpans.measure("newTab.replace") { Self.replace(key, with: request, cwd: request.cwd ?? cwd, in: target) }
         }
         handler.inputReady = { [weak pane] _, token in

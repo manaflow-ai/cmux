@@ -76,12 +76,14 @@ struct WorkspaceSpawner {
         let windowID = windowID
         return {
             do {
-                return try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
-                    let terminals = services.workspace(id: id).map { WorkspaceClose.closing($0, on: daemon) } ?? []
+                let id = try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
+                    let terminals = services.workspace(id: id).map { WorkspaceClose.closing($0, on: daemon) } ?? []; _ = windows.createFailed(id, CancellationError()) // closed at its press: no window waits for it
                     _ = await daemon.failure("close-workspace") { connection in
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }
                 }, settle: { await daemon.settledCheck() }) { try await named.create(key, rule: rule) }
+                if !daemon.isLocal { Task { _ = await daemon.caughtUp(while: { services.machines.daemons.contains { $0 === daemon } }); if services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up (across reconnects) or the machine left; then not listed: closed on its host first, so its claim goes
+                return id
             } catch {
                 windows.forgetCreate(key.rawValue)
                 throw windows.createFailed(key.rawValue, error)
@@ -100,7 +102,7 @@ struct WorkspaceSpawner {
         })
         guard browser != nil || (spawn.showsBeforeDaemon(local: daemon.isLocal) && services.agentTabs.showsWorkspaceAtOnce(on: daemon)) else { return nil }
         let room = services.machines.local.store.profile(spawn.profile ?? profile)
-        let cwd = spawn.startFolder(roomFolder: room?.defaults?.cwd, local: daemon.isLocal, daemonDefault: NewTerminalStart.defaultFolder(on: daemon))
+        let cwd = spawn.startFolder(roomFolder: room?.defaults(on: daemon, home: services.machines.local)?.cwd, local: daemon.isLocal, roomOnDaemon: true, daemonDefault: NewTerminalStart.defaultFolder(on: daemon))
         // Claimed at the press (`start`): the intent's reconcile selects it in this window in this turn, and the window swaps to it in this turn's
         // frame, before its commit (not in the key's handler: SWITCH STALL 6, nor a hop later: SWITCH STALL 4); its slot is placed once the daemon has it.
         NewWorkspacePlacements.expect(key.rawValue, in: windowID, slot: spawn.slot, byDefault: rule, then: spawn.onListed, windows: windows)
@@ -161,7 +163,7 @@ struct WorkspaceSpawner {
         }
         // Local terminals get the app's environment; a Cloud terminal only
         // the caller's keys. Both get the placement keys hooks read.
-        let start = spawn.terminalStart(app: daemon.isLocal ? await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() : [:], room: room?.defaults, local: daemon.isLocal, daemonDefault: NewTerminalStart.defaultFolder(on: daemon),
+        let start = spawn.terminalStart(app: daemon.isLocal ? await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() : [:], room: room?.defaults(on: daemon, home: home), local: daemon.isLocal, roomOnDaemon: true, daemonDefault: NewTerminalStart.defaultFolder(on: daemon),
                                         workspace: key, terminal: terminal, sendsEnv: daemon.supports(DaemonCapability.terminalEnv.rawValue), reaps: daemon.supports(DaemonCapability.terminalReap.rawValue))
         let repair: EmptyWorkspaceRepair = services.machines.emptyWorkspaceRepair(daemon.machineID, local: services.emptyWorkspaces)
         BenchSpans.mark("cmdN.create.sending")

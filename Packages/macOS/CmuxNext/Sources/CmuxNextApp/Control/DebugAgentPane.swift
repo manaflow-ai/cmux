@@ -232,12 +232,12 @@ enum DebugAgentPane {
         let panes: [String]
     }
 
-    /// The agent page shown in `pane`. Untargeted: the agent tab in a window's focused pane, else
-    /// the only pane that shows one (a new agent tab that took no focus, as an untargeted
-    /// `palette.newAgentChat` in a window that is not key makes). With several such panes and
-    /// none focused it fails and names them, so the caller passes `pane` instead of a guess.
+    /// The agent page shown in `pane` (its key or topology id), or `tab`'s own page in the pane of any window that selected it
+    /// (`tab` wins; with two windows an untargeted read takes the first window's focused pane: maybe another window's chat). Untargeted: the
+    /// agent tab in a window's focused pane, else the only pane that shows one (an untargeted `palette.newAgentChat` in a
+    /// window that is not key). With several such panes and none focused it fails and names them.
     static func agentPane(_ params: [String: JSONValue], services: AppServices) -> Result<(String, AgentPaneView), TargetFailure> {
-        let requested = params["pane"]?.stringValue
+        let requested = params["pane"]?.stringValue, requestedTab = params["tab"]?.stringValue
         func shown(_ pane: PaneController?) -> (String, AgentPaneView)? {
             guard let pane, let key = pane.currentTabKey, let view = services.agentTabs.existingView(key) else { return nil }
             return (pane.paneKey, view)
@@ -245,8 +245,14 @@ enum DebugAgentPane {
         var showing: [(String, AgentPaneView)] = []
         for controller in services.windows.controllers {
             guard let content = controller.content else { continue }
+            if let requestedTab {
+                guard let pane = content.panes.values.first(where: { $0.currentTabKey == requestedTab || $0.selectedTab?.id == requestedTab }), let view = services.agentTabs.existingView(requestedTab) else { continue }
+                return .success((pane.paneKey, view))
+            }
             if let requested {
-                if let target = shown(content.paneController(key: requested)) { return .success(target) }
+                if let target = shown(content.paneController(key: requested) ?? content.panes.values.first(where: { $0.pane.resourceID?.rawValue == requested })) {
+                    return .success(target)
+                }
                 continue
             }
             if let target = shown(content.focusedPane) { return .success(target) }
@@ -255,6 +261,7 @@ enum DebugAgentPane {
                 if let target = shown(content.panes[id]) { showing.append(target) }
             }
         }
+        if let requestedTab { return .failure(TargetFailure(message: "no pane of any window shows tab \(requestedTab)", panes: [])) }
         if let requested {
             return .failure(TargetFailure(message: "pane \(requested) shows no agent tab", panes: []))
         }

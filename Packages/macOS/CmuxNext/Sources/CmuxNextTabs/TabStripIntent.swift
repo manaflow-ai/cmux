@@ -45,6 +45,8 @@ public enum TabStripIntent: Equatable, Sendable {
     /// The speaker of a tab playing sound (or muted) was clicked: mute the
     /// tab, or unmute it (Chrome's tab alert button). The App runs Mute Tab.
     case toggleAudioMute(TabID)
+    /// A terminal tab's port mark was clicked: the App opens the port's page as a Cmd-click on its address does.
+    case openPort(TabID)
     /// A plain double-click on a tab of a strip that does not rename on double-click: zoom the
     /// tab's pane to fill the workspace, or restore the layout (cmux classic; the App runs Toggle
     /// Pane Zoom, Cmd-Shift-Return's action).

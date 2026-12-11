@@ -31,7 +31,7 @@ import { ModelKeyForm } from "./ModelKeyForm";
 import type { RowAction } from "./ModelConnectionRow";
 import { ModelProviderMark } from "./ModelProviderMark";
 import { ChiefHost } from "../../home-channels/chiefEditing";
-import { markOf, modelEndpointBackend, type Run } from "./modelConnections";
+import { chatgptErrorText, markOf, modelEndpointBackend, type Run } from "./modelConnections";
 import { useSettingsSignIn, terminalSignIn } from "./useSettingsSignIn";
 
 export function ModelConnectionDialog({
@@ -86,6 +86,10 @@ export function ModelConnectionDialog({
   returnFocus: RefObject<HTMLElement | null>;
 }) {
   const store = useStore();
+  // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`):
+  // the dialog asks for an update from that record only, never from a sign-in reply.
+  const claudeUpdateNeeded =
+    useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const accountSignIn = useSettingsSignIn(() => void store.refreshModels());
   const heading = useRef<HTMLDivElement>(null);
   const focusHeading = useCallback((node: HTMLDivElement | null) => {
@@ -99,13 +103,22 @@ export function ModelConnectionDialog({
   );
   const localClaudeUnavailable =
     !cloud && directClaude
-      ? models?.claudeLogin?.error === "update_claude"
+      ? claudeUpdateNeeded
         ? t("settingsWindow.models.claude.update")
         : models?.claudeCodeAvailable === false || models?.claudeLogin?.error === "cli_missing"
           ? t("settingsWindow.models.catalog.needsClaudeCode")
           : undefined
       : undefined;
   const browserPending = allowChatGPTBrowser && !!models?.chatgpt.attempt;
+  // ChatGPT's device code, the fallback the person asked for (a browser that cannot reach localhost).
+  const [useCode, setUseCode] = useState(false);
+  // A device attempt already on screen (its code, its failure) stays the device form.
+  const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
+  // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
+  // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
+  const updateClaude = !cloud && directClaude && claudeUpdateNeeded;
+  // Sign-ins (Claude, ChatGPT, Antigravity) show their title and one action: no paragraphs.
+  const signInDialog = !rowAction && (directClaude || provider?.kind === "subscription");
   const accountFamily =
     !cloud &&
     !useSettingsClaudeLogin &&
@@ -209,7 +222,7 @@ export function ModelConnectionDialog({
                 )}
               </DialogDescription>
             )}
-            {provider && (
+            {provider && !signInDialog && (
               <DialogDescription>
                 {t(
                   directClaude
@@ -270,15 +283,60 @@ export function ModelConnectionDialog({
                 className="models-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  accountSignIn.begin(accountFamily, target ?? null, () => {
-                    void store.runHarnesses(terminalSignIn(accountFamily, target ?? null));
-                  });
+                  accountSignIn.begin(
+                    accountFamily,
+                    target ?? null,
+                    () => void store.runHarnesses(terminalSignIn(accountFamily, target ?? null)),
+                    undefined,
+                    accountFamily === "codex" ? "browser" : undefined,
+                  );
                 }}
               >
-                <ConnectionFooter busy={busy} onClose={dismiss} />
+                <ConnectionFooter
+                  busy={busy}
+                  onClose={dismiss}
+                  label={accountFamily === "codex" ? t("settingsWindow.cloud.chatgpt.signIn") : undefined}
+                  connectAction={accountFamily === "codex" ? "chatgptBrowser" : undefined}
+                  secondary={
+                    accountFamily === "codex" ? (
+                      <button
+                        type="button"
+                        className="models-link-button"
+                        data-models-action="chatgptDeviceCode"
+                        disabled={busy}
+                        onClick={() =>
+                          accountSignIn.begin(
+                            "codex",
+                            target ?? null,
+                            () => void store.runHarnesses(terminalSignIn("codex", target ?? null)),
+                          )
+                        }
+                      >
+                        {t("settingsWindow.models.chatgpt.useCode")}
+                      </button>
+                    ) : undefined
+                  }
+                />
               </form>
             ))}
-          {!accountFamily && directClaude && !(allowClaudeToken && tokenPending) && (
+          {updateClaude && !accountSignIn.running && (
+            <form
+              className="models-form"
+              data-models-claude-update=""
+              onSubmit={(event) => {
+                event.preventDefault();
+                void store.runHarnesses({ action: "update", id: "claude" });
+              }}
+            >
+              <ConnectionFooter
+                busy={busy}
+                onClose={dismiss}
+                label={t("settingsWindow.models.claude.update")}
+                connectAction="updateClaude"
+              />
+            </form>
+          )}
+          {!accountFamily && !updateClaude && directClaude && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}
@@ -294,8 +352,9 @@ export function ModelConnectionDialog({
               error={error}
             />
           )}
-          {allowClaudeToken && !claudePending && !accountSignIn.running && (
+          {allowClaudeToken && !claudePending && !accountSignIn.running && !updateClaude && (
             <ClaudeSetupTokenForm
+              compact={!!accountFamily || directClaude}
               state={models.claudeToken}
               unavailable={localClaudeUnavailable}
               busy={busy}
@@ -336,6 +395,43 @@ export function ModelConnectionDialog({
                 onUseApiKey={onPickProvider ? () => onPickProvider("google") : undefined}
                 error={error}
               />
+            ) : provider.signIn === "chatgpt" &&
+              allowChatGPTBrowser &&
+              !devicePending &&
+              !useCode &&
+              !chatgptDeviceShown ? (
+              <form
+                className="models-form"
+                data-models-way="chatgpt"
+                data-chatgpt-browser=""
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!busy) void run({ action: "connectChatGPT" });
+                }}
+              >
+                {(models.chatgpt.error || error) && (
+                  <ConnectionError>
+                    {models.chatgpt.error ? chatgptErrorText(models.chatgpt.error) : error}
+                  </ConnectionError>
+                )}
+                <ConnectionFooter
+                  busy={busy}
+                  onClose={onDismiss}
+                  label={t("settingsWindow.cloud.chatgpt.signIn")}
+                  connectAction="connectChatGPT"
+                  secondary={
+                    <button
+                      type="button"
+                      className="models-link-button"
+                      data-models-action="chatgptDeviceCode"
+                      disabled={busy}
+                      onClick={() => setUseCode(true)}
+                    >
+                      {t("settingsWindow.models.chatgpt.useCode")}
+                    </button>
+                  }
+                />
+              </form>
             ) : isDeviceSignIn(provider.signIn) ? (
               <ChatGPTDeviceForm
                 signIn={provider.signIn}

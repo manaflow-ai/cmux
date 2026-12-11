@@ -187,5 +187,34 @@ extension AgentPaneView {
         let local = NSPoint(x: x * zoom, y: content.isFlipped ? y * zoom : content.bounds.height - y * zoom)
         return window.convertPoint(toScreen: content.convert(local, to: nil))
     }
+
+    /// The host's half of a person's click at `x`,`y` (CSS pixels) on the chat's Chromium page: a native mouse down in the
+    /// visible page window under the point that ``chromiumAgentPane(under:in:)`` names this chat's (else `fallback`),
+    /// judged as the gesture monitor judges a real one (``judge(_:eventWindow:)``). The topmost page window at the pane's
+    /// center may be another page there (a parked or outgoing one), whose press the monitor ignores, and a link click then
+    /// had no gesture to open with. Nil when the press left its gesture, else why not.
+    public func debugJudgeChromiumPress(x: Double, y: Double, fallback: () -> NSWindow?) -> String? {
+        guard let window, let screen = debugChromiumScreenPoint(x: x, y: y) else { return "no Chromium page point" }
+        // In-tree or layer hosted (the default since fork API 39): the page draws in this pane's own window and no
+        // page window lies over it, so a person's click on it is an event of this window, which ``judge(_:eventWindow:)``
+        // takes in its in-window branch (the same `drawsInOwnWindow` test picks the shown view there).
+        if page?.drawsInOwnWindow == false, chromiumPage?.contentView.window === window {
+            return debugJudgedPress(at: screen, in: window) ? nil : "not judged in the chat's own window (in-tree page)"
+        }
+        let own = (window.childWindows ?? []).last { $0.isVisible && $0.frame.contains(screen) && Self.chromiumAgentPane(under: $0, in: window) === self }
+        guard let page = own ?? fallback() else { return "no page window" }
+        if debugJudgedPress(at: screen, in: page) { return nil }
+        return own == nil ? "not judged: no page window under the point is this chat's" : "not judged by the chat's page window"
+    }
+
+    /// A native mouse down at `screen` in `eventWindow`, judged as the gesture monitor judges a real one: whether it left
+    /// this press's gesture (not an older one).
+    private func debugJudgedPress(at screen: NSPoint, in eventWindow: NSWindow) -> Bool {
+        guard let down = NSEvent.mouseEvent(with: .leftMouseDown, location: eventWindow.convertPoint(fromScreen: screen), modifierFlags: [],
+                                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: eventWindow.windowNumber,
+                                            context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+        judge(down, eventWindow: eventWindow)
+        return model.transport.gestures.debugState.ageSeconds.map { $0 < 1 } == true
+    }
 }
 #endif

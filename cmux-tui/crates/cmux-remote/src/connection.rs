@@ -20,8 +20,9 @@ use crate::crypto::{
 use crate::link::{FrameLink, LaneMuxLink, LinkError, LinkRoute};
 use crate::observability::{ClientConnectionSnapshot, ConnectionState};
 use crate::provider::{LinkGroup, LinkRequest, ProviderError, lane_bindings};
-use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
+use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits, TunnelReplay};
 
+mod ack_deadline;
 mod backoff;
 mod error;
 mod handshake;
@@ -33,6 +34,7 @@ use backoff::jittered_delay;
 pub use error::ConnectionError;
 use error::{failure_with_cause, reconnectable_session_error, retryable_connection_error};
 
+use ack_deadline::{AckClock, run_ack_deadline};
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
@@ -297,6 +299,8 @@ pub trait ResumeHooks: Send + Sync {
 
 pub struct ClientConnection {
     config: ClientConnectionConfig,
+    /// The session's tunnel mode, fixed for its life (`crate::tunnel_resume`).
+    tunnel: TunnelReplay,
     group: Arc<RwLock<Arc<dyn LinkGroup>>>,
     reconnect_groups: Option<Arc<dyn ReconnectGroupSource>>,
     resume_hooks: StdMutex<Option<Arc<dyn ResumeHooks>>>,
@@ -354,6 +358,8 @@ pub struct ClientConnection {
     /// True while the gate said asleep and nothing acted since: the link
     /// sends nothing. An application send clears it.
     quiet: watch::Sender<bool>,
+    /// Each send's answer deadline ([`ack_deadline`]).
+    ack_clock: AckClock,
 }
 
 #[derive(Clone, Debug)]
@@ -500,9 +506,15 @@ impl ClientConnection {
             daemon_key: daemon_public_key,
             daemon_takes_ik,
             daemon_takes_early_data,
+            tunnel,
             ..
         } = established;
-        let session = ReliableSession::new(config.session, Arc::new(link), config.limits);
+        let session = ReliableSession::with_tunnel_replay(
+            config.session,
+            Arc::new(link),
+            config.limits,
+            tunnel,
+        );
         let (generation, _) = watch::channel(session.generation());
         let lane_bindings = lane_bindings(config.lane_policy, group.capabilities());
         let transport = group.transport_snapshot().await;
@@ -518,6 +530,7 @@ impl ClientConnection {
         let redial_budget = config.reconnect.redial_budget;
         let connection = Arc::new(Self {
             config,
+            tunnel,
             group: Arc::new(RwLock::new(group)),
             reconnect_groups,
             resume_hooks: StdMutex::new(None),
@@ -550,6 +563,7 @@ impl ClientConnection {
             sleep_gate: StdMutex::new(None),
             last_action: StdMutex::new(Instant::now()),
             quiet: watch::channel(false).0,
+            ack_clock: AckClock::default(),
         });
         Self::spawn_heartbeat(&connection);
         Ok(connection)
@@ -630,6 +644,11 @@ impl ClientConnection {
     /// cold connect ([`Self::connect_with_ik_hint`]).
     pub fn daemon_takes_ik(&self) -> bool {
         self.daemon_takes_ik.load(Ordering::Acquire)
+    }
+
+    /// The session's tunnel mode (`crate::tunnel_resume`).
+    pub fn tunnel_replay(&self) -> TunnelReplay {
+        self.tunnel
     }
 
     pub fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -817,6 +836,9 @@ impl ClientConnection {
             && !flags.contains(FrameFlags::HEARTBEAT_RESPONSE)
         {
             self.note_action();
+            // Every send may start the deadline; which ones do depends on whether the link
+            // answers probes ([`ack_deadline`]).
+            self.ack_clock.sent(lane);
         }
         // Another send may hold this lane through an unbounded recovery, and
         // replay holds the session lock; a send with a deadline waits for
@@ -843,7 +865,7 @@ impl ClientConnection {
                     if let Some(expected) = expected_generation {
                         return Err(ConnectionError::GenerationChanged { expected, actual });
                     }
-                    if !lane.replays_across_generations() {
+                    if !session.lane_replays(lane) {
                         return Err(ConnectionError::GenerationChanged {
                             expected: generation,
                             actual,
@@ -854,7 +876,7 @@ impl ClientConnection {
                 Err(error) if reconnectable_session_error(&error) => {
                     self.recover_by(generation, deadline).await?;
                     let actual = *self.generation.borrow();
-                    if expected_generation.is_some() || !lane.replays_across_generations() {
+                    if expected_generation.is_some() || !session.lane_replays(lane) {
                         return Err(ConnectionError::GenerationChanged {
                             expected: expected_generation.unwrap_or(generation),
                             actual,
@@ -1027,7 +1049,15 @@ impl ClientConnection {
             daemon_resume,
             daemon_takes_ik,
             daemon_takes_early_data,
+            tunnel,
         } = established;
+        if tunnel != current.tunnel_replay() {
+            // The daemon made this session in the other mode: it is not the session this
+            // client holds (one end restarted with the same id), so nothing can resume.
+            return Err(ConnectionError::Protocol(
+                "daemon reported a different tunnel mode on reconnect".into(),
+            ));
+        }
         self.daemon_takes_ik.store(daemon_takes_ik, Ordering::Release);
         self.daemon_takes_early_data.store(daemon_takes_early_data, Ordering::Release);
         if self.closed.load(Ordering::Acquire) {
@@ -1152,7 +1182,11 @@ impl ClientConnection {
         let Some(interval) = connection.config.reconnect.heartbeat_interval else { return };
         let timeout = connection.config.reconnect.heartbeat_timeout;
         let weak = Arc::downgrade(connection);
-        tokio::spawn(run_heartbeat(weak, interval, timeout));
+        // One task: both end when the connection closes.
+        let deadlines = run_ack_deadline(weak.clone());
+        tokio::spawn(async move {
+            tokio::join!(deadlines, run_heartbeat(weak, interval, timeout));
+        });
     }
 
     async fn recover(&self, observed_generation: u64) -> Result<(), ConnectionError> {

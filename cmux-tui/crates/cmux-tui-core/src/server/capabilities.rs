@@ -27,6 +27,10 @@ const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
 /// on `set-personal-workspace` and the personal workspace rows.
 pub const PERSONAL_REMOTE_LOCALHOST_CAPABILITY: &str = "personal-remote-localhost-v1";
 
+/// The Cloud machine that owns a workspace: `set-workspace-machine` and
+/// `list-personal.workspace_machines`.
+pub const PERSONAL_WORKSPACE_MACHINE_CAPABILITY: &str = "personal-workspace-machine-v1";
+
 /// A pinned column may be a screen's only column (the Home dock with nothing
 /// beside it): `move-tab-to-column` with a pinned `dock` makes it from a
 /// screen's only tab without a `respawn`, and closing the last column beside
@@ -78,6 +82,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_ATTENTION_CAPABILITY);
+        capabilities.push(detached_conversations_wire::DETACHED_CONVERSATIONS_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_SETTINGS_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_LOGIN_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_SHARE_EVENTS_CAPABILITY);
@@ -468,6 +473,7 @@ pub(super) fn advertised_capabilities(
         PERSONAL_TERMINALS_CAPABILITY,
         BROWSER_PROFILES_CAPABILITY,
         PERSONAL_REMOTE_LOCALHOST_CAPABILITY,
+        PERSONAL_WORKSPACE_MACHINE_CAPABILITY,
         BOOKMARKS_CAPABILITY,
         BOOKMARK_ICON_CAPABILITY,
         crate::mux::settings::SETTINGS_CAPABILITY,
@@ -571,6 +577,8 @@ pub(super) fn advertised_capabilities(
         crate::state::conversation_tabs_store::PAGE_TABS_CAPABILITY,
         crate::state::conversation_tabs_store::PAGE_TAB_ROUTE_CAPABILITY,
         crate::state::remote_terminal_tabs_store::REMOTE_TERMINAL_TABS_CAPABILITY,
+        remote_terminal_tabs_wire::REMOTE_TERMINAL_TAB_SPLIT_CAPABILITY,
+        crate::state::remote_terminal_tabs_store::REMOTE_OBJECT_TABS_CAPABILITY,
         detached_terminals::DETACHED_TERMINALS_CAPABILITY,
         cmd_terminals::CREATE_TERMINAL_WORKSPACE_CAPABILITY,
         close_tabs_command::CLOSE_REASON_CAPABILITY,

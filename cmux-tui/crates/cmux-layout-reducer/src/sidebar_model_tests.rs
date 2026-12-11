@@ -121,6 +121,12 @@ fn the_json_rules_answer_as_the_functions_do() {
             json!({"rule": "listMachines", "machines": [{"id": "a", "kind": "cloud"}, {"id": "b", "kind": "local"}]}),
             json!({"cloud": ["a"], "marked": ["a"], "statusLabels": [], "markedAt": [0], "statusLabelsAt": []}),
         ),
+        // The app's request in a Space on build-box: this Mac's rows carry the mark, build-box's none.
+        (
+            json!({"rule": "listMachines", "defaultMachine": "r",
+                   "machines": [{"id": "here", "kind": "local"}, {"id": "r", "kind": "remote"}]}),
+            json!({"cloud": [], "marked": ["here"], "statusLabels": [], "markedAt": [0], "statusLabelsAt": []}),
+        ),
     ];
     for (request, expect) in cases {
         let parsed: Request = serde_json::from_value(request.clone()).expect("parses");

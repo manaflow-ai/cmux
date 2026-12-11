@@ -47,16 +47,19 @@ export function setTabRow(value: unknown, view: string | null = null): void {
       ? Math.max(0, raw.accessoryRoom)
       : undefined;
   const height = pixels(raw.height);
+  const nativeRowTools = raw.nativeRowTools === true;
   const current: TabRow =
     height > 0
       ? {
           height,
           trailingInset: pixels(raw.trailingInset),
-          nativeRowTools: raw.nativeRowTools === true,
+          nativeRowTools,
           soloTab: raw.soloTab === true,
           ...(accessoryRoom === undefined ? {} : { accessoryRoom }),
         }
-      : NONE;
+      : nativeRowTools
+        ? { height: 0, trailingInset: 0, nativeRowTools: true }
+        : NONE;
   // The native row draws over the page's top, so menus and popovers open below it (ui/popupInset.ts).
   // The inset is the document's; with several views it is the last pushed view's until the host shows one.
   setPopupInsetTop(current.height);

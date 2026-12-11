@@ -92,9 +92,9 @@ import Testing
     }
 
     @Test func noTitleIsEverTruncated() {
-        #expect(TabCell.titleTruncation(textWidth: 200, visibleWidth: 120) == nil)
-        #expect(TabCell.titleTruncation(textWidth: 200, visibleWidth: 20) == nil)
-        #expect(TabCell.titleTruncation(textWidth: 60, visibleWidth: 120) == nil)
+        #expect(TabTitleTruncation.titleTruncation(textWidth: 200, visibleWidth: 120) == nil)
+        #expect(TabTitleTruncation.titleTruncation(textWidth: 200, visibleWidth: 20) == nil)
+        #expect(TabTitleTruncation.titleTruncation(textWidth: 60, visibleWidth: 120) == nil)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_TEST_REQUIRE_GUI"] == "1"))

@@ -17,6 +17,8 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
     private final Field<Integer> rows;
     private final String sessionId;
     private final String sessionName;
+    /** With pane: the tab goes in a new pane on that side of pane, in one pane.split commit whose one pane-added delta holds the pane with the tab; pane never lists it. */
+    private final Field<ConversationTabSplit> split;
     private final String terminalId;
     private final Field<String> title;
 
@@ -28,6 +30,7 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
         this.sessionId = Wire.nonNull(builder.sessionId, "session_id");
         if (!builder.sessionNameSet) throw new IllegalArgumentException("session_name is required");
         this.sessionName = Wire.nonNull(builder.sessionName, "session_name");
+        this.split = builder.split;
         if (!builder.terminalIdSet) throw new IllegalArgumentException("terminal_id is required");
         this.terminalId = Wire.nonNull(builder.terminalId, "terminal_id");
         this.title = builder.title;
@@ -40,6 +43,7 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
     public Field<Integer> rows() { return rows; }
     public String sessionId() { return sessionId; }
     public String sessionName() { return sessionName; }
+    public Field<ConversationTabSplit> split() { return split; }
     public String terminalId() { return terminalId; }
     public Field<String> title() { return title; }
 
@@ -62,6 +66,10 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
         builder.sessionId(Wire.string(rawSessionId, "NewRemoteTerminalTabRequest.session_id"));
         Object rawSessionName = Wire.required(object, "session_name");
         builder.sessionName(Wire.string(rawSessionName, "NewRemoteTerminalTabRequest.session_name"));
+        Object rawSplit = Wire.optional(object, "split");
+        if (!Wire.isMissing(rawSplit)) {
+            builder.split(rawSplit == null ? null : ConversationTabSplit.fromWire(rawSplit));
+        }
         Object rawTerminalId = Wire.required(object, "terminal_id");
         builder.terminalId(Wire.string(rawTerminalId, "NewRemoteTerminalTabRequest.terminal_id"));
         Object rawTitle = Wire.optional(object, "title");
@@ -79,6 +87,7 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
         Wire.put(object, "rows", rows);
         Wire.put(object, "session_id", sessionId);
         Wire.put(object, "session_name", sessionName);
+        Wire.put(object, "split", split);
         Wire.put(object, "terminal_id", terminalId);
         Wire.put(object, "title", title);
         return Collections.unmodifiableMap(object);
@@ -87,11 +96,11 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof NewRemoteTerminalTabRequest that)) return false;
-        return Objects.equals(cols, that.cols) && Objects.equals(pane, that.pane) && Objects.equals(rows, that.rows) && Objects.equals(sessionId, that.sessionId) && Objects.equals(sessionName, that.sessionName) && Objects.equals(terminalId, that.terminalId) && Objects.equals(title, that.title);
+        return Objects.equals(cols, that.cols) && Objects.equals(pane, that.pane) && Objects.equals(rows, that.rows) && Objects.equals(sessionId, that.sessionId) && Objects.equals(sessionName, that.sessionName) && Objects.equals(split, that.split) && Objects.equals(terminalId, that.terminalId) && Objects.equals(title, that.title);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(cols, pane, rows, sessionId, sessionName, terminalId, title); }
+    public int hashCode() { return Objects.hash(cols, pane, rows, sessionId, sessionName, split, terminalId, title); }
 
     @Override
     public String toString() { return "NewRemoteTerminalTabRequest" + toWire(); }
@@ -104,6 +113,7 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
         private boolean sessionIdSet;
         private String sessionName;
         private boolean sessionNameSet;
+        private Field<ConversationTabSplit> split = Field.omitted();
         private String terminalId;
         private boolean terminalIdSet;
         private Field<String> title = Field.omitted();
@@ -128,6 +138,10 @@ public final class NewRemoteTerminalTabRequest implements WireValue {
         public Builder sessionName(String value) {
             this.sessionName = value;
             this.sessionNameSet = true;
+            return this;
+        }
+        public Builder split(ConversationTabSplit value) {
+            this.split = Field.ofNullable(value);
             return this;
         }
         public Builder terminalId(String value) {

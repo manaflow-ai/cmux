@@ -22,6 +22,7 @@ enum TerminalHandlers {
         bindKeep(registry, ctx)
         bindPinTail(registry, ctx)
         bindCopyMode(registry, ctx)
+        ctx.services.machineLinks.bindOpenPort(into: registry) { invocation in ctx.tab(invocation).flatMap { found in found.pane.tab(found.id).map { (host: found.pane, tab: $0) } } }
         TextBoxHandlers.bind(into: registry, context: ctx)
         bindComments(into: registry, context: ctx)
     }

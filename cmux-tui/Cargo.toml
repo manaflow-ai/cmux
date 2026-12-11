@@ -907,6 +907,16 @@ lto = "off"
 # through locals in a debugger.
 debug = "line-tables-only"
 
+# Proc-macro and build-script dylibs keep their symbols in dev and test builds too (see
+# [profile.release.build-override]): a host config that turns debuginfo off, such as
+# `[profile.test] debug = 0` in ~/.cargo/config.toml, makes cargo strip debuginfo
+# implicitly, and macOS 27 then refuses the macro (`E0463 can't find crate`).
+[profile.dev.build-override]
+strip = false
+
+[profile.test.build-override]
+strip = false
+
 [profile.dev.package."*"]
 opt-level = 3
 debug = false

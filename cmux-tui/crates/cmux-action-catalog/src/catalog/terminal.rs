@@ -487,6 +487,23 @@ pub static ACTIONS: &[Action] = &[
         cli_name: "terminal send-selection-to-chat",
         ..Action::DEFAULT
     },
+    // Open Port in Browser: the port the tab's terminal printed and still listens on (the tab's
+    // port mark) in a browser tab of the terminal's own computer, as a click on the mark does.
+    // In the browser category: the row lands before its App handler (step A of an app FFI change),
+    // and a row in a terminal category needs that handler before the re-pin (HandlerCoverage).
+    Action {
+        id: "terminal.openPort",
+        group: GROUP,
+        title: t("ActionCatalog", "action.terminal.openPort", "Open Port in Browser"),
+        description: Some("Opens the port that the tab's terminal printed and that still listens (the tab's port mark) in a browser tab bound to the terminal's computer. Fails when the terminal shows no port."),
+        keywords: &["port", "localhost", "server", "dev server", "listen", "url", "browser", "open", "preview", "web"],
+        category: "browser",
+        symbol: "safari",
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
+        targets: &["tab"],
+        cli_name: "terminal open-port",
+        ..Action::DEFAULT
+    },
     Action {
         id: "palette.terminalOpenDirectory",
         group: GROUP,

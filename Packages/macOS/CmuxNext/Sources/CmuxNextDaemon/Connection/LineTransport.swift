@@ -2,6 +2,7 @@ import CmuxNextWakeups
 import Darwin
 public import Foundation
 import CmuxNextCompat
+import os
 
 /// Why a transport stopped.
 public enum TransportCloseReason: Sendable, Equatable {
@@ -24,6 +25,7 @@ public enum TransportCloseReason: Sendable, Equatable {
 /// The server drops slow readers (4,096-event mailbox, 2 s write deadline),
 /// so the reader never blocks on the main actor.
 final class LineTransport: Sendable {
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "daemon")
     /// `index` counts events on this transport from 1, in wire order.
     typealias EventHandler = @Sendable (_ name: String, _ line: Data, _ index: UInt64) -> Void
     typealias CloseHandler = @Sendable (TransportCloseReason) -> Void
@@ -323,6 +325,11 @@ final class LineTransport: Sendable {
     func expire(id: UInt64, after timeout: Duration) {
         let expired: (String, ReplySlot)? = state.withLock { state in state.expireReply(id) }
         guard let (cmd, slot) = expired else { return }
+        // One line per timed-out request (rare): the command, the requests still pending (this one and replies not read), and how long the connection
+        // moved no byte. A remote machine's connection has no slow request log, so this line is its record.
+        let silent = progress.lastAt.duration(to: .now), pending = pendingWaiterCount
+        let quiet = String(describing: timeout), idle = String(describing: silent)
+        Self.logger.notice("request timed out cmd=\(cmd, privacy: .public) id=\(id) quiet=\(quiet, privacy: .public) pending=\(pending) silent=\(idle, privacy: .public)")
         slot.resolve(.failure(DaemonError.timedOut("\(cmd) (no progress for \(timeout))")))
     }
 

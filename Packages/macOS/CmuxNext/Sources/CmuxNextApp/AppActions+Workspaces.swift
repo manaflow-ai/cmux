@@ -134,18 +134,22 @@ extension AppActions {
     /// in the active window unless `focus` is false (the CLI's default).
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
-    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
-    private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation) {
+    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`). `space.newWorkspace` runs it too.
+    static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation, waited: Bool = false) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
         var spawn = WorkspaceSpawn(invocation)
         let windows = services.windows
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
-        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty
+        let hasOpenWindow = !windows.registry.value.openWindows.isEmpty, space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let first = invocation["machine"] == nil && WindowProfiles.visible(windows.registry.members(of: pick), profile: space, machines: services.machines).isEmpty ? space : nil // the window shows none of it: this is its first
+        // A plain one in a Space the window shows, and shows none of, while the window's own first one is on its way: that one (`FirstWorkspaces.take`).
+        if first != nil, windows.states[pick]?.profileID == space, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil,
+           let take = services.remoteSpaces.coordinator.firstWorkspaces.take(of: space, window: pick, stillShown: { windows.states[$0]?.profileID == space }, show: { made in guard let state = windows.states[pick], services.workspace(id: made) != nil || windows.claims.pending[made] == pick else { return false }; windows.claim(workspaceID: made, in: state); return true }, listed: { services.workspace(id: $0) != nil }, again: { var asked = invocation; (asked.target, asked.arguments["profile"]) = (invocation.target ?? ActionTargetRef(kind: .window, id: pick), .string(space.rawValue)); return services.registry.capturingRerun { newWorkspace(services, asked, waited: waited) } }) { return services.registry.trackOrRefuse(take) }
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
-        let (daemon, remoteSpace) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, windowID: windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id))
-        let focused = sourceWindow?.focusedPane, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let (daemon, remoteSpace, spaceRefusal) = services.remoteSpaces.newWorkspaceTarget(machine: invocation["machine"], space: space, windowID: pick)
+        let focused = sourceWindow?.focusedPane
         // Rust decides (`NewWorkspaceDecision`); Swift reads the facts and acts. Who asked is the run's own origin.
         let decision = NewWorkspaceDecision(spawn, facts: NewWorkspaceDecision.Facts(
             origin: invocation.origin.rawValue, runOrigin: ActionRunScope.current?.origin.rawValue,
@@ -168,7 +172,9 @@ extension AppActions {
         // window when none is open (a workspace never lives in no window).
         let target: String? = decision.picksTarget ? pick : nil
         if decision.refusal != nil { // the app's own words for Rust's refusal
-            services.registry.track(Task { ActionWorkFailure(WorkspaceVerbStrings.machineNotConnected) })
+            if let spaceRefusal { return services.registry.refuse(spaceRefusal) } // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
+            if services.remoteSpaces.startCloudWorkspace(spawn, space: space, window: pick) { return }
+            services.registry.trackOrRefuse(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, window: pick, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { services.registry.capturingRerun { newWorkspace(services, invocation, waited: true) } }) // the Space's host on its way: run again once it is up, in this run's scope
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
@@ -186,7 +192,7 @@ extension AppActions {
         let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
-        let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()
+        let create = services.remoteSpaces.coordinator.firstWorkspaces.create(of: first, window: pick, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
         let run = { services.registry.trackOrReport(Task {
             var pageMade = false
             var made: String?
@@ -231,7 +237,7 @@ extension AppActions {
         let window = services.windows.active?.state.id
         let lanes = WorkspaceLanes.shared
         if invocation.target == nil, invocation["workspace"] == nil, let window,
-           lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: PendingWorkspaceRows.shared.remove) { return .done }
+           lanes.closeNewestCreate(in: window, listed: { services.workspace(id: $0) != nil }, taken: { PendingWorkspaceRows.shared.remove($0); services.remoteSpaces.coordinator.firstWorkspaces.closed(key: $0) }) { return .done }
         guard let workspace = scope(services, invocation).workspace, let key = workspace.key, services.selectionCloses.canStart(workspace.id)
         else { return .done } // a second press during the close sends nothing
         // A person's close of one of several selected rows closes them all, as the sidebar's Delete does.

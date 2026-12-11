@@ -225,6 +225,7 @@ mod api_revision_wire;
 mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
+mod detached_conversations_wire;
 mod detached_terminals;
 pub mod feed_client_ops;
 mod feed_local;
@@ -1505,6 +1506,9 @@ enum Command {
     NewRemoteTerminalTab(remote_terminal_tabs_wire::NewParams),
     UpdateRemoteTerminalTab(remote_terminal_tabs_wire::UpdateParams),
     RemoteTerminalSnapshot(remote_terminal_tabs_wire::SnapshotParams),
+    NewRemoteTab(remote_terminal_tabs_wire::NewObjectParams),
+    NewDetachedConversation(detached_conversations_wire::NewParams),
+    DetachedConversation(detached_conversations_wire::GetParams),
     NewBrowserTab {
         url: String,
         #[serde(default)]
@@ -2368,6 +2372,19 @@ enum Command {
         #[serde(default)]
         theme: Option<String>,
     },
+    /// One life step of the Cloud machine that owns a workspace
+    /// (`personal-workspace-machine-v1`): `claim` (needs `machine` and `environment`),
+    /// `running` (needs `session_id`), `pause`, `resume` or `delete`.
+    SetWorkspaceMachine {
+        workspace_key: String,
+        step: String,
+        #[serde(default)]
+        machine: Option<String>,
+        #[serde(default)]
+        environment: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+    },
     /// List sidebar workspace groups in order.
     ListWorkspaceGroups,
     /// Create a sidebar workspace group. A caller-chosen `group` id makes a retry idempotent.
@@ -3081,15 +3098,11 @@ pub use listen::{
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
+mod listener_handed;
 mod restoring;
 #[cfg(unix)]
 mod takeover;
-
-/// Whether this daemon handed its listener to a new owner (a warm takeover),
-/// which adopts the terminal hosts next.
-pub(crate) fn listener_handed(mux: &Mux) -> bool {
-    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
-}
+pub(crate) use listener_handed::listener_handed;
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;

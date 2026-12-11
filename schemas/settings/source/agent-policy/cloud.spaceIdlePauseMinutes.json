@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Sets how long an idle Cloud Space machine keeps running and spending compute: only the person picks it."
+}

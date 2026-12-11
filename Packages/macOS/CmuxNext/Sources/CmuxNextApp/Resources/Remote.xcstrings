@@ -3016,6 +3016,270 @@
         }
       }
     },
+    "remote.failed.chatNeedsComputerWorkspace": {
+      "comment": "Refusal: New Chat beside a terminal of another computer in a workspace of this Mac; the argument is that computer’s name.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A new chat on %@ opens only in a workspace on that computer for now."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُفتح الدردشة الجديدة على %@ حاليًا في مساحة عمل على ذلك الكمبيوتر فقط."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Novi chat na %@ se za sada otvara samo u radnom prostoru na tom računaru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny chat på %@ åbner indtil videre kun i et arbejdsområde på den computer."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein neuer Chat auf %@ öffnet sich vorerst nur in einem Workspace auf diesem Computer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por ahora, un chat nuevo en %@ solo se abre en un espacio de trabajo de ese ordenador."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pour l’instant, une nouvelle discussion sur %@ s’ouvre uniquement dans un espace de travail de cet ordinateur."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Per ora una nuova chat su %@ si apre solo in un workspace su quel computer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ の新しいチャットは、現在はそのコンピュータ上のワークスペースでのみ開けます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ការជជែកថ្មីនៅលើ %@ បើកបានតែក្នុងកន្លែងធ្វើការនៅលើកុំព្យូទ័រនោះប៉ុណ្ណោះសម្រាប់ពេលនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@의 새 채팅은 현재 그 컴퓨터의 작업 공간에서만 열립니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En ny chat på %@ åpnes foreløpig bare i et arbeidsområde på den datamaskinen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nowy czat na %@ otwiera się na razie tylko w obszarze roboczym na tym komputerze."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Por enquanto, um novo chat em %@ só abre em um espaço de trabalho nesse computador."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новый чат на %@ пока открывается только в рабочем пространстве на этом компьютере."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แชทใหม่บน %@ เปิดได้เฉพาะในพื้นที่ทำงานบนคอมพิวเตอร์เครื่องนั้นในตอนนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ üzerindeki yeni bir sohbet şimdilik yalnızca o bilgisayardaki bir çalışma alanında açılır."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Новий чат на %@ поки що відкривається лише в робочому просторі на цьому комп’ютері."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện tại, cuộc trò chuyện mới trên %@ chỉ mở trong không gian làm việc trên máy tính đó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前，%@ 上的新聊天只能在该电脑上的工作区中打开。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前，%@ 上的新聊天只能在該電腦上的工作區中開啟。"
+          }
+        }
+      }
+    },
+    "remote.failed.chatNeedsUpdate": {
+      "comment": "Refusal: New Chat beside a tab of another computer when that computer's or this workspace's cmux is too old to hold the chat; the argument is the computer to update.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update cmux on %@ to start this chat."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حدّث cmux على %@ لبدء هذه الدردشة."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ažurirajte cmux na %@ da biste pokrenuli ovaj chat."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opdater cmux på %@ for at starte denne chat."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktualisiere cmux auf %@, um diesen Chat zu starten."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Actualiza cmux en %@ para iniciar este chat."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mettez à jour cmux sur %@ pour démarrer cette discussion."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aggiorna cmux su %@ per avviare questa chat."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットを始めるには、%@ の cmux をアップデートしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ធ្វើបច្ចុប្បន្នភាព cmux នៅលើ %@ ដើម្បីចាប់ផ្ដើមការជជែកនេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 채팅을 시작하려면 %@의 cmux를 업데이트하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oppdater cmux på %@ for å starte denne chatten."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zaktualizuj cmux na %@, aby rozpocząć ten czat."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Atualize o cmux em %@ para iniciar este chat."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обновите cmux на %@, чтобы начать этот чат."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "อัปเดต cmux บน %@ เพื่อเริ่มแชทนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu sohbeti başlatmak için %@ üzerindeki cmux'u güncelleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Оновіть cmux на %@, щоб почати цей чат."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cập nhật cmux trên %@ để bắt đầu cuộc trò chuyện này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请更新 %@ 上的 cmux 以开始此聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請更新 %@ 上的 cmux 以開始此聊天。"
+          }
+        }
+      }
+    },
     "remote.failed.notConnected": {
       "extractionState": "manual",
       "localizations": {
@@ -3143,6 +3407,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "%@ 尚未連線。"
+          }
+        }
+      }
+    },
+    "remote.failed.computerUnknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux does not know which computer this terminal runs on, so nothing new opens beside it."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "لا يعرف cmux الكمبيوتر الذي تعمل عليه هذه الطرفية، لذلك لا يُفتح شيء جديد بجانبها."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne zna na kojem računaru radi ovaj terminal, pa se pored njega ništa novo ne otvara."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ved ikke, hvilken computer denne terminal kører på, så intet nyt åbnes ved siden af den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux weiß nicht, auf welchem Computer dieses Terminal läuft, daher öffnet sich daneben nichts Neues."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux no sabe en qué ordenador se ejecuta este terminal, así que no se abre nada nuevo a su lado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ne sait pas sur quel ordinateur ce terminal s’exécute, donc rien de nouveau ne s’ouvre à côté."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux non sa su quale computer è in esecuzione questo terminale, quindi accanto non si apre nulla di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux はこのターミナルがどのコンピュータで動いているか分からないため、隣に新しいものは開きません。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux មិនដឹងថាទែមីណាល់នេះដំណើរការលើកុំព្យូទ័រណាទេ ដូច្នេះគ្មានអ្វីថ្មីបើកនៅក្បែរវាទេ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux가 이 터미널이 어느 컴퓨터에서 실행되는지 알 수 없으므로 옆에 새 항목이 열리지 않습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux vet ikke hvilken datamaskin denne terminalen kjører på, så ingenting nytt åpnes ved siden av den."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux nie wie, na którym komputerze działa ten terminal, więc obok niego nic nowego się nie otworzy."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O cmux não sabe em qual computador este terminal é executado, então nada novo abre ao lado dele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не знает, на каком компьютере работает этот терминал, поэтому рядом с ним ничего нового не откроется."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux ไม่ทราบว่าเทอร์มินัลนี้ทำงานบนคอมพิวเตอร์เครื่องใด จึงไม่มีสิ่งใหม่เปิดข้าง ๆ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux bu terminalin hangi bilgisayarda çalıştığını bilmiyor, bu yüzden yanında yeni bir şey açılmaz."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux не знає, на якому комп’ютері працює цей термінал, тому поруч із ним нічого нового не відкриється."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux không biết terminal này chạy trên máy tính nào, nên không có gì mới mở bên cạnh nó."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 不知道此终端在哪台计算机上运行，因此不会在其旁边打开新内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "cmux 不知道此終端機在哪台電腦上執行，因此不會在其旁邊開啟新內容。"
           }
         }
       }
@@ -13754,6 +14149,268 @@
           "stringUnit": {
             "state": "translated",
             "value": "cmux 無法連到 %@。網路變化時會重試。選擇「拷貝錯誤」以查看詳細資訊。"
+          }
+        }
+      }
+    },
+    "remote.install.commitNotPublished": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build's cmux-tui (commit %@) is not published, so it cannot be installed on the machine. Use a build whose cmux-tui is published."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُنشر cmux-tui الخاص بهذا الإصدار (الإيداع %@)، لذا لا يمكن تثبيته على الجهاز. استخدم إصدارًا نُشر cmux-tui الخاص به."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui ove verzije (commit %@) nije objavljen, pa se ne može instalirati na mašinu. Koristite verziju čiji je cmux-tui objavljen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Denne builds cmux-tui (commit %@) er ikke udgivet, så den kan ikke installeres på maskinen. Brug en build, hvis cmux-tui er udgivet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Das cmux-tui dieses Builds (Commit %@) ist nicht veröffentlicht und kann daher nicht auf dem Rechner installiert werden. Verwende einen Build, dessen cmux-tui veröffentlicht ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El cmux-tui de esta compilación (commit %@) no está publicado, así que no se puede instalar en la máquina. Usa una compilación cuyo cmux-tui esté publicado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le cmux-tui de cette build (commit %@) n’est pas publié, il ne peut donc pas être installé sur la machine. Utilisez une build dont le cmux-tui est publié."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il cmux-tui di questa build (commit %@) non è pubblicato, quindi non può essere installato sulla macchina. Usa una build il cui cmux-tui è pubblicato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドの cmux-tui（コミット %@）は公開されていないため、マシンにインストールできません。cmux-tui が公開されているビルドを使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui របស់ការស្ថាបនានេះ (commit %@) មិនទាន់បានបោះពុម្ពផ្សាយទេ ដូច្នេះមិនអាចដំឡើងលើម៉ាស៊ីនបានទេ។ សូមប្រើការស្ថាបនាដែល cmux-tui របស់វាត្រូវបានបោះពុម្ពផ្សាយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 빌드의 cmux-tui(커밋 %@)가 게시되지 않아 머신에 설치할 수 없습니다. cmux-tui가 게시된 빌드를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui for denne builden (commit %@) er ikke publisert, så den kan ikke installeres på maskinen. Bruk en build der cmux-tui er publisert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui tej kompilacji (commit %@) nie jest opublikowany, więc nie można go zainstalować na maszynie. Użyj kompilacji, której cmux-tui jest opublikowany."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O cmux-tui desta build (commit %@) não está publicado, então não pode ser instalado na máquina. Use uma build cujo cmux-tui esteja publicado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui этой сборки (коммит %@) не опубликован, поэтому его нельзя установить на машину. Используйте сборку с опубликованным cmux-tui."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui ของบิลด์นี้ (คอมมิต %@) ยังไม่ได้เผยแพร่ จึงติดตั้งบนเครื่องไม่ได้ ใช้บิลด์ที่เผยแพร่ cmux-tui แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu derlemenin cmux-tui’si (commit %@) yayımlanmadı, bu yüzden makineye kurulamaz. cmux-tui’si yayımlanmış bir derleme kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui цієї збірки (коміт %@) не опубліковано, тому його не можна встановити на машину. Використайте збірку з опублікованим cmux-tui."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux-tui của bản dựng này (commit %@) chưa được phát hành nên không thể cài đặt trên máy. Hãy dùng bản dựng có cmux-tui đã phát hành."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此构建的 cmux-tui（提交 %@）尚未发布，因此无法安装到该机器。请使用 cmux-tui 已发布的构建。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此建置的 cmux-tui（提交 %@）尚未發佈，因此無法安裝到該機器。請使用 cmux-tui 已發佈的建置。"
+          }
+        }
+      }
+    },
+    "remote.install.publishedBuildBehind": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The machine already runs cmux-tui %1$@, the published build this app installs, and it lacks features this app needs. This app's own cmux-tui (commit %2$@) is not published, so nothing was installed. Use a build whose cmux-tui is published."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يشغّل الجهاز بالفعل cmux-tui %1$@، وهو الإصدار المنشور الذي يثبّته هذا التطبيق، وتنقصه ميزات يحتاجها هذا التطبيق. لم يُنشر cmux-tui الخاص بهذا التطبيق (الإيداع %2$@)، لذا لم يُثبَّت شيء. استخدم إصدارًا نُشر cmux-tui الخاص به."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na mašini već radi cmux-tui %1$@, objavljena verzija koju ova aplikacija instalira, i nedostaju joj funkcije koje ova aplikacija treba. Vlastiti cmux-tui ove aplikacije (commit %2$@) nije objavljen, pa ništa nije instalirano. Koristite verziju čiji je cmux-tui objavljen."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maskinen kører allerede cmux-tui %1$@, den udgivne build, som denne app installerer, og den mangler funktioner, som denne app har brug for. Denne apps egen cmux-tui (commit %2$@) er ikke udgivet, så intet blev installeret. Brug en build, hvis cmux-tui er udgivet."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf dem Rechner läuft bereits cmux-tui %1$@, der veröffentlichte Build, den diese App installiert, und ihm fehlen Funktionen, die diese App braucht. Das eigene cmux-tui dieser App (Commit %2$@) ist nicht veröffentlicht, daher wurde nichts installiert. Verwende einen Build, dessen cmux-tui veröffentlicht ist."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La máquina ya ejecuta cmux-tui %1$@, la compilación publicada que instala esta app, y le faltan funciones que esta app necesita. El cmux-tui propio de esta app (commit %2$@) no está publicado, así que no se instaló nada. Usa una compilación cuyo cmux-tui esté publicado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La machine exécute déjà cmux-tui %1$@, la build publiée que cette app installe, et il lui manque des fonctions dont cette app a besoin. Le cmux-tui propre à cette app (commit %2$@) n’est pas publié, donc rien n’a été installé. Utilisez une build dont le cmux-tui est publié."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La macchina esegue già cmux-tui %1$@, la build pubblicata che questa app installa, e le mancano funzioni di cui questa app ha bisogno. Il cmux-tui proprio di questa app (commit %2$@) non è pubblicato, quindi non è stato installato nulla. Usa una build il cui cmux-tui è pubblicato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マシンではすでに、このアプリがインストールする公開ビルドの cmux-tui %1$@ が動いていますが、このアプリに必要な機能がありません。このアプリ自身の cmux-tui（コミット %2$@）は公開されていないため、何もインストールしませんでした。cmux-tui が公開されているビルドを使ってください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ម៉ាស៊ីនកំពុងដំណើរការ cmux-tui %1$@ រួចហើយ ដែលជាការស្ថាបនាបានបោះពុម្ពផ្សាយដែលកម្មវិធីនេះដំឡើង ប៉ុន្តែវាខ្វះមុខងារដែលកម្មវិធីនេះត្រូវការ។ cmux-tui ផ្ទាល់របស់កម្មវិធីនេះ (commit %2$@) មិនទាន់បានបោះពុម្ពផ្សាយទេ ដូច្នេះគ្មានអ្វីត្រូវបានដំឡើងទេ។ សូមប្រើការស្ថាបនាដែល cmux-tui របស់វាត្រូវបានបោះពុម្ពផ្សាយ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "머신에서 이미 이 앱이 설치하는 게시된 빌드인 cmux-tui %1$@가 실행 중이지만, 이 앱에 필요한 기능이 없습니다. 이 앱 자체의 cmux-tui(커밋 %2$@)가 게시되지 않아 아무것도 설치하지 않았습니다. cmux-tui가 게시된 빌드를 사용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maskinen kjører allerede cmux-tui %1$@, den publiserte builden denne appen installerer, og den mangler funksjoner denne appen trenger. Appens egen cmux-tui (commit %2$@) er ikke publisert, så ingenting ble installert. Bruk en build der cmux-tui er publisert."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Na maszynie działa już cmux-tui %1$@, opublikowana kompilacja, którą instaluje ta aplikacja, i brakuje jej funkcji potrzebnych tej aplikacji. Własny cmux-tui tej aplikacji (commit %2$@) nie jest opublikowany, więc nic nie zainstalowano. Użyj kompilacji, której cmux-tui jest opublikowany."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A máquina já executa o cmux-tui %1$@, a build publicada que este app instala, e faltam a ela recursos de que este app precisa. O cmux-tui próprio deste app (commit %2$@) não está publicado, então nada foi instalado. Use uma build cujo cmux-tui esteja publicado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На машине уже работает cmux-tui %1$@ — опубликованная сборка, которую устанавливает это приложение, и в ней нет функций, нужных этому приложению. Собственный cmux-tui этого приложения (коммит %2$@) не опубликован, поэтому ничего не установлено. Используйте сборку с опубликованным cmux-tui."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เครื่องนี้รัน cmux-tui %1$@ อยู่แล้ว ซึ่งเป็นบิลด์ที่เผยแพร่ที่แอปนี้ติดตั้ง แต่ขาดฟีเจอร์ที่แอปนี้ต้องใช้ cmux-tui ของแอปนี้เอง (คอมมิต %2$@) ยังไม่ได้เผยแพร่ จึงไม่ได้ติดตั้งอะไร ใช้บิลด์ที่เผยแพร่ cmux-tui แล้ว"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makinede zaten bu uygulamanın kurduğu yayımlanmış derleme olan cmux-tui %1$@ çalışıyor ve bu uygulamanın ihtiyaç duyduğu özellikler onda yok. Bu uygulamanın kendi cmux-tui’si (commit %2$@) yayımlanmadı, bu yüzden hiçbir şey kurulmadı. cmux-tui’si yayımlanmış bir derleme kullanın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На машині вже працює cmux-tui %1$@ — опублікована збірка, яку встановлює ця програма, і в ній немає функцій, потрібних цій програмі. Власний cmux-tui цієї програми (коміт %2$@) не опубліковано, тому нічого не встановлено. Використайте збірку з опублікованим cmux-tui."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy đã chạy cmux-tui %1$@, bản dựng đã phát hành mà ứng dụng này cài đặt, nhưng nó thiếu tính năng ứng dụng này cần. cmux-tui riêng của ứng dụng này (commit %2$@) chưa được phát hành nên không có gì được cài đặt. Hãy dùng bản dựng có cmux-tui đã phát hành."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该机器已在运行 cmux-tui %1$@（此应用安装的已发布构建），但它缺少此应用需要的功能。此应用自己的 cmux-tui（提交 %2$@）尚未发布，因此未安装任何内容。请使用 cmux-tui 已发布的构建。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該機器已在執行 cmux-tui %1$@（此 App 安裝的已發佈建置），但它缺少此 App 需要的功能。此 App 自己的 cmux-tui（提交 %2$@）尚未發佈，因此未安裝任何內容。請使用 cmux-tui 已發佈的建置。"
           }
         }
       }

@@ -205,6 +205,7 @@ final class TabCell {
     var presenceLayer: CALayer? // the acting agent's dot (TabCell+PresenceDot)
     var audioLayer: CALayer? // speaker of a tab playing sound (TabCell+AudioBadge)
     var audioBackgroundLayer: CALayer? // the speaker button's hover and press fill
+    let portMark = TabPortMarkLayer() // a terminal's listening port
     var hibernationRingLayer: CAShapeLayer? // dotted ring of a hibernated tab (TabCell+HibernationRing)
     var needsYouGlowLayer: CALayer? // the waiting tab's halo in place of its mark (TabCell+NeedsYouGlow)
     var countPillLayer: CALayer? // an agent chat's count pill, `experiments.agentBadges` (TabCell+CountPill)
@@ -292,6 +293,7 @@ final class TabCell {
         if previous?.profileBadge != item.profileBadge { updateProfileBadge() }
         if previous?.presence != item.presence { updatePresenceDot() }
         if previous?.audio != item.audio { updateAudioBadge() }
+        if previous?.portMark != item.portMark { portMark.update(item.portMark, in: layer, scale: scale) { colors in themeScope.perform { colors() } } }
         if previous?.agentBadgeCount != item.agentBadgeCount { updateCountPill(from: previous?.agentBadgeCount, animated: previous != nil) }
         // Animated only for a tab that hibernates or wakes while it is in the strip.
         if (previous?.isDormant ?? false) != item.isDormant { updateHibernationRing(animated: previous != nil) }
@@ -447,6 +449,7 @@ final class TabCell {
             applyProfileDotColors()
             applyPresenceDotColor()
             applyAudioIcon()
+            portMark.applyColors()
             applyCountPillColors()
             let indicatorColors = StatusIndicatorLayer.Colors.current(loading: StatusIndicatorAppearance.shared.config.settings.color)
             var spinnerColors = indicatorColors
@@ -707,7 +710,7 @@ final class TabCell {
             let textWidth = titleWidth()
             let visibleWidth = visibleEnd - titleX
             // Chrome's tab: never a "…"; a long title runs to the trailing end and fades there.
-            let truncation = Self.titleTruncation(textWidth: textWidth, visibleWidth: visibleWidth)
+            let truncation = TabTitleTruncation.titleTruncation(textWidth: textWidth, visibleWidth: visibleWidth)
             if titleLayer.truncation != truncation { titleLayer.truncation = truncation }
             let restWidth = span
             let geometry = TitleFadeGeometry(
@@ -751,15 +754,6 @@ final class TabCell {
                 titleFade.stopMarquee(animated: false)
                 titleLayer.mask = nil
             }
-        }
-    }
-
-    /// Hides the badges a titled tab draws beside its title (they have no place on the icon).
-    func hideTrailingBadges() {
-        for badge in [machineLayer, machineIconLayer, profileLayer, presenceLayer, audioLayer, audioBackgroundLayer] { badge?.opacity = 0 }
-        if let countPillLayer {
-            countPillLayer.removeAnimation(forKey: "opacity")
-            countPillLayer.opacity = 0
         }
     }
 

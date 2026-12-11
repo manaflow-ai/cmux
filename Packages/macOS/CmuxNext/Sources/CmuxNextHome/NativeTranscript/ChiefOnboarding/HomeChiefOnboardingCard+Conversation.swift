@@ -65,12 +65,14 @@ extension HomeChiefOnboardingCard {
         }
     }
 
-    /// The model as the answer names it: Particle-1's "Non-ZDR"; "Default (Opus 5.5)" as "Opus 5.5".
+    /// The model as the answer names it: Particle-1's "Non-ZDR", else the popup's title ("Opus 5.5"). Only a
+    /// "Default (Opus 5.5)" item (a pinned FFI older than the standing rows) is cut to "Opus 5.5", so a model
+    /// named "Opus (1M context)" keeps its name.
     static func shortModel(_ engine: HomeChiefOnboardingEngine?) -> String {
         guard let engine else { return "" }
         if engine.harness == HomeChiefOnboardingEngine.particle { return HomeChiefOnboardingStrings.particleModel }
         let title = engine.modelTitle
-        if let open = title.firstIndex(of: "("), title.hasSuffix(")") {
+        if engine.model == nil, let open = title.firstIndex(of: "("), title.hasSuffix(")") {
             let inner = title[title.index(after: open)..<title.index(before: title.endIndex)]
             if !inner.isEmpty { return String(inner) }
         }

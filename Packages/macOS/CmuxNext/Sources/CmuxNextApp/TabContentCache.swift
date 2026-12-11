@@ -358,7 +358,6 @@ final class TabContentCache {
         page.delegate = pageRequests
         if page.engineKind == .cef { page.keyRouter = keyRouter }
         (page as? CEFTab)?.devToolsObserver = self
-        browserRouting.adopt(page, for: key)
         let incognito = cef.stores.offTheRecord.isOffTheRecord(page.profileID) ? incognitoMemory : nil
         let history = browserTabs.privacy.historySource(for: key, incognito?.history ?? history(for: page.profileID))
         let entry = BrowserEntry(tab: page, suggestionEngine: suggestionEngine(forPage: page), history: history)
@@ -372,7 +371,7 @@ final class TabContentCache {
     /// stand-in's entry moves to its daemon tab (`moveBrowser`): each hook replaces what it set.
     private func mount(_ entry: BrowserEntry, as key: String) {
         let page = entry.tab
-        entry.state.tabKey = key
+        entry.state.tabKey = key; browserRouting.adopt(page, for: key) // the tab takes the machine its page was made for, or a link asked for (also after its stand-in moved)
         showPendingNotice(on: entry, key: key); MachineBrowserPages(cache: self).wireChip(entry, page: page, key: key)
         entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }; entry.state.onNewDocument = { [weak self, weak page] url, replaces in if page?.picturesAtHide == false, let self, self.pageThumbnailURLs[key].map({ $0 != url.absoluteString }) ?? replaces { self.forgetPagePicture(key, kept: true) } } // a page pictured only while shown keeps no picture of a page it left (a stale picture is worse than none): its picture names another URL, or none and the new document replaced a page
         serveAppPages(entry, key: key)

@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "author": "claude integration agent (feat-cmux-next-rs-integration, rs-int-10)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 655ae1aafca9080520eac8eb2fe1f9f5c58ad6e7",
+  "expiry": "2027-01-09",
+  "row": "global_mutable_statics",
+  "allow": 1,
+  "why": "Remote Spaces integration branch only (feat-cmux-next-rs-integration, one dogfood build and proof run; not landed in feat-cmux-next as is). The rs-chat-proof lane added DebugRemoteOrigin.places (commit 40c02f8c2429, compacted by 6cbf21494f77 and 77bf3a6ed124), not the integration work. It is main-actor only (@MainActor enum), keeps at most 20 entries (tab id, kind, remote ref, verdict; no secrets), and the file and both notePlace calls compile only into DEBUG and bench builds (#if DEBUG || CMUX_BENCH_HOOKS).",
+  "owner": "The rs-chat-proof lane (feat-cmux-next-rs-chat-proof): before its PR lands, places moves into an instance AppServices owns and passes to RemoteTerminalService. This integration branch is not landed."
+}

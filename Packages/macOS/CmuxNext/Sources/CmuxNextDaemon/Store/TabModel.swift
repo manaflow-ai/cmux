@@ -345,7 +345,7 @@ public final class TabModel: Identifiable {
         isFrontendOwned = s.isFrontendOwned
         tabGroup = s.tabGroup
         remote = s.remote
-        conversation = s.conversation
+        conversation = s.shownConversation
         app = s.app
         unreadMark = currentUnreadMark()
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -391,7 +391,7 @@ public final class TabModel: Identifiable {
         if isFrontendOwned != s.isFrontendOwned { isFrontendOwned = s.isFrontendOwned }
         if tabGroup != s.tabGroup { tabGroup = s.tabGroup }
         if remote != s.remote { remote = s.remote }
-        if conversation != s.conversation { conversation = s.conversation }
+        if conversation != s.shownConversation { conversation = s.shownConversation }
         if app != s.app { app = s.app }
         #if DEBUG || CMUX_BENCH_HOOKS
         // A provisional tab is patched in place when the daemon's real surface
@@ -501,7 +501,7 @@ public final class TabModel: Identifiable {
     /// The path of a folder the shell reported (OSC 7): a path, a `file://`
     /// URL, or a `kitty-shell-cwd://host/path` URL, whose path is raw (not
     /// percent-encoded).
-    static func path(reported value: String) -> String? {
+    public static func path(reported value: String) -> String? {
         var path: String? = value
         if value.hasPrefix("file://") {
             path = URL(string: value)?.path

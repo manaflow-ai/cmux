@@ -197,3 +197,49 @@ async fn a_profile_behind_a_link_to_a_folder_made_later_reaches_watchers() {
     assert!(hub.config.read().await.harnesses.contains_key("linked"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// A profile that another user can change is refused; `chmod go-w`, the fix its diagnostic
+/// names, changes neither its size nor its modification time. The watch must still reload, or
+/// the profile stays refused although it is on disk and owner-only (a chat start refused
+/// `harness_missing` for it).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_profile_made_owner_only_reaches_watchers() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("chmod");
+    let user = root.join("config").join("harnesses");
+    std::fs::create_dir_all(&user).unwrap();
+    let sources = ProfileSources {
+        managed: vec![root.join("managed-missing")],
+        user_dir: Some(user.clone()),
+        cmux_json: Some(root.join("config").join("cmux.json")),
+        person_dir: None,
+    };
+    let (hub, _tx, mut rx) = watching(&root, &sources).await;
+    settle(&mut rx).await;
+
+    // Group-writable from its first event (made beside the folder, then renamed in), and refused
+    // by a reload before the chmod: the chmod is a burst of its own.
+    let path = user.join("opened.toml");
+    let outside = root.join("config").join("opened.toml");
+    std::fs::write(&outside, profile("opened")).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o664)).unwrap();
+    std::fs::rename(&outside, &path).unwrap();
+    note_where(&mut rx, method::MUX_HARNESSES_CHANGED, Duration::from_secs(10), |n| {
+        n["diagnostics"].to_string().contains("opened.toml")
+    })
+    .await
+    .expect("no harnesses_changed naming the refused group-writable profile");
+    assert!(
+        !hub.config.read().await.harnesses.contains_key("opened"),
+        "a group-writable profile loaded"
+    );
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    note_where(&mut rx, method::MUX_HARNESSES_CHANGED, Duration::from_secs(10), |n| {
+        names(n).iter().any(|h| h == "opened")
+    })
+    .await
+    .expect("no harnesses_changed after chmod go-w on a refused profile");
+    assert!(hub.config.read().await.harnesses.contains_key("opened"));
+    let _ = std::fs::remove_dir_all(&root);
+}

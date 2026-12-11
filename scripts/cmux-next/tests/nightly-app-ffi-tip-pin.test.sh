@@ -77,7 +77,7 @@ EOF
 chmod +x "$stub"
 run() { # extra args go to the tip-pin script; a release path that compiles hits the failing stub
   (cd "$repo" && CMUX_APP_FFI_RELEASE_BASE="file://$store" CMUX_NIGHTLY_APP_FFI_POLL_SECONDS=1 \
-    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_SWIFTPM_ARTIFACT_STORE="$cache.store" CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
+    CMUX_SWIFTPM_ARTIFACT_CACHE="$cache" CMUX_SWIFTPM_ARTIFACT_STORE="$cache.store" CMUX_APP_FFI_BUILT_INDEX="$cache.built" CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
     bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh "$@" 2>&1)
 }
 pinned() { python3 -I "$repo/scripts/ci/app_ffi_pin.py" read-pin-file "$repo/Packages/macOS/CmuxNext/app-ffi-pin.json" \
@@ -119,6 +119,14 @@ print(mod.swiftpm_cache_key(json.loads(open(sys.argv[2]).read())["url"]))
 [[ -f "$cache/$cache_key" ]] || fail "SwiftPM cache was not seeded at $cache/$cache_key"
 [[ "$(shasum -a 256 "$cache/$cache_key" | awk '{print $1}')" == "$built_sum" ]] \
   || fail "the seeded artifact is not the zip the pin names"
+git -C "$repo" checkout -q -- Packages
+
+# BUILT_FFI_KEPT: a second nightly of the same FFI sources, release still missing, links the zip the first one built
+# and compiles nothing (the failing stub would fail it); the default waits for no release (run 48254467498 waited 20 min).
+out="$(run)" || fail "the kept from-source FFI was not reused: $out"
+[[ "$out" == *"reusing this host's earlier from-source build of cmux-app-ffi-${v2:0:12}"* ]] || fail "no reuse line: $out"
+[[ "$(pinned)" == "$v2 $built_sum" ]] || fail "the reused pin is not the kept build: $(pinned)"
+[[ "$out" != *"waiting up to 1200"* ]] || fail "the default still waits for a release: $out"
 git -C "$repo" checkout -q -- Packages
 
 # The release of the push's later commit (same FFI sources) is taken when the change's own tag is absent.

@@ -20,7 +20,7 @@
 mod snapshot;
 mod workspace_notes;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, read_conversation_tabs};
-use crate::state::remote_terminal_tabs_store::{RemoteTerminalRecord, read_remote_terminals};
+use crate::state::remote_terminal_tabs_store::{RemoteObjectRecord, read_remote_terminals};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use workspace_notes::{validate_workspace_description, validate_workspace_task_status};
 
@@ -352,8 +352,8 @@ pub struct PresentationSnapshot {
     pub frontend_browsers: HashMap<String, FrontendBrowserRecord>,
     /// `conversation-tabs-v1` records keyed by public browser id.
     pub conversation_tabs: HashMap<String, ConversationTabRecord>,
-    /// `remote-terminal-tabs-v1` references keyed by public browser id.
-    pub remote_terminals: HashMap<String, RemoteTerminalRecord>,
+    /// `remote-object-tabs-v1` (and `remote-terminal-tabs-v1`) references by public browser id.
+    pub remote_terminals: HashMap<String, RemoteObjectRecord>,
     /// Key of the store's home workspace (`workspace-kind-v1`), if any.
     pub home_workspace: Option<String>,
     /// The app of every live app workspace, by workspace key (`app-screens-v1`).

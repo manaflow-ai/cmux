@@ -18,16 +18,20 @@ public nonisolated struct ActionRunScope: Sendable, Hashable {
     public var allowsViewChange: Bool
     /// The person chose the run from an open menu (``ActionInvocation/menuPick``): its focus choices are theirs.
     public var menuPick = false
+    /// The control socket carried the run (``ActionInvocation/viaControlSocket``): its `user` origin is only the caller's claim.
+    public var viaControlSocket = false
 
-    public init(origin: ActionOrigin, allowsViewChange: Bool, menuPick: Bool = false) {
+    public init(origin: ActionOrigin, allowsViewChange: Bool, menuPick: Bool = false, viaControlSocket: Bool = false) {
         self.origin = origin
         self.allowsViewChange = allowsViewChange
         self.menuPick = menuPick
+        self.viaControlSocket = viaControlSocket
     }
 
     /// The scope of a run of an action described as `focuses` (or not).
     public init(_ invocation: ActionInvocation, focuses: Bool) {
-        self.init(origin: invocation.origin, allowsViewChange: invocation.allowsViewChange || focuses, menuPick: invocation.menuPick)
+        self.init(origin: invocation.origin, allowsViewChange: invocation.allowsViewChange || focuses, menuPick: invocation.menuPick,
+                  viaControlSocket: invocation.viaControlSocket)
     }
 
     /// This scope as a run started inside `outer`: a handler that runs
@@ -36,7 +40,7 @@ public nonisolated struct ActionRunScope: Sendable, Hashable {
     public func nested(in outer: ActionRunScope?) -> ActionRunScope {
         guard let outer else { return self }
         return ActionRunScope(origin: outer.origin, allowsViewChange: outer.allowsViewChange && allowsViewChange,
-                              menuPick: outer.menuPick || menuPick)
+                              menuPick: outer.menuPick || menuPick, viaControlSocket: outer.viaControlSocket || viaControlSocket)
     }
 }
 
@@ -55,6 +59,14 @@ public extension ActionRunScope {
     /// another client or a page.
     nonisolated static func isPersonsAction() -> Bool {
         (ActionRunScope.current?.origin ?? .user) == .user
+    }
+
+    /// ``isPersonsAction()`` that a control-socket caller's `user` claim does not pass: a key, a menu, the palette or a
+    /// click in this app (no run: a direct gesture). What only a person may start asks this (a host the person
+    /// disconnected connects again only by their own act, `SSHService.resume`).
+    nonisolated static func isPersonsOwnAction() -> Bool {
+        guard let current = ActionRunScope.current else { return true }
+        return current.origin == .user && !current.viaControlSocket
     }
 
     /// Runs `body` with `scope` bound. For a callback stored by a run and

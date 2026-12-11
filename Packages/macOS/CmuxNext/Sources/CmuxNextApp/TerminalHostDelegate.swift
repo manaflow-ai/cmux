@@ -4,7 +4,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextPages
-import CmuxNextRemoteLocalhost
+import CmuxNextRemoteLocalhostService
 import CmuxNextSettings
 import CmuxNextTerminal
 import struct CmuxNextBrowser.TerminalLinkResolver
@@ -184,15 +184,11 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
     }
 
     /// Cmd-Option asks for cmux (a profile), so only the external rules and host list route it out;
-    /// every other link goes through the shared rule (``LinkRouter``). Remote loopback URLs (including
-    /// dev-server `0.0.0.0` / `[::]` bind hosts) normalize to `localhost` and open in cmux so they
-    /// route through the remote machine's proxy instead of hitting this Mac's browser.
+    /// every other link goes through the shared rule (``LinkRouter``). A loopback URL of a terminal of another
+    /// computer (a dev server's `0.0.0.0` / `[::]` too) opens in cmux on that computer (``LinkRouter/remoteLoopback``).
     private func openWeb(_ url: URL, _ request: (option: Bool, other: Bool, tab: ActionTargetRef?)) async {
-        let isRemote = request.tab.flatMap { services?.cache.tabModel($0.id) }.map { services?.machines.daemon(forTab: $0).isLocal == false } ?? false
-        let url = isRemote ? LoopbackHost.normalizedRemoteClickURL(url) : url
-        let isRemoteLoopback = isRemote && LoopbackHost(url: url)?.isLoopback == true
         // A remote machine's localhost exists only through its forward, in a cmux browser tab.
-        if isRemoteLoopback { return LinkRouter.shared.open(url, in: .cmuxBrowser, source: request.tab?.id) }
+        if LinkRouter.shared.remoteLoopback(url, request.tab?.id) != nil { return LinkRouter.shared.open(url, in: .cmuxBrowser, source: request.tab?.id) }
         // An app whose opener takes the link (`cmux.opener/1`; the daemon picks it) opens it instead.
         if !request.option, let apps = services?.apps.client, await apps.openLink(url) != nil { return }
         if let services, url.scheme == "http" || url.scheme == "https", request.option, services.browserProfiles.ordered.count > 1,
@@ -223,9 +219,10 @@ final class TerminalHostDelegate: TerminalSessionDelegate {
                 services.externalOpen.perform(.browserTab(url)); return }
             // A link clicked in an agent chat (its chips) reuses the page's tab on the right, as its card's Open does.
             let fromChat = source.map { services.agentTabs.isAgentTab($0) } ?? false
-            services.linkOpener.openWeb(url, from: pane, background: background, reusesTab: fromChat)
+            services.linkOpener.openWeb(url, from: pane, sourceTab: source, background: background, reusesTab: fromChat)
         }
-        router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, background: true, revealing: true) } ?? false }
+        router.openProgramLink = { [weak services] url, source in services?.linkOpener.source(tab: source).map { $0.services.linkOpener.openWeb(url, from: $0, sourceTab: source, background: true, revealing: true) } ?? false }
+        router.remoteLoopback = { [weak services] url, source in services?.machineLinks.remoteLoopback(url, sourceTab: source) }
         router.prepareCmuxPage = { [weak services] url, source, open in services.map { BrowserProfileLinkSession(services: $0).openSignedIn(url, source: source, open: open) } ?? open() }
     }
 

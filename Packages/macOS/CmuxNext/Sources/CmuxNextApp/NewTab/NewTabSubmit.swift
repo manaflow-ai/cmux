@@ -112,10 +112,8 @@ extension NewTabSubmit {
             // Only a person's submission moves: a script's (CLI, MCP) aimed at the dock opens where it asked, as in
             // TabLifecycle (delta review of #28544 at 54e3d1bf).
             let chatPlacement = ChatColumnPlacement.keepsNewTabPage(in: pane) || NewTabPage.docksChat(pane)
-            guard plan.opensBesideChat(origin: invocation.origin) && chatPlacement else {
-                pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command)
-                return
-            }
+            guard plan.opensBesideChat(origin: invocation.origin) && chatPlacement else { return pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, onSelectedTabsComputer: true) }
+            if services.remoteTerminals.openTerminal(besides: pane.selectedTab, in: pane.pane, home: pane.daemon, cwd: cwd, edge: .right, typing: command.isEmpty ? nil : command) { return } // another computer's chat: there, split beside it (D3), never the right pane's tab's
             services.linkOpener.open(from: pane, kind: .terminal, opening: .tool) { target, placed in
                 target.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, placementOwner: placed != nil) { surface in placed?(surface) }
                 return true

@@ -39,7 +39,7 @@ use crate::identity::{AuthDatabase, IdentityError};
 use crate::link::{FrameLink, LaneMuxLink, LinkError, LinkRoute};
 use crate::observability::{ConnectionState, ServerConnectionSnapshot};
 use crate::provider::AxumWebSocketLink;
-use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits};
+use crate::session::{ReceivedFrame, ReliableSession, SessionError, SessionLimits, TunnelReplay};
 #[cfg(unix)]
 use crate::unix_socket::{OwnedUnixListener, UnixSocketCleanup};
 use cmux_terminal_host_protocol::net_keepalive::enable_tcp_keepalive;
@@ -68,6 +68,8 @@ const TERMINAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// budget and the held-session count ([`held`]), not by this clock.
 pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(8 * 60 * 60);
 pub const MAX_RESUME_LEASE: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest one replay exchange of a held session's reconnect may take.
+const HELD_REPLAY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A raw inbound transport link paired with server-established auth evidence.
 pub struct InboundLink {
@@ -95,6 +97,7 @@ impl InboundLink {
         &self.evidence
     }
 
+    #[cfg(unix)]
     pub(crate) fn same_owner_kernel_peer(
         link: Box<dyn FrameLink>,
         peer_uid: u32,
@@ -102,6 +105,17 @@ impl InboundLink {
     ) -> Option<Self> {
         let evidence =
             InboundAuthEvidence::verified_same_owner_kernel_peer(peer_uid, effective_uid)?;
+        Some(Self::new(link, evidence))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn same_user_local_socket_peer(
+        link: Box<dyn FrameLink>,
+        peer: &cmux::local_socket::PeerIdentity,
+        our_user_sid: &str,
+    ) -> Option<Self> {
+        let evidence =
+            InboundAuthEvidence::verified_same_user_local_socket_peer(peer, our_user_sid)?;
         Some(Self::new(link, evidence))
     }
 
@@ -126,9 +140,10 @@ pub use held::MAX_HELD_SESSIONS;
 #[derive(Debug, Clone, Copy)]
 pub struct DaemonSessionPolicy {
     /// How long a disconnected logical session retains replay state while it
-    /// waits for an authenticated reconnect. This is always finite so crashed
-    /// clients cannot accumulate for the daemon's entire lifetime; the count of
-    /// held sessions is bounded too ([`MAX_HELD_SESSIONS`]).
+    /// waits for an authenticated reconnect. Zero ([`Self::held`]) is no lease:
+    /// the session waits until its client comes back, the client's device
+    /// starts another session, or the daemon ends. Either way the count of held
+    /// sessions is bounded ([`MAX_HELD_SESSIONS`]).
     pub resume_lease: Duration,
 }
 
@@ -139,10 +154,24 @@ impl Default for DaemonSessionPolicy {
 }
 
 impl DaemonSessionPolicy {
+    /// No time limit: a disconnected session is held, not timed (a lid closed for days
+    /// comes back to the same session). What it holds is bounded in bytes, not time:
+    /// its replay buffers and queues (`SessionLimits`), whose senders wait once they are
+    /// full. At most one disconnected session per device is held: a device that starts
+    /// another session ends its disconnected ones ([`RemoteDaemon`] registration).
+    pub const fn held() -> Self {
+        Self { resume_lease: Duration::ZERO }
+    }
+
+    /// The lease, or `None` when the session is held.
+    fn lease(self) -> Option<Duration> {
+        (!self.resume_lease.is_zero()).then_some(self.resume_lease)
+    }
+
     fn validate(self) -> Result<Self, DaemonError> {
-        if self.resume_lease.is_zero() || self.resume_lease > MAX_RESUME_LEASE {
+        if self.resume_lease > MAX_RESUME_LEASE {
             return Err(DaemonError::Protocol(format!(
-                "resume lease must be greater than zero and at most {}s",
+                "resume lease must be at most {}s",
                 MAX_RESUME_LEASE.as_secs()
             )));
         }
@@ -178,6 +207,8 @@ pub struct ServerConnection {
     /// [`Self::receive`] delivered (not connection control): the snapshot's
     /// `input_idle_ms`. One relaxed store per frame.
     input_at_ms: AtomicU64,
+    /// The session's tunnel mode, fixed for its life (`crate::tunnel_resume`).
+    tunnel: TunnelReplay,
 }
 
 #[derive(Clone, Debug)]
@@ -292,6 +323,9 @@ struct ServerDiagnostics {
     generation: u64,
     state: ConnectionState,
     resume_deadline: Option<Instant>,
+    /// When the session became held (its client went away), while it is: with no lease
+    /// ([`DaemonSessionPolicy::held`]) there is no deadline to tell a held session by.
+    held_since: Option<Instant>,
     lane_bindings: Vec<Vec<Lane>>,
 }
 
@@ -324,6 +358,7 @@ impl ServerConnection {
         let session_id = key.session;
         let owner = Arc::downgrade(owner);
         let initial_generation = session.generation();
+        let tunnel = session.tunnel_replay();
         let (generation, _) = watch::channel(initial_generation);
         let (close_state, _) = watch::channel(ServerCloseState::Pending);
         Arc::new_cyclic(move |self_weak| Self {
@@ -347,6 +382,7 @@ impl ServerConnection {
                 generation: initial_generation,
                 state: ConnectionState::Connected,
                 resume_deadline: None,
+                held_since: None,
                 lane_bindings,
             }),
             lane_sends: std::array::from_fn(|_| Mutex::new(())),
@@ -354,6 +390,7 @@ impl ServerConnection {
             close_state,
             opened: Instant::now(),
             input_at_ms: AtomicU64::new(0),
+            tunnel,
         })
     }
 
@@ -430,13 +467,13 @@ impl ServerConnection {
                     if let Some(expected) = expected_generation {
                         return Err(DaemonError::Generation { expected, actual });
                     }
-                    if !lane.replays_across_generations() {
+                    if !session.lane_replays(lane) {
                         return Err(DaemonError::Generation { expected: generation, actual });
                     }
                 }
                 Err(error) if recoverable_server_session_error(&error) => {
                     self.note_transport_loss(generation).await;
-                    if !lane.replays_across_generations() {
+                    if !session.lane_replays(lane) {
                         return Err(error.into());
                     }
                     let Some(actual) = self.wait_for_replacement(generation).await else {
@@ -546,20 +583,24 @@ impl ServerConnection {
         if lifecycle.disconnected_generation.is_none() {
             let owner = self.owner.upgrade().ok_or(DaemonError::Closed)?;
             let connection = self.self_weak.upgrade().ok_or(DaemonError::Closed)?;
-            let deadline = Instant::now() + owner.policy.resume_lease;
+            let deadline = owner.policy.lease().map(|lease| Instant::now() + lease);
             lifecycle.disconnected_generation = Some(expected_generation);
-            lifecycle.resume_deadline = Some(deadline);
-            lifecycle.resume_expiry_task =
-                Some(owner.schedule_resume_expiry(connection, expected_generation, deadline));
+            lifecycle.resume_deadline = deadline;
+            lifecycle.resume_expiry_task = deadline.map(|deadline| {
+                owner.schedule_resume_expiry(connection, expected_generation, deadline)
+            });
             let mut diagnostics =
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             diagnostics.state = ConnectionState::Reconnecting;
-            diagnostics.resume_deadline = Some(deadline);
+            diagnostics.resume_deadline = deadline;
+            diagnostics.held_since = Some(Instant::now());
         }
         let reconnecting = current.clone();
-        let deadline =
-            lifecycle.resume_deadline.expect("a reconnecting generation always has a deadline");
-        let remaining = deadline.saturating_duration_since(Instant::now());
+        // A held session bounds only this one replay exchange, not the wait for it.
+        let remaining = match lifecycle.resume_deadline {
+            Some(deadline) => deadline.saturating_duration_since(Instant::now()),
+            None => HELD_REPLAY_TIMEOUT,
+        };
         if remaining.is_zero() {
             return Err(DaemonError::Closed);
         }
@@ -591,6 +632,7 @@ impl ServerConnection {
             diagnostics.generation = generation;
             diagnostics.state = ConnectionState::Connected;
             diagnostics.resume_deadline = None;
+            diagnostics.held_since = None;
             diagnostics.lane_bindings = lifecycle.lane_bindings.clone();
         }
         self.changed.notify_waiters();
@@ -618,7 +660,7 @@ impl ServerConnection {
     async fn note_transport_loss(&self, generation: u64) {
         let Some(owner) = self.owner.upgrade() else { return };
         let Some(connection) = self.self_weak.upgrade() else { return };
-        let deadline = Instant::now() + owner.policy.resume_lease;
+        let deadline = owner.policy.lease().map(|lease| Instant::now() + lease);
         let mut lifecycle = self.lifecycle.lock().await;
         if self.closed.load(Ordering::Acquire)
             || self.current_generation() != generation
@@ -627,17 +669,16 @@ impl ServerConnection {
             return;
         }
         lifecycle.disconnected_generation = Some(generation);
-        lifecycle.resume_deadline = Some(deadline);
-        drop(
-            lifecycle
-                .resume_expiry_task
-                .replace(owner.schedule_resume_expiry(connection, generation, deadline)),
-        );
+        lifecycle.resume_deadline = deadline;
+        let expiry =
+            deadline.map(|deadline| owner.schedule_resume_expiry(connection, generation, deadline));
+        drop(std::mem::replace(&mut lifecycle.resume_expiry_task, expiry));
         {
             let mut diagnostics =
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             diagnostics.state = ConnectionState::Reconnecting;
-            diagnostics.resume_deadline = Some(deadline);
+            diagnostics.resume_deadline = deadline;
+            diagnostics.held_since = Some(Instant::now());
         }
         drop(lifecycle);
         held::bound_held(&owner).await;
@@ -702,6 +743,7 @@ impl ServerConnection {
                 self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             diagnostics.state = ConnectionState::Closed;
             diagnostics.resume_deadline = None;
+            diagnostics.held_since = None;
         }
         self.changed.notify_waiters();
         true
@@ -713,6 +755,11 @@ impl ServerConnection {
             DaemonError::Protocol("timed out closing remote session transport".into())
         })??;
         Ok(())
+    }
+
+    /// The session's tunnel mode (`crate::tunnel_resume`).
+    pub fn tunnel_replay(&self) -> TunnelReplay {
+        self.tunnel
     }
 
     pub fn subscribe_generation(&self) -> watch::Receiver<u64> {
@@ -852,6 +899,8 @@ struct PendingLinks {
     routes: Vec<LinkRoute>,
     assigned: BTreeSet<Lane>,
     client_resume: BTreeMap<Lane, u64>,
+    /// The tunnel mode every link of the group was told in its link-ready.
+    tunnel: TunnelReplay,
     grant_generation: u64,
     service_authority: ServiceAuthority,
     /// A new session's admission permit, moved to `client_permits` once it
@@ -1015,7 +1064,7 @@ impl RemoteDaemon {
             close_pending_links(Some(pending)).await;
         }
         let mut client_permit = None;
-        let (base_generation, daemon_resume) = match &existing {
+        let (base_generation, daemon_resume, tunnel) = match &existing {
             Some(connection) => {
                 if connection.closed.load(Ordering::Acquire) {
                     return Err(DaemonError::Closed);
@@ -1026,7 +1075,7 @@ impl RemoteDaemon {
                 if accepted.generation < expected {
                     return Err(DaemonError::Generation { expected, actual: accepted.generation });
                 }
-                (Some(current.generation()), current.resume_cursors())
+                (Some(current.generation()), current.resume_cursors(), current.tunnel_replay())
             }
             None => {
                 if accepted.generation != 0 {
@@ -1059,7 +1108,11 @@ impl RemoteDaemon {
                     };
                     client_permit = Some(permit);
                 }
-                (None, Lane::ALL.into_iter().map(|lane| (lane, 0)).collect())
+                (
+                    None,
+                    Lane::ALL.into_iter().map(|lane| (lane, 0)).collect(),
+                    crate::tunnel_resume::granted(accepted.tunnel_resume),
+                )
             }
         };
         // Early data is the Control lane's replay, written for this session and generation:
@@ -1083,8 +1136,15 @@ impl RemoteDaemon {
                 }
             }
         };
-        send_link_ready(&accepted.link, accepted.session, accepted.generation, daemon_resume)
-            .await?;
+        send_link_ready(
+            &accepted.link,
+            accepted.session,
+            accepted.generation,
+            daemon_resume,
+            tunnel,
+            crate::link_probe::granted(accepted.link_probe),
+        )
+        .await?;
 
         let mut state = self.state.lock().await;
         let registry_matches = match (&existing, state.clients.get(&key)) {
@@ -1112,6 +1172,7 @@ impl RemoteDaemon {
             let duplicate_lane =
                 accepted.lanes.iter().copied().find(|lane| pending.assigned.contains(lane));
             let metadata_mismatch = pending.client_resume != accepted.resume
+                || pending.tunnel != tunnel
                 || pending.grant_generation != accepted.grant.revocation_generation
                 || pending.service_authority != accepted.grant.authority;
             if metadata_mismatch || duplicate_lane.is_some() {
@@ -1138,6 +1199,7 @@ impl RemoteDaemon {
                 routes: Vec::new(),
                 assigned: BTreeSet::new(),
                 client_resume: accepted.resume.clone(),
+                tunnel,
                 grant_generation: accepted.grant.revocation_generation,
                 service_authority: accepted.grant.authority.clone(),
                 client_permit: None,
@@ -1224,7 +1286,8 @@ impl RemoteDaemon {
             }
             (connection, false)
         } else {
-            let reliable = ReliableSession::new(key.session, mux, self.limits);
+            let reliable =
+                ReliableSession::with_tunnel_replay(key.session, mux, self.limits, pending.tunnel);
             let connection = ServerConnection::new(
                 self,
                 key.clone(),
@@ -1251,7 +1314,22 @@ impl RemoteDaemon {
             };
             state.client_permits.insert(key.clone(), permit);
             state.clients.insert(key.clone(), connection.clone());
+            // A held session's device started another one: it gave the held ones up.
+            let replaced: Vec<Arc<ServerConnection>> = if self.policy.lease().is_none() {
+                state
+                    .clients
+                    .iter()
+                    .filter(|(other, _)| other.device_id == key.device_id && **other != key)
+                    .map(|(_, other)| other.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             drop(state);
+            for other in replaced {
+                let generation = other.current_generation();
+                let _ = other.close_if_disconnected_generation(Some(generation)).await;
+            }
             (connection, true)
         };
 

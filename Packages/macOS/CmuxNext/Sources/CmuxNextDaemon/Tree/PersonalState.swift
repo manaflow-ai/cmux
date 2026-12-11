@@ -18,6 +18,9 @@ public struct PersonalState: Sendable, Hashable, Decodable {
     /// Browser profile records (`browser-profiles-v1`), in order; empty on
     /// an older daemon.
     public var browserProfiles: [BrowserProfileSnapshot] = []
+    /// The cmux Cloud machine of each workspace that has one (`personal-workspace-machine-v1`),
+    /// by workspace key; empty on an older daemon.
+    public var workspaceMachines: [WorkspaceMachineRecord] = []
 
     public init(revision: UInt64 = 0, sessions: [SessionRecord] = [], profiles: [ProfileSnapshot] = [], pins: [WorkspacePin] = [],
                 groups: [WorkspaceGroupSnapshot] = [], workspaces: [PersonalWorkspace] = [], terminals: [PersonalTerminal] = []) {
@@ -34,6 +37,7 @@ public struct PersonalState: Sendable, Hashable, Decodable {
         case sessions, profiles, pins, groups, workspaces, terminals
         case revision = "personal_revision"
         case browserProfiles = "browser_profiles"
+        case workspaceMachines = "workspace_machines"
     }
 
     public init(from decoder: any Decoder) throws {
@@ -46,6 +50,7 @@ public struct PersonalState: Sendable, Hashable, Decodable {
         workspaces = try c.decodeIfPresent([PersonalWorkspace].self, forKey: .workspaces) ?? []
         terminals = try c.decodeIfPresent([PersonalTerminal].self, forKey: .terminals) ?? []
         browserProfiles = try c.decodeIfPresent([BrowserProfileSnapshot].self, forKey: .browserProfiles) ?? []
+        workspaceMachines = try c.decodeIfPresent([WorkspaceMachineRecord].self, forKey: .workspaceMachines) ?? []
     }
 }
 

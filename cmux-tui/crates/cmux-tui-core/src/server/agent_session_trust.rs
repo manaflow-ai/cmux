@@ -171,9 +171,8 @@ fn trust_tab(mux: &Mux, surface: SurfaceId, app_host: Option<&str>) -> bool {
 
 /// True when `surface` is an agent tab whose record names this store.
 pub(super) fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
-    let Some(runtime) = mux.surface(surface) else { return false };
     matches!(
-        mux.conversation_tab_of(&runtime),
+        crate::server::detached_conversations_wire::agent_record_of(mux, surface),
         Some(ConversationTabRecord::AgentSession { host, .. }) if host == store_host(mux)
     )
 }

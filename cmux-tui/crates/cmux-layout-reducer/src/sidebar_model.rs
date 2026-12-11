@@ -200,6 +200,31 @@ pub fn list_machines(listed: &[Machine], groups_by_computer: bool, shows_local: 
     out
 }
 
+/// `listMachines` in a Space whose default computer is `default`
+/// (plans/cmux-next/remote-spaces-DESIGN.md D8, S19): a row's mark says the row is not on that
+/// computer, so every other listed machine is marked (this Mac too, also when it is the only one
+/// listed) and the default's rows carry none. Without a default (a Space on this Mac),
+/// [`list_machines`] as is.
+pub fn list_machines_in_space(
+    listed: &[Machine],
+    groups_by_computer: bool,
+    shows_local: bool,
+    default: Option<&Id>,
+) -> Machines {
+    let mut out = list_machines(listed, groups_by_computer, shows_local);
+    let Some(default) = default else { return out };
+    out.marked.clear();
+    out.marked_at.clear();
+    let mut seen = BTreeSet::new();
+    for (at, m) in listed.iter().enumerate() {
+        if &m.id != default && seen.insert(&m.id) {
+            out.marked.push(m.id.clone());
+            out.marked_at.push(at);
+        }
+    }
+    out
+}
+
 /// One `sidebar_model` request.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "rule", rename_all = "camelCase")]
@@ -232,6 +257,9 @@ pub enum Request {
         groups_by_computer: bool,
         #[serde(default)]
         shows_local_machine: bool,
+        /// The active Space's computer when it is not this Mac (`list_machines_in_space`).
+        #[serde(default)]
+        default_machine: Option<Id>,
     },
     Click {
         #[serde(default)]
@@ -308,9 +336,17 @@ pub fn respond(request: Request) -> serde_json::Value {
         Request::DropClosed { selection, active, closed, successor } => {
             to_value(drop_closed(&selection, active.as_ref(), &closed, successor.as_ref()))
         }
-        Request::ListMachines { machines, groups_by_computer, shows_local_machine } => {
-            to_value(list_machines(&machines, groups_by_computer, shows_local_machine))
-        }
+        Request::ListMachines {
+            machines,
+            groups_by_computer,
+            shows_local_machine,
+            default_machine,
+        } => to_value(list_machines_in_space(
+            &machines,
+            groups_by_computer,
+            shows_local_machine,
+            default_machine.as_ref(),
+        )),
         Request::Click { state, id } => to_value(click(&state, &id)),
         Request::ToggleSelection { state, id, listed, drawn } => {
             to_value(toggle_selection(&state, &id, &listed, &drawn))

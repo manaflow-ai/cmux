@@ -13,7 +13,7 @@ extension ServerReachService {
     /// API Worker call, dials with the bundled cmux-tui.
     static func app(services: AppServices) -> ServerReachService {
         let feed = services.feed, auth = services.cloud.auth
-        let binary = try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)
+        let binary = try? DaemonLauncher.bundledBinary()
         // The bundle's own CLI (or the source-built one `CMUX_NEXT_TUI_BIN` names), never one found on PATH.
         let bundled: URL? = services.bundledCLI.candidate
         let cli = bundled.flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }

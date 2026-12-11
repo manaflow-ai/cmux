@@ -639,9 +639,11 @@ impl Mux {
                     None,
                     false,
                     None,
-                    // A detach that closed a workspace took the full projection.
                     projection.restates_all,
                 )?;
+                if !commit.resource.replayed {
+                    registry.mark_workspaces_whole(commit.resource.revision, &projection.restated);
+                }
                 (commit.resource.revision, commit.workspace_revision)
             }
             None => {

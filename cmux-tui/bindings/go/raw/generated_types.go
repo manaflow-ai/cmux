@@ -15479,7 +15479,7 @@ type Tab struct {
 	ProgramStatus Presence[ShownProgramStatus] `json:"-"`
 	// How the tab relaunches after a restart.
 	Relaunch Presence[JSONValue] `json:"-"`
-	// A remote terminal tab's record.
+	// A remote-object tab's record (remote-terminal-tabs-v1): session_id, session_name, kind (terminal or conversation, remote-object-tabs-v1) and id; a terminal's also terminal_id. A conversation reference is a tab of kind conversation with this record and no conversation record.
 	Remote                          *JSONValue             `json:"remote,omitempty"`
 	ShortID                         *string                `json:"short_id,omitempty"`
 	Size                            RequiredNullable[Size] `json:"-"`
@@ -20333,6 +20333,45 @@ func (value *WorkspaceGroup) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Name = *fields.Name
 	*value = WorkspaceGroup(decoded)
+	return nil
+}
+
+type WorkspaceMachineStep string
+
+const (
+	WorkspaceMachineStepClaim   WorkspaceMachineStep = "claim"
+	WorkspaceMachineStepRunning WorkspaceMachineStep = "running"
+	WorkspaceMachineStepPause   WorkspaceMachineStep = "pause"
+	WorkspaceMachineStepResume  WorkspaceMachineStep = "resume"
+	WorkspaceMachineStepDelete  WorkspaceMachineStep = "delete"
+)
+
+func (value WorkspaceMachineStep) valid() bool {
+	switch value {
+	case WorkspaceMachineStepClaim, WorkspaceMachineStepRunning, WorkspaceMachineStepPause, WorkspaceMachineStepResume, WorkspaceMachineStepDelete:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value WorkspaceMachineStep) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "WorkspaceMachineStep", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *WorkspaceMachineStep) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := WorkspaceMachineStep(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "WorkspaceMachineStep", decoded)
+	}
+	*value = candidate
 	return nil
 }
 

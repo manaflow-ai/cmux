@@ -662,14 +662,25 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
     /// session, so the next send (a person's action) may start again; nothing retries by itself.
     private func startChat(_ id: String?, _ params: [String: Any]) {
         let acpmux = (params["_meta"] as? [String: Any])?["acpmux"] as? [String: Any]
-        guard let start, acpmux?["adopt"] == nil, state.withLock({ state -> Bool in
-            guard !state.closed, state.client == nil, !state.starting else { return false }
+        // Why a start is refused (nil: it runs), for the log line that a chat stuck in "starting" leaves.
+        let refused: String? = start == nil ? "no-start" : acpmux?["adopt"] != nil ? "adopt" : state.withLock { state -> String? in
+            if state.closed { return "closed" }
+            if state.client != nil { return "has-session" }
+            if state.starting { return "already-starting" }
             state.starting = true
-            return true
-        }) else { return refuse(id, "session/new") }
+            return nil
+        }
+        guard let start, refused == nil else {
+            Self.logger.notice("remote chat start refused reason=\(refused ?? "", privacy: .public)")
+            return refuse(id, "session/new")
+        }
         let cwd = (params["cwd"] as? String).flatMap { $0.hasPrefix("/") ? $0 : nil }
         let harness = (acpmux?["harness"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let model = (acpmux?["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // One line when a start begins and one when it ends, with its time: a chat that stays in "starting" shows
+        // whether its page sent the start and whether the other machine answered it. No folder, prompt or model.
+        Self.logger.notice("remote chat start began harness=\(harness ?? "default", privacy: .private(mask: .hash))")
+        let began = ContinuousClock.now
         // task-owner: the one start of this wire's chat; its reply ends it
         Task { [weak self] in
             do {
@@ -681,12 +692,14 @@ public nonisolated final class RemoteAcpmuxWire: AcpmuxPaneWire {
                     (state.client, state.session, state.surface) = (client, session, surface)
                     return true
                 }
+                Self.logger.notice("remote chat start answered session=\(session, privacy: .public) open=\(open) after=\(String(describing: began.duration(to: .now)), privacy: .public)")
                 // The page reconnects with a new wire, which finds the started chat.
                 guard open else { await client.close(); return }
                 reply(id, ["sessionId": session])
             } catch {
                 self?.state.withLock { $0.starting = false }
                 let refused = error as? AgentSessionRemoteError
+                Self.logger.notice("remote chat start failed code=\(refused?.code ?? "other", privacy: .public) after=\(String(describing: began.duration(to: .now)), privacy: .public)")
                 // An untrusted folder is the page's folder trust question (`trust.pending` and the
                 // folder, as acpmux's own gate names it), answered here when the wire can.
                 // A refusal's typed facts (an agent not signed in: its `reason` and `errorKind`) go

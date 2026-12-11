@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextPages
@@ -74,7 +74,7 @@ enum TerminalLinkOpenControl {
                     guard let launch = decision.target.launch(for: url), let app = LinkMenu.application(named: launch.app) else {
                         throw ControlError(code: "not_found", message: "terminal.linkOpener names an app that is not installed")
                     }
-                    open(url, launch: launch, app: app)
+                    LinkRouter.shared.open(url, launch: launch, app: app)
                     reply["opened_in"] = .string(app.deletingPathExtension().lastPathComponent)
                 case .command(let command):
                     reply["command"] = .string(command)
@@ -82,22 +82,5 @@ enum TerminalLinkOpenControl {
                 return .value(.object(reply))
             },
         ]
-    }
-
-    /// Opens `url` with `app`: a plain open, or a launch with the profile arguments, which carry the URL.
-    private static func open(_ url: URL, launch: TerminalLinkOpenerLaunch, app: URL) {
-        guard !launch.arguments.isEmpty else {
-            LinkRouter.shared.open(url, withApplicationAt: app)
-            return
-        }
-        LinkRouter.shared.record("app:\(app.deletingPathExtension().lastPathComponent):\(launch.arguments.joined(separator: " "))")
-        #if DEBUG
-        if LinkRouter.shared.recordsExternalOpens { return }
-        #endif
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.arguments = launch.arguments
-        configuration.createsNewApplicationInstance = launch.newInstance
-        configuration.activates = true
-        NSWorkspace.shared.openApplicationInBackground(at: app, configuration: configuration)
     }
 }

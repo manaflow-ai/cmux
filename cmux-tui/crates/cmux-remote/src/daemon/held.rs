@@ -1,5 +1,5 @@
 //! Held sessions: a session whose client went away (a network cut, a sleep) is held for the
-//! resume lease, so the client resumes it with nothing lost: its replay, its streams and its
+//! resume lease (or with no lease, until it comes back), so the client resumes it with nothing lost: its replay, its streams and its
 //! forwards. The lease is long ([`super::DEFAULT_RESUME_LEASE`]): a cut of hours still resumes,
 //! and a client that relinks after a longer one costs one ssh login (`ssh_control::redial`).
 //!
@@ -23,7 +23,7 @@ use super::{RemoteDaemon, ServerConnection};
 pub const MAX_HELD_SESSIONS: usize = 8;
 
 impl ServerConnection {
-    /// When this session's lease ends and the generation it lost, while it is held, a client
+    /// When this session became held and the generation it lost, while it is held, a client
     /// resuming it or not. Read from the diagnostics, which every change of the lease writes
     /// under the lifecycle lock, so a session whose lifecycle is busy (a resume holds it across
     /// the replay) still counts: the limit is hard. While held, the diagnostics' generation is
@@ -36,7 +36,7 @@ impl ServerConnection {
         }
         let diagnostics =
             self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Some((diagnostics.resume_deadline?, diagnostics.generation))
+        Some((diagnostics.held_since?, diagnostics.generation))
     }
 }
 
@@ -63,18 +63,18 @@ impl RemoteDaemon {
         let mut count = 0_usize;
         let mut held = Vec::new();
         for connection in self.connections().await {
-            if let Some((deadline, generation)) = connection.held() {
+            if let Some((since, generation)) = connection.held() {
                 count += 1;
                 if !self.registering(&connection).await {
-                    held.push((deadline, generation, connection));
+                    held.push((since, generation, connection));
                 }
             }
         }
         if count <= keep {
             return 0;
         }
-        // Every lease is as long, so the earliest deadline is the session held longest.
-        held.sort_by_key(|(deadline, _, _)| *deadline);
+        // The session held longest goes first (with no lease there is no deadline to sort by).
+        held.sort_by_key(|(since, _, _)| *since);
         let over = count - keep;
         let mut ended = 0;
         for (_, generation, connection) in held {

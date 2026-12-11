@@ -223,7 +223,8 @@ pub(super) fn run_remote_sidecar(args: &[String]) -> anyhow::Result<()> {
             carrier_grant_config: None,
             iroh: false,
             advertised_routes: Vec::new(),
-            resume_lease: cmux_remote::daemon::DEFAULT_RESUME_LEASE,
+            // Held, not timed: a link back after days resumes the same session.
+            resume_lease: cmux_remote::daemon::DaemonSessionPolicy::held().resume_lease,
             replaceable_sidecar: true,
             local_sockets: Vec::new(),
         },
@@ -302,6 +303,8 @@ pub(super) fn ensure_daemon(
             .with_context(|| format!("could not open daemon log {}", log_path.display()))?;
         let mut mux_owner = Command::new(&executable);
         log_under_state_root(&mut mux_owner, state_root);
+        // Its terminals' programs open web pages through the person's app.
+        mux_owner.env(crate::own_build_helpers::host_url_open::MARKER_ENV, "1");
         mux_owner
             .args(mux_owner_args(session, &mux_socket, mux_socket_is_derived, state_root))
             .stdin(Stdio::null())

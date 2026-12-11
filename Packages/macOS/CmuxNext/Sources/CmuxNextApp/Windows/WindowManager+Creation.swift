@@ -89,8 +89,8 @@ extension WindowManager {
     /// The launch window took its saved window's id (`adoptLaunchWindow`): what was asked for under the old id goes with it.
     func launchWindowAdopted(from old: String, as new: String) {
         guard old != new else { return }
-        registry.closeSelection.renamed(window: old, to: new)
-        for (id, window) in claims.pending where window == old { claims.pending[id] = new }
+        registry.closeSelection.renamed(window: old, to: new); services.remoteSpaces.coordinator.firstWorkspaces.windowRenamed(from: old, to: new)
+        claims.pending = claims.pending.mapValues { $0 == old ? new : $0 } // one write: the records moved first never read a claim half renamed
         for (id, placement) in pendingPlacements where placement.window == old { pendingPlacements[id]?.window = new }
         if let frame = pendingFrames.removeValue(forKey: old) { pendingFrames[new] = frame }
         if behindWindows.remove(old) != nil { behindWindows.insert(new) }

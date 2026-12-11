@@ -22,6 +22,10 @@ use sha2::{Digest as _, Sha256};
 
 use crate::agent_hook_install;
 
+/// An SSH host's pane `BROWSER` (Remote Spaces S10).
+#[path = "host_url_open.rs"]
+pub(crate) mod host_url_open;
+
 /// File name of the standalone hook helper an install ships beside its CLI.
 const HOOK_HELPER: &str = "cmux-tui-hook";
 
@@ -285,6 +289,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 /// could not be written leaves its part of the pane environment alone.
 pub(crate) fn configure_pane(options: &mut cmux_tui_core::SurfaceOptions) {
     let Ok(executable) = crate::claude_wrapper::current_executable() else { return };
+    host_url_open::configure_pane(options, &executable, build_dir(&executable));
     if let Some(cli) = own_cli(&executable).and_then(|cli| cli.into_os_string().into_string().ok())
     {
         options.extra_env.push((CLI_ENV.into(), cli));

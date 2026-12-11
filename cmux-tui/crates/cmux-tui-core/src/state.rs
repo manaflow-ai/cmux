@@ -65,6 +65,7 @@ pub(crate) mod conversation_tabs_store;
 pub(crate) mod created_by;
 #[cfg(test)]
 mod created_by_tests;
+pub(crate) mod detached_conversations;
 pub(crate) mod ephemeral_moves;
 #[cfg(test)]
 mod ephemeral_moves_tests;
