@@ -1,11 +1,13 @@
 //! The C ABI of the keyboard resize rules (`cmux_shown_resize_*`): every corpus case answers through the C calls as
 //! the Swift rules did (`cmux-layout-reducer/tests/data/shown_resize_corpus.txt`), the structs have the header's sizes,
-//! and a null pointer writes nothing.
+//! a trade with the gap at the strip's ends given apart answers as the rule does, and a null pointer writes nothing.
 
+use cmux_layout_reducer::shown_resize::{self, TradeInput};
 use cmux_layout_reducer_ffi::shown_resize::{
     CmuxShownResizeBounds, CmuxShownResizeDock, CmuxShownResizeRows, CmuxShownResizeTrade,
     CmuxShownResizeTradeAnswer, cmux_shown_resize_column_width, cmux_shown_resize_dock_width,
     cmux_shown_resize_ratio, cmux_shown_resize_row_heights, cmux_shown_resize_trade,
+    cmux_shown_resize_trade_with_outer_gap,
 };
 use cmux_layout_reducer_ffi::{ERR_NULL, OK};
 use std::ptr;
@@ -31,6 +33,17 @@ impl<'a> Fields<'a> {
 
 fn hex(value: f64) -> String {
     format!("{:x}", value.to_bits())
+}
+
+fn bits(answer: CmuxShownResizeTradeAnswer) -> [u64; 5] {
+    [
+        answer.move_points,
+        answer.first_left,
+        answer.first_right,
+        answer.second_left,
+        answer.second_right,
+    ]
+    .map(f64::to_bits)
 }
 
 fn bounds(code: i32, out: CmuxShownResizeBounds) -> String {
@@ -113,7 +126,14 @@ fn answer(kind: &str, f: &mut Fields<'_>) -> String {
             input.uncovered_max_x = f.float();
             input.strip_min_x = f.float();
             let mut out = CmuxShownResizeTradeAnswer::default();
-            match unsafe { cmux_shown_resize_trade(&input, &mut out) } {
+            let code = unsafe { cmux_shown_resize_trade(&input, &mut out) };
+            // The corpus was recorded on strips with their columns' gap at their ends too: that
+            // gap, given apart, answers the same to the bit.
+            let mut same = CmuxShownResizeTradeAnswer::default();
+            let same_code =
+                unsafe { cmux_shown_resize_trade_with_outer_gap(&input, input.gap, &mut same) };
+            assert_eq!((same_code, bits(same)), (code, bits(out)));
+            match code {
                 1 => [
                     out.move_points,
                     out.first_left,
@@ -170,6 +190,70 @@ fn shown_resize_c_calls_answer_the_corpus_as_the_swift_rules_did() {
 }
 
 #[test]
+fn shown_resize_trade_counts_the_gap_at_the_strips_ends() {
+    // The Shell style at 1200 pt: two half columns of 597.5 pt, 5 pt between them and none at
+    // the strip's ends.
+    let input = CmuxShownResizeTrade {
+        strip_width: 1200.0,
+        gap: 5.0,
+        scale: 2.0,
+        delta: 0.05,
+        left_min_x: 0.0,
+        left_max_x: 597.5,
+        left_width: 597.5,
+        right_min_x: 602.5,
+        right_max_x: 1200.0,
+        right_width: 597.5,
+        left_minimum_width: 200.0,
+        right_minimum_width: 200.0,
+        left_fraction: 0.5,
+        right_fraction: 0.5,
+        uncovered_max_x: 1200.0,
+        is_columns: 1,
+        ..CmuxShownResizeTrade::default()
+    };
+    let rule = |outer_gap: f64| {
+        shown_resize::trade(&TradeInput {
+            is_columns: true,
+            strip_width: input.strip_width,
+            gap: input.gap,
+            outer_gap,
+            scale: input.scale,
+            delta: input.delta,
+            left_min_x: input.left_min_x,
+            left_max_x: input.left_max_x,
+            left_width: input.left_width,
+            right_min_x: input.right_min_x,
+            right_max_x: input.right_max_x,
+            right_width: input.right_width,
+            left_minimum_width: input.left_minimum_width,
+            right_minimum_width: input.right_minimum_width,
+            left_fraction: input.left_fraction,
+            right_fraction: input.right_fraction,
+            strip_offset: None,
+            uncovered_min_x: input.uncovered_min_x,
+            uncovered_max_x: input.uncovered_max_x,
+            strip_min_x: input.strip_min_x,
+        })
+        .map(|answer| CmuxShownResizeTradeAnswer {
+            move_points: answer.move_points,
+            first_left: answer.first.0,
+            first_right: answer.first.1,
+            second_left: answer.second.0,
+            second_right: answer.second.1,
+        })
+        .expect("a press right")
+    };
+    let mut ends = CmuxShownResizeTradeAnswer::default();
+    let mut none = CmuxShownResizeTradeAnswer::default();
+    assert_eq!(unsafe { cmux_shown_resize_trade(&input, &mut ends) }, 1);
+    assert_eq!(unsafe { cmux_shown_resize_trade_with_outer_gap(&input, 0.0, &mut none) }, 1);
+    assert_eq!((ends, none), (rule(input.gap), rule(0.0)));
+    // The two strips place a share by different units, so the same press keeps different shares.
+    assert_ne!(ends, none);
+}
+
+#[test]
 fn shown_resize_structs_have_the_header_layout() {
     use std::mem::{align_of, size_of};
     assert_eq!((size_of::<CmuxShownResizeBounds>(), align_of::<CmuxShownResizeBounds>()), (16, 8));
@@ -199,6 +283,10 @@ fn shown_resize_null_pointers_write_nothing() {
     );
     assert_eq!(out, before);
     assert_eq!(unsafe { cmux_shown_resize_trade(ptr::null(), ptr::null_mut()) }, ERR_NULL);
+    assert_eq!(
+        unsafe { cmux_shown_resize_trade_with_outer_gap(ptr::null(), 0.0, ptr::null_mut()) },
+        ERR_NULL
+    );
     let heights = [500_i64, 500];
     let rows = CmuxShownResizeRows {
         heights: heights.as_ptr(),

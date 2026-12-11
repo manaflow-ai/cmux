@@ -62,21 +62,88 @@ class ReadsSelectTests(unittest.TestCase):
                      "tests/test_one.py": 'P = ROOT / ".github" / "workflows" / "a.yml"\n'})
         self.assertNotIn("tests/test_one.py", selected(root, ".github/workflows/b.yml"))
 
+    def test_a_folder_named_only_in_an_assertion_is_expected_output_not_a_read(self) -> None:
+        """The pre-push gate test asserts its refusal names "plans/cmux-next/sidebar-owner/" and lists an unrelated
+        folder elsewhere; that selected its 193 git fixture cases for every sidebar look entry, past the step's 900 s
+        (#74905, #76285). A folder it lists, or a file it names in an assertion, still selects it."""
+        root = tree({"plans/owner/2026-entry.md": "x", "docs/listed/a.md": "x", "docs/named.md": "x",
+                     "tests/test_gate.py": 'TOOLS = sorted(Path("tools").iterdir())\n'
+                     'def test(self):\n    self.assertIn("plans/owner/", out)\n'
+                     '    self.assertIn("docs/named.md", out)\n'
+                     'LISTED = sorted((ROOT / "docs" / "listed").glob("*.md"))\n'})
+        self.assertNotIn("tests/test_gate.py", selected(root, "plans/owner/2026-entry.md"))
+        self.assertIn("tests/test_gate.py", selected(root, "docs/listed/a.md"))
+        self.assertIn("tests/test_gate.py", selected(root, "docs/named.md"))
+        self.assertNotIn("tests/test_cmux_next_prepush_gate.py",
+                         selected(ROOT, "plans/cmux-next/sidebar-owner/2026-12-04-selection-clear-of-covers.md"))
+
     def test_the_two_base_reds(self) -> None:
         got = selected(ROOT, ".github/workflows/ci-web.yml", "docs/privacy.md")
         self.assertIn("tests/test_ci_step_table.py", got)
         self.assertIn("tests/test_egress_gate.py", got)
 
     def test_the_step_inputs_are_exactly_the_derived_reads(self) -> None:
+        """The table builds the step's `inputs_from` as it loads (ci_steps.BUILT_INPUTS): its inputs are its own plus
+        exactly what the tests read, with no committed copy to drift."""
+        import ci_steps
         import python_tests_reading_changes as step
-        self.assertEqual((ROOT / step.INPUTS).read_text(), step.render(),
-                         "ci/test-reads.txt drifted from what the tests read: python3 scripts/ci/python_tests_reading_changes.py --write")
+        table = ci_steps.load()
+        names = [name for name, s in table.steps.items()
+                 if name == "python-tests-reading-changes" or name.startswith("python-tests-reading-changes-")]
+        self.assertTrue(names, "no python-tests-reading-changes step in the table")
+        derived = tuple(step.derived_inputs())
+        for name in names:
+            with self.subTest(step=name):
+                self.assertEqual(table.steps[name].inputs_from, step.INPUTS)
+                self.assertEqual(table.steps[name].inputs, tuple(ci_steps.own_inputs(name)) + derived)
+
+    def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
+        """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
+        refused the pull request until someone ran --write by hand (cmux#78782, cmux#78641)."""
+        import python_tests_reading_changes as step
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
+                                 capture_output=True, text=True, check=True).stdout
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
+        readers = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if step.INPUTS in p.read_text())
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
 
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps
         table = ci_steps.load()
         got = ci_steps.route(table, ["docs/privacy.md", ".github/workflows/ci-web.yml"], pr_scope=True)
         self.assertIn("python-tests-reading-changes", got["linux"])
+
+
+class BasePushSelectionTests(unittest.TestCase):
+    """A base push whose since-green paths select more tests than fit the step runs its own merge's readers, so the
+    base has a verdict on them (run 47606704451 selected about 800, ran past 900 s and reported 4)."""
+
+    def setUp(self) -> None:
+        import python_tests_reading_changes as step
+        self.step = step
+        self.many = [{"path": f"tests/test_{i}.py"} for i in range(step.CAP + 1)]
+
+    def test_a_push_past_the_cap_takes_its_own_merge(self) -> None:
+        own = [".github/workflows/ci.yml"]
+        self.assertEqual(self.step.base_push_files("push", ["a"] * 900, self.many, own), own)
+
+    def test_a_pull_request_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("pull_request", ["a"], self.many, ["b"]))
+
+    def test_a_push_within_the_cap_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("push", ["a"], self.many[:self.step.CAP], ["b"]))
+
+    def test_a_push_with_no_merge_diff_keeps_its_paths(self) -> None:
+        self.assertIsNone(self.step.base_push_files("push", ["a"], self.many, []))
+
+    def test_a_workflow_merge_selects_the_workflow_readers_within_the_cap(self) -> None:
+        # The merge that touches one workflow runs its readers on the base, and they fit the step.
+        got = selected(ROOT, ".github/workflows/cloud-selftest.yml")
+        self.assertIn("tests/test_ci_api_call_log_bootstrap.py", got)
+        lane = {t["path"] for t in self.step.select([".github/workflows/cloud-selftest.yml"])}
+        self.assertLessEqual(len(lane), self.step.CAP)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxMobileTerminal
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -33,42 +34,28 @@ struct ScreenTitle: ToolbarContent {
     }
 }
 
-struct HomeScreen: View {
+/// The first tab: the conversation with the main Chief, the tab's root (``ChiefHome``).
+struct ChiefScreen: View {
+    /// The tab's glyph. The tab bar draws its fill, the Mac's Chief panel's `bubble.left.fill`.
+    static let tabSymbol = "bubble.left"
     let shell: ShellModel
 
     var body: some View {
         @Bindable var shell = shell
-        NavigationStack(path: $shell.homePath) {
-            ConversationsHome(store: shell.store, macFilter: shell.macFilter,
-                              reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
-                              selectMac: shell.live.map { live in { live.select(macID: $0) } },
-                              inviteToTeam: { email in
-                                  guard let team = shell.store.activeTeam else { return }
-                                  shell.sendInvite(email: email, to: team)
-                              }, open: { route in
-                if let chief = route.chiefRoute {
-                    shell.homePath.append(chief)
-                } else if case let .agent(destination) = route {
-                    shell.homePath.append(destination)
-                } else if case let .mac(conversation) = route {
-                    shell.homePath.append(conversation)
-                } else if case let .cloud(conversation) = route, CloudGate.enabled {
-                    shell.homePath.append(conversation)
-                }
-            }) {
-                SidebarToolbarItem(sidebar: shell.sidebar)
-                // Cloud chats: none on the iPhone for now (CloudGate).
-                if CloudGate.enabled {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Cloud chats", systemImage: "cloud") {
-                            shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil)
-                        }
-                    }
-                }
-            }
-            .agentChatDestinations()
-            // Home's own bar, back after a page that hides it (Chief's conversation), however it opened.
-            .navigationBarOwned(.visible)
+        NavigationStack(path: $shell.chiefPath) {
+            ChiefHome(store: shell.store, macFilter: shell.macFilter,
+                      reconnect: shell.live.map { live in { macID in await live.reconnectFeed(macID: macID) } },
+                      selectMac: shell.live.map { live in { live.select(macID: $0) } },
+                      inviteToTeam: { email in
+                          guard let team = shell.store.activeTeam else { return }
+                          shell.sendInvite(email: email, to: team)
+                      },
+                      // The app's connection toast, as Workspaces shows it ("Reconnecting…", "Offline", pairing).
+                      linkNotice: { shell.banner.map { PageNotice($0, action: shell.bannerHasAction ? { shell.bannerAction() } : nil) } },
+                      openTeams: { shell.sidebar.open() },
+                      openSetUp: { shell.navigate([.tab(.workspaces), .workspaces([], rebuild: false)]) },
+                      open: { shell.openInChief($0) })
+                .agentChatDestinations()
         }
     }
 }
@@ -79,7 +66,7 @@ struct HomeScreen: View {
 ///   in Split View): the list is the root of a stack and a workspace is pushed over it, full
 ///   screen, the tab bar hidden.
 /// - `wide` layout (regular width and height: iPhone Duo's inner display): a split view, the list
-///   in a sidebar beside the open workspace as on the Mac. The tab bar (Home with Chief,
+///   in a sidebar beside the open workspace as on the Mac. The tab bar (Chief,
 ///   Workspaces, Settings) stays, in the display's side bar; the page's Back is the sidebar
 ///   toggle (``WorkspaceSplitDetail``). A split view, not a custom pair of columns: the system
 ///   evens its columns when the device folds, so nothing sits on the hinge, and in portrait
@@ -137,8 +124,6 @@ struct WorkspacesScreen: View {
             split
         } else {
             stack
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
-                               started: { shell.startedTask($0) })
         }
     }
 
@@ -194,6 +179,7 @@ struct WorkspacesScreen: View {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -211,9 +197,7 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
-                // The list is always the split's root: New Task stays with it.
-                .newTaskButton(creator: shell.creator, store: shell.store, atRoot: true,
-                               started: { shell.startedTask($0) })
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         } detail: {
             if let open {
                 NavigationStack {
@@ -250,6 +234,12 @@ struct WorkspacesScreen: View {
     /// read again.
     private var banner: ConnectionBannerState? {
         closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
+    /// The Workspaces toast on the session timeline: `banner_shown` with which one (a fixed word, never its
+    /// text) and why, `banner_hidden` with how long it was up.
+    static func bannerOnTimeline(_ kind: String?) {
+        SessionTimeline.shared.setShown("banner", state: kind.map(TimelineWord.id))
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.

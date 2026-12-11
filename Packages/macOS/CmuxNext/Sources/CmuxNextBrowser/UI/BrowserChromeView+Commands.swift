@@ -13,10 +13,10 @@ extension BrowserChromeView {
         case .findInPage: showFindBar()
         case .findNext: if let shown = shownFindBar { shown.findNext() } else { showFindBar() }
         case .findPrevious: if let shown = shownFindBar { shown.findPrevious() } else { showFindBar() }
-        case .reload: tab.reload()
+        case .reload: addressBar.revert(); tab.reload()
         case .stop: tab.stop()
-        case .goBack: tab.goBack()
-        case .goForward: tab.goForward()
+        case .goBack: addressBar.revert(); tab.goBack()
+        case .goForward: addressBar.revert(); tab.goForward()
         case .zoomIn: tab.zoomIn(); siteZoom.userDidZoom()
         case .zoomOut: tab.zoomOut(); siteZoom.userDidZoom()
         case .resetZoom: tab.resetZoom(); siteZoom.userDidZoom()

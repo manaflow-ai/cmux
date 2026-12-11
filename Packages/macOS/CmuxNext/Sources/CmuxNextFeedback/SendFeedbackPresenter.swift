@@ -9,9 +9,12 @@ public final class SendFeedbackPresenter {
     /// The composer on screen, if any.
     public private(set) weak var shown: SendFeedbackView?
     private let window: @MainActor () -> NSWindow?
+    private let defaultEmail: @MainActor () -> String?
 
-    public init(window: @escaping @MainActor () -> NSWindow?) {
+    public init(window: @escaping @MainActor () -> NSWindow?,
+                defaultEmail: @escaping @MainActor () -> String? = { nil }) {
         self.window = window
+        self.defaultEmail = defaultEmail
     }
 
     /// `sendFeedback`'s effect: shows the composer on this turn.
@@ -29,7 +32,7 @@ public final class SendFeedbackPresenter {
             return
         }
         let host = window().map(WindowOverlayHost.host(for:)) ?? WindowOverlayHost.appHost()
-        let view = SendFeedbackView()
+        let view = SendFeedbackView(defaultEmail: defaultEmail())
         let handle = host.present(view, options: .dialog())
         view.onClose = { [weak handle] in handle?.dismiss() }
         handle.onDismiss = { [weak self] in self?.shown = nil }

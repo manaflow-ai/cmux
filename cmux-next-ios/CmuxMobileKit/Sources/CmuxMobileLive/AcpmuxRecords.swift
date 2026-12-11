@@ -98,7 +98,7 @@ struct AcpmuxRecords {
     }
 
     /// A background command's end that acpmux sends its chat (hub/bg_notify.rs `PROMPT_PREFIX`).
-    static let backgroundEndPrefix = "bg-done-"
+    static let backgroundEndPrefix = AgentBackgroundEnd.promptPrefix
 
     /// Whether `promptID` is a background command's end, never a prompt of the person's.
     static func isBackgroundEnd(_ promptID: String) -> Bool { promptID.hasPrefix(backgroundEndPrefix) }
@@ -160,8 +160,14 @@ struct AcpmuxRecords {
             }
             events.append(.userMessage(text: AgentVideo.withoutFrameText(msg["text"]?.stringValue ?? "", imageNames: imageNames), promptId: msg["promptId"]?.stringValue ?? turnID,
                                  turnId: turnID, attachments: images + videos, at: at))
-            if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
-                                                  client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
+            // A background command's end that acpmux brought the agent runs as the agent's own turn:
+            // the Mac's one line, "Background task finished: <task>", not acpmux's notice as a card
+            // (direct.ts `bgDoneNotice`; Aziz, 2026-12-06). A message steered in is never one.
+            if msg["steer"] != .bool(true),
+               let end = AgentBackgroundEnd.parse(promptID: msg["promptId"]?.stringValue, provenance: msg["_meta"]?["provenance"]) {
+                events.append(.backgroundEnd(turnId: turnID, end: end))
+            } else if let incoming = AgentIncoming.parse(text: msg["text"]?.stringValue ?? "", provenance: msg["_meta"]?["provenance"],
+                                                         client: msg["client"]?.stringValue, fromHarness: msg["fromHarness"]?.stringValue) {
                 events.append(.promptFrom(turnId: turnID, incoming: incoming))
             }
             return events
@@ -235,7 +241,8 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at,
+                                stopCause: msg["stopCause"]?.stringValue ?? (msg["detail"]?.stringValue == "stalled" ? "stalled" : nil))]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []

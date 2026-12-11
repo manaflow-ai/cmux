@@ -1,8 +1,8 @@
 import XCTest
 
 /// The Feed is hidden (`FeedGate`) unless a DEV build's `features.feed` switch is on; Release builds
-/// ignore the switch and always hide it. With it hidden the tab bar is Home, Workspaces, Settings,
-/// with no gap; a launch or a saved tab on the Feed opens Home. With the switch on everything is as
+/// ignore the switch and always hide it. With it hidden the tab bar is Chief, Workspaces, Settings,
+/// with no gap; a launch or a saved tab on the Feed opens Chief. With the switch on everything is as
 /// before. Each case is captured in light and in dark (attachments `<case>-<off|on>-<light|dark>`).
 /// A tapped notification's route is covered by `FeedDevOnlyTests` (every target and route kind): a
 /// mock sign-in publishes no push account, so a routable push in this rig is withheld as another
@@ -21,12 +21,12 @@ final class FeedHiddenUITests: XCTestCase {
 
     @MainActor
     private func tabBar(on: Bool, _ appearance: XCUIDevice.Appearance) throws {
-        let app = launch(switchOn: on, appearance: appearance, arguments: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"])
+        let app = launch(switchOn: on, appearance: appearance, arguments: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"])
         let bar = app.tabBars.firstMatch
         XCTAssertTrue(bar.waitForExistence(timeout: 30), "the shell's tab bar shows")
         sleep(2)
         attach(app, "tabbar-\(Self.name(on, appearance))")
-        let titles = on ? ["Home", "Workspaces", "Feed", "Settings"] : ["Home", "Workspaces", "Settings"]
+        let titles = on ? ["Chief", "Workspaces", "Feed", "Settings"] : ["Chief", "Workspaces", "Settings"]
         XCTAssertEqual(bar.buttons["Feed"].exists, on, "the Feed tab shows only with the switch on")
         // The intended order, left to right, and nothing else in the bar.
         let xs = titles.map { bar.buttons[$0].frame.midX }
@@ -39,29 +39,33 @@ final class FeedHiddenUITests: XCTestCase {
 
     // MARK: A launch or a saved tab on the Feed
 
-    @MainActor func testLaunchTabFeedOpensHomeLight() throws { try launchOnFeed(.light) }
-    @MainActor func testLaunchTabFeedOpensHomeDark() throws { try launchOnFeed(.dark) }
+    @MainActor func testLaunchTabFeedOpensChiefLight() throws { try launchOnFeed(.light) }
+    @MainActor func testLaunchTabFeedOpensChiefDark() throws { try launchOnFeed(.dark) }
 
-    /// `-cmux-mobile-tab feed` (a requested Feed) with the Feed hidden: Home.
+    /// `-cmux-mobile-tab feed` (a requested Feed) with the Feed hidden: Chief.
     @MainActor
     private func launchOnFeed(_ appearance: XCUIDevice.Appearance) throws {
         let app = launch(switchOn: false, appearance: appearance, arguments: ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"])
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30))
         sleep(2)
         attach(app, "launch-tab-feed-\(Self.name(false, appearance))")
-        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "Home, the first tab")
+        XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "Chief, the first tab")
         XCTAssertFalse(app.navigationBars["Feed"].exists)
     }
 
-    @MainActor func testSavedFeedTabOpensHomeLight() throws { try savedFeedTab(.light) }
-    @MainActor func testSavedFeedTabOpensHomeDark() throws { try savedFeedTab(.dark) }
+    @MainActor func testSavedFeedTabOpensChiefLight() throws { try savedFeedTab(.light) }
+    @MainActor func testSavedFeedTabOpensChiefDark() throws { try savedFeedTab(.dark) }
 
     /// Left on the Feed with the switch on (as a TestFlight build that had the Feed left it), then
-    /// relaunched with it hidden and the launch restore on: Home, never a blank screen.
+    /// relaunched with it hidden and the launch restore on: Chief, never a blank screen.
     @MainActor
     private func savedFeedTab(_ appearance: XCUIDevice.Appearance) throws {
         let first = launch(switchOn: true, appearance: appearance, arguments: ["-cmux-mobile-tab", "feed"])
         XCTAssertTrue(first.tabBars.firstMatch.waitForExistence(timeout: 30))
+        // A launch tab is not saved (only a move is): go to the Feed as a person does, so the saved
+        // place is the Feed and not what an earlier test on this simulator left (a workspace).
+        first.tabBars.buttons["Workspaces"].tap()
+        first.tabBars.buttons["Feed"].tap()
         XCTAssertTrue(first.tabBars.buttons["Feed"].isSelected, "on the Feed before the relaunch")
         sleep(2)
         attach(first, "saved-feed-before-\(Self.name(true, appearance))")
@@ -70,7 +74,7 @@ final class FeedHiddenUITests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30))
         sleep(3)
         attach(app, "saved-feed-after-\(Self.name(false, appearance))")
-        XCTAssertTrue(app.tabBars.buttons["Home"].isSelected, "the saved Feed tab opens Home")
+        XCTAssertTrue(app.tabBars.buttons["Chief"].isSelected, "the saved Feed tab opens Chief")
         XCTAssertFalse(app.tabBars.buttons["Feed"].exists)
     }
 
