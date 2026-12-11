@@ -104,6 +104,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// `sidebar.workspacesAsTabs`, one line per workspace and Cmd-Shift-[ / ] step workspaces. On by
     /// default (Leo 2026-10-27: "what we want is that this is not the default" about showing every
     /// tab and pane directly under each workspace).
+    /// Settings > Sidebar > Sidebar Layout exposes the same toggle for restoring the expanded rows.
     public var workspacesAsTabs = true
     /// `sidebar.chromeGroups`, a group's chip joined to a thicker rail with a clipped join and a rounded end;
     public var chromeGroups = false
