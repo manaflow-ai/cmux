@@ -1,0 +1,11 @@
+{
+  "id": "compose-pill-own-frame",
+  "title": "The open New Workspace compose panel's New Workspace pill keeps its own accessibility frame, so a tap or a VoiceOver activation starts a workspace instead of landing on another option",
+  "source": ["regression:compose-pill-own-frame"],
+  "kit": [],
+  "ui": ["WorkspaceComposePillUITests", "FolderTrustUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceComposeButton.swift",
+    "cmux-next-ios/UITests/WorkspaceComposePillUITests.swift"
+  ]
+}

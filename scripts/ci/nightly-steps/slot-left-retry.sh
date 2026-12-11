@@ -24,6 +24,14 @@ if [[ "$head" =~ ^[0-9a-f]{40}$ && "$head" != "$TIP_SHA" ]]; then
   echo "nightly-next moved to $head: its push run builds it, so no retry of $TIP_SHA"
   exit 0
 fi
+# A retry of a commit another run already published (or is building) builds it twice on the signer.
+if same="$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_same_sha_run.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}" --building 2>/dev/null)"; then
+  echo "run ${same##* } (${same% *}) already has this commit: no retry"
+  exit 0
+fi
+if python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_retry_guard.py" "$REPOSITORY" "$TIP_SHA" "${GITHUB_RUN_ID:-}"; then
+  exit 0
+fi
 # Unread counts as not moved: a retry whose head moved leaves in resolve at once.
 echo "nightly-next is ${head:-unreadable}: retry $tries of 2 builds $TIP_SHA unless the tick promotes a newer commit first"
 gh workflow run nightly.yml --repo "$REPOSITORY" --ref nightly-next -f nightly_next_loop_retry="$tries"

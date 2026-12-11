@@ -71,6 +71,7 @@ mod live;
 mod replaced;
 mod resolve;
 mod share;
+mod team_signed;
 mod side;
 mod tip;
 use resolve::read_live;
@@ -324,7 +325,7 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
 }
 
 fn store_for(app: Option<&Path>) -> Option<Store> {
-    Store::default_root(app).map(|root| Store { root })
+    Store::default_root(app).map(daemon_updates::open_store)
 }
 
 // ------------------------------------------------------------------ the plan
@@ -736,10 +737,23 @@ fn find_app(
         return (Some(app.to_path_buf()), stream.filter(|_| same));
     }
     let app = from_socket.or_else(|| {
-        let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
-        crate::app_identity::containing_app_bundle(&exe)
+        let exe = std::env::current_exe().ok().and_then(|exe| exe.canonicalize().ok());
+        exe_app(exe.as_deref(), std::env::var_os("CMUX_BUNDLED_CLI_PATH").as_deref())
     });
     (app, stream)
+}
+
+/// The app around the running CLI, else the app around `CMUX_BUNDLED_CLI_PATH`: the CLI the rest
+/// of cmux resolves to (Resources/bin/cmux-claude-wrapper resolve_hook_cmux_bin, the shell
+/// integrations). A CLI run from a copy outside its app keeps its app this way: while macOS's
+/// policy daemon stalls on the bundle path, every exec of the bundled CLI waits in the kernel and
+/// a copy of the same signed CLI elsewhere still launches. The variable only names which app; it
+/// grants nothing the caller could not do by running that app's CLI.
+fn exe_app(exe: Option<&Path>, bundled_cli: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    exe.and_then(crate::app_identity::containing_app_bundle).or_else(|| {
+        let cli = Path::new(bundled_cli.filter(|cli| !cli.is_empty())?);
+        crate::app_identity::containing_app_bundle(cli)
+    })
 }
 
 /// CMUXCommit of the app's Info.plist (a nightly stamps it short).
@@ -765,6 +779,13 @@ fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Va
 /// command, rather than a background setting: no existing NIGHTLY changes
 /// until a person explicitly runs `cmux app try channel`.
 fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 {
+    let (app, _) = find_app(global, named);
+    let Some(app) = app else {
+        return failure("try.no_app", messages().no_app, global.output);
+    };
+    let Some(store) = store_for(Some(&app)) else {
+        return failure("try.no_state", messages().no_state, global.output);
+    };
     let url = live::channel_url();
     let body = match live::get_small(&url, live::LIVE_MAX_BYTES) {
         Ok(Some(body)) => body,
@@ -782,13 +803,6 @@ fn run_channel(global: &GlobalArgs, dry_run: bool, named: Option<&Path>) -> i32 
             Ok(payload) => payload,
             Err(error) => return failure("try.channel_refused", &error, global.output),
         };
-    let (app, _) = find_app(global, named);
-    let Some(app) = app else {
-        return failure("try.no_app", messages().no_app, global.output);
-    };
-    let Some(store) = store_for(Some(&app)) else {
-        return failure("try.no_state", messages().no_state, global.output);
-    };
     let result = apply_channel(&app, &store, &payload, dry_run, |_| {
         let mut changed = false;
         let code = run_try(
@@ -915,6 +929,15 @@ fn run_try(
     let base = live::files_base();
     let t = Instant::now();
     let live = read_live(&commit, &base);
+    // A landed commit CI built no live file of its own for (its window's build was a later commit):
+    // the oldest later build that contains it, so `cmux app try SHA` of any landed commit goes live.
+    let (live, nearest_live) = match live {
+        Live::Missing => match resolve::nearest_live(&commit, &base) {
+            Some((sha, found)) => (found, Some(sha)),
+            None => (Live::Missing, None),
+        },
+        other => (other, None),
+    };
     phases.add("plan", t);
     let mut plan = choose(&commit, app_commit.as_deref(), &live, None, &base);
     if live_only && !matches!(plan, Plan::Live { .. }) {
@@ -1023,12 +1046,19 @@ fn run_try(
         let source = copy::Source::Pull(number);
         return copy::run(global, &source, named, copy::Action::Run, dry_run);
     }
-    let planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    let mut planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        set(&mut planned, "nearest_live", json!(sha));
+    }
     let mut receipt = json!({
         "schema": 1, "action": "try", "target": target, "commit": commit,
         "path": plan.path(), "app": app.to_string_lossy(), "app_commit": app_commit,
         "at": now(),
     });
+    if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+        // The bin files are this later commit's: the receipt names it beside the one asked for.
+        set(&mut receipt, "nearest_live", json!(sha));
+    }
     if let Plan::Live { scope, .. } = &plan {
         // The receipt never says the app is at `commit` when only its daemon is.
         set(&mut receipt, "scope", json!(scope.name()));
@@ -1046,6 +1076,15 @@ fn run_try(
             }
         }
         if global.output == OutputMode::Human {
+            if let (Plan::Live { .. }, Some(sha)) = (&plan, &nearest_live) {
+                println!(
+                    "{}",
+                    messages
+                        .plan_live_nearest
+                        .replace("{commit}", short(&commit))
+                        .replace("{built}", short(sha))
+                );
+            }
             println!("{}", plan_human(&plan, &commit, &app, app_commit.as_deref()));
             if dry_run {
                 println!("{}", messages.dry_run);
@@ -1199,7 +1238,7 @@ fn run_try(
                 if matches!(team, LiveTeam::None) {
                     Ok(files)
                 } else {
-                    team_files(files, &live, &base)
+                    team_files(files, &live, &base, store)
                 }
                 .and_then(|files| {
                     try_live_checked(
@@ -1255,24 +1294,14 @@ fn live_team(app_team: Option<String>, own_signed_updater: bool) -> LiveTeam {
 }
 
 /// `files` from the tree's Team-signed set the live file names (`tree_key`), else why not.
-fn team_files(files: Vec<Wanted>, live: &Live, base: &str) -> Result<Vec<Wanted>, String> {
-    let Live::Found(payload) = live else {
-        return Err("the live file is missing".to_owned());
-    };
-    let key = live::tree_key(payload.tree_key.as_deref()).ok_or(
-        "this Team-signed app takes only a Team-signed build, and the live file names no tree",
-    )?;
-    let body = live::get_small(&live::team_signed_url(base, key), live::LIVE_MAX_BYTES)?
-        .ok_or_else(|| {
-            format!(
-                "tree {key} has no Team-signed set yet, and this Team-signed app runs no ad-hoc \
-                 binary (only merged feat-cmux-next commits are Team-signed, by \
-                 cmux-tui-team-signed.yml)"
-            )
-        })?;
-    let completion: Value = serde_json::from_slice(&body)
-        .map_err(|error| format!("the Team-signed set of tree {key}: {error}"))?;
-    live::team_signed(files, key, &completion, base)
+fn team_files(
+    files: Vec<Wanted>,
+    live: &Live,
+    base: &str,
+    store: &Store,
+) -> Result<Vec<Wanted>, String> {
+    let Live::Found(payload) = live else { return Err("the live file is missing".to_owned()) };
+    team_signed::team_files_from_live(files, payload, base, store)
 }
 
 /// Refuses a file not signed with this build's Team ID.

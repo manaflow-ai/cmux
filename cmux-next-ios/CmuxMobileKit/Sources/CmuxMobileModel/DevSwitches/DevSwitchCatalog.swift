@@ -55,7 +55,12 @@ extension DevSwitches {
         .tabsContentPaging,
         .onboardingPermissions,
         .paletteStyle,
+        .workspacesKnob,
         .tabsPageMenu,
         .debugCaretTrace,
+        .chatIndicator,
+        .workspacesDeflate,
+        .workspacesOmitEmpty,
+        .workspacesSlim,
     ]
 }

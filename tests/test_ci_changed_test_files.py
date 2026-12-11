@@ -31,7 +31,9 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # The carry CLI is named like a test but defines none. A neighboring unittest still routes.
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_launch_tti_check.py"], ["scripts/ci/test_launch_tti_check.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",
@@ -326,6 +328,21 @@ class CmuxRoutes(unittest.TestCase):
         files = ctf.tracked(ctf.ROOT)
         p = next(f for f in files if f.startswith("webviews/test/") and ctf.kind_of(f) == "js")
         self.assertIn(p, self.route(p)["routed"])
+
+    def test_a_remote_daemon_go_test_is_routed_to_the_pr_pipeline(self):
+        with unittest.mock.patch.object(sys, "path", [str(HERE), *sys.path]):
+            import ci_steps
+
+        path = "daemon/remote/cmd/cmuxd-remote/tmux_corpus_behavior_test.go"
+        result = self.route(path)
+        self.assertIn("remote-daemon-behavior", result["routed"][path])
+
+        table = ci_steps.load()
+        routed = ci_steps.route(table, [path], pr_scope=True, tier="pr")
+        self.assertIn("remote-daemon-behavior", routed.get("linux", []))
+        self.assertIn("remote-daemon-behavior", ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        self.assertNotIn("remote-daemon-behavior", ci_steps.controller_land_gates(table, [path]))
+        self.assertIn("go -C daemon/remote test -race", table.steps["remote-daemon-behavior"].run)
 
     def test_each_other_kind_routes_or_fails_loudly_never_drops(self):
         files = ctf.tracked(ctf.ROOT)

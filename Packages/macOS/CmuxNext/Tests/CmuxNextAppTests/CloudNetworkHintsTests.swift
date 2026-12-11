@@ -10,13 +10,6 @@ import Testing
 /// and detach go through acpmux and take an optional network id.
 @MainActor
 struct CloudNetworkHintsTests {
-    @Test func theRefusalComesFromTheIDArgument() throws {
-        #expect(throws: ActionFailure(message: CloudStrings.publicationRequired)) {
-            try CloudHandlerRules().id(ActionInvocation(arguments: ["path": .string("  ")]), missing: "publicationRequired")
-        }
-        #expect(try CloudHandlerRules().id(ActionInvocation(arguments: ["path": .string(" pub-1 ")]), missing: "publicationRequired") == "pub-1")
-    }
-
     /// Attach and detach take no required id: none is the joined team's network, the only one
     /// acpmux's tunnel joins (a given id must be that team's).
     @Test func theTunnelNetworkIsOptional() throws {

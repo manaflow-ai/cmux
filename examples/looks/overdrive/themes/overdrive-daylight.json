@@ -37,7 +37,7 @@
   "appearance.backgroundBlur": "none",
   "appearance.fontSmoothing": "antialiased",
 
-  "appearance.chromeStyle": "floating",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.focusIndicator": "both",
   "appearance.density": "comfortable",

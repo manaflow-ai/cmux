@@ -125,7 +125,7 @@ struct ShellView: View {
         .modifier(BillingDemoSheet(billing: billing))
         .modifier(LinkOverlayHost(store: shell.store))
         #endif
-        .cmuxMobileToast($shell.toast)
+        .cmuxMobileToast($shell.toast, screen: shell.toastScreen)
         .modifier(LiveCallHost(shell: shell))
         .sheet(item: $shell.shareURL) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
@@ -163,6 +163,7 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        .modifier(FolderTrustAlert(shell: shell))
         // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
         // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
         .onChange(of: shell.store.closeNotice?.id) { _, _ in
@@ -242,13 +243,15 @@ struct ShellView: View {
             // Settings > Developer > Performance: the monitor, its dashboard and the stress bench.
             PerfHub.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
-            MockStripMac.start(shell.store)
+            MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }
             await ListStressRig.runIfConfigured(shell: shell)
             MockGroupsLiveTicker.runIfConfigured(store: shell.store)
+            // `CMUX_MOBILE_DEBUG_TABBAR_PRESS=open|openprompt`: a page opens under a press held on the tab bar.
+            TabBarPressRig.attach(shell)
             // `-cmux-mobile-mock-mac-standby starts|refuses|never`: Start cmux on an offline Mac (StartMacFromPhoneUITests).
             MockMacStandby.runIfConfigured(store: shell.store)
             // The stress fleet's chats come over acpmux's protocol from an in-app Mac (StressCodexMac).
@@ -361,6 +364,8 @@ private struct LinkSettingsObserver: ViewModifier {
                 // moment) still shows the page: only the background hides it.
                 // Hidden pages stop painting on the Mac and give up the lane.
                 StreamedBrowserDirectory.shared.setAppActive(phase != .background)
+                // What the browser tabs keep between launches is in its file before the app can be suspended.
+                if phase == .background { NativeBrowserTabs.shared.saveSoon() }
                 // Relative times stop ticking unseen, and read the time at once on return.
                 MinuteClock.shared.setActive(phase != .background)
                 // The notification preview shows these chats' last messages.
@@ -452,6 +457,14 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = nil
                 ChiefMessenger.shared.composeText = nil
             }
+    }
+}
+
+extension ShellModel {
+    /// What the shell shows under its top toast: the tab and each tab's stack depth. A toast that
+    /// stays up moves under the new screen's bar when it changes (``View/cmuxMobileToast(_:screen:)``).
+    var toastScreen: AnyHashable {
+        [tab.rawValue, String(chiefPath.count), String(workspacesPath.count), String(feedPath.count), String(settingsPath.count)]
     }
 }
 #endif

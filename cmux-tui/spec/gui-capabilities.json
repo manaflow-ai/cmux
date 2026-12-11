@@ -114,6 +114,11 @@
       "window id. The app mirrors its windows there so closed history knows each group's window,",
       "and a window it closes becomes a closed-history `window` group (reopen-closed.md 4)."
     ]},
+    {"case": "windowRecordPatch", "wire": "window-record-patch-v1", "tier": "optional", "doc": [
+      "`window_record.put {patch}` and `window_record.list {part}`: the app writes what changed in a",
+      "window's record (a selected tab, a workspace it lists), not the whole record, and the record's",
+      "lists have no size limit. Without it the app puts whole records (at most 1 MiB, written whole each time)."
+    ]},
     {"case": "terminalEnv", "wire": "terminal-env-v1", "tier": "optional", "doc": [
       "Per-terminal `env` on `new-tab`, `split`, `create-terminal`; `cwd` on `split`."
     ]},
@@ -201,7 +206,7 @@
     ]},
     {"case": "sendExpectForeground", "wire": "send-expect-foreground-v1", "tier": "optional", "doc": [
       "`expect_foreground` on `send`: the daemon writes only while that program is still the",
-      "terminal's foreground (the Chief pet's typed reply)."
+      "terminal's foreground (Run Last Command's typed command)."
     ]},
     {"case": "closeReason", "wire": "close-reason-v1", "tier": "optional", "doc": [
       "`reason` on `close-tabs` (`session_end`: not recorded in closed history)."
@@ -228,6 +233,9 @@
     {"case": "loopbackForward", "wire": "loopback-forward-v1", "tier": "optional", "doc": [
       "Browser tabs reach the machine's loopback services over a dedicated",
       "connection (`LoopbackForwardClient`, plans/cmux-next/remote-localhost.md)."
+    ]},
+    {"case": "remoteEgress", "wire": "remote-egress-v1", "tier": "optional", "doc": [
+      "Browser tabs in a remote workspace may proxy non-loopback destinations through the remote machine (`LoopbackForwardClient`, `CloudBrowserEgress`)."
     ]},
     {"case": "browserRuntime", "wire": "browser-runtime-v1", "tier": "optional", "doc": [
       "The daemon starts the remote browser host on its machine",
@@ -324,6 +332,11 @@
     {"case": "tabColumnClientPane", "wire": "tab-column-client-pane-v1", "tier": "optional", "doc": [
       "`move-tab-to-column` `pane_id`: the new column's pane takes the",
       "client-minted public id, so the dock shows in the input's turn."
+    ]},
+    {"case": "tabSplitClientPane", "wire": "tab-split-client-pane-v1", "tier": "optional", "doc": [
+      "`move-tab-to-split` `pane_id`: the new pane takes the client-minted",
+      "public id, so Move Tab to New Split shows its pane in the input's",
+      "turn. Without it the split shows at the daemon's reply."
     ]},
     {"case": "tabRestart", "wire": "tab-restart-v1", "tier": "optional", "doc": [
       "`restart-tab`: a terminal tab whose shell ended restarts under the",

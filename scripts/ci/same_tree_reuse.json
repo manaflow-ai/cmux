@@ -1,13 +1,6 @@
 {
  "_doc": "scripts/ci/same_tree_reuse.py: every job of a pull-request workflow is wired (reuses a pass on the same tree) or denied with its reason. tests/test_same_tree_reuse.py checks it.",
- "wired": {
-  "cmux-next-ios-kit.yml": {
-   "host": "runner",
-   "jobs": [
-    "kit-tests"
-   ]
-  }
- },
+ "wired": {},
  "deny": {
   "agent-brands.yml": {
    "drift": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
@@ -23,7 +16,10 @@
    "gate": "reads secrets; reads pull request metadata or the base (github.event.pull_request.base.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())"
   },
   "backend.yml": {
+   "workerd-changes": "its outputs feed later jobs; a skipped run leaves them empty",
+   "api-workerd-scope": "its outputs feed later jobs; a skipped run leaves them empty",
    "api-workerd": "matrix: a job-level skip cannot see one leg's receipt",
+   "vitest-affected-shadow": "reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.head.sha), not only the tree",
    "test": "needed by deploy-staging, migrations-development, vitess-development: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.action), not only the tree",
    "vitess-development": "reads secrets",
    "migrations-development": "needed by preview: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.action, github.head_ref), not only the tree; publish, release, deploy, live or cloud work (by its name)",
@@ -43,11 +39,22 @@
    "billing": "its outputs feed later jobs; a skipped run leaves them empty; needed by ios-billing: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.before), not only the tree",
    "ios-billing": "below break-even: 3 runs, 5 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
   },
-  "chief-evals.yml": {
-   "evals": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
+  "cas-replay.yml": {
+   "cas_replay_build": "its outputs feed later jobs; a skipped run leaves them empty",
+   "w1": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "b1": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "u2": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "a1": "reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree"
   },
-  "ci-pr-closed-cancel.yml": {
-   "cancelled": "reads pull request metadata or the base (github.event.action), not only the tree"
+  "changed-tests.yml": {
+   "changed-tests": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
+  "chat-open-perf-report.yml": {
+   "changed": "its outputs feed later jobs; a skipped run leaves them empty",
+   "report": "reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree"
+  },
+  "ci-pr-superseded-cancel.yml": {
+   "cancel": "reads secrets"
   },
   "ci.yml": {
    "changes": "its outputs feed later jobs; a skipped run leaves them empty; needed by browser, ci-status, ci-timing, dogfood-build, ghosttykit-release-check, guards, linux-preflight, macos, macos-admission-gate, remote-daemon, web: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree; judges other jobs (if: always() or failure())",
@@ -69,14 +76,21 @@
   "classic-api-guard.yml": {
    "classic-api": "reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.event.pull_request.body), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
   },
-  "classic-frozen-guard.yml": {
-   "classic-frozen": "pull_request_target only: runs the base's workflow with write access, not the tree under test; reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
+  "cloud-chief-machine.yml": {
+   "build": "its outputs feed later jobs; a skipped run leaves them empty",
+   "check": "reads secrets",
+   "publish": "reads secrets"
   },
   "cloud-journey-pr.yml": {
-   "journey": "reads secrets; publish, release, deploy, live or cloud work (by its name)"
+   "base-red": "its outputs feed later jobs; a skipped run leaves them empty",
+   "journey": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
+   "seed": "reads secrets"
   },
   "cloud-vm-guest-install.yml": {
    "guest-install": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
+  },
+  "cloud-vm-image-canary.yml": {
+   "canary": "pull_request_target only: runs the base's workflow with write access, not the tree under test"
   },
   "cloudflare-relay.yml": {
    "cloudflare-relay": "needed by deploy-production, deploy-staging: a skip would skip them or read as no verdict; publish, release, deploy, live or cloud work (by its name)",
@@ -90,13 +104,16 @@
    "journey-production": "its outputs feed later jobs; a skipped run leaves them empty; needed by rollback-production: a skip would skip them or read as no verdict; reads secrets; checks out ${{ needs.plan.outputs.sha }}, not the run's commit; publish, release, deploy, live or cloud work (by its name)",
    "rollback-production": "reads secrets; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())"
   },
+  "cmux-browser-host-release.yml": {
+   "version": "its outputs feed later jobs; a skipped run leaves them empty",
+   "build": "matrix: a job-level skip cannot see one leg's receipt",
+   "publish": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
+  },
+  "cmux-cas-replay.yml": {
+   "w1": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
   "cmux-cloud-cli.yml": {
    "test": "reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree"
-  },
-  "cmux-mobile-ffi.yml": {
-   "rust": "checks out ${{ inputs.ref || github.sha }}, not the run's commit",
-   "apple": "checks out ${{ inputs.ref || github.sha }}, not the run's commit",
-   "android": "checks out ${{ inputs.ref || github.sha }}, not the run's commit"
   },
   "cmux-next-batch.yml": {
    "debounce": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.pull_request.head.ref, github.event.pull_request.number), not only the tree; checks out feat-cmux-next, not the run's commit",
@@ -110,31 +127,18 @@
    "linux": "its outputs feed later jobs; a skipped run leaves them empty; checks out ${{ needs.plan.outputs.head }}, not the run's commit",
    "mac": "its outputs feed later jobs; a skipped run leaves them empty; checks out ${{ needs.plan.outputs.head }}, not the run's commit"
   },
+  "cmux-next-closes-issues.yml": {
+   "gate": "its outputs feed later jobs; a skipped run leaves them empty",
+   "close": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
+  },
   "cmux-next-crash-class.yml": {
    "crash-class": "below break-even: 26 runs, 20 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
   },
-  "cmux-next-fast-gates.yml": {
-   "resolve": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-gates, panic-ratchet, post, receipt: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.draft, github.event.pull_request.head.sha), not only the tree; judges other jobs (if: always() or failure())",
-   "receipt": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-gates, post: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.body), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit",
-   "fast-gates": "its outputs feed later jobs; a skipped run leaves them empty; needed by panic-ratchet, post: a skip would skip them or read as no verdict",
-   "panic-ratchet": "needed by post: a skip would skip them or read as no verdict",
-   "post": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; judges other jobs (if: always() or failure())",
-   "fast-check-route": "its outputs feed later jobs; a skipped run leaves them empty"
-  },
-  "cmux-next-guards.yml": {
-   "pinned-asset-store": "reads secrets; reads pull request metadata or the base (github.event.before), not only the tree",
-   "nightly-guards": "calls a reusable workflow: no step here can record its pass; publish, release, deploy, live or cloud work (by its name)",
-   "ci-guard-group": "reads pull request metadata or the base (github.event.before), not only the tree; checks out ${{ steps.changes.outputs.base }}, not the run's commit",
-   "static-checks": "needed by pr-red-checks: a skip would skip them or read as no verdict; publish, release, deploy, live or cloud work (by its name)",
-   "rust-notices-tree": "reads pull request metadata or the base (github.event.before, github.event.pull_request.base.sha), not only the tree",
-   "spec-checks": "reads the base (the merge commit's first parent) for its base rerun, so its verdict is not the tree's alone; about 35 s of stdlib Python",
-   "ios-placeholder-bounds": "below break-even: seconds of stdlib Python; a receipt write per green run costs about what reuse saves, and land-judge needs its own check run on every head",
-   "own-change-checks": "needed by pr-red-checks: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.before), not only the tree",
-   "pr-red-checks": "calls a reusable workflow: no step here can record its pass; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.base.ref), not only the tree; judges other jobs (if: always() or failure())",
-   "tooling-tests": "reads pull request metadata or the base (github.event.pull_request.labels), not only the tree",
-   "release-notary": "publish, release, deploy, live or cloud work (by its name)",
-   "fast-check-route": "its outputs feed later jobs; a skipped run leaves them empty",
-   "coalesce": "calls a reusable workflow: no step here can record its pass"
+  "cmux-next-degenerate-lab.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "plan": "its outputs feed later jobs; a skipped run leaves them empty",
+   "run": "matrix: a job-level skip cannot see one leg's receipt",
+   "report": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
   },
   "cmux-next-hot-verify.yml": {
    "plan": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.pull_request.base.ref, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.ref }}, not the run's commit",
@@ -144,8 +148,18 @@
    "request": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
    "publish": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)"
   },
-  "cmux-next-ios-kit.yml": {
-   "runner": "its outputs feed later jobs; a skipped run leaves them empty; needed by kit-tests: a skip would skip them or read as no verdict; reads secrets"
+  "cmux-next-ios-gestures.yml": {
+   "gestures-fleet": "reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree"
+  },
+  "cmux-next-ios-pagedlist-stress.yml": {
+   "stress": "checks out ${{ inputs.ref || github.sha }}, not the run's commit"
+  },
+  "cmux-next-ios-verify-auto.yml": {
+   "request": "reads secrets",
+   "verify-fleet": "reads secrets",
+   "catch-up": "reads secrets",
+   "resume": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "requeue": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
   },
   "cmux-next-media.yml": {
    "route": "its outputs feed later jobs; a skipped run leaves them empty; needed by hand-off, publish, tour: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.action, github.event.before, github.event.label), not only the tree",
@@ -153,6 +167,10 @@
    "whats-new-clips": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "hand-off": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "publish": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)"
+  },
+  "cmux-next-merged-before-compile.yml": {
+   "gate": "its outputs feed later jobs; a skipped run leaves them empty",
+   "check": "reads secrets"
   },
   "cmux-next-motion-golden.yml": {
    "dispatch": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.draft), not only the tree"
@@ -163,6 +181,8 @@
   "cmux-next-pr-autofix.yml": {
    "action-areas": "its outputs feed later jobs; a skipped run leaves them empty; needed by action-exports, generated-drift, generated-exports, push, repair: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.head.sha, github.event.pull_request.number), not only the tree",
    "generated-exports": "its outputs feed later jobs; a skipped run leaves them empty; needed by action-exports, push, repair: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.head.sha, github.event.pull_request.number), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit",
+   "action-exports-linux": "its outputs feed later jobs; a skipped run leaves them empty",
+   "settings-exports-linux": "its outputs feed later jobs; a skipped run leaves them empty",
    "action-exports": "its outputs feed later jobs; a skipped run leaves them empty; needed by push, repair: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.base.sha), not only the tree",
    "repair": "its outputs feed later jobs; a skipped run leaves them empty; needed by push: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.head.ref, github.event.pull_request.head.sha), not only the tree",
    "generated-drift": "reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.labels, github.event.pull_request.number), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit",
@@ -172,24 +192,30 @@
    "cancelled": "reads pull request metadata or the base (github.event.action), not only the tree"
   },
   "cmux-next-react-doctor.yml": {
+   "fast-check-route": "its outputs feed later jobs; a skipped run leaves them empty",
    "coalesce": "calls a reusable workflow: no step here can record its pass",
-   "react-doctor": "below break-even: 100 runs, 103 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves",
-   "fast-check-route": "its outputs feed later jobs; a skipped run leaves them empty"
+   "react-doctor": "below break-even: 100 runs, 103 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
+  },
+  "cmux-next-scale-fixture.yml": {
+   "harness": "needed by measure-fleet: a skip would skip them or read as no verdict",
+   "measure-fleet": "reads pull request metadata or the base (github.event.action, github.event.before, github.event.pull_request.head.sha), not only the tree"
   },
   "cmux-next-shell-integration.yml": {
    "shell-integration": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
    "zsh-head-watch": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
   },
-  "cmux-next-terminal.yml": {
-   "rust-terminal-linux": "new on feat-cmux-next after this map's 52-PR replay: no runs measured yet, so a receipt write is not shown to pay; wire it in a later slice once its pull-request minutes are known",
-   "swift-terminal-linux": "new on feat-cmux-next after this map's 52-PR replay: no runs measured yet, so a receipt write is not shown to pay; wire it in a later slice once its pull-request minutes are known",
-   "rust-terminal": "new on feat-cmux-next after this map's 52-PR replay: no runs measured yet, so a receipt write is not shown to pay; wire it in a later slice once its pull-request minutes are known"
+  "cmux-next-split-table.yml": {
+   "measure-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
+   "report": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
   },
   "cmux-next.yml": {
-   "push-head-preflight": "its outputs feed later jobs; a skipped run leaves them empty; needed by app-compile-fleet, app-compile-placement, cmux-scheme-compile, compile-status, daemon-test, dev-daily-place, fast-tier, fast-tier-cargo, fast-tier-fleet, fast-tier-rerun-placement, generated-files, macos-placement, release-compile, release-compile-fast, same-tree-cmux-tui, swift-canary, swift-canary-fleet, swift-test: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree",
-   "path_route": "its outputs feed later jobs; a skipped run leaves them empty; needed by app-compile-fleet, app-compile-placement, cmux-scheme-compile, compile-status, daemon-test, dev-daily-place, dev-daily-tree-wait, fast-tier, fast-tier-fleet, fast-tier-rerun-placement, generated-files, generated-verdict, macos-placement, release-compile, release-compile-fast, same-tree-cmux-tui, swift-canary, swift-canary-fleet, swift-exports-cache, swift-test, web-bundles: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.base_ref, github.event.pull_request.base.ref, github.event.pull_request.head.ref), not only the tree; judges other jobs (if: always() or failure())",
+   "pure-checks-coalesce": "calls a reusable workflow: no step here can record its pass",
+   "postmerge-batch": "calls a reusable workflow: no step here can record its pass",
+   "push-head-preflight": "its outputs feed later jobs; a skipped run leaves them empty; needed by app-compile-fleet, app-compile-placement, cmux-scheme-compile, compile-status, daemon-test, dev-daily-place, fast-tier, fast-tier-cargo, fast-tier-fleet, generated-files, macos-placement, release-compile, release-compile-fast, same-tree-cmux-tui, swift-canary, swift-canary-fleet, swift-test: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "path_route": "its outputs feed later jobs; a skipped run leaves them empty; needed by app-compile-fleet, app-compile-placement, cmux-scheme-compile, compile-status, daemon-test, dev-daily-place, dev-daily-tree-wait, fast-tier, fast-tier-fleet, generated-files, generated-verdict, macos-placement, release-compile, release-compile-fast, same-tree-cmux-tui, swift-canary, swift-canary-fleet, swift-exports-cache, swift-test, web-bundles: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.base_ref, github.event.pull_request.base.ref, github.event.pull_request.head.ref), not only the tree; judges other jobs (if: always() or failure())",
    "dev-daily-tree-wait": "its outputs feed later jobs; a skipped run leaves them empty; needed by cmux-scheme-compile, dev-daily-place: a skip would skip them or read as no verdict",
-   "macos-placement": "its outputs feed later jobs; a skipped run leaves them empty; needed by cmux-scheme-compile, daemon-test, fast-tier, fast-tier-fleet, fast-tier-rerun-placement, generated-files, release-compile, release-compile-fast, swift-canary, swift-canary-fleet, swift-test: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.base_ref, github.event.pull_request.base.sha, github.event.pull_request.labels), not only the tree; checks out ${{ github.event.pull_request.base.sha || github.sha }}, not the run's commit",
+   "same-tree-refill": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
+   "macos-placement": "its outputs feed later jobs; a skipped run leaves them empty; needed by cmux-scheme-compile, daemon-test, fast-tier, fast-tier-fleet, generated-files, release-compile, release-compile-fast, swift-canary, swift-canary-fleet, swift-test: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.base_ref, github.event.pull_request.base.sha, github.event.pull_request.labels), not only the tree; checks out ${{ github.event.pull_request.base.sha || github.sha }}, not the run's commit",
    "checks": "needed by pr-red-checks, push-attribution, swift-exports-cache: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.before, github.event.pull_request.labels), not only the tree",
    "web-bundles": "needed by daemon-test, generated-files, swift-test: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree; checks out ${{ inputs.same_tree_sha || '' }}, not the run's commit",
    "same-tree-cmux-tui": "needed by same-tree-status-daemon, same-tree-status-scheme: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree",
@@ -197,21 +223,27 @@
    "app-compile-placement": "its outputs feed later jobs; a skipped run leaves them empty; needed by app-compile-fleet, macos-placement: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.labels), not only the tree; checks out ${{ github.event.pull_request.base.sha || github.sha }}, not the run's commit",
    "app-compile-fleet": "its outputs feed later jobs; a skipped run leaves them empty; needed by release-compile: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.head.sha, github.event.pull_request.labels, github.event.pull_request.number), not only the tree",
    "swift-canary": "needed by push-attribution: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.labels, github.event.pull_request.number), not only the tree; publish, release, deploy, live or cloud work (by its name)",
-   "fast-tier-rerun-placement": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-tier-fleet: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.base_ref, github.event.pull_request.base.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha || github.sha }}, not the run's commit",
-   "fast-tier-fleet": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-tier, fast-tier-handback-placement: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.base_ref), not only the tree",
-   "fast-tier-handback-placement": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-tier: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.base.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha || github.sha }}, not the run's commit",
+   "fast-tier-fleet": "its outputs feed later jobs; a skipped run leaves them empty; needed by fast-tier: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.base_ref), not only the tree",
+   "fast-tier-mac-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "fast-tier": "reads pull request metadata or the base (github.base_ref), not only the tree",
    "fast-tier-cargo": "reads pull request metadata or the base (github.base_ref, github.event.pull_request.head.sha), not only the tree",
+   "swift-test-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "swift-test": "its outputs feed later jobs; a skipped run leaves them empty; needed by generated-verdict, push-attribution, swift-exports-cache: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.base_ref, github.event.pull_request.labels, github.event.pull_request.number), not only the tree",
+   "daemon-test-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "daemon-test": "its outputs feed later jobs; a skipped run leaves them empty; needed by generated-verdict, push-attribution, same-tree-status-daemon, swift-exports-cache: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree; checks out ${{ inputs.same_tree_sha || '' }}, not the run's commit",
+   "generated-files-base-red": "its outputs feed later jobs; a skipped run leaves them empty",
+   "generated-files-linux": "its outputs feed later jobs; a skipped run leaves them empty",
    "generated-files": "its outputs feed later jobs; a skipped run leaves them empty; needed by push-attribution, swift-exports-cache: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree",
    "generated-verdict": "needed by push-attribution, swift-exports-cache: a skip would skip them or read as no verdict",
    "release-compile-fast": "its outputs feed later jobs; a skipped run leaves them empty; needed by compile-status-handoff, release-compile, release-compile-fast-admission: a skip would skip them or read as no verdict; publish, release, deploy, live or cloud work (by its name)",
    "release-compile-fast-admission": "needed by release-compile-revert: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())",
+   "release-compile-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "release-compile": "needed by compile-status-handoff, push-attribution, release-compile-revert, request-nightly-next: a skip would skip them or read as no verdict; reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())",
    "swift-exports-cache": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
    "request-nightly-next": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "dev-daily-place": "its outputs feed later jobs; a skipped run leaves them empty; needed by cmux-scheme-compile: a skip would skip them or read as no verdict; reads secrets",
+   "cmux-scheme-compile-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
+   "dev-release-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "cmux-scheme-compile": "its outputs feed later jobs; a skipped run leaves them empty; needed by crash-ends-app, push-attribution, request-cmux-next-dev-publish, same-tree-status-scheme: a skip would skip them or read as no verdict; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.head.sha, github.event.pull_request.labels, github.event.pull_request.number), not only the tree; checks out ${{ inputs.same_tree_sha || '' }}, not the run's commit; publish, release, deploy, live or cloud work (by its name)",
    "crash-ends-app": "needed by push-attribution, same-tree-status-scheme: a skip would skip them or read as no verdict",
    "same-tree-status-daemon": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; judges other jobs (if: always() or failure())",
@@ -220,15 +252,16 @@
    "dev-landing-compile": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "request-cmux-next-dev-publish": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "pr-red-checks": "calls a reusable workflow: no step here can record its pass; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.base.ref), not only the tree; judges other jobs (if: always() or failure())",
+   "pr-red-checks-compile": "calls a reusable workflow: no step here can record its pass",
    "push-attribution": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; judges other jobs (if: always() or failure())",
    "release-compile-revert": "reads secrets; checks out feat-cmux-next, not the run's commit; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())",
    "compile-status": "its outputs feed later jobs; a skipped run leaves them empty; needed by compile-status-handoff: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.head.sha, github.event.pull_request.labels, github.event.pull_request.number), not only the tree; publish, release, deploy, live or cloud work (by its name)",
-   "compile-status-handoff": "reads secrets; reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())"
-  },
-  "cmux-rd-windows.yml": {
-   "host": "reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree",
-   "live-windows-host": "writes to GitHub (a write permission): a side effect, not a verdict on the tree",
-   "live-macos-viewer": "writes to GitHub (a write permission): a side effect, not a verdict on the tree"
+   "compile-status-handoff": "reads secrets; reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree; publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())",
+   "app-compile-fleet-fail-fast": "calls a reusable workflow: no step here can record its pass",
+   "fast-tier-fail-fast": "calls a reusable workflow: no step here can record its pass",
+   "fast-tier-cargo-fail-fast": "calls a reusable workflow: no step here can record its pass",
+   "web-bundles-fail-fast": "calls a reusable workflow: no step here can record its pass",
+   "generated-files-fail-fast": "calls a reusable workflow: no step here can record its pass"
   },
   "cmux-tui-sdks.yml": {
    "contract": "its outputs feed later jobs; a skipped run leaves them empty; needed by conformance, consumers, packages, rust-msrv: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree",
@@ -248,6 +281,8 @@
    "acpmux-sim": "reuses a green on its own input tree, a finer key than the whole tree (cmux#46962, .github/actions/tree-result)",
    "carrier-sim": "reuses a green on its own input tree, a finer key than the whole tree (cmux#46962, .github/actions/tree-result)",
    "rustfmt": "reads pull request metadata or the base (github.base_ref, github.event.before, github.event.pull_request.base.sha), not only the tree",
+   "remote-web-wasm": "checks out ${{ inputs.sha || '' }}, not the run's commit",
+   "remote-web-interop": "checks out ${{ inputs.sha || '' }}, not the run's commit",
    "clippy": "reads pull request metadata or the base (github.event.before), not only the tree"
   },
   "cmux-tui-windows-check.yml": {
@@ -280,11 +315,12 @@
    "smoke-production": "its outputs feed later jobs; a skipped run leaves them empty; needed by image-roll-settle: a skip would skip them or read as no verdict; reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "image-roll-settle": "reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree; checks out feat-cmux-next, not the run's commit; judges other jobs (if: always() or failure())",
    "tail-production": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
-   "tail-staging": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "sweep-orphans-production": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
+   "tail-staging": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "journey-machines-staging": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "migrate-production": "needed by deploy-production: a skip would skip them or read as no verdict; reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "db-connections-staging": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
+   "db-connections-production": "reads secrets",
    "db-fault-staging": "reads secrets; publish, release, deploy, live or cloud work (by its name)",
    "migrate-staging": "needed by deploy-staging: a skip would skip them or read as no verdict; reads secrets; publish, release, deploy, live or cloud work (by its name)"
   },
@@ -298,47 +334,65 @@
   },
   "docs-only-fallback.yml": {
    "gate": "its outputs feed later jobs; a skipped run leaves them empty",
+   "changed-tests": "calls a reusable workflow: no step here can record its pass",
    "ci": "calls a reusable workflow: no step here can record its pass",
-   "cmux-next-guards": "calls a reusable workflow: no step here can record its pass",
    "cmux-next-pr-autofix": "calls a reusable workflow: no step here can record its pass",
    "pr-checks": "calls a reusable workflow: no step here can record its pass",
    "rust-workspaces": "calls a reusable workflow: no step here can record its pass",
    "web-validation": "calls a reusable workflow: no step here can record its pass"
   },
+  "executor-journey.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "journey": "reads secrets"
+  },
   "fleet-artifact-cdn.yml": {
    "test": "needed by deploy: a skip would skip them or read as no verdict",
    "deploy": "reads secrets; publish, release, deploy, live or cloud work (by its name)"
   },
-  "fleet-rd-host-macos.yml": {
-   "check": "below break-even: 3 runs, 0 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
+  "fleet-test-compile.yml": {
+   "plan": "its outputs feed later jobs; a skipped run leaves them empty",
+   "compile": "its outputs feed later jobs; a skipped run leaves them empty"
+  },
+  "forum-two-owner-run.yml": {
+   "run": "reads secrets"
   },
   "gallery-advisory.yml": {
    "mark-stale": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.changes, github.event.pull_request.base.ref), not only the tree; checks out ${{ github.event.pull_request.base.ref }}, not the run's commit",
    "capture": "needed by comment: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.action, github.event.before, github.event.changes), not only the tree; checks out ${{ github.event.pull_request.head.sha || github.sha }}, not the run's commit",
+   "measure": "needed by comment: a skip would skip them or read as no verdict",
    "comment": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.pull_request.base.ref, github.event.pull_request.body, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.ref }}, not the run's commit"
   },
+  "helm-chart.yml": {
+   "lint-and-render": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
+  "intro-walk-check.yml": {
+   "walk": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
   "ios-e2e.yml": {
+   "full-carry": "its outputs feed later jobs; a skipped run leaves them empty",
    "route": "its outputs feed later jobs; a skipped run leaves them empty; needed by backend, ios-e2e-status, mac-ios-e2e: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.number), not only the tree",
    "backend": "needed by ios-e2e-status: a skip would skip them or read as no verdict; reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree",
    "mac-ios-e2e": "needed by ios-e2e-status: a skip would skip them or read as no verdict; reads secrets; writes to GitHub (a write permission): a side effect, not a verdict on the tree; publish, release, deploy, live or cloud work (by its name)",
    "ios-e2e-status": "publish, release, deploy, live or cloud work (by its name); judges other jobs (if: always() or failure())"
   },
-  "ios-reliability-matrix.yml": {
-   "runner": "its outputs feed later jobs; a skipped run leaves them empty; needed by ios: a skip would skip them or read as no verdict; reads secrets",
-   "protocol": "needed by report: a skip would skip them or read as no verdict; checks out ${{ github.event_name == 'schedule' && 'feat-cmux-next' || '' }}, not the run's commit",
-   "ios": "needed by report: a skip would skip them or read as no verdict; checks out ${{ github.event_name == 'schedule' && 'feat-cmux-next' || '' }}, not the run's commit",
-   "report": "judges other jobs (if: always() or failure())"
+  "ios-launch-tti-hosted.yml": {
+   "measure": "matrix: a job-level skip cannot see one leg's receipt"
   },
   "ios-review-gate.yml": {
    "plan": "its outputs feed later jobs; a skipped run leaves them empty; needed by asc-validate, lint, report, reviewer-path: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree; checks out ${{ steps.plan.outputs.gate_sha }}, not the run's commit",
    "lint": "needed by report: a skip would skip them or read as no verdict; checks out ${{ needs.plan.outputs.gate_sha }}, not the run's commit",
+   "gate-products-fleet": "its outputs feed later jobs; a skipped run leaves them empty",
    "reviewer-path": "matrix: a job-level skip cannot see one leg's receipt; needed by report, seed-link-ffi: a skip would skip them or read as no verdict; checks out ${{ needs.plan.outputs.sha }}, not the run's commit",
    "asc-validate": "needed by report: a skip would skip them or read as no verdict; reads secrets; checks out ${{ needs.plan.outputs.gate_sha }}, not the run's commit",
    "seed-link-ffi": "reads secrets; judges other jobs (if: always() or failure())",
+   "seed-goldens": "reads secrets",
    "report": "its outputs feed later jobs; a skipped run leaves them empty; reads pull request metadata or the base (github.event.pull_request.base.sha), not only the tree; checks out ${{ needs.plan.outputs.gate_sha }}, not the run's commit; judges other jobs (if: always() or failure())"
   },
+  "ios-sim-screenshot-loop.yml": {
+   "coalesce": "calls a reusable workflow: no step here can record its pass",
+   "loop": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
   "iroh-v2.yml": {
-   "client": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
    "backend": "needed by deploy-development: a skip would skip them or read as no verdict",
    "deploy-development": "reads secrets; publish, release, deploy, live or cloud work (by its name)"
   },
@@ -352,9 +406,10 @@
    "check": "pull_request_target only: runs the base's workflow with write access, not the tree under test; reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree; checks out main, not the run's commit",
    "expire": "pull_request_target only: runs the base's workflow with write access, not the tree under test; writes to GitHub (a write permission): a side effect, not a verdict on the tree"
   },
-  "merge-group-policy-checks.yml": {
-   "cla-assistant": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
-   "cla-policy-guard": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
+  "migrate-journey-pr.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "scope": "its outputs feed later jobs; a skipped run leaves them empty",
+   "migrate": "reads secrets"
   },
   "nightly-next-canary.yml": {
    "pick": "its outputs feed later jobs; a skipped run leaves them empty; needed by canary, verdict: a skip would skip them or read as no verdict",
@@ -367,11 +422,58 @@
    "crashed": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; checks out ${{ env.TOOLING_REF }}, not the run's commit; judges other jobs (if: always() or failure())",
    "record": "judges other jobs (if: always() or failure())"
   },
+  "nightly-next-update-e2e.yml": {
+   "update": "checks out ${{ env.TOOLING_REF }}, not the run's commit"
+  },
+  "pause-ab.yml": {
+   "ab": "reads secrets"
+  },
+  "pool-build-path.yml": {
+   "app-ffi": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
   "pr-body-checks.yml": {
    "body": "reads pull request metadata or the base (github.event.action, github.event.label, github.event.pull_request.base.ref), not only the tree; checks out ${{ github.event.pull_request.base.ref }}, not the run's commit; publish, release, deploy, live or cloud work (by its name)"
   },
   "pr-checks.yml": {
    "advisory": "writes to GitHub (a write permission): a side effect, not a verdict on the tree; reads pull request metadata or the base (github.event.action, github.event.before, github.event.changes), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit"
+  },
+  "pr-router.yml": {
+   "route": "its outputs feed later jobs; a skipped run leaves them empty",
+   "land-tier-status": "reads secrets",
+   "machine-channel-pr-head": "calls a reusable workflow: no step here can record its pass",
+   "size-budget": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-pane-transport-bench": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-ui-shells": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-sidebar-bench": "calls a reusable workflow: no step here can record its pass",
+   "swift-logic-ratchet": "calls a reusable workflow: no step here can record its pass",
+   "motion-frames": "calls a reusable workflow: no step here can record its pass",
+   "bench-baselines": "calls a reusable workflow: no step here can record its pass",
+   "transcript-replay-perf-report": "calls a reusable workflow: no step here can record its pass",
+   "screen-share-drop-gate": "calls a reusable workflow: no step here can record its pass",
+   "cmux-chat-index-bench": "calls a reusable workflow: no step here can record its pass",
+   "cmux-relay-bench": "calls a reusable workflow: no step here can record its pass",
+   "nightly-pr-build": "calls a reusable workflow: no step here can record its pass",
+   "first-run-setup-check": "calls a reusable workflow: no step here can record its pass",
+   "first-run-decisions-check": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-cef-shim-compile": "calls a reusable workflow: no step here can record its pass",
+   "classic-api-guard": "calls a reusable workflow: no step here can record its pass",
+   "cloud-ops-served-by-platform": "calls a reusable workflow: no step here can record its pass",
+   "cmux-next-guards": "calls a reusable workflow: no step here can record its pass",
+   "swift-linux-packages": "calls a reusable workflow: no step here can record its pass",
+   "ios-link-ffi-linux": "calls a reusable workflow: no step here can record its pass",
+   "cmux-rd-windows": "calls a reusable workflow: no step here can record its pass",
+   "ios-source-scanners-linux": "calls a reusable workflow: no step here can record its pass",
+   "nightly-sim": "calls a reusable workflow: no step here can record its pass",
+   "compile-preflight": "calls a reusable workflow: no step here can record its pass",
+   "fast-gates": "calls a reusable workflow: no step here can record its pass",
+   "pipeline": "calls a reusable workflow: no step here can record its pass",
+   "web-pipeline": "calls a reusable workflow: no step here can record its pass",
+   "ios-fast-status": "reads secrets",
+   "ui-proof-status": "reads secrets",
+   "pipeline-fail-fast": "calls a reusable workflow: no step here can record its pass"
+  },
+  "private-names.yml": {
+   "check": "reads secrets"
   },
   "relay-tls.yml": {
    "diagnostic-presentation": "below break-even: 1 runs, 4 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves",
@@ -381,34 +483,67 @@
    "rails": "reads pull request metadata or the base (github.event.before, github.event.pull_request.base.sha), not only the tree",
    "cmux-vm-schema-gate": "reads pull request metadata or the base (github.base_ref), not only the tree"
   },
+  "repro-capsule-journey.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "replay": "reads secrets"
+  },
   "required-checks-drift.yml": {
    "reconcile": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
   },
-  "risk-tier-tests.yml": {
-   "tests": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
+  "rfd0135-gates.yml": {
+   "unit": "checks out ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}, not the run's commit",
+   "gates": "matrix: a job-level skip cannot see one leg's receipt",
+   "summary": "checks out ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}, not the run's commit"
+  },
+  "runnable-link.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "measure": "reads secrets"
   },
   "rust-workspaces.yml": {
+   "full-carry": "its outputs feed later jobs; a skipped run leaves them empty",
    "receipt": "its outputs feed later jobs; a skipped run leaves them empty; needed by plan, summary: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.base.sha, github.event.pull_request.body, github.event.pull_request.head.sha), not only the tree; checks out ${{ github.event.pull_request.base.sha }}, not the run's commit",
+   "reads": "its outputs feed later jobs; a skipped run leaves them empty",
    "plan": "its outputs feed later jobs; a skipped run leaves them empty; needed by summary, workspace: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.before), not only the tree",
    "workspace": "matrix: a job-level skip cannot see one leg's receipt; needed by summary: a skip would skip them or read as no verdict",
    "summary": "judges other jobs (if: always() or failure())"
+  },
+  "session-move-tests.yml": {
+   "transfer-cli": "reads secrets"
+  },
+  "shotdiff.yml": {
+   "shotdiff": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
   },
   "signing-keychain-macos.yml": {
    "real-import-plan": "its outputs feed later jobs; a skipped run leaves them empty; needed by real-import: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.before, github.event.pull_request.base.sha, github.event.pull_request.head.sha), not only the tree",
    "real-import": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for",
    "bash32-syntax": "below break-even: 6 runs, 4 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
   },
+  "stable-next-update-e2e.yml": {
+   "update": "checks out ${{ env.TOOLING_REF }}, not the run's commit"
+  },
+  "tailnet-stable-node-move.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "move": "reads secrets"
+  },
   "terminal-hang-diagnostics.yml": {
    "release-gate": "publish, release, deploy, live or cloud work (by its name)",
    "phase-attribution": "below break-even: no run on the last 52 merged PRs, so reuse saves nothing a receipt write would pay for"
   },
   "test-ios.yml": {
+   "full-carry": "its outputs feed later jobs; a skipped run leaves them empty",
    "runner": "its outputs feed later jobs; a skipped run leaves them empty; needed by ios-simulator-build, ios-tests: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.base_ref), not only the tree",
    "detect-ios-changes": "its outputs feed later jobs; a skipped run leaves them empty; needed by ios-simulator-build, ios-tests, mobile-core-linux, package-conventions-lint: a skip would skip them or read as no verdict; reads pull request metadata or the base (github.event.pull_request.head.sha), not only the tree; checks out ${{ github.ref }}, not the run's commit",
    "package-conventions-lint": "needed by ios-simulator-build, ios-tests: a skip would skip them or read as no verdict; checks out ${{ needs.detect-ios-changes.outputs.target_sha }}, not the run's commit",
    "mobile-core-linux": "needed by ios-tests: a skip would skip them or read as no verdict",
    "ios-simulator-build": "its outputs feed later jobs; a skipped run leaves them empty; needed by ios-tests: a skip would skip them or read as no verdict; reads secrets; reads pull request metadata or the base (github.event.pull_request.labels), not only the tree; checks out ${{ needs.detect-ios-changes.outputs.target_sha }}, not the run's commit",
    "ios-tests": "below break-even: 21 runs, 1 min on the last 52 merged PRs, 0 on an already-green merge tree; a ~2 s receipt write per green run costs more than reuse saves"
+  },
+  "vault-e2e.yml": {
+   "proof": "reads secrets"
+  },
+  "vm-hassle.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "hassle": "reads secrets"
   },
   "web-complexity.yml": {
    "complexity": "reads pull request metadata or the base (github.event.before, github.event.pull_request.base.sha), not only the tree"
@@ -420,13 +555,12 @@
    "database": "needed by web-validation: a skip would skip them or read as no verdict",
    "web-validation": "judges other jobs (if: always() or failure())"
   },
-  "pr-router.yml": {
-   "route": "its outputs feed later jobs; a skipped run leaves them empty",
-   "size-budget": "calls a reusable workflow: no step here can record its pass",
-   "classic-api-guard": "calls a reusable workflow: no step here can record its pass",
-   "swift-linux-packages": "calls a reusable workflow: no step here can record its pass",
-   "web-validation": "calls a reusable workflow: no step here can record its pass",
-   "pipeline": "calls a reusable workflow: no step here can record its pass"
+  "workflow-file-lint.yml": {
+   "lint": "pure, not wired: no host job of this workflow runs the same-tree lookup and record steps yet"
+  },
+  "zero-to-going.yml": {
+   "self-edit": "calls a reusable workflow: no step here can record its pass",
+   "measure": "reads secrets"
   }
  }
 }

@@ -2,133 +2,133 @@
   "sourceLanguage" : "en",
   "strings" : {
     "cloudIncluded.noteShared" : {
-      "comment" : "Beside the plan's included model in the Cloud model picker: the plan covers it and it runs in shared-data mode (the provider may keep prompts).",
+      "comment" : "Beside a model in the Cloud model picker that runs in shared-data mode (the provider may keep prompts): free for everyone signed in to cmux.",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プランに含まれます · Non-ZDR"
+            "value" : "無料 · Non-ZDR"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Included · Non-ZDR"
+            "value" : "Free · Non-ZDR"
           }
         }
       }

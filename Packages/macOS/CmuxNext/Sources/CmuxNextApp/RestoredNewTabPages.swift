@@ -16,18 +16,16 @@ enum RestoredNewTabPages {
     /// restored page on each split or close in any pane (cx-8w027.20, I2).
     static func shows(_ tab: TabModel, in tabs: AgentTabStore, workspace: WorkspaceHandle? = nil) -> Bool {
         let key = tabs.resolve(tab.id)
+        // The daemon whose tree lists this record, found by identity (no tab-list read), once for every check below.
+        let daemon = tabs.daemonListing(tab), machine = daemon?.machineID
         // Observed per key: the strip and Home follow the pages this run opens and closes.
-        let machine = tabs.daemonListing(tab)?.machineID
         if tabs.pageTabs.contains(key, machine: machine) || tabs.newTabPages[AgentTabKey(machine: machine ?? "", key: key)] != nil { return true }
         // Cheap lookups first: a restored chat leaves here, before the host checks.
         let scoped = tabs.tabKey(key, machine: machine)
         guard let record = tab.agentSession, tabs.views[scoped] == nil, tabs.tabStores[scoped] == nil,
               (tabs.sessions[scoped] ?? record.session) == nil, tabs.seeds[scoped] == nil, !tabs.linkedSessions.contains(scoped),
               !tabs.unsentDrafts.hasDraft(key, machine: machine),
-              tabs.hostKind(record, listedHere: tabs.daemonListing(tab)?.isLocal != false) != .remote else { return false }
-        // The daemon whose tree lists this record, found by identity (no tab-list read).
-        let daemon = tabs.daemonListing(tab)
-        guard daemon?.isLocal != false else { return false }
+              tabs.hostKind(record, listedHere: daemon?.isLocal != false) != .remote, daemon?.isLocal != false else { return false }
         // A first chat in flight in its workspace (New Agent Chat) is that chat, never the page.
         guard !tabs.firstChats.isEmpty else { return true }
         let store = daemon?.store

@@ -1638,13 +1638,16 @@ impl ChildAgent {
                         }
                     }
                 }
-                // Settle the app-server translator's requests too.
-                if let Some(cx) = &agent_for_exit.codex {
-                    let closed = crate::codex_app_server::split(cx.tr.server_closed("it exited"));
-                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
-                }
                 // Queue stderr first so limit/sign-in deaths are not continued.
                 let _ = tokio::time::timeout(STDERR_DRAIN, stderr_done).await;
+                // Settle the app-server translator's requests too: after the stderr, as its
+                // answer to the open prompt is classed by the line the process died on.
+                if let Some(cx) = &agent_for_exit.codex {
+                    let closed = crate::codex_app_server::split(
+                        cx.tr.server_closed(crate::codex_app_server::EXITED),
+                    );
+                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
+                }
                 let mut p = pending.lock().await;
                 for (_, tx) in p.map.drain() {
                     let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));

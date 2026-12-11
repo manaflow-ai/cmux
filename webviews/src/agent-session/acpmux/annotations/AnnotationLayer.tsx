@@ -37,6 +37,7 @@ const transcriptSurface: AnnotationSurface<ResponseAnnotation, SelectionCandidat
     return { root, rows: "[data-row-id]", mounts: root?.querySelector(".acpmux-thread") ?? root };
   },
   keeps: (target) => Boolean(target.closest(".acpmux-composer-box, .acpmux-dock, .acpmux-row.acpmux-assistant")),
+  scroller: (doc, node) => transcriptRoot(doc, node),
 };
 
 export function AnnotationLayer({ sessionId, doc = document }: { sessionId?: string; doc?: Document }) {

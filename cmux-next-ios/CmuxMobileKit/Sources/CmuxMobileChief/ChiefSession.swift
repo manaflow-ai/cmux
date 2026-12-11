@@ -246,6 +246,10 @@ public final class ChiefSession {
         live = nil
         answeredLiveStep = nil
         self.backend = backend
+        // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+        if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
+            daemon.useMovies(.over(files))
+        }
         store = ConversationStore(backend: backend)
         attachOutbox()
         control = (backend as? ChiefDaemonBackend)?.control

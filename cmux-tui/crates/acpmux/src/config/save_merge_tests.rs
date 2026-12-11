@@ -82,3 +82,41 @@ fn a_second_save_keeps_an_outside_change_of_a_key_the_daemon_saved_before() {
     assert_eq!(saved["permissionPolicy"], "deny-all", "{saved}");
     assert_eq!(saved["loginEnvAllow"], json!(["NPM_TOKEN"]), "{saved}");
 }
+
+/// A save that changes nothing writes nothing: Chief sets its presets again about 24 times a
+/// minute (`_acpmux/presets`, the same contents each time; 241 sets in 10 minutes on the nightly
+/// 4777024012601), and each set rewrote the whole 69 KB config.json.
+#[cfg(unix)]
+#[test]
+fn a_save_that_changes_nothing_writes_nothing() {
+    let dir = scratch("unchanged");
+    let path = dir.join("config.json");
+    std::fs::write(&path, serde_json::to_vec(&json!({"permissionPolicy": "ask"})).unwrap())
+        .unwrap();
+    let mut daemon = Config::load_from_with(&path, &ProfileSources::none()).unwrap();
+    daemon.login_env_allow.push("PIP_INDEX_URL".into());
+    let writes = std::cell::Cell::new(0);
+    let counted = |p: &Path, bytes: &[u8]| {
+        writes.set(writes.get() + 1);
+        write_atomic(p, bytes)
+    };
+    daemon.save_with_writer(counted).unwrap();
+    assert_eq!(writes.get(), 1, "the first save changes the file");
+    for _ in 0..3 {
+        daemon.save_with_writer(counted).unwrap();
+    }
+    assert_eq!(
+        writes.get(),
+        1,
+        "{} saves of the same contents rewrote config.json",
+        writes.get() - 1
+    );
+    assert_eq!(file(&path)["loginEnvAllow"], json!(["PIP_INDEX_URL"]));
+
+    // A change made after that is still written.
+    daemon.login_env_allow.push("NPM_TOKEN".into());
+    daemon.save_with_writer(counted).unwrap();
+    assert_eq!(writes.get(), 2);
+    assert_eq!(file(&path)["loginEnvAllow"], json!(["PIP_INDEX_URL", "NPM_TOKEN"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}

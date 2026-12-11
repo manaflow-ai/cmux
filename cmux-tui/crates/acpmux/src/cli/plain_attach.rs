@@ -77,7 +77,7 @@ pub(crate) async fn plain_attach_as(
             return Err(client.closed("streaming the session"));
         }
         let p = params.unwrap_or(Value::Null);
-        if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(id) {
+        if crate::resolve::routed_id(&p).ok().as_deref() != Some(id) {
             continue;
         }
         match m.as_str() {
@@ -107,7 +107,7 @@ pub(crate) async fn plain_attach_as(
                         print!("{label}");
                     }
                     if text.len() > assistant_len {
-                        print!("{}", &text[assistant_len..]);
+                        print!("{}", text.get(assistant_len..).unwrap_or_default());
                         let _ = std::io::stdout().flush();
                         assistant_len = text.len();
                     }

@@ -197,7 +197,29 @@ class TeamSignScript(unittest.TestCase):
         steps = [step.get("name", "") for step in yaml.safe_load(WORKFLOW.read_text())["jobs"]["publish"]["steps"]]
         self.assertLess(steps.index("Check the signed set"), steps.index("Pack the signed set (zstd copies)"))
         self.assertLess(steps.index("Pack the signed set (zstd copies)"),
+                        steps.index("Sign the Team-signed completion envelope"))
+        self.assertLess(steps.index("Sign the Team-signed completion envelope"),
                         steps.index("Upload the signed set, completion.json last"))
+
+    def test_signed_completion_carries_purpose_and_uploads_before_legacy_completion(self):
+        publish_tree(self.served)
+        self.run_main("fetch", KEY, str(self.out))
+        self.sign()
+        self.assertEqual(
+            self.run_main("manifest", KEY, str(self.out), "--team", "7WLXT3NR37", "--commit", OWNER)[0], 0
+        )
+        completion = json.loads((self.out / "completion.json").read_text())
+        self.assertEqual(completion["purpose"], "cmux-team-signed-set")
+        (self.out / "completion.signed.json").write_text('{"schema":1,"payload":"","signatures":[]}\n')
+        lines = self.run_main("objects", str(self.out))[1].splitlines()
+        self.assertEqual(
+            lines[-2],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.signed.json {self.out / 'completion.signed.json'}",
+        )
+        self.assertEqual(
+            lines[-1],
+            f"cmux-tui/tree/{KEY}/team-signed/completion.json {self.out / 'completion.json'}",
+        )
 
 
 class TeamSignedWorkflow(unittest.TestCase):

@@ -816,6 +816,9 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
+        // The running turn's model answered (`TurnActivity::answered`; its harness's own API
+        // error is no answer): whatever cut the turn before it (capacity, a rate limit) is gone.
+        let answered = turn.as_ref().is_some_and(|t| t.doing.answered);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -901,7 +904,7 @@ impl Hub {
             approved_plan: m.approved_plan.clone(),
             queued: session.queued(),
             // The person's unsent text (`set_composer_draft`): an idle app update waits for it.
-            has_draft: m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty()),
+            has_draft: has_draft(&m),
             pinned: m.pinned,
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
@@ -1053,6 +1056,7 @@ impl Hub {
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
+                answered,
             ),
             // A retry of its failed last turn waits, or is being decided (`auto_resume.rs`).
             retry,
@@ -1100,16 +1104,15 @@ impl Hub {
         // The branch its folder has checked out now (`git_watch.rs`); null on
         // a detached HEAD or outside a repository.
         extras.push(("gitBranch", json!(self.git_branch_now(&m))));
+        // The account's plan usage limits as its harness last reported them (Claude Code's
+        // rate_limit_event, Codex's rateLimits; `{windows: [{id, usedPercent, resetsAt?}], plan?,
+        // credits?}`), null before one: the daemon's chat list and the extensions' usage meter
+        // read them from the list, without a detail read per chat. No credential or email.
+        extras.push(("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null)));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
         }
-        // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
-        // On every row, so the pane tells Auto off from a daemon without Auto.
-        extras.push((
-            "autoSession",
-            crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
@@ -1223,6 +1226,11 @@ impl Hub {
             if !facts.plan_limits && m.usage_limits.is_none() {
                 v.set("usageLimitsApply", json!(false));
             }
+        } else if let Some(label) = google_auth_source(m.family.as_deref().unwrap_or(&m.harness)) {
+            // Gemini CLI and Antigravity: the Google account the chat runs as, which the picker's
+            // Account row names (Leo, 2026-11-30: "i have a couple google accounts so idk which
+            // one this is supposed to be"). `signInName` shows the part before the parentheses.
+            v.set("authSource", json!(label));
         }
         // The newest command list: a client that has it needs no read of the log for it.
         if let Some(commands) = &m.available_commands {
@@ -1668,6 +1676,19 @@ mod status_budget_tests;
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
 
+/// The `/status` sign-in line of a Gemini CLI or Antigravity chat: its Google account's email,
+/// with how many others this machine has signed in to; None for any other harness.
+fn google_auth_source(family: &str) -> Option<String> {
+    use crate::agent_login::{Agent, Cli, google_account};
+    let agent = match family {
+        "antigravity" => Agent::Antigravity,
+        "gemini" => Agent::Gemini,
+        _ => return None,
+    };
+    let cli = Cli::default();
+    google_account::auth_source(&cli, agent)
+}
+
 /// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
 /// `cloud-v2` bridge harness, whose model ids name the agent the machine runs
 /// (`claude/claude-opus-5-5`, `codex/default`), so the tab, the sidebar row and the chat lists draw
@@ -1705,4 +1726,10 @@ mod cloud_v2_agent_icon_tests {
         assert_eq!(cloud_v2_agent_brand("gemini/pro"), None);
         assert_eq!(cloud_v2_agent_brand("claude/"), None);
     }
+}
+
+/// The person's unsent text (`set_composer_draft`): the summary's `hasDraft`, which an idle app
+/// update waits for, and what a census's `activeOnly` keeps an idle chat for (`page_first.rs`).
+pub(super) fn has_draft(m: &SessionMeta) -> bool {
+    m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty())
 }

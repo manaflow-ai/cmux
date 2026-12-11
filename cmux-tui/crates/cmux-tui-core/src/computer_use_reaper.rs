@@ -251,16 +251,8 @@ impl Owners for StateOwners<'_> {
 /// Whether process `pid` runs (signal 0 only asks).
 #[cfg(unix)]
 pub(crate) fn pid_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
-    if pid <= 0 {
-        return true;
-    }
-    // SAFETY: kill with signal 0 sends nothing; it only asks whether the process exists.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return true;
-    }
-    // Another user's process (EPERM) still runs; only ESRCH says it is gone.
-    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    // Another user's process (EPERM) still runs; only no such pid, or a zombie, is gone.
+    !cmux_process::pid::gone(pid)
 }
 
 /// No process check off Unix: a terminal agent's row goes only when it goes quiet.

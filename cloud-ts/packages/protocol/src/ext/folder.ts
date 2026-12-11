@@ -22,7 +22,8 @@ export const FOLDER_MAX_FILES = 100_000;
 
 /** On `CreateThreadRequest.folder`: the folder whose manifest `POST /v1/folders/:id` brings. */
 /** `projected`: the folder is not copied; the machine reads it from the computer as it goes (below). */
-export type FolderStart = { id: string; name: string; projected?: boolean };
+/** `projection`: carried inline so `beforeSessionStart` mounts the folder without waiting for a second HTTP round trip. */
+export type FolderStart = { id: string; name: string; projected?: boolean; projection?: FolderProjection };
 
 // ---- projection: a folder too big to copy ----
 //
@@ -136,8 +137,8 @@ export const PROJECTION_CHANGED_DIRS = 2000;
 export type ProjectionChanges = { at: string; dirs?: string[]; all?: true };
 /** The Ext `fetch` body the computer gets. */
 export type ProjectionAsk = ProjectionFetch & { req: string; id: string };
-/** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). */
-export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]> };
+/** A `list` answer: the asked directory, and as many directories near it as fit (below it, then beside it, then further up), each by its path from the folder ("" for the folder). `next`: the next directory in a walk, so the machine can pipeline it while walking this batch. */
+export type ProjectionListing = { dirs: Record<string, ProjectedEntry[]>; next?: string };
 /** Why a fetch failed, as the errno the machine's read ends with. */
 export type ProjectionErrorCode = "ENOENT" | "ENOTDIR" | "EISDIR" | "EACCES" | "EIO";
 

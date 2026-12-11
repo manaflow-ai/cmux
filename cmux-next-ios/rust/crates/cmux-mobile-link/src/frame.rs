@@ -86,6 +86,21 @@ impl Decoder for FrameCodec {
         let payload = src.split_to(length - 5).freeze();
         Ok(Some(Frame { channel, kind, payload }))
     }
+
+    /// The stream ended. With part of a frame read, the peer (or the tunnel under it) closed
+    /// the stream while a frame was on its way: a link that ended, not bytes that could not be
+    /// framed. The codec's default named it "bytes remaining on stream", which read in a phone's
+    /// log as a framing fault (2026-12-09) when it was the Mac closing a link mid-write.
+    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Frame>, FrameError> {
+        match self.decode(src)? {
+            Some(frame) => Ok(Some(frame)),
+            None if src.is_empty() => Ok(None),
+            None => Err(FrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("the stream closed inside a frame ({} of its bytes read)", src.len()),
+            ))),
+        }
+    }
 }
 
 impl Encoder<Frame> for FrameCodec {
@@ -107,6 +122,21 @@ impl Encoder<Frame> for FrameCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream that ends inside a frame is a closed link, said so; one that ends between two
+    /// frames ends cleanly.
+    #[test]
+    fn a_stream_that_ends_inside_a_frame_says_the_stream_closed() {
+        let mut codec = FrameCodec;
+        let mut buffer = BytesMut::new();
+        codec.encode(Frame::new(7, FrameType::Data, Bytes::from_static(b"hello")), &mut buffer).unwrap();
+        let mut whole = buffer.clone();
+        assert!(codec.decode_eof(&mut whole).unwrap().is_some());
+        assert!(codec.decode_eof(&mut whole).unwrap().is_none());
+        let mut partial = buffer.split_to(6);
+        let error = codec.decode_eof(&mut partial).unwrap_err().to_string();
+        assert!(error.contains("the stream closed inside a frame (6 of its bytes read)"), "{error}");
+    }
 
     #[test]
     fn round_trip_and_partial_input() {

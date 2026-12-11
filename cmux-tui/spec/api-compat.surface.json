@@ -16168,6 +16168,10 @@
       "/since/seq": {
         "ty": "uint64",
         "required": true
+      },
+      "/snapshot": {
+        "ty": "json",
+        "nullable": true
       }
     },
     "request:live-auto": {
@@ -16540,6 +16544,10 @@
       "/pane": {
         "ty": "uint64",
         "required": true
+      },
+      "/pane_id": {
+        "ty": "string",
+        "nullable": true
       },
       "/ratio": {
         "ty": "float32",
@@ -18820,6 +18828,10 @@
       "/generation": {
         "ty": "string",
         "required": true
+      },
+      "/hand_listener_to": {
+        "ty": "string",
+        "nullable": true
       },
       "/if_idle": {
         "ty": "boolean"
@@ -25707,6 +25719,9 @@
       "/data/order/*": {
         "ty": "uint64"
       },
+      "/data/page_tree_revision": {
+        "ty": "string"
+      },
       "/data/pane_revision": {
         "ty": "uint64"
       },
@@ -25722,8 +25737,20 @@
       "/data/seq": {
         "ty": "uint64"
       },
+      "/data/since_stale": {
+        "ty": "boolean"
+      },
+      "/data/snapshot": {
+        "ty": "string"
+      },
+      "/data/snapshot_expired": {
+        "ty": "boolean"
+      },
       "/data/terminal_revision": {
         "ty": "uint64"
+      },
+      "/data/too_large": {
+        "ty": "boolean"
       },
       "/data/total": {
         "ty": "uint64"

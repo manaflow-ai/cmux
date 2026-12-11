@@ -19,6 +19,8 @@
 # about 190 s) timed out a different set of files the second time: shard 4/12 of run 45595544453 failed 3 files,
 # then 2 others; 5/12 and 7/12 of run 45588309799 the same (cmux#56145). A file alone is far from its bounds.
 # With no failed file in the report (an unhandled error, a crash before the report), the whole shard reruns.
+# Either retry touches API_WORKERD_RETRIED_FILE when set: a green that needed it is flaky, and backend.yml saves no
+# input-tree record for it, so no later run reuses that green.
 set -uo pipefail
 
 shard="${1:?usage: api-workerd-shard.sh <shard> [<total>]}"
@@ -41,6 +43,7 @@ if [ "${#failed[@]}" -eq 0 ] && [ "$all_passed" = 1 ] && [ -n "${API_WORKERD_NO_
   : > "$API_WORKERD_NO_VERDICT_FILE"
   exit 1
 fi
+[ -n "${API_WORKERD_RETRIED_FILE:-}" ] && : > "$API_WORKERD_RETRIED_FILE"
 if [ "${#failed[@]}" -eq 0 ]; then
   echo "::warning::api-workerd shard $shard/$total failed once with no failed file in its report; running the whole shard again"
   bun run test --shard="$shard/$total" --maxWorkers="$n"

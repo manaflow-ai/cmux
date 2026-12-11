@@ -27,6 +27,7 @@ pub mod empty_workspace;
 pub mod external_open;
 pub mod files;
 pub mod handlers_agentmisc;
+pub mod handlers_close;
 pub mod handlers_verbs;
 pub mod history;
 pub mod keybind_route;

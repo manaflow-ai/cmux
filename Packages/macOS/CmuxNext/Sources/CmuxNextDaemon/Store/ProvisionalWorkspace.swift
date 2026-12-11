@@ -213,7 +213,7 @@ extension DaemonStore {
             let at = min(max(index ?? store.workspaces.count, 0), store.workspaces.count)
             store.workspaces.insert(workspace, at: at)
             store.index.insert(workspace)
-            store.sidebarNeedsRecompute = true
+            store.sidebarJoined(workspace, at: at) // its section takes it; no walk of the list
             inserted = true
         }
         store.provisionalWorkspaces.screensByID[provisional.key.rawValue] = screen
@@ -268,7 +268,7 @@ extension DaemonStore {
         guard inserted else { return }
         store.index.remove(workspace)
         store.workspaces.removeAll { $0 === workspace }
-        store.sidebarNeedsRecompute = true
+        store.sidebarLeft(workspace)
     }
 }
 

@@ -12,8 +12,11 @@ import type { P9Node } from "./projection-9p.ts";
 //
 // It never competes with the chat:
 // - it begins only after the folder was first used (the session is up) or a minute passed, and works
-//   only while the file server has been quiet for `quietMs`: a call from the kernel stops it before
-//   its next question;
+//   only while the file server has been quiet for `quietMs`: use by the chat stops it before its next
+//   question. Quiet is not silent: an agent that is doing nothing still looks at its folder a few times
+//   a second (Claude Code asks for the attributes of its settings and of git's HEAD about four times a
+//   second, for as long as it lives), and counting that as use left the rest of the folder on the
+//   person's computer for good. So use is more than `idleRate` calls a second;
 // - it asks one question at a time (the tree keeps twelve slots; the other eleven stay the reader's),
 //   and no faster than `rate` bytes a second;
 // - it stops listing new directories at 70% of the tree's entry cap (`nodeCap`): past the cap the tree
@@ -43,6 +46,8 @@ export interface HydratedTree {
   readonly stats: { nodes: number; changed: number };
   children(dir: P9Node): Promise<Map<string, P9Node>>;
   isAway(): boolean;
+  /** True while foreground walks, listings, relists, or reads are active or ran within `quietMs`. */
+  busy?(quietMs: number): boolean;
   askNow(): Promise<void>;
   attached(node: P9Node): boolean;
   listed(dir: P9Node): boolean;
@@ -70,12 +75,17 @@ export type HydrateOptions = {
   ops: () => number;
   env?: Record<string, string | undefined>;
   log?: (line: string) => void;
+  /** True while the machine is parked ahead of a provider pause: stop all outbound fetches until unparked. */
+  parked?: () => boolean;
+  waitUnpark?: () => Promise<void>;
   /** For tests. */
   disk?: () => { free: number; total: number };
   sleep?: (ms: number) => Promise<void>;
   startMaxMs?: number;
   quietMs?: number;
   pollMs?: number;
+  /** Calls a second the file server sees from an agent that is only waiting: at or under it the folder is quiet. */
+  idleRate?: number;
   awayRetryMs?: number;
   retryMs?: number;
   maintainMs?: number;
@@ -92,6 +102,8 @@ const BATCH_BYTES = 2 * MIB;
 const PIECE = 4 * MIB;
 /** A file is tried this often before it is left to whoever reads it (it cannot be read there, or keeps changing). */
 const TRIES = 2;
+/** Calls a second (every operation of a compound counts): an idle Claude Code is about 7, `git status` thousands. */
+const IDLE_RATE = 30;
 /** Dependency and build output: fetched last (the same names projection.ts never fetches ahead). */
 const LAST = new Set(["node_modules", "target", "dist", "build", "out", ".next", ".turbo", ".cache", "DerivedData", "Pods", ".build", ".venv", "venv", "__pycache__", ".gradle"]);
 
@@ -155,13 +167,20 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
     });
   const tries = new WeakMap<P9Node, number>();
 
+  const idleRate = o.idleRate ?? IDLE_RATE;
   let lastOps = o.ops();
+  let lastAt = performance.now();
   // The folder counts as just used when the hydrator begins: its first question waits for a quiet `quietMs` too.
-  let usedAt = performance.now();
+  let usedAt = lastAt;
   /** True once the chat is not using the folder and the computer answers; false when stopped. */
   const gate = async (): Promise<boolean> => {
     for (;;) {
       if (stopped) return false;
+      if (o.parked?.()) {
+        stats.state = "paused";
+        await (o.waitUnpark ? Promise.race([o.waitUnpark(), new Promise<void>((r) => wake.push(r))]) : sleep(pollMs));
+        continue;
+      }
       if (tree.isAway()) {
         stats.state = "away";
         await sleep(awayRetryMs);
@@ -171,10 +190,15 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
       }
       const ops = o.ops();
       const now = performance.now();
-      if (ops !== lastOps) {
+      // Measured over at least one poll: the gate is also asked between two questions, any time apart.
+      if (now - lastAt >= pollMs) {
+        if (ops - lastOps > (idleRate * (now - lastAt)) / 1000) usedAt = now;
         lastOps = ops;
-        usedAt = now;
+        lastAt = now;
       }
+      // Yield whenever foreground directory opens, listings, relists, or reads are active or recent:
+      // a WAN-latency-bound `find` or `git status` can dip below `idleRate` ops/sec while waiting on RTTs.
+      if (tree.busy?.(quietMs)) usedAt = now;
       if (now - usedAt < quietMs) {
         stats.state = "paused";
         await sleep(pollMs);
@@ -220,6 +244,7 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
         await pace(got, t0);
         return null;
       }
+      if (o.parked?.()) continue;
       // No answer: the computer is away (the next gate waits for it), or only this question was lost.
       await tree.askNow().catch(() => {});
       if (tree.isAway()) continue;
@@ -298,6 +323,10 @@ export function startHydration(tree: HydratedTree, o: HydrateOptions): Hydration
         try {
           kids = await tree.children(at.dir);
         } catch {
+          if (o.parked?.()) {
+            stack.push(at);
+            continue;
+          }
           // The computer did not answer: asked again once it is back. A directory that cannot be read there is left.
           await tree.askNow().catch(() => {});
           if (tree.isAway()) stack.push(at);

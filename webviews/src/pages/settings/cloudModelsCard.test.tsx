@@ -23,7 +23,6 @@ afterEach(() => {
 const render = async (models: ModelsState, path = "/settings/cloud", modelsRetry?: ModelsRetry) => {
   page = await renderPage({
     path,
-    closedMore: true,
     modelsRetry,
     setup: (provider) => {
       provider.models = structuredClone({
@@ -55,21 +54,23 @@ const storeChange = (rendered: Rendered, done: () => boolean) =>
     });
   });
 
-test("Cloud models sits alongside Cloud Workspaces; Cloud environments moved to Projects & Setup", async () => {
+test("Cloud models sits alongside GitHub auth controls; Cloud environments moved to Projects & Setup and legacy Environment vault removed", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
   expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
   expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
+  expect(rendered.container.querySelector('[data-card="environmentVault"]')).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).toBeNull();
-  expect(rendered.container.textContent).toContain("Cloud Workspaces");
+  expect(rendered.container.querySelector('[data-card="github-connection"]')?.textContent).toContain("GitHub");
+  expect(rendered.container.querySelectorAll('[data-row-key="cloud.useMyGitHubLogin"]')).toHaveLength(1);
   expect(ops(rendered.provider, "cmux.settings.models.state")).toHaveLength(1);
 });
 
 test.each([
   ["claude", "Shared Claude key"],
   ["codex", "Shared Codex key"],
-] as const)("Cloud Models shows a member's shared %s key without a personal connection", async (agent, label) => {
+] as const)("Cloud Models excludes team shared %s key", async (agent, label) => {
   const models: ModelsState = {
     ...mockModels.empty,
     organization: {
@@ -79,15 +80,6 @@ test.each([
     },
   };
   const rendered = await render(models);
-  expect(card(rendered).textContent).toContain(label);
-  expect(card(rendered).textContent).not.toContain("No connections yet");
-
-  await act(async () =>
-    rendered.provider.setModels({
-      ...models,
-      organization: { ...models.organization, keys: [{ agent, set: false, last4: null }] },
-    }),
-  );
   expect(card(rendered).textContent).not.toContain(label);
   expect(card(rendered).textContent).toContain("No connections yet");
 });
@@ -98,7 +90,7 @@ test("an empty Cloud Models card offers one Connect entry point", async () => {
   expect(card(rendered).textContent).toContain("No connections yet");
   const controls = card(rendered).querySelectorAll("button");
   expect(controls).toHaveLength(1);
-  expect(controls[0]?.textContent).toBe("Connect");
+  expect(controls[0]?.textContent).toBe("Connect providers");
   await pick(rendered, "anthropic");
   expect(panel()?.dataset.modelsDialog).toBe("anthropic");
 });
@@ -110,7 +102,6 @@ test.each([
   const fixture = modelsGallery.variants[name]!;
   const rendered = (page = await renderPage({
     path: "/settings/cloud",
-    closedMore: true,
     mock: fixture.options,
     setup: (provider) => {
       provider.models = structuredClone(fixture.models ?? null);
@@ -712,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );
@@ -770,7 +761,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
     "claude",
     "copilot",
     "deepseek",
-    "gemini",
     "google",
     "grok",
     "kimi-code",
@@ -781,6 +771,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   ]) {
     expect(all).toContain(id);
   }
+  // Antigravity covers the Google models: no Gemini plan here either (listedInConnectPicker).
+  expect(all).not.toContain("gemini");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [
@@ -1032,7 +1024,7 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
 });
 
 test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
-  const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
+  await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 

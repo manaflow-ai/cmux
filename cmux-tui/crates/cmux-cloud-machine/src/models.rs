@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::json::{self, Strict, present};
-use crate::{harness_copy, limits, record};
+use crate::{limits, record};
 
 /// The kinds [`read`] reads.
 pub const KINDS: &[&str] = &[
@@ -23,7 +23,6 @@ pub const KINDS: &[&str] = &[
     "scp_endpoint",
     "snapshot",
     "snapshots",
-    "harness_login_copy",
     "limits",
     "machine_stats",
     "network",
@@ -55,7 +54,6 @@ pub fn read(kind: &str, value: &Value) -> Strict<Value> {
         "scp_endpoint" => scp_endpoint(value),
         "snapshot" => snapshot(value),
         "snapshots" => list(value, "snapshots", snapshot),
-        "harness_login_copy" => to(serde_json::to_value(harness_copy::read(value)?)),
         "limits" => to(serde_json::to_value(limits::read(value))),
         "machine_stats" => typed::<MachineStats>(value),
         "network" => typed::<Network>(value),
