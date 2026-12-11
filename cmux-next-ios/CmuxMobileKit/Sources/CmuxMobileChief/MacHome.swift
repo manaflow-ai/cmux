@@ -452,8 +452,9 @@ public final class MacHomeFeed {
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
             let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
-                                             movies: .over(files))
+                                             movies: .over(files), bytesChannel: ChiefDaemonBackend.bytesChannel(on: link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
