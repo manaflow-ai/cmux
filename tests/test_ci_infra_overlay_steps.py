@@ -53,7 +53,7 @@ CHECKED_IN_WORKFLOWS = {
     "nightly-next-tick.yml", "nightly-next-train.yml", "nightly-next-update-e2e.yml", "nightly-next-verdict.yml",
     "nightly-pr-build.yml", "nightly-speed.yml", "nightly-tag-permission-probe.yml",
     "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
-    "cmux-tui-tree-loop.yml",
+    "cmux-tui-tree-loop.yml", "nightly-sim.yml",
 }
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
           "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
