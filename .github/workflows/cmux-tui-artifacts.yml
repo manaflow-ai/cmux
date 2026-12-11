@@ -101,6 +101,11 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-artifacts
+      # Every job of this run waits on this one. On the nightly path (dispatches, nightly-next, feat-cmux-next,
+      # release-next and rc/* pushes) it takes cmux-need-xl like tree-preflight: on 2026-12-10 it queued 34 min on a
+      # full cmux-linux (119 of 119 busy) while cmux-need-xl picked up at once, and nightly-next run 48470228259 waited
+      # 28 min for a tree these runs had not started building.
+      runner: ${{ (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || '' }}
       # The gate reads the overlay, so skip the fetch on the same unrequested pushes as preflight.
       enabled: >-
         ${{ !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') &&
@@ -2090,24 +2095,7 @@ jobs:
       # tree work waited 86+ min there behind PR jobs on 2026-12-11.
       linux_retry_now: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) }}
 
-  # The Windows legs of the build, in their own call so that publish and
-  # publish-tree start as soon as the macOS and Linux targets are built: the
-  # nightly bundles only the macOS daemon, and nightly-next promotes only a
-  # commit whose tree is published. publish-windows and publish-tree-windows
-  # then add the Windows daemon to this commit's publication and to the tree
-  # (completion-windows.json); a later dispatch with include_windows does the
-  # same for a tree published without Windows.
-  #
-  # Only a workflow_dispatch with include_windows builds it. No Windows release
-  # ships, and this leg spent two Blacksmith Windows jobs (about 24 min, p90 32)
-  # on every push that built a tree (Leo, 2026-10-21: "HOW ... CAN THERE BE ...
-  # WINDOWS ... JOBS WHEN WE DONT EVEN HAVE A RELEASE FOR ... WINDOWS SUPPORT").
-  # The Linux cross-check (cmux-tui-windows-check.yml) still keeps the Windows
-  # build compiling on every change.
-  # A Linux cross build red with a rustc compile error and no machine fix on a feat-cmux-next push
-  # (cmux-tui-build-package.yml's fixit_nofix): fixit-handoff.yml names the culprit and pushes its revert when clear,
-  # else opens the revert's own pull request (check=cargo). A job of its own that only dispatches, as
-  # cmux-next-post-merge.yml's fixit-handoff does for the web type check; the builds stay read-only.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/windows-legs.md
   fixit-handoff:
     needs: [build-linux, build]
     if: >-
@@ -3615,28 +3603,7 @@ jobs:
             --machine-target aarch64-unknown-linux-musl \
             --artifact-directory assets/chatmux-relay
 
-      # The attestation is the only GitHub API write on the publish path, and it
-      # fails when GitHub refuses it for the rate limit ("API rate limit exceeded
-      # for installation": runs 40376958903 and 40380418761 on 2026-10-26 left
-      # their trees unpublished, and nightly-next promotion waited an hour). One
-      # retry 4 s later was not enough: run 40422130372's core budget had calls
-      # left, so the refusal was GitHub's secondary limit, and the retry hit it
-      # again. So it is tried four times. Each failed try waits through
-      # scripts/ci/gh_budget_wait.sh --backoff-probe, which reads the attestations
-      # API (the refused write's own API, with the same token) and, while GitHub
-      # refuses that read for the rate limit, waits for the reset the refusal
-      # names and reads again; the next try runs once GitHub answers it. A fixed
-      # 60, 120 and 240 s, at most 15 minutes in all, was not enough: owner run
-      # 41017791425 (2026-10-30) was refused at 07:14, 07:15, 07:17 and 07:21,
-      # the limit still holding at its last try, so tree 13939dda was never published
-      # and the nightly fell behind. When the read is answered at once (a limit
-      # it does not share), the try waits as --backoff does (until the reset when
-      # /rate_limit reads a budget exhausted, else 60, 120, 240 s). At most 50
-      # minutes in all, inside the job's 75 with its 15 minutes of work. The
-      # last try is not continue-on-error, so no binary is published without
-      # provenance.
-      # Attest with the release App's own API budget: GITHUB_TOKEN's shared one held runs 48113865697 and
-      # 48118686758 12 min. feat-cmux-next only (its key stays off branch code); else, or a failed mint: GITHUB_TOKEN.
+      # Why: docs/ci/cmux-tui-artifacts-workflow-notes/attestation-retries.md
       - name: Mint the release App's attestation token
         id: attest-token
         if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
@@ -6659,21 +6626,7 @@ jobs:
   # coalesce window (cmux#54889: 75 of 97 merge-to-channel minutes). point-machine-channel below
   # is the fallback after publish.
 
-  # The signed Linux release file of every commit this run built (cmux-tui/<sha>/release.json, and its
-  # tree's when this run published the tree), on a feat-cmux-next or nightly-next push. The NEXT NIGHTLY
-  # ships feat-cmux-next commits, and cmux-linux-nightly-follow.sh (point-machine-channel, every
-  # feat-cmux-next push) re-signs linux-nightly.json for the NIGHTLY's commit only when that commit has a
-  # release.json. point-machine-channel signed the feat ones, but a newer push's point replaces a pending
-  # one, so most built trees got no file, and mark-tree-commits found no tree file to alias for the commits
-  # that adopted them: the NIGHTLY of 2026-11-27 (c6ff1246, tree 96376a3c) had none, and linux-nightly
-  # stayed on 0a6830e6 from 2026-11-26 08:46Z. This job has no concurrency group, so no later push
-  # replaces it. --commit-only: no channel moves here; point-machine-channel moves linux-feat-cmux-next
-  # from this file (linux-release-sign.sh keeps a published one), linux-nightly follows the NIGHTLY's appcast.
-  # The payload's channel is feat-cmux-next, as every per-commit file's: a file is written once and
-  # verified for its signer's channel, so a nightly one would refuse a later feat commit of the same
-  # tree (and its channel's copy of the kept bytes); the follow step re-signs it for nightly (repoint).
-  # The same rule as feat: only bytes equal to this run's own build artifacts are signed. Delivery for the
-  # installers, not a gate: a failure is a warning.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/commit-linux-release-signing.md
   sign-nightly-linux-release:
     environment:
       name: artifacts
@@ -6856,21 +6809,7 @@ jobs:
           # --same-tree: a channel on a commit of this commit's tree key (the adopted tree, or this
           # commit's own build from cmux-machine-channel.yml) is the same code and stays.
           scripts/ci/cmux-machine-channel-point.sh "$dir/payload.json" "$dir" --same-tree
-          # Then the signed Linux release files (cmuxterm-hq docs/design/linux-signed-packages.md):
-          # cmux-tui/<sha>/release.json (written once) and cmux-tui/channels/linux-feat-cmux-next.json
-          # (forward only), the same envelope and key with purpose cmux-linux-release, so neither file
-          # stands in for a Cloud machine update. A bucket writer controls every byte in the bucket, the
-          # manifest included, and publish adopts (and attests) whatever Linux bytes the prefix already
-          # serves, so CI signs only bytes equal to this run's own build artifacts (GitHub's artifact store,
-          # --binaries-dir). Bytes another run uploaded first are not signed by this one. Delivery for the
-          # installers, not a gate: a failure is a warning and never holds the Cloud machine channel above.
-          # A run that built nothing (an adopted manifest) has no build artifacts to sign against.
-          # The run that published tree/<key>/ (publish-tree) signs the tree's release.json too: the payload
-          # names the tree's copies (--tree-key) and carries tree_key, and cmux-machine-channel-point.sh
-          # writes it once to tree/<key>/release.json, then to cmux-tui/<sha>/release.json, then the channel,
-          # which so names the tree. Its bytes must be this run's build as well: a tree another run published
-          # first (other bytes) is refused, and this run signs its own commit's files as before. The commits
-          # that share the tree and build nothing get their release.json from mark-tree-commits (an alias).
+          # Why: docs/ci/cmux-tui-artifacts-workflow-notes/linux-signed-release-files.md
           if [[ "$VERIFY_PUBLISH" != success ]]; then
             echo "This run built nothing: the next built push signs its own Linux release file."
             exit 0
