@@ -14,5 +14,5 @@ if ! states="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_pa
   echo "its jobs cannot be read"
   exit 1
 fi
-bad="$(grep -vxE 'success|skipped' <<<"$states" | sort -u | tr '\n' ' ' || true)"
+bad="$(grep -vxE 'success|skipped' < <(printf '%s\n' "$states") | sort -u | tr '\n' ' ' || true)"
 [[ -z "${bad// /}" ]] || { echo "its cmux-tui tree marker check is ${bad% }"; exit 1; }

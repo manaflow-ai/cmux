@@ -1,4 +1,4 @@
-//! `acpmux search` at the size that broke grep: one 500 MB Claude Code transcript (the desktop
+//! `acpmux transcript-search` at the size that broke grep: one 500 MB Claude Code transcript (the desktop
 //! coordinator's was 542 MB, 134K lines, 2026-11-18) and a machine's worth of others, before and
 //! after the index, in one harness.
 //!
@@ -268,7 +268,7 @@ fn search_at_500_mb_and_across_a_machine() {
         rare.0, rare.1, many.0, many.1, none.0, none.1
     );
 
-    // An appended turn: catch-up plus a search, as `acpmux search` runs it.
+    // An appended turn: catch-up plus a search, as `acpmux transcript-search` runs it.
     let mut w = Words(99);
     let mut appends = Vec::new();
     for i in 0..ROUNDS as u64 {
@@ -322,7 +322,7 @@ fn search_at_500_mb_and_across_a_machine() {
         timed(ROUNDS, || assert_eq!(index.search(&Query::new("the agent")).unwrap().len(), 20));
     let host_absent =
         timed(ROUNDS, || assert!(index.search(&Query::new("zqxj vkwp")).unwrap().is_empty()));
-    // What `acpmux search` with no session costs when nothing changed: a catch-up of every file.
+    // What `acpmux transcript-search` with no session costs when nothing changed: a catch-up of every file.
     let host_full = timed(10, || {
         acpmux_transcript_search::search(&index, &sources, &host).unwrap();
     });

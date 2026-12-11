@@ -139,6 +139,16 @@ public final class WindowRegistryStore {
         return windows
     }
 
+    /// The rows a window shows for a selection repair: `visible` (the members its room shows), then `keeping` when it is
+    /// one of `members` that the room leaves out. Only `keeping` can come twice, so it alone is looked for, once in each
+    /// list (counted in `closeWork`). Every member was compared with every one before it here, on each repair:
+    /// 1,999,000 compares for a window of 2,000 workspaces, at each close's press and in each membership reconcile.
+    public func rows(_ visible: [String], of members: [String], keeping: String?) -> [String] {
+        guard let keeping else { return visible }
+        closeWork.memberCompares += members.count + visible.count
+        return members.contains(keeping) && !visible.contains(keeping) ? visible + [keeping] : visible
+    }
+
     /// The ones of `ids` (a window's parked workspaces) that window `id` does not list, for its `showWorkspace` (one
     /// run, counted in `closeWork`): one lookup of the owner index for each, never a set of the window's whole list
     /// (826 ids per workspace switch and per close in a large session). Its own list is searched only for an id
@@ -168,9 +178,9 @@ public final class WindowRegistryStore {
     public func owner(ofWorkspace workspaceID: String) -> String? { ownerByWorkspace[workspaceID] }
 
     /// Writes the window kind and owner of each workspace whose answer changed, and of no other: one new workspace
-    /// writes its own two entries, in a session of 826 workspaces as in one of 60 (`membershipWork.answerWrites`).
+    /// writes its own two entries, in a large session as in one of 60 (`membershipWork.answerWrites`).
     /// A write of an equal value notified nobody before too, but it read its slot through the observation registrar
-    /// (a key path made for each read): 2 x 827 of them were 2.5 ms of main thread per new workspace at 826
+    /// (a key path made for each read): two per workspace, 2.5 ms of main thread per new workspace in a large session
     /// (NEW WORKSPACE 800). The walk that is left compares plain values: one dictionary read per listed workspace.
     private func refreshWorkspaceAnswers() {
         var next: [String: (incognito: Bool, owner: String?)] = [:]

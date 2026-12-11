@@ -1,5 +1,6 @@
-// The import step's Express look (docs/design/onboarding-import-express.md): one summary with the
-// checked browsers and one Import, the grant asks in plain sight, and the full list one click away.
+// Shared modern BrowserImportView in the standalone Command Palette "Import from browser" window:
+// fanned browser icons, direct interactive profile rows, kind pill toggles, Keep history in sync
+// switch, and inline grant/importing states — all firing gestures synchronously on user click.
 import { afterAll, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -8,13 +9,13 @@ import { createStrings } from "../shared/i18n";
 import { importState, type ImportFixture } from "./fixtures";
 import table from "./generated/strings.json";
 import { OnboardingPage } from "./Onboarding";
+import { BrowserImportView } from "./BrowserImportView";
+import { IMPORT_KIND_LABELS, formatImmersiveCounts } from "./browserImportModel";
 import { OPS } from "./ops";
 import { OnboardingStore } from "./store";
 
 const restore = installDom();
 afterAll(restore);
-// The test DOM has no Web Animations; ViewSwap plays one when the body swaps (summary ⇄ list).
-(window.HTMLElement.prototype as unknown as { animate: unknown }).animate ??= () => ({ cancel() {}, finish() {} });
 
 const strings = createStrings(table, ["en"]);
 
@@ -46,34 +47,36 @@ async function mount(fixture: ImportFixture = "ready") {
 const button = (root: HTMLElement, text: string) =>
   [...root.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === text);
 
-test("ready shows one summary naming the checked browser, and no profile rows", async () => {
+test("ready renders the fanned browser icons, checked-browser subtitle, and interactive rows directly", async () => {
   const { root } = await mount();
-  const summary = root.querySelector<HTMLElement>(".onb-express");
-  expect(summary).not.toBeNull();
+  expect(root.querySelector(".bi-root")?.getAttribute("data-variant")).toBe("standalone");
+  expect(root.querySelectorAll(".bi-stack-icon").length).toBeGreaterThan(0);
+  const sub = root.querySelector<HTMLElement>(".bi-sub");
+  expect(sub).not.toBeNull();
   // Northwind is the fixture's one checked browser; Meridian (Full Disk Access) is not checked.
-  expect(summary!.querySelector(".onb-express-lead")!.textContent).toContain("Northwind");
-  expect(summary!.querySelector(".onb-express-lead")!.textContent).not.toContain("Meridian");
-  expect(root.querySelectorAll(".onb-import-row").length).toBe(0);
+  expect(sub!.textContent).toContain("Northwind");
+  expect(sub!.textContent).not.toContain("Meridian");
+  expect(root.querySelectorAll(".bi-row[data-row]").length).toBeGreaterThan(0);
 });
 
-test("Choose Browsers and Data shows the full list, and Hide Details brings the summary back", async () => {
-  const { root } = await mount();
-  const choose = button(root, strings.t("onboarding.import.express.choose"));
-  expect(choose).toBeDefined();
-  await act(async () => choose!.click());
-  expect(root.querySelectorAll(".onb-import-row[data-row]").length).toBeGreaterThan(0);
-  const hide = button(root, strings.t("onboarding.import.express.hide"));
-  expect(hide).toBeDefined();
-  await act(async () => hide!.click());
-  expect(root.querySelector(".onb-express")).not.toBeNull();
-});
-
-test("the grant asks sit in the summary and act once each", async () => {
+test("kind pills and Keep history in sync switch fire direct user-gesture ops once each", async () => {
   const { calls, root } = await mount();
-  const asks = root.querySelector<HTMLElement>(".onb-express-asks")!;
-  expect(asks).not.toBeNull();
-  const fda = button(asks, strings.t("onboarding.button.openSystemSettings"));
-  const folder = button(asks, strings.t("onboarding.access.allow"));
+  const bookmarks = root.querySelector<HTMLInputElement>('.bi-kind-pill[data-kind="bookmarks"] input[type="checkbox"]');
+  const syncSwitch = root.querySelector<HTMLButtonElement>('.bi-switch[role="switch"]');
+  expect(bookmarks).not.toBeNull();
+  expect(syncSwitch).not.toBeNull();
+  await act(async () => bookmarks!.click());
+  await act(async () => syncSwitch!.click());
+  expect(calls).toEqual([
+    { op: OPS.toggleKind, params: { kind: "bookmarks" } },
+    { op: OPS.toggleKeepInSync, params: {} },
+  ]);
+});
+
+test("the Full Disk Access and folder access buttons sit in their rows and act once each", async () => {
+  const { calls, root } = await mount();
+  const fda = button(root, strings.t("onboarding.button.openSystemSettings"));
+  const folder = button(root, strings.t("onboarding.access.allow"));
   expect(fda).toBeDefined();
   expect(folder).toBeDefined();
   await act(async () => fda!.click());
@@ -84,10 +87,78 @@ test("the grant asks sit in the summary and act once each", async () => {
   ]);
 });
 
-test("importing names the profile being read in the summary", async () => {
+test("importing names the profile being read and shows per-row progress", async () => {
   const { root } = await mount("importing");
-  const lead = root.querySelector<HTMLElement>(".onb-express-lead");
-  expect(lead).not.toBeNull();
-  expect(lead!.textContent).toContain("Northwind");
-  expect(root.querySelector(".onb-express .onb-progress")).not.toBeNull();
+  const sub = root.querySelector<HTMLElement>(".bi-sub");
+  expect(sub).not.toBeNull();
+  expect(sub!.textContent).toContain("Northwind");
+  expect(root.querySelector('.bi-row[data-state="importing"]')).not.toBeNull();
+  expect(root.querySelector('.bi-row[data-state="done"] .bi-status-ok')).not.toBeNull();
+});
+
+test("shared BrowserImportView renders in immersive mode and fires handlers synchronously", async () => {
+  const events: string[] = [];
+  const state = importState("ready");
+  const root = document.createElement("div");
+  document.body.append(root);
+  await act(async () =>
+    createRoot(root).render(
+      <BrowserImportView
+        importer={state.importer}
+        variant="immersive"
+        actions={
+          <button type="button" data-immersive-cta="">
+            Import Selected
+          </button>
+        }
+        labels={{
+          title: "Import Browser Data",
+          subtitle: "Bring your browsing into cmux.",
+          notSearched: "Checking…",
+          checking: "Checking…",
+          emptyTitle: "None",
+          emptyDetail: "",
+          folderAccessNeeded: "Folder access needed",
+          allowAccess: "Allow Access…",
+          needsFullDiskAccess: "Needs Full Disk Access",
+          openSystemSettings: "Open Settings",
+          defaultProfile: "Default profile",
+          done: "Done",
+          importing: "Importing…",
+          waiting: "Waiting…",
+          failed: "Failed",
+          keepInSyncTitle: "Keep history in sync",
+          keepInSyncDetail: "Mirror new history.",
+          accessTitle: (b) => `Allow ${b}`,
+          accessHow: (b) => `Grant ${b}`,
+          accessNotGranted: () => "Not granted",
+          consentTitle: "Unlock",
+          consentLine: () => "Keychain",
+          consentDenied: "Denied",
+          skipPasswords: "Skip passwords",
+          passwordsCSV: "CSV",
+          kindLabel: (k) => IMPORT_KIND_LABELS[k] ?? k,
+          rowDetail: (r) => ({ text: r.profileName || "Default", tooltip: null }),
+          summaryLine: () => formatImmersiveCounts(state.importer?.summary?.counts),
+          importFromBrowserAria: (b) => `Import from ${b}`,
+          dataGroupAria: "Data to import",
+        }}
+        handlers={{
+          onToggleProfile: (id) => events.push(`profile:${id}`),
+          onToggleKind: (kind) => events.push(`kind:${kind}`),
+          onToggleKeepInSync: () => events.push("sync"),
+          onAskAccess: (browser) => events.push(`access:${browser}`),
+          onOpenFullDiskAccess: () => events.push("fda"),
+          onSkipPasswords: () => events.push("skipPasswords"),
+          onPasswordsCSV: () => events.push("csv"),
+        }}
+      />,
+    ),
+  );
+  expect(root.querySelector(".bi-root")?.getAttribute("data-variant")).toBe("immersive");
+  expect(root.querySelector("[data-immersive-cta]")).not.toBeNull();
+  await act(async () => root.querySelector<HTMLElement>('[data-row="northwind/Default"] .bi-row-title')!.click());
+  await act(async () => root.querySelector<HTMLInputElement>('.bi-kind-pill[data-kind="history"] input')!.click());
+  await act(async () => root.querySelector<HTMLButtonElement>('.bi-switch[role="switch"]')!.click());
+  expect(events).toEqual(["profile:northwind/Default", "kind:history", "sync"]);
 });

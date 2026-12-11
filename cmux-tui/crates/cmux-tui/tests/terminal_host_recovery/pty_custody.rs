@@ -4,7 +4,9 @@
 //! under the same terminal id and incarnation. Only the owner token gets
 //! custody, and a stopped host is never replaced.
 
-use cmux_tui_core::terminal_host_protocol::{FLAG_PTY_CUSTODY, TerminalExitOutcome};
+use cmux_tui_core::terminal_host_protocol::{
+    FLAG_PTY_CUSTODY, MessageKind, PTY_CUSTODY_PROTOCOL_VERSION, TerminalExitOutcome,
+};
 use cmux_tui_core::terminal_host_runtime::{
     HostAttachment, PtyFenceWait, TerminalHostAdoption, TerminalHostIdentity,
     launch_terminal_host_adopting, request_terminal_host_pty_custody, terminal_host_exit_record,
@@ -349,4 +351,40 @@ fn a_replacement_host_waits_for_the_pty_fence_that_the_dead_host_still_holds() {
     owner.terminate_and_wait_for_exit().unwrap();
     shell.disconnect();
     owner.disconnect();
+}
+
+/// Detector for "custody accepts the range": the custody hello an owner of an older build sends
+/// (frame, min and max all at the custody floor) still gets custody, answered at that version,
+/// and the shell keeps running for the owner that adopts it next.
+#[test]
+fn an_older_build_custody_hello_gets_custody_and_the_session_survives() {
+    let harness = RecoveryHarness::start("pty-custody-older-build");
+    let surface = run_in_new_workspace(&harness.socket, &["/bin/cat"], "older-build");
+    let (record_path, record) = wait_for_host_records(&harness.host_root(), 1).remove(0);
+    let floor = PTY_CUSTODY_PROTOCOL_VERSION;
+    let mut stream = UnixStream::connect(&record.endpoint).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let hello = ClientHello {
+        min_version: floor,
+        max_version: floor,
+        role: ClientRole::Admin,
+        requested_rights: CapabilityRights::ADMIN | CapabilityRights::CLIPBOARD_READ,
+        terminal_id: TerminalId::from_bytes(decode_hex(&record.terminal_id).unwrap()),
+        token: CapabilityToken::from_bytes(decode_hex(&record.owner_token).unwrap()),
+    };
+    let mut frame = hello.into_frame(1);
+    frame.version = floor;
+    frame.flags = FLAG_PTY_CUSTODY;
+    write_frame(&mut stream, &frame).unwrap();
+    let reply = read_frame(&mut stream, 4096).unwrap().expect("custody host hello");
+    assert_eq!(reply.kind, MessageKind::HostHello);
+    assert_eq!(reply.version, floor, "custody answers at the older build's version");
+    assert_eq!(reply.flags, FLAG_PTY_CUSTODY);
+    drop(stream);
+    // The live session was not dropped: the current owner still adopts it.
+    let custody = request_terminal_host_pty_custody(&record, &record_path).unwrap();
+    assert!(process_running(custody.child_pid));
+    let marker = format!("after-older-build-custody-{}", std::process::id());
+    send_line(&harness.socket, surface, &marker);
+    assert!(wait_for_screen(&harness.socket, surface, &marker).contains(&marker));
 }

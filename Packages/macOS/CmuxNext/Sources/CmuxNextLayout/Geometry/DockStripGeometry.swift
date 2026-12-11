@@ -138,7 +138,8 @@ public nonisolated enum DockStripGeometry {
     /// between them, in either mode, so no dock hides another. Extents are
     /// the same in both.
     public static func place(left: Dock?, right: Dock?, top: Dock?, bottom: Dock?, viewport: CGSize, gap: CGFloat,
-                             orientation: FrameOrientation, scale: CGFloat = 2) -> Placement {
+                             outerGap: CGFloat? = nil, orientation: FrameOrientation, scale: CGFloat = 2) -> Placement {
+        let outer = outerGap ?? gap
         let size = CGRect(origin: .zero, size: viewport)
         // A dock without a docked value is not a dock.
         let left = left?.column.dock == nil ? nil : left
@@ -148,7 +149,7 @@ public nonisolated enum DockStripGeometry {
         let sideShare = left != nil && right != nil ? maxShareBoth : maxShare
         let bandShare = top != nil && bottom != nil ? maxBandShareBoth : maxBandShare
         func extent(_ dock: Dock, along length: CGFloat, share: CGFloat) -> CGFloat {
-            let raw = ColumnStripGeometry.pixelWidth(fraction: dock.column.width, viewportWidth: length, gap: gap)
+            let raw = ColumnStripGeometry.pixelWidth(fraction: dock.column.width, viewportWidth: length, gap: gap, outerGap: outer)
             let widest = max(1, length * share)
             return SplitGeometry.roundToPixel(min(max(raw, dock.minimumExtent), widest), scale: scale)
         }
@@ -180,28 +181,29 @@ public nonisolated enum DockStripGeometry {
         var uncoveredMaxY = viewport.height
         var clipMinY: CGFloat = 0
         var clipMaxY = viewport.height
+        let innerExtra = gap - outer
         if let leftWidth {
-            let inner = gap + leftWidth
+            let inner = outer + leftWidth
             if docked(left) {
-                placement.stripMinX = inner
-                placement.uncoveredMinX = inner
-                placement.clipMinX = inner
+                placement.stripMinX = inner + innerExtra
+                placement.uncoveredMinX = inner + innerExtra
+                placement.clipMinX = inner + innerExtra
             } else {
-                placement.leadingInset = inner
+                placement.leadingInset = inner + innerExtra
                 placement.uncoveredMinX = inner + gap / 2
-                placement.clipMinX = gap / 2
+                placement.clipMinX = outer / 2
             }
         }
         if let rightWidth {
-            let inner = viewport.width - gap - rightWidth
+            let inner = viewport.width - outer - rightWidth
             if docked(right) {
-                stripMaxX = inner
-                placement.uncoveredMaxX = inner
-                placement.clipMaxX = inner
+                stripMaxX = inner - innerExtra
+                placement.uncoveredMaxX = inner - innerExtra
+                placement.clipMaxX = inner - innerExtra
             } else {
-                placement.trailingInset = viewport.width - inner
+                placement.trailingInset = viewport.width - inner + innerExtra
                 placement.uncoveredMaxX = inner - gap / 2
-                placement.clipMaxX = viewport.width - gap / 2
+                placement.clipMaxX = viewport.width - outer / 2
             }
         }
         if let topHeight {
@@ -230,8 +232,8 @@ public nonisolated enum DockStripGeometry {
         // only what the strip does.
         let sideMinY = orientation == .rowMajor ? topHeight.map { $0 + gap } ?? 0 : 0
         let sideMaxY = orientation == .rowMajor ? bottomHeight.map { viewport.height - $0 - gap } ?? viewport.height : viewport.height
-        let bandMinX = orientation == .columnMajor ? leftWidth.map { gap + $0 + gap } ?? gap : gap
-        let bandMaxX = orientation == .columnMajor ? rightWidth.map { viewport.width - gap - $0 - gap } ?? viewport.width - gap : viewport.width - gap
+        let bandMinX = orientation == .columnMajor ? leftWidth.map { outer + $0 + gap } ?? outer : outer
+        let bandMaxX = orientation == .columnMajor ? rightWidth.map { viewport.width - outer - $0 - gap } ?? viewport.width - outer : viewport.width - outer
         func entry(_ dock: Dock, frame: CGRect, cover: CGRect) -> DockColumnFrame? {
             guard let pin = dock.column.dock else { return nil }
             let glass = frame.insetBy(dx: -gap / 2, dy: -gap / 2).intersection(size)
@@ -241,11 +243,11 @@ public nonisolated enum DockStripGeometry {
         let sideHeight = max(0, sideMaxY - sideMinY)
         let bandWidth = max(0, bandMaxX - bandMinX)
         if let left, let leftWidth {
-            let frame = CGRect(x: gap, y: sideMinY, width: leftWidth, height: sideHeight)
+            let frame = CGRect(x: outer, y: sideMinY, width: leftWidth, height: sideHeight)
             frames.append(entry(left, frame: frame, cover: CGRect(x: 0, y: sideMinY, width: placement.uncoveredMinX, height: frame.height)))
         }
         if let right, let rightWidth {
-            let frame = CGRect(x: viewport.width - gap - rightWidth, y: sideMinY, width: rightWidth, height: sideHeight)
+            let frame = CGRect(x: viewport.width - outer - rightWidth, y: sideMinY, width: rightWidth, height: sideHeight)
             let coverX = placement.uncoveredMaxX
             frames.append(entry(right, frame: frame, cover: CGRect(x: coverX, y: sideMinY, width: viewport.width - coverX, height: frame.height)))
         }

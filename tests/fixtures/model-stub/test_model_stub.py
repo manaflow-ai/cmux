@@ -157,6 +157,25 @@ class StubTest(unittest.TestCase):
         self.assertEqual(json.loads(plain)["output"][0]["content"][0]["text"], deltas)
         self.assertEqual(self.rows()[-1]["protocol"], "openai")
 
+    def test_responses_log_only_explicit_exec_exit_codes(self) -> None:
+        tools = [{"type": "function", "name": "exec_command"}]
+        _, body = self.responses([], False, tools)
+        call = json.loads(body)["output"][0]
+        call_id = call["call_id"]
+        self.assertEqual(self.rows()[-1]["issued_call_id"], call_id)
+        for status, expected in (
+            ("Process exited with code 0", [[call_id, 0]]),
+            ("Process exited with code 1", [[call_id, 1]]),
+            ("Process running with session ID 12", None),
+        ):
+            with self.subTest(status=status):
+                output = f"Chunk ID: 123\nWall time: 1.0 seconds\n{status}\nOutput:\nProcess exited with code 0\n"
+                items = [call, {"type": "function_call_output", "call_id": call_id, "output": output}]
+                self.responses(items, False, tools)
+                row = self.rows()[-1]
+                self.assertEqual(row.get("exec_exits"), expected)
+                self.assertNotIn("Process exited", json.dumps(row))
+
     def test_tool_inputs_keep_quotes_newlines_and_regex_escapes(self) -> None:
         script = {"version": 1, "steps": [{"shell": "x"}, {"tool": {"name": "Fetch", "input": {"a": "{{result.0}}", "b": ["{{result.0~ (\\d+)}}"], "n": 3}}}]}
         server, _ = model_stub.serve(script, "n")
@@ -271,6 +290,25 @@ class ScriptAndCliTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
         self.assertEqual(model_stub.render("[{{prompt}}]", "n", ["x"]), "[]")
+
+    def test_context_templates_read_the_system_prompt_and_every_user_message(self) -> None:
+        script = {"version": 1, "steps": [{"text": "w={{context~word is (\\w+)}}"}]}
+        server, _ = model_stub.serve(script, "n")
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        try:
+            ask = lambda body: post(base + "/v1/messages", {**body, "tools": [{"name": "Bash"}]})[1]
+            # A reminder block (Claude Code's user CLAUDE.md) in an earlier user message, then the prompt.
+            msgs = [{"role": "user", "content": [{"type": "text", "text": "<system-reminder>the word is kiwi</system-reminder>"}]},
+                    {"role": "assistant", "content": "ok"}, {"role": "user", "content": "what is it?"}]
+            self.assertEqual(json.loads(ask({"messages": msgs}))["content"][0]["text"], "w=kiwi")
+            sys_blocks = [{"type": "text", "text": "the word is fig"}]
+            self.assertEqual(json.loads(ask({"system": sys_blocks, "messages": [{"role": "user", "content": "?"}]}))["content"][0]["text"], "w=fig")
+            self.assertEqual(json.loads(ask({"messages": [{"role": "user", "content": "?"}]}))["content"][0]["text"], "w=")
+            _, out = post(base + "/v1/responses", {"instructions": "the word is plum", "input": "?", "tools": [{"type": "function", "name": "shell"}]})
+            self.assertEqual(json.loads(out)["output"][0]["content"][0]["text"], "w=plum")
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_a_turn_script_counts_from_its_own_prompt(self) -> None:
         # A counting turn in a session whose first turn already called a tool: the turn's steps start at its prompt.

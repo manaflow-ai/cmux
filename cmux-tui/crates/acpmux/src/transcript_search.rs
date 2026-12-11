@@ -1,5 +1,5 @@
 //! `_acpmux/transcript_search {query, sessionId?, harnessSessionId?, role?, sinceMs?, limit?,
-//! context?, host?}` and `acpmux search` (Leo, 2026-11-18: "shouldn't you be able to like have
+//! context?, host?}` and `acpmux transcript-search` (Leo, 2026-11-18: "shouldn't you be able to like have
 //! better tools for finding stuff?"): what was said in the Claude Code and Codex transcripts on
 //! this machine (and with `host: "all"` its peers'), newest first, from the index
 //! `acpmux-transcript-search` keeps at `$ACPMUX_HOME/transcript-search/index-v1.sqlite`.
@@ -122,7 +122,7 @@ pub fn default_roots() -> ts::Roots {
 }
 
 /// The default roots and every Claude Code and Codex root the chat index found (profiles' own
-/// config dirs, subrouter account homes, roots the person added).
+/// config dirs, other account homes the index watches, roots the person added).
 pub fn roots(chats: Option<&crate::chats::ChatService>) -> ts::Roots {
     let mut roots = default_roots();
     if let Some(chats) = chats {

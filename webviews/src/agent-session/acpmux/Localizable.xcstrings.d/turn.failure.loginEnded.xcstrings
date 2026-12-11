@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.failure.loginEnded" : {
+      "comment" : "Agent pane: a failed turn's error card (the cause in one line) when the agents' Mac login ended (a log out or a display crash); {harness} is the agent's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "فقد {harness} الوصول إلى تسجيلات الدخول على جهاز Mac بعد تسجيل خروج أو تعطّل الشاشة. أنهِ cmux وأعد فتحه، ثم أرسل رسالتك مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} je izgubio pristup prijavama na vašem Macu nakon odjave ili pada ekrana. Izađite iz cmuxa i ponovo ga otvorite, pa ponovo pošaljite poruku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} mistede adgangen til din Macs logins efter et log ud eller et skærmnedbrud. Afslut og åbn cmux igen, og send så din besked igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} hat nach einer Abmeldung oder einem Absturz der Anzeige den Zugriff auf die Anmeldungen deines Macs verloren. Beende cmux, öffne es erneut und sende deine Nachricht noch einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{harness} can’t read your Mac’s sign-ins after a log out or display crash. Quit and reopen cmux, then resend."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} perdió el acceso a los inicios de sesión de tu Mac tras un cierre de sesión o un fallo de la pantalla. Sal de cmux y vuelve a abrirlo, y envía tu mensaje de nuevo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} n’a plus accès aux connexions de votre Mac après une déconnexion ou un plantage de l’affichage. Quittez et rouvrez cmux, puis renvoyez votre message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} non può più usare gli accessi del tuo Mac dopo un logout o un crash dello schermo. Esci da cmux e riaprilo, poi invia di nuovo il messaggio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ログアウトまたは画面のクラッシュの後、{harness} は Mac のサインイン情報にアクセスできなくなりました。cmux を終了して再度開き、メッセージをもう一度送信してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} បានបាត់បង់សិទ្ធិប្រើការចូលគណនីនៅលើ Mac របស់អ្នក បន្ទាប់ពីការចេញពីគណនី ឬការគាំងអេក្រង់។ សូមចាកចេញពី cmux ហើយបើកវាឡើងវិញ រួចផ្ញើសាររបស់អ្នកម្តងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "로그아웃이나 화면 충돌 후 {harness}이(가) Mac의 로그인 정보에 접근할 수 없게 되었습니다. cmux를 종료했다가 다시 연 뒤 메시지를 다시 보내세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} mistet tilgangen til Macens pålogginger etter en utlogging eller et skjermkrasj. Avslutt og åpne cmux igjen, og send meldingen på nytt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} utracił dostęp do logowań na Twoim Macu po wylogowaniu lub awarii ekranu. Zakończ cmux i otwórz go ponownie, a potem wyślij wiadomość jeszcze raz."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} perdeu o acesso aos logins do seu Mac após um logout ou uma falha da tela. Encerre o cmux e abra-o de novo, depois envie sua mensagem outra vez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} потерял доступ к входам в аккаунты на вашем Mac после выхода из системы или сбоя экрана. Завершите cmux и снова откройте его, затем отправьте сообщение ещё раз."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} เข้าถึงการลงชื่อเข้าใช้บน Mac ของคุณไม่ได้แล้วหลังจากออกจากระบบหรือหน้าจอขัดข้อง ออกจาก cmux แล้วเปิดใหม่ จากนั้นส่งข้อความอีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness}, bir oturum kapatma veya ekran çökmesinden sonra Mac'inizdeki girişlere erişimini kaybetti. cmux'tan çıkıp yeniden açın, sonra mesajınızı tekrar gönderin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} втратив доступ до входів в облікові записи на вашому Mac після виходу з системи або збою екрана. Завершіть cmux і знову відкрийте його, потім надішліть повідомлення ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "{harness} mất quyền truy cập vào các đăng nhập trên Mac của bạn sau khi đăng xuất hoặc màn hình gặp sự cố. Hãy thoát và mở lại cmux, rồi gửi lại tin nhắn."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "注销或显示崩溃后，{harness} 无法再访问你 Mac 上的登录信息。请退出并重新打开 cmux，然后再次发送消息。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "登出或顯示當機後，{harness} 無法再存取你 Mac 上的登入資訊。請結束並重新開啟 cmux，然後再次傳送訊息。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

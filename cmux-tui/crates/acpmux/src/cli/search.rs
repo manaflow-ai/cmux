@@ -1,4 +1,4 @@
-//! `acpmux search TEXT [--session ID|NAME|self] [--machine MACHINE|all] [--role user|assistant|tool]
+//! `acpmux transcript-search TEXT [--session ID|NAME|self] [--machine MACHINE|all] [--role user|assistant|tool]
 //! [--since DUR] [--limit N] [--context BYTES]`: where TEXT was said in the Claude Code and Codex
 //! transcripts here (and on peers with `--machine all`), newest first, each hit with its session,
 //! turn, line, time, role and the text around it as written (`_acpmux/transcript_search`,
@@ -141,12 +141,12 @@ async fn here(p: &Params) -> Result<Value> {
     .await?
     .map_err(anyhow::Error::msg)?;
     if p.host.as_deref().is_some_and(|h| h != "local" && h != crate::pairing::machine_name()) {
-        v["unreached"] = json!([{"host": p.host, "error": "this machine's daemon is older than `acpmux search`: only this machine was searched"}]);
+        v["unreached"] = json!([{"host": p.host, "error": "this machine's daemon is older than `acpmux transcript-search`: only this machine was searched"}]);
     }
     Ok(v)
 }
 
-/// What `acpmux search` prints: each hit's header line, then its snippet indented, newest first.
+/// What `acpmux transcript-search` prints: each hit's header line, then its snippet indented, newest first.
 pub fn text(answer: &Value, color: bool) -> String {
     let hits = answer["hits"].as_array().cloned().unwrap_or_default();
     let mut out = String::new();
@@ -239,7 +239,7 @@ mod tests {
     fn text_prints_each_hit_with_its_place_and_the_text_around_it() {
         let answer = json!({
             "hits": [{
-                "host": "cosmic-gray", "sessionId": "e8f63fd9-94e8-4878-bcd4-704659aba1f2",
+                "host": "laptop", "sessionId": "e8f63fd9-94e8-4878-bcd4-704659aba1f2",
                 "harness": "claude", "turn": 412, "line": 120034, "at": null, "role": "assistant",
                 "subagent": false, "snippet": "Plan:\nthe four agent pages, then", "matchStart": 10,
                 "matchLen": 16, "cutBefore": true, "cutAfter": false,
@@ -248,7 +248,7 @@ mod tests {
         });
         assert_eq!(
             text(&answer, false),
-            "cosmic-gray/e8f63fd9  turn 412  line 120034  -  assistant\n    …Plan:\n    the four agent pages, then\n\n1 hit in 12 ms (1 transcript, 2 KB new read first)\n"
+            "laptop/e8f63fd9  turn 412  line 120034  -  assistant\n    …Plan:\n    the four agent pages, then\n\n1 hit in 12 ms (1 transcript, 2 KB new read first)\n"
         );
         let none = json!({"hits": [], "files": 3, "tookMs": 4, "unreached": [{"host": "hb", "error": "no answer in 10 s"}]});
         assert_eq!(

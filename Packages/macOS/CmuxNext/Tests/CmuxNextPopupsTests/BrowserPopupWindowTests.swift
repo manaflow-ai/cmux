@@ -1,8 +1,10 @@
 import AppKit
-import CmuxNextBrowser
+@testable import CmuxNextBrowser
+import CmuxNextDesign
 @testable import CmuxNextPopups
 import CmuxNextTestSupport
 import Foundation
+import CmuxNextDesignTestSupport
 import Testing
 
 /// Popup windows follow Chrome's `TYPE_POPUP` window on macOS (user,
@@ -10,7 +12,7 @@ import Testing
 /// window with all three traffic lights and the page title, the browser
 /// tab's omnibar as its location bar, the requested page size, and no close on Escape or with
 /// the opener.
-@MainActor @Suite(.serialized, .closesItsWindows) struct BrowserPopupWindowTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct BrowserPopupWindowTests {
     // MARK: Geometry (Blink `create_window.cc`, `WindowSizer`, `AdjustToFit`)
 
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 875)
@@ -103,12 +105,46 @@ import Testing
         #expect(!window.isExcludedFromWindowsMenu, "listed in the Window menu like any browser window")
     }
 
+    @Test func overAFullScreenOpenerThePopupFloatsInItsSpaceInsteadOfTakingANewOne() {
+        let over = BrowserPopupWindow.collectionBehavior(openerIsFullScreen: true)
+        #expect(over.contains(.fullScreenAuxiliary), "joins the opener's full-screen Space")
+        #expect(!over.contains(.fullScreenPrimary), "a primary window would open in a full-screen Space of its own")
+        let (popups, _, window, _) = open("https://example.com/pay")
+        defer { popups.closeAll() }
+        #expect(window.collectionBehavior == BrowserPopupWindow.collectionBehavior(openerIsFullScreen: false))
+    }
+
     @Test func thePageGetsTheSizeItAskedFor() {
         let (popups, _, window, _) = open("https://example.com", request: BrowserPopupRequest(size: CGSize(width: 480, height: 360)))
         defer { popups.closeAll() }
         window.contentView?.layoutSubtreeIfNeeded()
         let page = window.page.contentView
         #expect(page.frame.size == CGSize(width: 480, height: 360))
+    }
+
+    /// The popup's location row is the window's own, not a pane's toolbar: no tab strip sits above it and no pane outline
+    /// borders it, so the bar starts at the row's top (the window's `omnibarTopGap` under the title bar) with none of the
+    /// pane chrome's gaps, and fits the row. Default's Chrome omnibar row (6 pt above and below) with an outlined pane style
+    /// (Card Outlined) once pushed the bar past the row, across the separator and into the page.
+    @Test func theLocationBarStartsAtItsRowsTopWithNoPaneGaps() {
+        let design = DesignSettings.shared
+        let saved = (design.densityTokens, design.chromeStyle)
+        defer { (design.densityTokens, design.chromeStyle) = saved }
+        design.densityTokens = DensityPreset.cozy.tokens
+        design.chromeStyle = .shell
+        let (popups, _, window, _) = open("https://example.com")
+        defer { popups.closeAll() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        let row = window.locationBar
+        let bar = row.convert(window.addressBar.bounds, from: window.addressBar)
+        let above = row.isFlipped ? bar.minY : row.bounds.maxY - bar.maxY
+        let below = row.bounds.height - bar.height - above
+        // The bar is a tab tall (#74486, Lucas 2026-12-04: "the search bar is the same height as the new tab").
+        #expect(bar.height == Metrics.tabHeight, "Default's bar is \(bar.height) pt, its tab \(Metrics.tabHeight) pt")
+        #expect(above >= 0 && below >= 0, "the bar leaves its \(row.bounds.height) pt row: \(above) pt above, \(below) pt below")
+        #expect(above == 0, "the bar starts \(above) pt under its row's top")
+        // No tab strip sits above the popup's row, so the open suggestion card does not reach above the bar into the title bar.
+        #expect(OmnibarStyle.cardTopOutset(bar: window.addressBar) == 0, "the card reaches \(OmnibarStyle.cardTopOutset(bar: window.addressBar)) pt above the bar")
     }
 
     @Test func theTitleIsThePageTitleElseTheAddress() {
@@ -187,6 +223,76 @@ import Testing
         #expect(!window.addressBar.commit(.newForegroundTab), "no Cmd-Return either")
     }
 
+    /// A sign-in that moved on to a provider's page (probe 46222081695: "Continue with GitHub", then no way back to
+    /// Email & Password) gets back to the service's own sign-in choices: a Back button, and Cmd-[ / Cmd-].
+    @Test func aSignInWindowGoesBackFromAProvidersPageToTheSignInChoices() async throws {
+        let signIn = URL(string: "https://cmux.example.com/sign-in")!
+        let provider = URL(string: "https://github.com/login/oauth/authorize?client_id=x")!
+        let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: signIn))
+        let window = BrowserPopupWindow(page: tab, frame: CGRect(x: 0, y: 0, width: 480, height: 600), readOnlyAddress: true, activeLook: nil)
+        defer { window.close() }
+        let back = try #require(window.locationBar.backButton, "a sign-in window has Back")
+        #expect(back.accessibilityIdentifier() == OmnibarToolbarView.backIdentifier)
+        try await waitUntil { tab.state.url == signIn }
+        #expect(!back.isEnabled, "nothing to go back to on the first page")
+        tab.load(provider)
+        try await waitUntil { back.isEnabled }
+        back.performClick(nil)
+        try await waitUntil { tab.state.url == signIn }
+        #expect(tab.state.url == signIn, "Back returns to the sign-in choices")
+        let forward = try forwardButton(window)
+        try await waitUntil { forward.isEnabled }
+        #expect(window.performNavigationKey(try key("]")))
+        try await waitUntil { tab.state.url == provider }
+        #expect(window.performNavigationKey(try key("[")), "Cmd-[ goes back too")
+        try await waitUntil { tab.state.url == signIn }
+        #expect(tab.state.url == signIn)
+    }
+
+    @Test func aPagesPopupHasNoNavigationButtonsButTakesCmdBracket() async throws {
+        let (popups, tab, window, _) = open("https://accounts.example.com/signin")
+        defer { popups.closeAll() }
+        #expect(window.locationBar.backButton == nil, "a page's popup keeps Chrome's location-only toolbar")
+        tab.load(URL(string: "https://accounts.example.com/next")!)
+        try await waitUntil { tab.state.canGoBack }
+        #expect(window.performNavigationKey(try key("[")))
+        try await waitUntil { tab.state.url?.absoluteString == "https://accounts.example.com/signin" }
+        #expect(tab.state.url?.absoluteString == "https://accounts.example.com/signin")
+    }
+
+    /// The key router's resolved actions for a key in a popup (or its Chromium page window) act on the popup.
+    @Test func theKeyRoutersBrowserActionsMoveThePopupsPage() async throws {
+        let tab = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(initialURL: URL(string: "https://cmux.example.com/sign-in")))
+        let window = BrowserPopupWindow(page: tab, frame: CGRect(x: 0, y: 0, width: 480, height: 600), readOnlyAddress: true, activeLook: nil)
+        defer { window.close() }
+        #expect(BrowserPopupWindow.containing(window) === window)
+        tab.load(URL(string: "https://accounts.google.com/o/oauth2/auth")!)
+        try await waitUntil { tab.state.canGoBack }
+        #expect(window.perform(command: "browserBack"))
+        try await waitUntil { tab.state.url?.host() == "cmux.example.com" }
+        #expect(tab.state.url?.host() == "cmux.example.com")
+        #expect(window.perform(command: "browserReload"))
+        #expect(tab.commands.contains(.reload))
+        #expect(!window.perform(command: "newTab"), "other actions go on as before")
+    }
+
+    @Test func onlyCmdBracketsAreHistoryKeys() {
+        #expect(BrowserPopupWindow.navigationKey(characters: "[", modifiers: .command) == .back)
+        #expect(BrowserPopupWindow.navigationKey(characters: "]", modifiers: .command) == .forward)
+        #expect(BrowserPopupWindow.navigationKey(characters: "[", modifiers: [.command, .shift]) == nil, "Cmd-Shift-[ is the previous tab")
+        #expect(BrowserPopupWindow.navigationKey(characters: "[", modifiers: []) == nil, "a typed bracket is text")
+        #expect(BrowserPopupWindow.navigationKey(characters: "l", modifiers: .command) == nil)
+    }
+
+    private func forwardButton(_ window: BrowserPopupWindow) throws -> NSButton {
+        try #require(descendants(of: window.contentView).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == OmnibarToolbarView.forwardIdentifier })
+    }
+
+    private func key(_ characters: String) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil,
+                                      characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0))
+    }
+
     @Test func aModifiedCommitInAPopupOpensANewTabThroughThePagesHost() throws {
         let (popups, tab, window, _) = open("https://accounts.example.com/signin")
         defer { popups.closeAll() }
@@ -210,6 +316,16 @@ import Testing
         #expect(window.addressBar.isEditing, "Cmd-L puts the keyboard in the popup's omnibar")
         let editor = try #require(window.firstResponder as? NSTextView)
         #expect(editor.selectedRange() == NSRange(location: 0, length: (editor.string as NSString).length), "the whole address is selected")
+    }
+
+    /// A popup opens with the keyboard in its page, not its omnibar with the address selected (a deck's presenter
+    /// window showed its whole address highlighted, 2026-11-22).
+    @Test func aPopupOpensWithThePageAsItsFirstResponder() {
+        let (popups, _, window, _) = open("https://example.com/deck.html")
+        defer { popups.closeAll() }
+        #expect(window.initialFirstResponder === window.page.contentView)
+        window.makeFirstResponder(window.initialFirstResponder)
+        #expect(!window.addressBar.isEditing)
     }
 
     @Test func aSignInWindowTakesCmdL() {
@@ -282,6 +398,44 @@ import Testing
         #expect(popups.handle(tab, .close))
         #expect(!popups.owns(tab))
         #expect(tab.isClosed)
+    }
+
+    /// CMUX-1257: the close fade showed the in-tree page for about 300 ms after the popup closed.
+    @Test func everyCloseTakesTheWindowAwayWithNoFade() {
+        let (popups, tab, window, _) = open("https://example.com")
+        window.animationBehavior = .documentWindow // as with motion on
+        #expect(popups.handle(tab, .close))
+        #expect(window.animationBehavior == .none, "window.close(): no close fade")
+        let (other, otherTab, closed, _) = open("https://example.com")
+        closed.animationBehavior = .documentWindow
+        closed.close() // the close button's and Cmd-W's path
+        #expect(closed.animationBehavior == .none, "the close button: no close fade")
+        #expect(otherTab.isClosed)
+        other.closeAll()
+    }
+
+    /// CMUX-1257: extension popout child page windows are ordered out with no fade before `super.close()` so they never
+    /// linger floating while Chromium processes the async browser close.
+    @Test func closeOrdersOutAttachedChildWindowsWithNoFade() {
+        let (popups, _, window, _) = open("https://example.com")
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240), styleMask: .borderless, backing: .buffered, defer: true)
+        child.isReleasedWhenClosed = false
+        child.animationBehavior = .documentWindow
+        window.addChildWindow(child, ordered: .above)
+        window.close()
+        #expect(child.animationBehavior == .none)
+        #expect(!child.isVisible)
+        child.close()
+        popups.closeAll()
+    }
+
+    /// CMUX-1255: becoming key focuses the popup's page unless the omnibar holds focus or `focusAddressBar()` drove it.
+    @Test func becomeKeyFocusesPageWhenAddressBarIsNotFocused() {
+        let (popups, tab, window, _) = open("https://example.com")
+        defer { popups.closeAll() }
+        let before = tab.commands.count
+        window.becomeKey()
+        #expect(tab.commands.dropFirst(before).last == .focus(true), "becoming key must forward keyboard focus to the popup page")
     }
 
     @Test func aPopupsOwnPopupIsAnotherPopupWindowOfTheSameOpenerTab() throws {

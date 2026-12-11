@@ -285,15 +285,15 @@ where
 }
 
 /// Connect to `socket` and require that its listener runs as `uid`.
-async fn connect_same_uid(
+pub(super) async fn connect_same_uid(
     socket: &Path,
     uid: u32,
 ) -> Result<tokio::net::UnixStream, InboundRefused> {
     let stream = tokio::net::UnixStream::connect(socket)
         .await
         .map_err(|_| InboundRefused::EntryUnavailable)?;
-    match stream.peer_cred() {
-        Ok(credentials) if credentials.uid() == uid => Ok(stream),
+    match cmux_unix_socket::peer_uid(&stream) {
+        Ok(peer_uid) if peer_uid == uid => Ok(stream),
         _ => Err(InboundRefused::Owner(OwnerRefused::WrongOwner)),
     }
 }

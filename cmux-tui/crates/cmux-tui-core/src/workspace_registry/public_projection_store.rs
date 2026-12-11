@@ -793,6 +793,49 @@ impl WorkspaceRegistry {
             .unwrap();
     }
 
+    /// Rewrites `terminal_id`'s stored agent projection, as a write that
+    /// went missing or a clock that stepped would leave it. A failed read,
+    /// parse or write is the caller's (a test's) to unwrap.
+    #[cfg(test)]
+    pub(crate) fn edit_agent_projection_for_test(
+        &self,
+        terminal_id: &TerminalPublicId,
+        edit: impl FnOnce(&mut Value),
+    ) -> rusqlite::Result<()> {
+        let db = self.connection.get();
+        let stored: String = db.query_row(
+            "SELECT result_json FROM resource_agent_projections WHERE terminal_id = ?1",
+            [terminal_id.as_str()],
+            |row| row.get(0),
+        )?;
+        let mut value: Value = serde_json::from_str(&stored).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })?;
+        edit(&mut value);
+        db.execute(
+            "UPDATE resource_agent_projections SET result_json = ?2 WHERE terminal_id = ?1",
+            params![terminal_id.as_str(), value.to_string()],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes `terminal_id`'s stored agent projection, as a stop between a
+    /// journal commit and its projection leaves it.
+    #[cfg(test)]
+    pub(crate) fn delete_agent_projection_for_test(
+        &self,
+        terminal_id: &TerminalPublicId,
+    ) -> rusqlite::Result<usize> {
+        self.connection.get().execute(
+            "DELETE FROM resource_agent_projections WHERE terminal_id = ?1",
+            [terminal_id.as_str()],
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn corrupt_agent_projection_for_test(&self, terminal_id: &TerminalPublicId) {
         self.connection
@@ -856,6 +899,24 @@ fn parse_rgb(value: &str) -> anyhow::Result<Rgb> {
 #[cfg(test)]
 mod tests;
 
+/// The ids of the retained notifications: the newest
+/// [`NOTIFICATION_LEDGER_CAPACITY`] committed, uncleared ones (`?1`), as
+/// `durable_notifications` reads them. It walks the operation index from the
+/// newest revision and stops at the bound, so it does not grow with the
+/// notification receipts stored.
+const RETAINED_NOTIFICATION_IDS: &str = "SELECT id FROM (
+     SELECT json_extract(outcome_json, '$.value.id') AS id
+     FROM resource_effect_receipts
+     WHERE operation = 'notification.create'
+       AND state = 'committed'
+       AND json_extract(outcome_json, '$.kind') = 'success'
+       AND json_extract(outcome_json, '$.value.id') NOT IN (
+         SELECT notification_id FROM resource_notification_clears
+       )
+     ORDER BY committed_revision DESC, idempotency_key DESC
+     LIMIT ?1
+   ) WHERE id IS NOT NULL";
+
 /// Drop the read marks of notifications outside the retained window (the
 /// newest [`NOTIFICATION_LEDGER_CAPACITY`] committed, uncleared ones, as
 /// `durable_notifications` reads them). At runtime the in-memory prune
@@ -865,21 +926,31 @@ pub(crate) fn prune_stale_notification_reads_at_open(
     transaction: &Transaction<'_>,
 ) -> anyhow::Result<()> {
     transaction.execute(
-        "DELETE FROM resource_notification_reads
-         WHERE notification_id NOT IN (
-           SELECT id FROM (
-             SELECT json_extract(outcome_json, '$.value.id') AS id
-             FROM resource_effect_receipts
-             WHERE operation = 'notification.create'
-               AND state = 'committed'
-               AND json_extract(outcome_json, '$.kind') = 'success'
-               AND json_extract(outcome_json, '$.value.id') NOT IN (
-                 SELECT notification_id FROM resource_notification_clears
-               )
-             ORDER BY committed_revision DESC, idempotency_key DESC
-             LIMIT ?1
-           ) WHERE id IS NOT NULL
-         )",
+        &format!(
+            "DELETE FROM resource_notification_reads
+             WHERE notification_id NOT IN ({RETAINED_NOTIFICATION_IDS})"
+        ),
+        [i64::try_from(NOTIFICATION_LEDGER_CAPACITY)?],
+    )?;
+    Ok(())
+}
+
+/// Drop the console acknowledgements of notifications outside the retained
+/// window, as for the read marks above. Every reader of an acknowledgement
+/// asks about a retained notification only (the restored unread markers,
+/// `list-notifications`, the notice stats, the local feed's migration), so
+/// one outside the window answers nothing. Before, every tab ack ran a
+/// delete for this under the registry lock that read every notification
+/// receipt stored (`WorkspaceRegistry::ack_notifications_durable`) and kept
+/// an acknowledgement for as long as its receipt, which is forever.
+pub(crate) fn prune_stale_notification_acks_at_open(
+    transaction: &Transaction<'_>,
+) -> anyhow::Result<()> {
+    transaction.execute(
+        &format!(
+            "DELETE FROM notification_acks
+             WHERE notification_id NOT IN ({RETAINED_NOTIFICATION_IDS})"
+        ),
         [i64::try_from(NOTIFICATION_LEDGER_CAPACITY)?],
     )?;
     Ok(())

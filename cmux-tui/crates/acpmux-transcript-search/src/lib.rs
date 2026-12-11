@@ -1,4 +1,4 @@
-//! Full-text search over the Claude Code and Codex transcripts on a machine, for `acpmux search`
+//! Full-text search over the Claude Code and Codex transcripts on a machine, for `acpmux transcript-search`
 //! (Leo, 2026-11-18: "shouldn't you be able to like have better tools for finding stuff?").
 //!
 //! A raw grep over a transcript cannot do it well: a 542 MB Claude Code transcript took a plain
