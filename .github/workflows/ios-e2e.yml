@@ -355,6 +355,13 @@ jobs:
       - name: Refuse a runner that already runs Tailscale
         run: ./scripts/e2e/require-fresh-tailnet-host.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: Join tailnet
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
@@ -538,12 +545,6 @@ jobs:
           # (backend-env.sh hosts, the release below), never by MagicDNS.
           args: --accept-dns=false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       # --accept-dns=false is not enough on macOS: the action itself sets the
       # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
       # resolver then answers no public name (files.cmux.com unreadable, runs
