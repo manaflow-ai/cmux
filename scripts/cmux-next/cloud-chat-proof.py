@@ -895,7 +895,7 @@ def event_text(event: dict) -> str:
     return json.dumps(event_update(event), ensure_ascii=False, separators=(",", ":"))
 
 
-def browser_event_proof(events: list[dict]) -> dict:
+def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
     call_status: dict[str, str] = {}
@@ -932,12 +932,21 @@ def browser_event_proof(events: list[dict]) -> dict:
     browser_said = ""
     for call_id in sorted(browser_call_ids):
         # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
-        output = "\n".join([*call_output.get(call_id, []), "".join(terminal_output.get(call_id, []))]).strip()
+        terminal = "".join(terminal_output.get(call_id, []))
+        output = "\n".join([*call_output.get(call_id, []), terminal]).strip()
         if output:
             browser_said = output
+        stub_succeeded = codex_success.get(call_id)
+        if stub_succeeded is False:
+            continue
         # Cloud v2's raw events say "done" (its protocol ToolStatus); ACP says "completed".
-        if call_status.get(call_id) in {"completed", "complete", "done", "success", "succeeded"}:
+        status = call_status.get(call_id)
+        if status in {"completed", "complete", "done", "success", "succeeded"}:
             browser_result_seen |= "example domain" in output.lower()
+        elif status in {"pending", "running", "in_progress"} and stub_succeeded:
+            # The pinned Codex adapter may stream stdout and return the result to the model without emitting
+            # ACP completion. Require the same call's streamed title and its exit receipt from the stub.
+            browser_result_seen |= any(line.strip() == "Example Domain" for line in terminal.splitlines())
     return {
         "raw_event_count": len(events),
         "navigation_observed": bool(browser_call_ids),
@@ -1592,7 +1601,8 @@ if args.model_stub:
     turn_script = proof_model_stub.script(
         BROWSER_PROOF_URL, BROWSER_PROOF_MARKER,
         FOLDER_PROOF_FILE if FOLDER_PROOF_DIR and not args.empty_folder else None,
-        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD)
+        EMPTY_PROOF_FILE if args.empty_folder and FOLDER_PROOF_DIR else None, EMPTY_PROOF_WORD,
+        codex=not claude_chat(args.agent))
     install = proof_model_stub.install_command(claude_chat(args.agent), STUB_NONCE, turn_script,
                                                claude_key=CLAUDE_TOKEN if claude_chat(args.agent) else "",
                                                codex_auth="" if claude_chat(args.agent) else CODEX_AUTH)
@@ -1658,20 +1668,17 @@ record("cloud start-chat", code, "", start_cause, reply=reply_for_evidence,
        stages=answer.get("stages") if isinstance(answer.get("stages"), dict) else None,
        elapsed_ms=round((time.monotonic() - chat_started) * 1000))
 
-# 4. The reply's marker is not browser evidence: the chat's own events must hold a browser tool call with the URL
-# and a completed one with the page text (v2's `tool` events: one per call state, by id).
+# 4. Use the chat events to link the URL, tool call, and page text by call ID.
 raw_events, event_code, event_err = [], 1, "no chat in the start result"
 if thread:
     event_code, events_out, event_err = bridge("events", thread, "--raw", "--json", timeout=120)
     raw_events = [e for e in parsed(events_out).get("events") or [] if isinstance(e, dict)] if event_code == 0 else []
     event_err = failure_text(event_err, events_out) if event_code else ""
-event_proof = browser_event_proof(raw_events)
-browser_tools = event_proof["navigation_observed"]
-record("cloud browser event proof", event_code, "", event_err, browser_proof={"url": BROWSER_PROOF_URL, **event_proof})
 empty_proof = None
 
 # 4c. --model-stub: the agent's model requests reached the stub, each with the login this run passed.
 stub_ok, stub_cause = True, ""
+codex_success: dict[str, bool] = {}
 if args.model_stub:
     log_code, log_out, log_err = (v2_exec(machine, proof_model_stub.LOG_COMMAND, timeout=120)
                                   if machine else (1, "", "no machine to read the stub log on"))
@@ -1679,6 +1686,10 @@ if args.model_stub:
     stub_ok, stub_cause, stub_summary = proof_model_stub.verdict(log_out if log_code == 0 else "", want)
     record("model stub route", 0 if stub_ok else 1, "", "" if stub_ok else f"cause: {stub_cause}",
            model_stub={"verdict": stub_cause, **stub_summary})
+    if stub_ok and not claude_chat(args.agent):
+        codex_success = proof_model_stub.codex_call_success(log_out)
+event_proof = browser_event_proof(raw_events, codex_success)
+record("cloud browser event proof", event_code, "", event_err, browser_proof={"url": BROWSER_PROOF_URL, **event_proof})
 
 # 5. The machine the chat made goes, pass or fail.
 killed = v2_delete_titled(machine, args.tag) if machine else False
@@ -1697,6 +1708,6 @@ if empty_proof is not None and not empty_proof["word_matches"]:
     finish("fail: the file the agent wrote in the empty folder did not come back to this Mac's folder")
 if not folder_read:
     finish("fail: the reply does not hold the word from the chat's folder (not copied, or not read)")
-if not (browser_marker and browser_tools and event_proof["navigation_observed"] and event_proof["page_read_observed"]):
+if not (browser_marker and event_proof["navigation_observed"] and event_proof["page_read_observed"]):
     finish("fail: the Cloud agent did not produce a browser navigation and page readback")
 finish("pass" if killed else "fail: the chat replied but its machine was not killed")
