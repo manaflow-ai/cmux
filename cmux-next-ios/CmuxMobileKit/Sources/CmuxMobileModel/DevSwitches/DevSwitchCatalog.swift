@@ -92,5 +92,7 @@ extension DevSwitches {
         .chatDiscloseRows,
         .chatRelayoutHold,
         .chatReaderClamp,
+        .chatFoldLand,
+        .chatFindClose,
     ]
 }
