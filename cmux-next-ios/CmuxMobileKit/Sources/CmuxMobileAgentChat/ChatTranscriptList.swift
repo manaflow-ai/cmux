@@ -3035,6 +3035,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     #if DEBUG
     /// The scroll bench: the disclosures of the native rows on screen (a tool row, a group, a thought,
     /// a "Worked for" line, a long diff), each with its row and where its line is in the content.
+    /// PLANT (lane S2, temporary): the row nearest two fifths down the screen grows by `by`.
+    func benchPlant(_ by: CGFloat) -> Bool {
+        let wanted = collectionView.contentOffset.y + collectionView.bounds.height * 0.4
+        func distance(_ id: String) -> CGFloat { abs((cell(for: id)?.frame.midY ?? .greatestFiniteMagnitude) - wanted) }
+        guard let id = visibleRowIDs.min(by: { distance($0) < distance($1) }), let height = layout.height(of: id),
+              layout.layOut(id, at: height + by) else { return false }
+        layout.invalidateLayout()
+        return true
+    }
+
     func benchDisclosures() -> [(key: String, id: String, y: CGFloat)] {
         var out: [(key: String, id: String, y: CGFloat)] = []
         for id in visibleRowIDs {

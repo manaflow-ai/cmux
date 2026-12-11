@@ -404,6 +404,8 @@ final class ChatScrollBench: NSObject {
     private var toggledKinds: [String: Int] = [:]
     private var openedKeys: [(key: String, id: String)] = []
     private var lastPinOff = 0.0
+    private static let plants = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PLANT"] == "1"
+    private var planted = false
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
     private var runCounts: [String: Double] = [:]
     private var runMissKinds: [String: Int] = [:]
@@ -1097,6 +1099,11 @@ final class ChatScrollBench: NSObject {
         var velocity: CGFloat = 0
         var checksAnchors = true
         var done = elapsed >= step.seconds
+        // PLANT (lane S2, temporary): a row on screen grows by 11 pt half a second into each measured step.
+        if Self.plants, !step.quiet, !planted, elapsed > 0.5 {
+            planted = true
+            stats.counts["chat.planted", default: 0] += list.benchPlant(11) ? 1 : 0
+        }
         switch step.drive {
         case .rest:
             break
@@ -1452,7 +1459,7 @@ final class ChatScrollBench: NSObject {
                     }
                 }
                 if let pick, let row = rows.first(where: { $0.id == pick.id }) {
-                    watch(row, among: rows, offset: offset, kind: Self.kind(of: pick.key), following: surface.following)
+                    beginWatch(row, among: rows, offset: offset, kind: Self.kind(of: pick.key), following: surface.following)
                     watch?.route = list.benchToggle(pick.key, row: pick.id)
                 }
             }
@@ -1469,7 +1476,7 @@ final class ChatScrollBench: NSObject {
             checksAnchors = false
             if stepFrames == 0, let card = list.benchCappedRows().first(where: { $0.y - offset > bandTop - 200 && $0.y - offset < bandBottom - 60 }),
                let row = rows.first(where: { $0.id == card.id }) {
-                watch(row, among: rows, offset: offset, kind: "code", following: surface.following)
+                beginWatch(row, among: rows, offset: offset, kind: "code", following: surface.following)
                 watch?.route = list.benchShowAll(card.id) ? "native" : "none"
             }
         case .zoom, .rotate:
@@ -1477,11 +1484,11 @@ final class ChatScrollBench: NSObject {
             if stepFrames == 0 {
                 // The reader's row: the first that starts under the header.
                 if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
-                    watch(reader, among: rows, offset: offset, kind: "reader", following: surface.following)
+                    beginWatch(reader, among: rows, offset: offset, kind: "reader", following: surface.following)
                     watch?.y0 -= bandTop
                     watch?.aboveY0 -= bandTop
                 }
-                if case .zoom(let step) = step.drive { port.setZoomStep(step) }
+                if case .zoom(let to) = step.drive { port.setZoomStep(to) }
                 if case .rotate(let landscape) = step.drive {
                     Self.rotateRefused = nil
                     port.rotate(landscape)
@@ -1541,7 +1548,7 @@ final class ChatScrollBench: NSObject {
     }
 
     /// Starts watching `row` (`Watch`), with the row above it.
-    private func watch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, kind: String, following: Bool) {
+    private func beginWatch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, kind: String, following: Bool) {
         let above = rows.filter { $0.frame.minY < row.frame.minY - 0.5 }.max { $0.frame.minY < $1.frame.minY }
         watch = Watch(id: row.id, y0: row.frame.minY - offset, aboveID: above?.id, aboveY0: (above?.frame.minY ?? 0) - offset,
                       kind: kind, height0: row.frame.height, following0: following)
@@ -1669,6 +1676,7 @@ final class ChatScrollBench: NSObject {
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         watch = nil
+        planted = false
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
