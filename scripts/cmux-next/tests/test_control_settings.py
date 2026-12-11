@@ -136,8 +136,25 @@ class SettingsSetTests(unittest.TestCase):
 
         got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=2, sleep=clock.sleep,
                                             clock=clock)
-        self.assertIn("debug.daemon: ", got["daemon"])
-        self.assertIn("method_not_found", control_settings.failure("x", got))
+        self.assertIn("a release build (no debug.daemon)", got["daemon"])
+        self.assertIn("a release build", control_settings.failure("x", got))
+
+    def test_a_release_build_names_its_daemon_state_from_the_snapshot(self):
+        # cmux#78225's look (2026-12-10): a NIGHTLY copy answered debug.daemon with method_not_found and "this cmux
+        # CLI is older than this app", naming the copy's own bundled CLI. The public snapshot says what happened.
+        clock = Clock()
+        missing = {"error": {"code": "method_not_found", "message": "Unknown method debug.daemon: this cmux CLI is older"}}
+        snapshot = {"topology": {"daemon_state": "disconnected", "daemon_failure": "no socket at /x.sock"}}
+
+        def call(method, params):
+            return {"debug.daemon": missing, "snapshot.get": snapshot}.get(method, UNAVAILABLE)
+
+        got = control_settings.settings_set(call, "appearance.theme", "Dark", seconds=2, sleep=clock.sleep,
+                                            clock=clock)
+        line = control_settings.failure("settings.set appearance.theme", got)
+        self.assertIn("a release build (no debug.daemon)", line)
+        self.assertIn("daemon_state=disconnected, daemon_failure=no socket at /x.sock", line)
+        self.assertNotIn("older", line)
 
     def test_a_write_that_lands_asks_nothing_more(self):
         sent = []
