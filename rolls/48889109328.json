@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48889109328",
+  "recorded_at": "2026-12-11T22:41:21Z",
+  "reason": "cmux-tui 9f177e2c1b69 changes the image's cmux-tui (pinned b7870083c050)",
+  "dry_run": false,
+  "cmux_tui": "9f177e2c1b69d21e9a049b7756a68e076cc6f77d",
+  "fixes": [
+    {
+      "sha": "e7137cacaee6bbacaeca1254aa27434129d2c765",
+      "mergedAt": "2026-12-11T22:00:44Z",
+      "subject": "Projected folders: give the early-bailout test a budget its fit can meet (#75957)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T22:41:21Z",
+    "snapshot_id": "sh-468cd85a0dc64683ac83ba2bc1a035fc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48889109328): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "02ae1c249a5084257653e948ae8e4b1f7dc58256",
+    "image": "cloud-native-auto-9f177e2c-48889109328-1",
+    "revision": "ci-48889109328-1",
+    "at": "2026-12-11T22:41:21Z"
+  },
+  "rolled_back": false
+}
