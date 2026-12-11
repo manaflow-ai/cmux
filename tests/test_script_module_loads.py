@@ -117,10 +117,6 @@ def carried(root: Path = ROOT):
         return lambda rel: True
     listed = {line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
               if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2}
-    if "tests/test_script_module_loads.py" not in listed:
-        # This check is cmux's own (the copy manifest is scripts-only since #79159, RFD 0284): cmux holds every file
-        # it edits, tests/ included, and only cmux-infra's copies are not this repository's to fix.
-        return lambda rel: rel not in listed
     try:
         tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
                                      capture_output=True, text=True, check=True).stdout.split("\0"))
