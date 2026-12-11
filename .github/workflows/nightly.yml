@@ -3762,6 +3762,38 @@ jobs:
         run: s=scripts/ci/nightly-steps/sign-finish-signed-app-checks.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
 
+      - name: Seed RC signed app for LAN verification
+        id: seed-rc-signed-app-lan
+        if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SIGNED_APP_LAN == '1' && steps.signed-app-checks.outcome == 'success' && !env.LEFT_SLOT && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SOURCE_SHA: *build-sha
+          LAN_RECEIPT_DIR: ${{ runner.temp }}/rc-signed-app-lan-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+        run: |
+          s=.nightly-signing-control/scripts/ci/rc_signed_app_lan.py; [ -f "$s" ] || s=scripts/ci/rc_signed_app_lan.py
+          python3 -I "$s" seed --source "$SOURCE_SHA" --variant "$NIGHTLY_VARIANT" --handoff signed-app-handoff --receipt "$LAN_RECEIPT_DIR/receipt.json"
+
+      - name: Upload RC signed-app LAN receipt
+        id: upload-rc-signed-app-lan-receipt
+        if: "!cancelled() && steps.seed-rc-signed-app-lan.outcome == 'success'"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-upload
+        with: &rc-signed-app-lan-receipt-upload
+          name: &rc-signed-app-lan-receipt cmux-rc-signed-app-lan-receipt-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          path: ${{ runner.temp }}/rc-signed-app-lan-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}/receipt.json
+          if-no-files-found: error
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+
+      - name: Upload RC signed-app LAN receipt (retry)
+        if: "!cancelled() && steps.upload-rc-signed-app-lan-receipt.outcome == 'failure'"
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-upload
+        with: *rc-signed-app-lan-receipt-upload
+
       - name: Upload signed app for the verify job
         id: upload-signed-app-for-the-verify-job
         continue-on-error: true
@@ -4050,8 +4082,29 @@ jobs:
       - *select-xcode
       - *select-xcode-sdk
 
+      - name: Download RC signed-app LAN receipt
+        id: get-rc-signed-app-lan-receipt
+        if: github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'rc' && vars.CMUX_RC_SIGNED_APP_LAN == '1' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-download
+        with:
+          name: *rc-signed-app-lan-receipt
+          path: ${{ runner.temp }}/rc-signed-app-lan-download-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+
+      - name: Restore RC signed app from LAN
+        id: restore-rc-signed-app-lan
+        if: steps.get-rc-signed-app-lan-receipt.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          SOURCE_SHA: *build-sha
+          LAN_RECEIPT_DIR: ${{ runner.temp }}/rc-signed-app-lan-download-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.variant }}
+        run: python3 -I scripts/ci/rc_signed_app_lan.py restore --source "$SOURCE_SHA" --variant "$NIGHTLY_VARIANT" --handoff signed-app-handoff --receipt "$LAN_RECEIPT_DIR/receipt.json"
+
       - name: Download signed app (parallel ranges)
         id: fetch-signed-app
+        if: steps.restore-rc-signed-app-lan.outcome != 'success'
         continue-on-error: true
         timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
@@ -4063,7 +4116,7 @@ jobs:
             const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST], {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
       - name: Download signed app
-        if: steps.fetch-signed-app.outcome != 'success'
+        if: steps.restore-rc-signed-app-lan.outcome != 'success' && steps.fetch-signed-app.outcome != 'success'
         uses: *a-download
         with:
           name: *signed-app-artifact
