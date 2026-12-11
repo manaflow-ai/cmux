@@ -159,3 +159,37 @@ test("a live refresh keeps older rows when the new first page still has a cursor
   expect(container.querySelector("output")?.dataset.keys).toBe("claude:newer,claude:older");
   expect(container.querySelector("output")?.dataset.cursor).toBe("next");
 });
+
+test("a complete live list gains a cursor when the index grows past one page", async () => {
+  const requests: Request[] = [];
+  await render(queuedLoad(requests));
+  const first = Array.from({ length: 100 }, (_, i) => chat(`claude:${i}`));
+  await act(async () => requests[0]!.resolve({ chats: first, ready: true }));
+  expect(container.querySelector("output")?.dataset.cursor).toBe("");
+
+  // The first page's rows are unchanged, but an older imported chat now follows them.
+  await act(async () => setDeviceChats(first));
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1]!.resolve({ chats: first, nextCursor: "older", ready: true }));
+  expect(container.querySelector("output")?.dataset.cursor).toBe("older");
+
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-more]")!.click());
+  expect(requests).toHaveLength(3);
+  expect(requests[2]!.params.cursor).toBe("older");
+  await act(async () => requests[2]!.resolve({ chats: [chat("claude:imported")], ready: true }));
+  expect(container.querySelector("output")?.dataset.keys?.split(",")).toContain("claude:imported");
+  expect(container.querySelector("output")?.dataset.cursor).toBe("");
+});
+
+test("a live refresh preserves the cursor after a later page has been loaded", async () => {
+  const requests: Request[] = [];
+  await render(queuedLoad(requests));
+  await act(async () => requests[0]!.resolve({ chats: [chat("claude:new")], nextCursor: "second", ready: true }));
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-more]")!.click());
+  await act(async () => requests[1]!.resolve({ chats: [chat("claude:older")], nextCursor: "third", ready: true }));
+  await act(async () => setDeviceChats([chat("claude:newest")]));
+  expect(requests).toHaveLength(3);
+  await act(async () => requests[2]!.resolve({ chats: [chat("claude:newest")], nextCursor: "new-second", ready: true }));
+  expect(container.querySelector("output")?.dataset.keys).toBe("claude:newest,claude:new,claude:older");
+  expect(container.querySelector("output")?.dataset.cursor).toBe("third");
+});
