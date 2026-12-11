@@ -6323,7 +6323,6 @@ jobs:
           sparse-checkout: |
             scripts
 
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - *ci-infra-scripts
       - &checkout-the-gh-token-wrapper
