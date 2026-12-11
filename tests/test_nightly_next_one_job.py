@@ -547,6 +547,26 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual((wait.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED"), switch)
         self.assertIn("deltas-join", wait.get("run", ""))
 
+    def test_the_bash32_parse_runs_beside_the_compile_and_ends_before_secrets(self) -> None:
+        # The parse reads no build output, so the compile does not wait for it.
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        start = names.index("Start the bash 3.2 parse of the signing and notarize scripts")
+        join = names.index("Parse signing and notarize scripts with /bin/bash 3.2")
+        compile_step = next(i for i, n in enumerate(names) if n.startswith("Build nightly app"))
+        webview = names.index("Finish the webview checks before any signing secret")
+        self.assertLess(start, compile_step)
+        self.assertGreater(join, compile_step)
+        self.assertEqual(join, webview + 1)
+        self.assertIn("background_build.py start", run_body(steps[start]))
+        self.assertIn("bash32-parse", run_body(steps[start]))
+        self.assertIn("background_build.py join", run_body(steps[join]))
+        self.assertIn("bash32-parse", run_body(steps[join]))
+        self.assertNotIn("continue-on-error", steps[join])
+        # Before the stray-process check that guards the signing secrets, and before the certificate import.
+        self.assertLess(join, names.index("Refuse stray processes before secrets"))
+        self.assertLess(join, next(i for i, n in enumerate(names) if n.startswith("Import signing cert")))
+
     def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
