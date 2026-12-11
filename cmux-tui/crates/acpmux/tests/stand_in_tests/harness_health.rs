@@ -339,7 +339,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     profile(&user, "antigravity", &format!("command = \"{}\"\nargs = [\"acp\"]\n", agy.display()));
     // OpenAI's Codex installer: each release under `~/.codex/packages/standalone/releases`,
     // `current` linked to one, `~/.local/bin/codex` linked through it, with its own
-    // `codex update`, whose newest version is the installer's latest GitHub release.
+    // `codex update`, whose newest version is Codex's latest GitHub release.
     let codex_packages = home.join(".codex/packages/standalone");
     let codex_release = codex_packages.join("releases/0.153.4-aarch64-apple-darwin");
     let codex_cli = home.join(".local/bin/codex");
@@ -403,6 +403,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            codex: format!("http://127.0.0.1:{port}/codex/releases/latest"),
             claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: Some(cache.clone()),
@@ -803,6 +804,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            codex: format!("http://127.0.0.1:{port}/codex/releases/latest"),
             claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,
@@ -936,6 +938,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            codex: format!("http://127.0.0.1:{port}/codex/releases/latest"),
             claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,

@@ -410,6 +410,43 @@ fn native_claude_asks_its_own_release_bucket() {
     assert!(latest::plain_version(b"<html>nope</html>").is_none());
 }
 
+/// Codex from OpenAI's own installer (`~/.codex/packages/standalone/releases/<version>-<target>`,
+/// linked from `~/.local/bin/codex`) is a native install: its newest version is Codex's
+/// latest GitHub release, and `codex update` is its updater. Read as a standalone
+/// binary it had no source to ask, so a Codex 24 releases behind never offered an update.
+#[test]
+fn codex_own_installer_asks_its_latest_release_and_updates_itself() {
+    use std::path::Path;
+    let home = Path::new("/home/u");
+    let real =
+        home.join(".codex/packages/standalone/releases/0.153.4-aarch64-apple-darwin/bin/codex");
+    let link = home.join(".local/bin/codex");
+    let install = channel::detect("codex", Some(&real), home);
+    assert_eq!(
+        (install.channel, install.package.as_deref()),
+        (Channel::Native, Some(channel::CODEX_PACKAGE))
+    );
+
+    let sources = latest::Sources::public();
+    assert_eq!(latest::url(&install, &sources), Some(sources.codex.clone()));
+    let npm = channel::Install { channel: Channel::Npm, ..install.clone() };
+    assert!(latest::url(&npm, &sources).unwrap().starts_with(&sources.npm));
+    let release = json!({"tag_name": "rust-v0.177.1", "name": "0.177.1", "prerelease": false});
+    assert_eq!(latest::parse(Channel::Native, &release).as_deref(), Some("0.177.1"));
+    assert_eq!(latest::parse(Channel::Native, &json!({"tag_name": ""})), None);
+
+    let plan = channel::update_plan(&install, Some(&link), Some(&real), home).unwrap();
+    assert_eq!(plan.argv, [link.to_string_lossy().into_owned(), "update".to_owned()]);
+    assert!(!plan.elevated);
+
+    // A `codex` anywhere else, or under another home's `.codex`, is still a standalone binary.
+    for other in ["/opt/tools/codex", "/home/other/.codex/packages/standalone/releases/x/bin/codex"]
+    {
+        let install = channel::detect("codex", Some(Path::new(other)), home);
+        assert_eq!((install.channel, install.package), (Channel::Standalone, None), "{other}");
+    }
+}
+
 /// cmux#79890: no `auth.json` and no `model_provider` in config.toml, but the `codex` the harness
 /// runs is a wrapper that routes Codex itself. The picker and a chat start read it signed in, not
 /// "`codex login status`: not logged in".

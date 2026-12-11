@@ -72,6 +72,7 @@ impl Fixture {
                 npm: format!("http://127.0.0.1:{port}/npm"),
                 brew: format!("http://127.0.0.1:{port}/brew"),
                 antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+                codex: format!("http://127.0.0.1:{port}/codex/releases/latest"),
                 claude: format!("http://127.0.0.1:{port}/claude"),
             }),
             ..Settings::default()
@@ -322,6 +323,42 @@ async fn cmux_next_harness_update_prepare_revalidates_native_without_running_it(
     let result = client.call(PREPARE, json!({"cli":"claude"})).await.unwrap();
     assert_eq!(result, json!({"cli":"claude","argv":[f.cli,"update"]}));
     assert_eq!(std::fs::read(f.root.join("health.json")).unwrap(), before);
+    f.assert_idle();
+}
+
+/// Codex from OpenAI's own installer: the cached plan is `codex update` at the linked path, and
+/// prepare accepts it only while that link still resolves into the installer's own folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmux_next_harness_update_plans_and_prepares_codex_from_its_own_installer() {
+    let f = Fixture::new("update-plan-codex-installer");
+    let home = f.root.join("home");
+    let real =
+        home.join(".codex/packages/standalone/releases/0.153.4-aarch64-apple-darwin/bin/codex");
+    let cli = home.join(".local/bin/codex");
+    program(&real, &cli, "codex-cli 9.9.9");
+    std::fs::write(
+        &real,
+        format!("#!/bin/sh\necho ran >> '{}'\necho 9.9.9\n", f.root.join("cli-ran").display()),
+    )
+    .unwrap();
+    f.replace(json!([{"id":"codex", "program":cli, "path":cli, "channel":"native",
+        "package":"@openai/codex", "version":"0.153.4", "latest":"0.177.1",
+        "latestCheckedAt":1, "outdated":true, "auth":"unknown", "checkedAt":1,
+        "update":{"argv":[cli,"update"], "command":"private display command", "elevated":false}}]));
+    let mut client = Client::open(&f.hub, Origin::Local);
+    assert_eq!(
+        client.call(PLAN, json!({"cli":"codex"})).await.expect("cached plan"),
+        json!({"cached":true,"cli":"codex","argv":[cli,"update"]})
+    );
+    assert_eq!(
+        client.call(PREPARE, json!({"cli":"codex"})).await.expect("prepared"),
+        json!({"cli":"codex","argv":[cli,"update"]})
+    );
+    // The link now names a binary outside the installer's folder: no longer this install.
+    std::fs::remove_file(&cli).unwrap();
+    program(&f.root.join("foreign/codex"), &cli, "codex-cli 9.9.9");
+    let error = client.call(PREPARE, json!({"cli":"codex"})).await.unwrap_err();
+    assert_eq!(error["data"]["reason"], "harness_update_plan.not_updatable");
     f.assert_idle();
 }
 
