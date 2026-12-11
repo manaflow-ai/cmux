@@ -503,26 +503,13 @@ jobs:
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
-<<<<<<< HEAD
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - &make-laid-scripts-ci-runnable-rfd-0284
         name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
-      # A queued run can be superseded before it gets a runner: on 2026-10-14
-      # 37% of the queued runs of this workflow were cmux-tui-pin-* merge trees
-      # of pull requests that had moved on, or lane-branch pushes whose branch
-      # had moved, and were cancelled by hand. The workflow group cannot drop
-      # them (a queued run is already admitted, GitHub replaces only a pending
-      # one, and cancel-in-progress would stop uploads), so the run asks here,
-      # before it claims its key, and skips its builds and daemon tests when
-      # superseded (stale=true; scripts/ci/cmux_tui_superseded_push.py has the
-      # rules). main, feat-cmux-next and next-batch/* pushes, pull request runs
-      # and dispatches are never superseded; any lookup failure keeps the run.
-=======
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-superseded-run-recheck.md
->>>>>>> origin/feat-cmux-next
       - name: Check whether a newer push superseded this one
         id: stale
         env:
@@ -3377,24 +3364,8 @@ jobs:
           path: assets/chatmux-relay
           merge-multiple: true
 
-<<<<<<< HEAD
       - *lay-ci-stable-scripts-ci-rfd-0284-step
       - *make-laid-scripts-ci-runnable-rfd-0284
-      - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - *make-laid-scripts-ci-runnable-rfd-0284
-=======
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Determine RC publish mode and supplement state
         id: rc-publish-mode
         if: env.CMUX_TUI_PUBLISH_PASS == 'unix' && env.CMUX_TUI_DARWIN_X86_64 == '1'
@@ -3471,7 +3442,6 @@ jobs:
             verify_source_manifest "$manifests_dir/x86-cmux-tui-manifest.json" "$RC_REUSE_X86_COMMIT"
           fi
 
->>>>>>> origin/feat-cmux-next
       # The build uploads each Linux binary once under its musl name; the gnu names are the same bytes.
       - name: Restore the Linux gnu-named copies
         run: scripts/ci/restore-linux-gnu-copies.sh assets/cmux-tui assets/cmux-relay
@@ -7459,30 +7429,8 @@ jobs:
           overwrite: true
 
 
-<<<<<<< HEAD
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      # Runs of this key that deferred to this one (tree-owner-wait) left a
-      # cmux-tui-tree-deferred-<key> artifact and ended. Re-run one, a
-      # feat-cmux-next push first, so it wins the claim and builds the key.
-      # Each marker is used once, a deferred run is re-run at most twice, and
-      # an owner that failed only on GitHub's rate limit or attestation hands
-      # nothing off (scripts/ci/cmux_tui_tree_handoff.py).
-      #
-      # HANDOFF_NEVER_SILENT: on 2026-11-13 run 43346255778 ended without its
-      # tree while a feat-cmux-next run had deferred to it. The hand-off's
-      # first read answered "API rate limit exceeded for installation" (the
-      # workflow token's hourly budget was spent), the step was
-      # continue-on-error, and the job ended green with nothing re-run: no
-      # run built the tree. The hand-off now moves to the cmux-bot App's
-      # token when the workflow token is rate limited, and a hand-off that
-      # could not run fails this job in red.
-      # A dispatch owner hands off as a push owner does: the claim elects a feat-cmux-next or main dispatch
-      # (a manual or nightly-requested tree build) like any run, and the runs that deferred to it are re-run
-      # only from here. 2026-11-25: owner 45636236995 (a feat-cmux-next dispatch) failed its musl
-      # leg, this step was skipped as push-only, and nightly-next run 45640205782 stayed green and unbuilt.
-=======
       # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-11-deferred-owner-handoff.md
->>>>>>> origin/feat-cmux-next
       - name: Hand the key to a run that deferred to this one
         id: handoff
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.tree-preflight.outputs.red_known != 'true'

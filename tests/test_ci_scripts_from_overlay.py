@@ -52,6 +52,8 @@ PUBLIC = "./.github/actions/ci-infra-stable"
 ALLOW = {
     ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "compares the head's scripts/ci/macos-stubs with the base's; "
     "with neither carrying it, no retry takes the base's stubs (both builds lay the same ci-stable ones)",
+    ("cmux-tui-artifacts.yml", "darwin-fallback-plan-intel"): "the same steps as darwin-fallback-plan "
+    "(steps: *darwin-fallback-steps, #80405), so the same compare with the same result",
     ("cmux-tui-build-package.yml", "build"): "merges the base's macos-stubs only when MACOS_STUBS_REF is set, which "
     "darwin-fallback-plan no longer does",
 }
@@ -59,7 +61,9 @@ ALLOW = {
 # the base commit by design (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md). It also marks a cmux checkout's
 # scripts/ci for nightly.yml's overlay step.
 MARKER = "scripts/ci/language_boundaries.py"
-TRACKED = {MARKER}
+# #75861's Claude Code PreToolUse hook (.claude/settings.json) runs in a developer's checkout, where no overlay
+# is laid, so it stays tracked here: self-contained, it imports no other scripts/ci module.
+TRACKED = {MARKER, "scripts/ci/base-red-fix-hook.sh", "scripts/ci/base_red_fix_dedup.py"}
 # A read of scripts/ci in a run body: a path, or the directory on sys.path.
 READ = re.compile(r"(?<![\w.$-])(?:\./)?scripts/ci(?:/[\w./-]*)?")
 NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|py|cjs|mjs|js|ts|json|txt|toml))\b")
