@@ -33,7 +33,9 @@ JOB = "machine_join"
 SCRIPT = ROOT / "scripts/cmux-next/machine-join-e2e.ts"
 DEV = "https://cmux-platform-development.debussy.workers.dev"
 # A one-job VM with root: the owned secret label's runner has no sudo (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
-RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}"
+# A fresh VM per job (.github/runner-vocabulary.json carriers.namespace fresh_vm_per_job); Blacksmith's labels are
+# also registered by persistent pool runners (carriers.blacksmith fresh_why) and are never live (test_ci_runs_on_live_set).
+RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-32x64' }}"
 
 
 def load() -> dict:
