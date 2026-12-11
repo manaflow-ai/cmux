@@ -141,7 +141,7 @@ final class AppServices {
             telemetryAllowed: { !reporter.policy.managedDisablesTelemetry && CrashReportingPolicy.telemetryOptIn(in: .standard) },
             crashInstallID: id.installID, commit: id.commit)
         let sync: @MainActor () -> Void = { [weak store] in guard let store else { return }; reporter.setFeatureFlags(CrashFeatureFlags(env: store.effectiveEnvironment, flags: store.effectiveBooleanFlags().map { CrashFeatureFlag(key: $0.key, boolValue: $0.boolValue, revision: $0.revision, reason: $0.reason) })) }
-        sync(); _ = store.observeUpdates(sync); return store
+        let gates: @MainActor () -> Void = { [weak store] in store.map { DesignSettings.shared.setReleaseGates($0.releaseGateValues()) } }; sync(); gates(); _ = store.observeUpdates(sync); _ = store.observeUpdates(gates); return store // + the release gates every page and native surface reads (DesignSettings.releaseGate)
     }()
     /// The feed: the daemon's feed client (`feed.*`) and the app's presence, GitHub setting and API calls.
     private(set) lazy var feed: FeedService = FeedService(
@@ -277,7 +277,7 @@ final class AppServices {
     private(set) lazy var frameTiming: TransitionFrameLog? = FocusLogWriter.folder(tag: environment.tag).map {
         TransitionFrameLog(directory: $0, build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", workCounts: { CEFEngine.dragWorkCounts })
     }
-    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } })  // first read in init (no IUO)
+    private(set) lazy var emptyWorkspaces: EmptyWorkspaceRepair = EmptyWorkspaceRepair(daemon: daemon, targetSize: { [weak self] in self.flatMap { servicesSinglePaneTerminalSize($0) } }).keepingEmpty { [weak self] key in self?.windows.controllers.contains { $0.holdsDock(key.rawValue) } == true } // first read in init (no IUO); a dock stays on its empty Dock page
     /// The closed-tab signal and the undo toasts of user closes; set when the tab handlers bind. The daemon owns the closed history (`DaemonClosedHistory`).
     var closedTabs: ClosedTabsFeed?
     /// The app-wide "where was I" trail (plans/cmux-next/history.md 4.2).

@@ -15,9 +15,9 @@
 //! A peer's session (`host/name`) is resolved once (`resolve::control_id`) and every request
 //! carries its routed id, so the peer daemon answers as it does for `session resume`.
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::{age, print_json, short};
 use crate::client::Client;
+use crate::errors::{AppError, Code};
+use crate::output::{age, print_json, short};
 use crate::rpc::method;
 use anyhow::Result;
 use clap::Subcommand;
@@ -53,7 +53,7 @@ pub enum QueueCmd {
 pub async fn run(client: &Client, cmd: QueueCmd, json_out: bool) -> Result<()> {
     match cmd {
         QueueCmd::List { session } => {
-            let id = crate::cli::resolve::control_id(client, &session).await?;
+            let id = crate::resolve::control_id(client, &session).await?;
             let mut queue = queue(client, &id).await?;
             if json_out {
                 let mut unread = 0;
@@ -85,7 +85,7 @@ pub async fn run(client: &Client, cmd: QueueCmd, json_out: bool) -> Result<()> {
             Ok(())
         }
         QueueCmd::Remove { session, prompt_ids } => {
-            let id = crate::cli::resolve::control_id(client, &session).await?;
+            let id = crate::resolve::control_id(client, &session).await?;
             let mut results = Vec::with_capacity(prompt_ids.len());
             for prompt_id in &prompt_ids {
                 results.push(remove_one(client, &id, prompt_id, false).await);
@@ -100,7 +100,7 @@ pub async fn run(client: &Client, cmd: QueueCmd, json_out: bool) -> Result<()> {
                 )
                 .into());
             }
-            let id = crate::cli::resolve::control_id(client, &session).await?;
+            let id = crate::resolve::control_id(client, &session).await?;
             let targets: Vec<Value> =
                 queue(client, &id).await?.into_iter().filter(is_from_agent).collect();
             if dry_run {

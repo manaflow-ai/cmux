@@ -25,7 +25,10 @@ import sys
 from pathlib import Path
 
 # A file that may send Finder an Apple event, and the variable that must gate it (a person's own session only).
-FINDER_EVENT_GATES = {"scripts/measure/files-finder-bench.sh": "CMUX_FILES_BENCH_FINDER_EVENTS"}
+FINDER_EVENT_GATES = {
+    "scripts/measure/files-finder-bench.sh": "CMUX_FILES_BENCH_FINDER_EVENTS",
+    "scripts/package-styled-dmg.sh": "CMUX_DMG_FINDER_LAYOUT",
+}
 FINDER_EVENT = re.compile(r'application\s+(?:id\s+)?\\?"(?:Finder|com\.apple\.finder)\\?"')
 # `open` as a command (line start, after console/exec/sudo, or a subshell) whose arguments name a DMG.
 OPEN_DMG = re.compile(r'(?:^|[;&(]|\b(?:console|exec|sudo -n|then|do))\s*(?:/usr/bin/)?open\s+[^|;&\n]*(?:\.dmg\b|\$\{?[A-Za-z_]*dmg)')

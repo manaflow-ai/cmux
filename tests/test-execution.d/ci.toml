@@ -171,6 +171,10 @@ path = "tests/test_ci_changed_tests_full_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_lay_copied_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -471,6 +475,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails on any
 
 [[test]]
 path = "tests/test_ci_guards_skip_when_checkout_failed.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_head_compile_workflow.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1142,6 +1150,11 @@ path = "tests/test_ci_push_trigger_branches.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_push_workflows_have_pr_path.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_push_workflows_have_pr_path.py"
+
+[[test]]
 path = "tests/test_ci_quota_hold_gate.py"
 lane = "linux-guard"
 
@@ -1766,6 +1779,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"
 
 [[test]]

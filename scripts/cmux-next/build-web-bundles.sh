@@ -233,6 +233,8 @@ webviews_install >/dev/null
 # ships only what a commit holds (cx-t3e5). A missing translation fails, unless
 # CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs, whose bundles never ship).
 bun scripts/pages/gen-strings.mjs
+# githubRefsStore.ts's wasm, build output too (RFD 0048), from cmux-tui crate cmux-github-refs.
+bun scripts/gen-github-refs-wasm.mjs
 cd "$ROOT"
 
 if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && current; then
