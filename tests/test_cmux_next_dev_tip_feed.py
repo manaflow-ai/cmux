@@ -856,6 +856,65 @@ check(delta_upload.index("r2_cas.py get") < delta_upload.index("tip_feed.py add-
 check(tip_deltas.index("tip_feed.py bases") < tip_deltas.index("./scripts/sparkle_generate_appcast.sh"),
       "deltas are made only while this build's item takes them")
 
+# Execute the actual transfer loop. The curl stub requires both independent
+# transfers to enter before either can finish, and writes partial bytes on error.
+def run_delta_base_transfers(mode, urls):
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "bin").mkdir()
+        (root / "markers").mkdir()
+        stub = root / "bin/curl"
+        stub.write_text('''#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+name = sys.argv[-1].rsplit("/", 1)[-1]
+out = Path(sys.argv[sys.argv.index("-o") + 1])
+markers = Path(os.environ["MARKERS"])
+(markers / name).touch()
+with (markers / "calls").open("a") as log:
+    log.write(name + "\\n")
+if os.environ["MODE"] == "overlap":
+    peer = "b.dmg" if name == "a.dmg" else "a.dmg"
+    deadline = time.monotonic() + 3
+    while not (markers / peer).exists():
+        if time.monotonic() >= deadline:
+            sys.exit(7)
+        time.sleep(.01)
+if os.environ["MODE"] == "all-fail" or (os.environ["MODE"] == "one-fail" and name == "b.dmg"):
+    out.write_bytes(b"incomplete")
+    sys.exit(22)
+out.write_bytes(name.encode())
+''')
+        stub.chmod(0o755)
+        (root / "tip-bases.txt").write_text("ours\n" + "".join("https://example.invalid/" + u + "\n" for u in urls))
+        output = root / "output"
+        env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}", MODE=mode,
+                   MARKERS=str(root / "markers"), GITHUB_OUTPUT=str(output),
+                   dmg_url="https://example.invalid/new.dmg")
+        step = next(s["run"] for s in delta_job["steps"] if s.get("id") == "bases")
+        script = "set -euo pipefail\nmkdir -p tip-previous" + step.split("mkdir -p tip-previous", 1)[1]
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=15)
+        files = list((root / "tip-previous").iterdir())
+        calls = root / "markers/calls"
+        return (result.returncode, sorted(f.name for f in files),
+                all(f.read_bytes() == f.name.encode() for f in files),
+                output.exists(), sorted(calls.read_text().splitlines()) if calls.exists() else [])
+
+
+for mode, urls, expected in (
+        ("overlap", ["a.dmg", "b.dmg"], ["a.dmg", "b.dmg"]),
+        ("one-fail", ["a.dmg", "b.dmg"], ["a.dmg"]),
+        ("all-fail", ["a.dmg", "b.dmg"], []),
+        ("duplicate", ["a.dmg", "a.dmg"], ["a.dmg"]),
+        ("empty", [], []),
+        ("single", ["a.dmg"], ["a.dmg"])):
+    observed = run_delta_base_transfers(mode, urls)
+    check(observed == (0, expected, True, bool(expected), sorted(set(urls))),
+          f"delta base downloads are bounded, complete and deduplicated ({mode}): {observed}")
+
 # bases and add-deltas against feeds shaped like the live one.
 def live_feed(*builds, url_tag="r9-1", deltas_for=()):
     body = []

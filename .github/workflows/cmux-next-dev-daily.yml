@@ -1827,10 +1827,36 @@ jobs:
             exit 0
           fi
           mkdir -p tip-previous
-          tail -n +2 tip-bases.txt | while read -r url; do
-            curl --fail --silent --show-error --location --retry 3 -o "tip-previous/$(basename "$url")" "$url" \
-              || echo "::warning::could not fetch $url; no delta from it"
-          done
+          fetch_base() {
+            local url="$1" dest="$2" part
+            part="$(mktemp "tip-previous/.download.XXXXXX")" || return 1
+            if curl --fail --silent --show-error --location --retry 3 -o "$part" "$url"; then
+              mv -- "$part" "$dest" || { rm -f -- "$part"; return 1; }
+            else
+              rm -f -- "$part"
+              echo "::warning::could not fetch $url; no delta from it"
+            fi
+          }
+          # At most two transfers; skip duplicate names rather than race their writes.
+          pids=() seen=() active=0
+          while IFS= read -r url; do
+            [[ -n "$url" ]] || continue
+            dest="tip-previous/$(basename "$url")"
+            duplicate=false
+            for prior in ${seen[@]+"${seen[@]}"}; do
+              [[ "$prior" != "$dest" ]] || duplicate=true
+            done
+            [[ "$duplicate" == false ]] || continue
+            seen+=("$dest")
+            fetch_base "$url" "$dest" &
+            pids+=("$!")
+            active=$((active + 1))
+            if (( active == 2 )); then
+              for pid in "${pids[@]}"; do wait "$pid"; done
+              pids=() active=0
+            fi
+          done < <(tail -n +2 tip-bases.txt)
+          for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
           if ! ls tip-previous/*.dmg >/dev/null 2>&1; then
             echo "::notice::no older build to make a delta from"
             exit 0
