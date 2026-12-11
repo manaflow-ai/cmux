@@ -113,11 +113,11 @@ extension NewTabSubmit {
             // TabLifecycle (delta review of #28544 at 54e3d1bf).
             let chatPlacement = ChatColumnPlacement.keepsNewTabPage(in: pane) || NewTabPage.docksChat(pane)
             guard plan.opensBesideChat(origin: invocation.origin) && chatPlacement else {
-                pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command)
+                pane.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, onSelectedTabsComputer: true)
                 return
             }
             services.linkOpener.open(from: pane, kind: .terminal, opening: .tool) { target, placed in
-                target.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, placementOwner: placed != nil) { surface in placed?(surface) }
+                target.newTerminalTab(cwd: cwd, typing: command.isEmpty ? nil : command, onSelectedTabsComputer: true, placementOwner: placed != nil) { surface in placed?(surface) }
                 return true
             }
         case .browser(let url):

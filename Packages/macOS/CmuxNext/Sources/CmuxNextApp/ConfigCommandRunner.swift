@@ -10,7 +10,7 @@ enum ConfigCommandRunner {
         let text = action.command + "\r"
         switch action.target {
         case .newTabInCurrentPane:
-            context.paneController(invocation)?.newTerminalTab(cwd: action.cwd, typing: text)
+            context.paneController(invocation)?.newTerminalTab(cwd: action.cwd, typing: text, onSelectedTabsComputer: action.cwd == nil) // a folder of its own is this Mac's
         case .currentTerminal:
             guard let (tab, _) = context.daemonTab(invocation) else { return }
             guard tab.kind == .pty else { return context.refuse(RefusalStrings.notATerminal) }

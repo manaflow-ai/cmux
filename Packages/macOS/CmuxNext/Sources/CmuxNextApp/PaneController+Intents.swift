@@ -119,7 +119,7 @@ extension PaneController {
     /// (NEW-TERMINAL-INHERITS-CWD).
     func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running program: [String]? = nil, named name: String? = nil,
                         typingAhead page: String? = nil, keep: Bool? = nil,
-                        fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
+                        fromSelectedTab: Bool = false, onSelectedTabsComputer: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
@@ -134,8 +134,8 @@ extension PaneController {
         let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
         let handle = pane.handle
         // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine in its folder, or the named one (cx-2s5t);
-        // also a command typed into a new terminal with no folder of its own (a config command, the phone's Run): it runs there (D3).
-        if fromSelectedTab || (text != nil && cwd == nil), page == nil, program == nil,
+        // also the person's command typed into a new terminal here (`onSelectedTabsComputer`: New Tab from Text, a cmux.json command), D3.
+        if fromSelectedTab || onSelectedTabsComputer, page == nil, program == nil,
            services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
