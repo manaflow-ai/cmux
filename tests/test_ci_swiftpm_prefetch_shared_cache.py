@@ -26,10 +26,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/swiftpm_prefetch_binary_artifacts.py"
-SPEC = importlib.util.spec_from_file_location("swiftpm_prefetch", SCRIPT)
-PREFETCH = importlib.util.module_from_spec(SPEC)
-sys.modules["swiftpm_prefetch"] = PREFETCH
-SPEC.loader.exec_module(PREFETCH)
+sys.path.insert(0, str(SCRIPT.parent))
+import swiftpm_prefetch_binary_artifacts as PREFETCH  # by name: one module object per file (tests/test_script_module_loads.py)
 
 URL = "https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip"
 BODY = b"zip bytes" * 1000

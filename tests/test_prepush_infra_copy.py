@@ -3,6 +3,8 @@
 tests/test_scripts_ci_moved_to_cmux_infra.py would at land (cmux#77535, cmux#77192: bots edited the copy)."""
 from __future__ import annotations
 
+import os
+import sys
 import importlib.util
 import subprocess
 import tempfile
@@ -10,9 +12,12 @@ import unittest
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "cmux-next" / "prepush-gate.py"
-spec = importlib.util.spec_from_file_location("prepush_gate_infra_copy", GATE)
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
+    gate = importlib.util.module_from_spec(spec)
+    sys.modules['prepush_gate'] = gate
+    spec.loader.exec_module(gate)
 
 
 def git(repo, *args):

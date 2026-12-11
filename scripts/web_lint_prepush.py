@@ -2266,9 +2266,12 @@ def shares_deps(repo: Path, sha: str, directory: str) -> bool:
 def load_compare():
     import importlib.util  # noqa: PLC0415  (only --new-only needs it; the hook's trusted copy never does)
     path = Path(__file__).resolve().parent / "ci" / "fast_gate_webviews_checks.py"
-    spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = sys.modules.get("fast_gate_webviews_checks")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+    if module is None:
+        spec = importlib.util.spec_from_file_location("fast_gate_webviews_checks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["fast_gate_webviews_checks"] = module
+        spec.loader.exec_module(module)
     return module
 
 

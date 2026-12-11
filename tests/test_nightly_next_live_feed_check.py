@@ -8,6 +8,7 @@ reads its feed back and fails right then when the default Nightly app is offered
 """
 from __future__ import annotations
 
+import os
 import importlib.util
 import json
 from pathlib import Path
@@ -20,10 +21,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 from nightly_workflow_text import nightly_text, write_out_step_aliases  # noqa: E402
 
 SCRIPT = ROOT / "scripts/ci/nightly_next_live_feed_check.py"
-spec = importlib.util.spec_from_file_location("nightly_next_live_feed_check", SCRIPT)
-live = importlib.util.module_from_spec(spec)
-sys.modules["nightly_next_live_feed_check"] = live
-spec.loader.exec_module(live)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import nightly_next_live_feed_check as live  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 # Imported by name, never loaded by path: one module object per file (tests/test_script_module_loads.py).
 if str(ROOT / "scripts/ci") not in sys.path:

@@ -264,10 +264,12 @@ class GateTests(unittest.TestCase):
 
     def test_the_gate_refuses_a_re_rendered_catalog_and_passes_an_added_key(self):
         sys.path.insert(0, str(GATE.parent))
-        spec = importlib.util.spec_from_file_location("prepush_gate_for_xcstrings", GATE)
-        gate = importlib.util.module_from_spec(spec)
-        assert spec.loader is not None
-        spec.loader.exec_module(gate)
+        gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+        if gate is None:
+            spec = importlib.util.spec_from_file_location('prepush_gate', GATE)
+            gate = importlib.util.module_from_spec(spec)
+            sys.modules['prepush_gate'] = gate
+            spec.loader.exec_module(gate)
         with tempfile.TemporaryDirectory(prefix="xcstrings-gate-") as tmp:
             repo = Repo(Path(tmp))
             repo.write(CHECK.read_text(encoding="utf-8"), "scripts/cmux-next/check-xcstrings-diff.py")

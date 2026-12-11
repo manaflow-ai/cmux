@@ -8,6 +8,7 @@ MERGE"; #55721 removed it).
 """
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import os
 import subprocess
@@ -25,11 +26,14 @@ git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
 _git_fixture_env.loader.exec_module(git_fixture_env)
 
 HERE = Path(__file__).resolve().parent
-SPEC = importlib.util.spec_from_file_location("prepush_gate", HERE.parent / "prepush-gate.py")
-assert SPEC and SPEC.loader
-gate = importlib.util.module_from_spec(SPEC)
-sys.modules["prepush_gate"] = gate
-SPEC.loader.exec_module(gate)
+gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if gate is None:
+    gate = sys.modules.get('prepush_gate')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if gate is None:
+        _gate_spec = importlib.util.spec_from_file_location('prepush_gate', HERE.parent / "prepush-gate.py")
+        gate = importlib.util.module_from_spec(_gate_spec)
+        sys.modules['prepush_gate'] = gate
+        _gate_spec.loader.exec_module(gate)
 
 FOLD = gate.SIDEBAR_CODE + "Logic/SidebarLayout+DoneFold.swift"
 ROW = gate.SIDEBAR_CODE + "Logic/SidebarRow.swift"
