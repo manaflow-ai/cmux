@@ -599,6 +599,7 @@ exit 0
         live.wait()
         # A wait of 0: the dead holder's slot is taken in the pass that frees it, never left for a deadline check
         # that a tick of SECONDS already crossed (the noroom of cmux-infra run 48358880840).
+        # short knob: 0 skips the slot wait: the dead holder slot is taken in the pass that frees it, no bound on a real call.
         run = self.run_gate("--majors", "15", NIGHTLY_MATRIX_VM_SLOTS="1", NIGHTLY_MATRIX_SLOT_WAIT_SECONDS="0")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("verdict=pass", self.output)

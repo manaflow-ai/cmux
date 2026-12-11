@@ -186,6 +186,7 @@ class BaseRerunBoundTest(unittest.TestCase):
 
     def run_wrapper(self, d: Path, left_s: int):
         import time
+        # short knob: left_s is the seconds left the test hands the wrapper to test its own margin check; the wrapper bounds a stub (check.sh), no real call.
         env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0"}
         return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
                               text=True, env=env, timeout=60)

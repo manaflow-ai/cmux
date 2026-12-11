@@ -200,6 +200,7 @@ class RetryReplay(unittest.TestCase):
             env = {
                 **os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_REPOSITORY": "o/r",
                 "SHA": OWNER_SHA, "RUN_ID": str(OWNER.run_id), "RUN_ATTEMPT": "1", "RETRY": "0",
+                # short knob: 0 skips the handoff admit wait against a fake gh; the stub answers at once, no real call is bounded.
                 "RETRY_BACKOFF_SECONDS": "0", "HANDOFF_ADMIT_WAIT_SECONDS": "0", "FAKE_GH_LOG": str(log),
                 "FAKE_HEAD": HEAD_SHA, "FAKE_DUP_RUN": str(SECOND_DUP.run_id), "FAKE_NOTICE": notice,
             }
