@@ -26,9 +26,12 @@ The sets:
   tools/fleet-reconcilers/test_sparse_checkout_imports.py checks hq's own sparse sets.
 
 Fix a miss at the cause: make the script carry what it needs (fake_agent.py carries GUIDANCE_SOURCES
-inline), or widen the consumer's list and this file's set to exactly what it runs.
+inline), or widen the consumer's list and this file's set to exactly what it runs. For this repository's
+workflows, `--fix` writes every static miss into its sparse list in place (a script under scripts/ci that
+gains an import reaches every sparse list that runs it at once, so the lists are generated, not hand kept).
 
 Run: python3 tests/test_ci_standalone_files.py
+Fix: python3 tests/test_ci_standalone_files.py --fix
 """
 
 from __future__ import annotations
@@ -267,6 +270,87 @@ def find_misses(sets, root: Path = ROOT) -> list[str]:
     return misses
 
 
+# --- fix: write each workflow's static misses into its sparse list ---------------------------
+
+
+def _node_get(mapping, key: str):
+    """The value node of KEY in a composed YAML mapping node, or None."""
+    for k, v in getattr(mapping, "value", None) or []:
+        if getattr(k, "value", None) == key:
+            return v
+    return None
+
+
+def sparse_list_nodes(path: Path):
+    """(job, scalar node) for each actions/checkout step in workflow PATH with a non-cone block-literal
+    sparse list. The node's marks give the lines to edit, so a fix keeps the file's comments and layout."""
+    yaml = sparse_imports.yaml
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    doc = yaml.compose(path.read_text(encoding="utf-8"), Loader=loader)
+    for job_key, job in (_node_get(doc, "jobs").value if _node_get(doc, "jobs") is not None else []):
+        steps = _node_get(job, "steps")
+        for step in (steps.value if steps is not None and isinstance(steps.value, list) else []):
+            uses = _node_get(step, "uses")
+            options = _node_get(step, "with")
+            if uses is None or not str(uses.value).startswith("actions/checkout@") or options is None:
+                continue
+            raw = _node_get(options, "sparse-checkout")
+            cone = _node_get(options, "sparse-checkout-cone-mode")
+            if raw is None or cone is None or str(cone.value).strip().lower() != "false":
+                continue
+            if getattr(raw, "style", None) == "|":
+                yield str(job_key.value), raw
+
+
+def missing_deps(entries: list[str], root: Path = ROOT) -> list[str]:
+    """The repository files the run scripts of a sparse list reach by a static import, not in the list."""
+    files = materialized(tuple(entries), False, root)
+    run = [e.lstrip("/") for e in entries
+           if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
+    deps = set()
+    for script in run:
+        if (root / script).is_file():
+            deps.update(dep for dep in static_refs(script, root) if dep not in files)
+    return sorted(deps)
+
+
+def fix_workflow_sets(root: Path = ROOT) -> list[str]:
+    """Add each run script's missing static imports to its workflow's sparse list, in place; returns one
+    line per file added. The load check still runs in the test: a file read at import is not an import."""
+    added = []
+    full = jobs_with_a_full_checkout(root)
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        edits = []
+        for job, node in sparse_list_nodes(path):
+            if (path.name, job) in full:
+                continue
+            deps = missing_deps(sparse_imports.sparse_entries(node.value), root)
+            if not deps:
+                continue
+            key_line = node.start_mark.line
+            key_indent = len(lines[key_line]) - len(lines[key_line].lstrip())
+            last, indent = None, None
+            for i in range(key_line + 1, len(lines)):
+                body = lines[i].strip()
+                if body and len(lines[i]) - len(lines[i].lstrip()) <= key_indent:
+                    break
+                if body:
+                    last = i
+                    indent = indent if indent is not None else len(lines[i]) - len(lines[i].lstrip())
+            if last is None:
+                continue
+            edits.append((last, [" " * indent + dep + "\n" for dep in deps]))
+            added += [f"{path.name} {job}: {dep}" for dep in deps]
+        for last, new in sorted(edits, reverse=True):
+            lines[last + 1:last + 1] = new
+        if edits:
+            path.write_text("".join(lines), encoding="utf-8")
+    materialized.cache_clear()
+    sparse_imports._load_workflow.cache_clear()  # the workflows changed on disk
+    return added
+
+
 # --- tests ------------------------------------------------------------------------------------
 
 
@@ -277,7 +361,8 @@ class StandaloneFilesTests(unittest.TestCase):
 
     def test_every_workflow_sparse_set_runs_alone(self) -> None:
         misses = find_misses(workflow_sets())
-        self.assertEqual(misses, [], "\n" + "\n".join(misses))
+        self.assertEqual(misses, [], "\n" + "\n".join(misses)
+                         + "\n(python3 tests/test_ci_standalone_files.py --fix lists the imports for you)")
 
     def test_manifest_names_only_tracked_files(self) -> None:
         doc = json.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))
@@ -358,5 +443,46 @@ class DetectorSelfTests(unittest.TestCase):
                          ["job: s/plan.js imports s/lib.js, not in its set"])
 
 
+class FixTests(unittest.TestCase):
+    """--fix writes a workflow's missing imports into its sparse list and keeps the rest of the file."""
+
+    WORKFLOW = ("on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+                "      - uses: actions/checkout@v6\n        with:\n"
+                "          # the runner and nothing else\n"
+                "          sparse-checkout: |\n            s/run.py\n\n          sparse-checkout-cone-mode: false\n"
+                "      - run: python3 s/run.py\n")
+
+    def _repo(self) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        files = {".github/workflows/w.yml": self.WORKFLOW,
+                 "s/run.py": "import helper\nif __name__ == '__main__':\n    pass\n",
+                 "s/helper.py": "def f():\n    import deep\n", "s/deep.py": ""}
+        for rel, text in files.items():
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_text(text)
+        _git("init", "-q", root=tmp)
+        _git("add", "-A", root=tmp)
+        tracked_files.cache_clear()
+        materialized.cache_clear()
+        self.addCleanup(tracked_files.cache_clear)
+        self.addCleanup(materialized.cache_clear)
+        return tmp
+
+    def test_fix_adds_the_import_closure_and_the_check_then_passes(self) -> None:
+        root = self._repo()
+        self.assertTrue(find_misses(workflow_sets(root), root))
+        self.assertEqual(fix_workflow_sets(root), ["w.yml job: s/deep.py", "w.yml job: s/helper.py"])
+        text = (root / ".github/workflows/w.yml").read_text()
+        self.assertIn("          sparse-checkout: |\n            s/run.py\n            s/deep.py\n"
+                      "            s/helper.py\n\n          sparse-checkout-cone-mode: false\n", text)
+        self.assertIn("# the runner and nothing else", text)
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+        self.assertEqual(fix_workflow_sets(root), [], "a second run changes nothing")
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--fix"]:
+        print("\n".join(fix_workflow_sets()) or "nothing to add")
+    else:
+        unittest.main()
