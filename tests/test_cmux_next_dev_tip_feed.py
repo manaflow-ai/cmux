@@ -302,6 +302,73 @@ check(feed_job["needs"] == ["sign", "verify", "tip-dmg"] and "needs.tip-dmg.outp
 dmg_steps = {step.get("name"): step for step in dmg_job["steps"]}
 build_dmg = {step.get("name"): step for step in build_job["steps"]}["Build the tip DMG"]
 build_run = build_dmg["run"]
+
+
+# Drive the actual DMG staging shell with fake macOS tools and real filesystem
+# operations. The DMG must see the very same executable, not a second copy.
+def run_dmg_staging(script):
+    import hashlib
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        ditto = bin_dir / "ditto"
+        ditto.write_text('''#!/usr/bin/env python3
+import os, shutil, sys
+from pathlib import Path
+if sys.argv[1:3] == ["-x", "-k"]:
+    app = Path(sys.argv[4]) / (os.environ["APP_NAME"] + ".app")
+    binary = app / "Contents/MacOS/cmux"
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b"signed executable")
+    binary.chmod(0o755)
+    (binary.parent / "helper").symlink_to("cmux")
+    Path(os.environ["FIXTURE_INODE"]).write_text(str(binary.stat().st_ino))
+else:
+    shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True)
+''')
+        hdiutil = bin_dir / "hdiutil"
+        hdiutil.write_text('''#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+root = Path(sys.argv[sys.argv.index("-srcfolder") + 1])
+binary = root / (os.environ["APP_NAME"] + ".app") / "Contents/MacOS/cmux"
+assert binary.stat().st_ino == int(Path(os.environ["FIXTURE_INODE"]).read_text()), "staging copied the signed executable"
+assert binary.read_bytes() == b"signed executable"
+assert binary.stat().st_mode & 0o111
+assert os.readlink(binary.parent / "helper") == "cmux"
+assert os.readlink(root / "Applications") == "/Applications"
+Path(sys.argv[-1]).write_bytes(b"fixture dmg")
+''')
+        for stub in (ditto, hdiutil):
+            stub.chmod(0o755)
+        handoff = root / "signed-handoff"
+        handoff.mkdir()
+        archive = handoff / "app.zip"
+        archive.write_bytes(b"signed archive fixture")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest() + "  app.zip\n"
+        (handoff / "app.zip.sha256").write_text(digest)
+        output = root / "output"
+        env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}",
+                   TIP_WORK_DIR=str(root), APP_NAME="cmux NEXT DEV",
+                   APP_ARCHIVE_NAME="app.zip", TIP_DMG_NAME="tip.dmg",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(output),
+                   FIXTURE_INODE=str(root / "inode"))
+        result = subprocess.run(["bash", "-e", "-c", script.replace("/usr/bin/ditto", "ditto")],
+                                env=env, capture_output=True, text=True, timeout=20)
+        receipt = root / "tip-unsigned/built-from.sha256"
+        expected = f"sha256={hashlib.sha256(b'fixture dmg').hexdigest()}\nunsigned=cmux-next-dev-tip-unsigned-1\n"
+        return (result.returncode, result.stderr,
+                receipt.is_file() and receipt.read_text() == digest,
+                output.is_file() and output.read_text() == expected)
+
+
+rc, error, receipt, outputs = run_dmg_staging(build_run)
+check(rc == 0 and receipt and outputs,
+      f"tip DMG staging preserves the extracted bundle identity and handoff receipt: {error}")
+
 check("continue-on-error" not in build_dmg and "|| true" not in build_run and "set -euo pipefail" in build_run,
       "a DMG build error fails tip-dmg-build: no || true")
 # Apple's codesign check is verify's alone (it ran in both): the feed takes the DMG only after verify
@@ -322,6 +389,67 @@ check("handoff" in dmg_job["outputs"] and "cmux-next-dev-tip-$GITHUB_RUN_ATTEMPT
       and feed_job["env"]["DMG_RUN_TAG"] == "${{ needs.tip-dmg.outputs.run_tag }}",
       "each tip-dmg attempt hands off under its own artifact name, which tip reads from its outputs")
 check("ubuntu" in feed_job["runs-on"] and "macos" not in feed_job["runs-on"], "tip, left with only R2 writes, runs on Linux")
+
+# Exercise the actual signer and its two packaging branches on one filesystem.
+# The signing and appcast tools are stubs; the shell's file operations are real.
+def run_tip_handoff(candidate):
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        tools = tmp / "scripts/ci"
+        tools.mkdir(parents=True)
+        signer = tools / "rcodesign-notarize-dmg-dev.sh"
+        signer.write_text('#!/bin/bash\nset -eu\nprintf "stapled" >> "$1"\n')
+        signer.chmod(0o755)
+        (tools / "tip_appcast_linux.py").write_text(
+            'import sys\nfrom pathlib import Path\n'
+            'assert Path(sys.argv[2]).read_bytes() == b"dmg-stapled"\n'
+            'Path(sys.argv[-1]).write_text("<rss/>")\n'
+        )
+        (tools / "tip_feed.py").write_text('import sys\nassert sys.argv[1] == "check"\n')
+        unsigned = tmp / "tip-unsigned"
+        unsigned.mkdir()
+        dmg = unsigned / "cmux-NEXT-DEV.dmg"
+        dmg.write_bytes(b"dmg-")
+        inode = dmg.stat().st_ino
+        signed = tmp / "signed-handoff"
+        signed.mkdir()
+        (signed / "cmux-NEXT-DEV.zip").write_bytes(b"archive")
+        receipt = b"exact archive receipt\n"
+        (signed / "cmux-NEXT-DEV.zip.sha256").write_bytes(receipt)
+        out = tmp / "output"
+        env = dict(os.environ, TIP_DMG_NAME=dmg.name, TIP_BUILD="102",
+                   TIP_RUN_TAG="r7-1", APP_ARCHIVE_NAME="cmux-NEXT-DEV.zip",
+                   APP_NAME="cmux NEXT DEV", DOWNLOAD_URL_PREFIX="https://example.invalid/",
+                   RELEASE_NOTES_URL="https://example.invalid/commit", TIP_APPCAST="appcast-arm64.xml",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(out),
+                   GITHUB_STEP_SUMMARY=str(tmp / "summary"), PR_NUMBER="42",
+                   PR_HEAD_SHA="a" * 40 if candidate else "")
+        names = ("Sign, notarize and staple the tip DMG",
+                 "Keep the candidate DMG as this run's artifact" if candidate else "Generate the full-DMG tip appcast")
+        for name in names:
+            result = subprocess.run(["bash", "-e", "-c", dmg_steps[name]["run"]], cwd=tmp,
+                                    env=env, capture_output=True, text=True, timeout=15)
+            if result.returncode:
+                return False, result.stderr
+        dest = tmp / ("candidate-out" if candidate else "tip-handoff-out")
+        name = ("cmux-NEXT-DEV-candidate-pr42-" + "a" * 12 + ".dmg"
+                if candidate else "cmux-NEXT-DEV-102-r7-1.dmg")
+        final = dest / name
+        files = list(tmp.rglob("*.dmg"))
+        expected_output = ("name=cmux-next-candidate-pr42-" + "a" * 40 + "\n"
+                           if candidate else "handoff=cmux-next-dev-tip-1\nrun_tag=r7-1\n")
+        ok = (files == [final] and final.stat().st_ino == inode
+              and final.read_bytes() == b"dmg-stapled"
+              and (dest / "built-from.sha256").read_bytes() == receipt
+              and out.read_text() == expected_output
+              and (candidate or (dest / "appcast-arm64.xml").read_text() == "<rss/>"))
+        return ok, [str(p.relative_to(tmp)) for p in files]
+
+for candidate in (False, True):
+    ok, detail = run_tip_handoff(candidate)
+    check(ok, f"tip handoff preserves the stapled DMG inode and keeps one copy (candidate={candidate}): {detail}")
 feed_steps = [step.get("name") for step in feed_job["steps"]]
 check(feed_steps.index("Require the archive verify tested") < feed_steps.index("Upload the tip feed to R2")
       and "if" not in feed_job["steps"][feed_steps.index("Upload the tip feed to R2")],
@@ -727,6 +855,65 @@ check(delta_upload.index("r2_cas.py get") < delta_upload.index("tip_feed.py add-
       "the delta write is a compare-and-swap on the feed it read, after the write-once deltas, and never creates a feed")
 check(tip_deltas.index("tip_feed.py bases") < tip_deltas.index("./scripts/sparkle_generate_appcast.sh"),
       "deltas are made only while this build's item takes them")
+
+# Execute the actual transfer loop. The curl stub requires both independent
+# transfers to enter before either can finish, and writes partial bytes on error.
+def run_delta_base_transfers(mode, urls):
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "bin").mkdir()
+        (root / "markers").mkdir()
+        stub = root / "bin/curl"
+        stub.write_text('''#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+name = sys.argv[-1].rsplit("/", 1)[-1]
+out = Path(sys.argv[sys.argv.index("-o") + 1])
+markers = Path(os.environ["MARKERS"])
+(markers / name).touch()
+with (markers / "calls").open("a") as log:
+    log.write(name + "\\n")
+if os.environ["MODE"] == "overlap":
+    peer = "b.dmg" if name == "a.dmg" else "a.dmg"
+    deadline = time.monotonic() + 3
+    while not (markers / peer).exists():
+        if time.monotonic() >= deadline:
+            sys.exit(7)
+        time.sleep(.01)
+if os.environ["MODE"] == "all-fail" or (os.environ["MODE"] == "one-fail" and name == "b.dmg"):
+    out.write_bytes(b"incomplete")
+    sys.exit(22)
+out.write_bytes(name.encode())
+''')
+        stub.chmod(0o755)
+        (root / "tip-bases.txt").write_text("ours\n" + "".join("https://example.invalid/" + u + "\n" for u in urls))
+        output = root / "output"
+        env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}", MODE=mode,
+                   MARKERS=str(root / "markers"), GITHUB_OUTPUT=str(output),
+                   dmg_url="https://example.invalid/new.dmg")
+        step = next(s["run"] for s in delta_job["steps"] if s.get("id") == "bases")
+        script = "set -euo pipefail\nmkdir -p tip-previous" + step.split("mkdir -p tip-previous", 1)[1]
+        result = subprocess.run(["bash", "-e", "-c", script], cwd=root, env=env,
+                                capture_output=True, text=True, timeout=15)
+        files = list((root / "tip-previous").iterdir())
+        calls = root / "markers/calls"
+        return (result.returncode, sorted(f.name for f in files),
+                all(f.read_bytes() == f.name.encode() for f in files),
+                output.exists(), sorted(calls.read_text().splitlines()) if calls.exists() else [])
+
+
+for mode, urls, expected in (
+        ("overlap", ["a.dmg", "b.dmg"], ["a.dmg", "b.dmg"]),
+        ("one-fail", ["a.dmg", "b.dmg"], ["a.dmg"]),
+        ("all-fail", ["a.dmg", "b.dmg"], []),
+        ("duplicate", ["a.dmg", "a.dmg"], ["a.dmg"]),
+        ("empty", [], []),
+        ("single", ["a.dmg"], ["a.dmg"])):
+    observed = run_delta_base_transfers(mode, urls)
+    check(observed == (0, expected, True, bool(expected), sorted(set(urls))),
+          f"delta base downloads are bounded, complete and deduplicated ({mode}): {observed}")
 
 # bases and add-deltas against feeds shaped like the live one.
 def live_feed(*builds, url_tag="r9-1", deltas_for=()):

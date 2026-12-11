@@ -54,6 +54,10 @@ jobs:
   # ci-failure-attribution.yml's gate job uses) and
   # `push` takes the credentialed runner only when there is a patch to push
   # (tests/test_ci_need_secret_noop_gate.py).
+  # Only a re-run of a repair can have a patch: on pull_request, cmux-next-pr-autofix.yml's `repair` job (the one
+  # job that uploads pr-autofix-patch) runs when github.run_attempt > 1. Every first attempt woke this probe for
+  # one artifacts GET on the job token that every workflow shares, NIGHTLY's attest included, and found nothing.
+  # Leo: "we need to route our tokens better." (RFD 0006, RFD 0265: no read that cannot find anything.)
   probe:
     name: anything to push
     concurrency:
@@ -68,6 +72,7 @@ jobs:
       && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.head_branch != 'main'
       && github.event.workflow_run.head_branch != 'feat-cmux-next'
+      && github.event.workflow_run.run_attempt > 1
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:
