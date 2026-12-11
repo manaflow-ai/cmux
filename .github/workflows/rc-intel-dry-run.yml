@@ -79,6 +79,7 @@ jobs:
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
             scripts/ci/app_spend_mark.py
+            scripts/ci/rc_intel_dry_ref.sh
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -109,11 +110,7 @@ jobs:
             echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha predates rc-dry/. Nothing moved or dispatched."
             exit 1
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
-          else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
-          fi
+          bash .gh-budget-tooling/scripts/ci/rc_intel_dry_ref.sh "$GITHUB_REPOSITORY" "$BRANCH" "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       # The job token shares the repository's hourly pool with every workflow; spent, the dispatch 403s. The cmux
       # bot App's token has its own hour; the job token stays the fallback. Detector: scripts/ci/cron_dispatch_token_lint.py.
