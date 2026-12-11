@@ -1550,12 +1550,9 @@ esac
             # subprocess timeout below instead of hanging the file.
             probe = """
 import importlib.util, sys
-# tests/script_module.py, loaded by path: one module object per script file across test files.
-_script_module_spec = importlib.util.spec_from_file_location(
-    "_script_module", __import__("pathlib").Path(__file__).resolve().parents[1] / "tests" / "script_module.py")
-_script_module = importlib.util.module_from_spec(_script_module_spec)
-_script_module_spec.loader.exec_module(_script_module)
-module = _script_module.load(sys.argv[1], "tree_key")
+spec = importlib.util.spec_from_file_location("tree_key", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
 module.GIT_TIMEOUT_SECONDS = 1
 try:
     module.tree_key("a" * 40)

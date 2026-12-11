@@ -25,6 +25,11 @@ def load(path, name: str | None = None) -> types.ModuleType:
     name = os.path.basename(real)[:-3].replace("-", "_").replace(".", "_")
     if name in sys.modules:  # another file holds the name: keep it, register this one beside it
         name = f"{name}__{os.path.basename(os.path.dirname(real))}"
+    # As a by-name import would find it: the script's own folder is on sys.path for its sibling imports
+    # (scripts/ci/*.py import pr_head_ref, git_tree, test_reds by name). Appended, so it never shadows a test's own.
+    folder = os.path.dirname(real)
+    if folder not in sys.path:
+        sys.path.append(folder)
     spec = importlib.util.spec_from_file_location(name, real)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
