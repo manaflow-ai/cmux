@@ -9,9 +9,10 @@ import UIKit
 /// what they draw is unchanged. Each was built twice on the main thread, once in the off-screen
 /// sizer for its height (`ChatSteadyHeights.measure`) and once in its cell, every time it changed:
 /// at each stream's start (the working line), at each call a tool group took or finished. Here the
-/// first build goes. A row gets a height only where its text is clearly on one line, so the rule
-/// is the row's `minHeight`; anything else (a label near the row's width, an opened row, an
-/// accessibility text size) is measured as before.
+/// first build goes. A row gets a height only where the lines its label wraps to are certain
+/// (the same count with a few points more or less room) and fit its 44 pt target, so the height
+/// is the row's `minHeight` rule; anything else (a label near a line break, three lines, an
+/// opened row, an accessibility text size) is measured as before.
 @MainActor
 enum ChatHostedHeights {
     #if DEBUG
@@ -20,8 +21,8 @@ enum ChatHostedHeights {
     static let checks = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_HEIGHT_CHECK"] == "1"
     #endif
 
-    /// Width a label must leave free to count as "clearly on one line": SwiftUI and TextKit may
-    /// place a break a point apart.
+    /// Room a label must have to spare, or lack, for its line count to be certain: SwiftUI and
+    /// TextKit may place a break a few points apart.
     private static let slack: CGFloat = 12
 
     /// `row`'s height in a column `width` wide (the cell's less its margins); nil: measure it.
@@ -44,6 +45,32 @@ enum ChatHostedHeights {
         ceil(NSAttributedString(string: string, attributes: [.font: font]).size().width)
     }
 
+    /// The lines `string` wraps to in `width`, where `margin` more or less width gives the same
+    /// count (SwiftUI's own measure of the row's other parts is known here to a few points only);
+    /// nil where it would not: that row is measured.
+    private static func lines(_ string: String, _ font: UIFont, width: CGFloat, margin: CGFloat) -> Int? {
+        guard !string.contains("\n"), width - margin > 40 else { return nil }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        let text = NSAttributedString(string: string, attributes: [.font: font, .paragraphStyle: paragraph])
+        func count(_ width: CGFloat) -> Int {
+            let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
+                                         options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            return max(1, Int((rect.height / (font.lineHeight + font.leading)).rounded()))
+        }
+        let tight = count(width - margin)
+        return tight == count(width + margin) ? tight : nil
+    }
+
+    /// A disclosure header's height (`ToolRowView`, `ToolGroupView`): its label's lines in a 44 pt
+    /// target, 6 pt of it in the gap above and 6 pt in the gap below. nil: the label's lines are
+    /// taller than the target, or near a break.
+    private static func header(_ label: String, _ font: UIFont, width: CGFloat, margin: CGFloat) -> CGFloat? {
+        guard let lines = lines(label, font, width: width, margin: margin),
+              CGFloat(lines) * (font.lineHeight + font.leading) <= 42 else { return nil }
+        return 32
+    }
+
     /// `ChatRowView`'s working line: a 22 pt spinner, 8 pt, the label in body and, from 5 s on, the
     /// time after it, in a row at least 28 pt tall.
     private static func working(_ label: String, timed: Bool, width: CGFloat, styles: NativeTextStyles) -> CGFloat? {
@@ -58,26 +85,23 @@ enum ChatHostedHeights {
     }
 
     /// `ToolRowView` closed with its call running: the symbol column, the verb (it keeps its width
-    /// first), the object on one line, a spinner; a 44 pt target on a 32 pt row.
+    /// first; the object beside it is one line, cut), a spinner. The verb's room is the row's less
+    /// the symbol column (18 + 8), the object's least width and the spinner (taken as 14 and 18,
+    /// give or take the margin) and the gaps between them.
     private static func runningTool(_ call: ACPToolCall, width: CGFloat, styles: NativeTextStyles, disclosures: ChatDisclosures) -> CGFloat? {
         guard call.isRunning, disclosures.isOpen("tool-\(call.id)") != true, !disclosures.isSettling("tool-\(call.id)") else { return nil }
-        let font = styles.font(.subheadline)
-        guard font.lineHeight <= 40 else { return nil }
-        let verb = ToolWording().verb(call).0
-        guard !verb.contains("\n"), 18 + 8 + textWidth(verb, font) + 8 + 4 + 8 + 24 + slack <= width else { return nil }
-        return 32
+        return header(ToolWording().verb(call).0, styles.font(.subheadline), width: width - 26 - 8 - 14 - 8 - 4 - 8 - 18, margin: 20)
     }
 
-    /// `ToolGroupView` closed with a call running: its summary line (32 pt), 2 pt, the running
-    /// call's own row.
+    /// `ToolGroupView` closed with a call running: its summary line, 2 pt, the running call's own
+    /// row. The summary's room is the row's less the symbol column, the spacer's 4 pt, the chevron
+    /// and the gaps between them.
     private static func runningGroup(_ calls: [ACPToolCall], width: CGFloat, styles: NativeTextStyles, disclosures: ChatDisclosures) -> CGFloat? {
         let key = "group-\(calls.first?.id ?? "")"
-        guard let live = calls.last(where: \.isRunning), disclosures.isOpen(key) != true, !disclosures.isSettling(key) else { return nil }
-        let font = styles.font(.subheadline)
-        let summary = MacToolRun.label(calls)
-        guard font.lineHeight <= 40, !summary.contains("\n"), 18 + 8 + textWidth(summary, font) + 8 + 4 + 8 + 12 + slack <= width,
+        guard let live = calls.last(where: \.isRunning), disclosures.isOpen(key) != true, !disclosures.isSettling(key),
+              let summary = header(MacToolRun.label(calls), styles.font(.subheadline), width: width - 26 - 8 - 4 - 8 - 8, margin: slack),
               let row = runningTool(live, width: width, styles: styles, disclosures: disclosures) else { return nil }
-        return 32 + 2 + row
+        return summary + 2 + row
     }
 }
 #endif
