@@ -762,3 +762,15 @@ class KeepWarmFollowsTip(unittest.TestCase):
     def test_defaults(self):
         self.assertLessEqual(loop.KEEP_WARM_GAP_S, 600)
         self.assertEqual(loop.KEEP_WARM_TRACK, "tip")
+
+
+class SelfUpdate(unittest.TestCase):
+    def test_off_switch_and_non_stable_copy_do_nothing(self):
+        with mock.patch.dict(os.environ, {"LOOP_SELF_UPDATE": "0"}), mock.patch.object(loop, "run") as r:
+            loop.self_update(Path(tempfile.mkdtemp()))
+        r.assert_not_called()
+        with mock.patch.dict(os.environ, {"LOOP_SELF_UPDATE": "1"}), mock.patch.object(loop, "run") as r, \
+                mock.patch.object(loop, "SCRIPT", Path("/nonexistent/loop.py")):
+            os.environ.pop("_LOOP_SELF_UPDATED", None)
+            loop.self_update(Path(tempfile.mkdtemp()))
+        r.assert_not_called()

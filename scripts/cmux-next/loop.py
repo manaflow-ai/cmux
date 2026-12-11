@@ -2986,6 +2986,38 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
     return None if res["ok"] else f"WindowServer: {res['detail']}"
 
 
+def self_update(root: Path) -> None:
+    """keep-warm runs the copy setup left in ~/.cache/cmux-loop/loop.py, so a merged loop fix reached no slot until
+    someone ran setup again (2026-12-11: four merged keep-warm and push fixes, every slot Mac still on an older copy).
+    Each tick it takes feat-cmux-next's own loop.py from a slot checkout here (fetched by the slot's own builds) and
+    re-execs when it differs. LOOP_SELF_UPDATE=0 keeps the installed copy."""
+    if os.environ.get("LOOP_SELF_UPDATE", "1") == "0" or os.environ.get("_LOOP_SELF_UPDATED") == "1":
+        return
+    stable = Path.home() / ".cache/cmux-loop/loop.py"
+    if SCRIPT != stable or not stable.is_file():
+        return
+    for d in sorted(root.glob("slot-*")):
+        co = slot_paths(d.name[len("slot-"):])["checkout"]
+        res = run(["git", "-C", str(co), "show", f"refs/remotes/origin/{BASE_BRANCH}:scripts/cmux-next/loop.py"],
+                  check=False, timeout=60)
+        text = res.stdout if res.returncode == 0 else ""
+        if not (text.startswith("#!") and "def main(" in text and "def remote_keep_warm(" in text):
+            continue
+        if text == stable.read_text(encoding="utf-8", errors="replace"):
+            return
+        try:
+            compile(text, str(stable), "exec")
+        except SyntaxError:
+            return
+        tmp = stable.with_name(f".loop.{os.getpid()}.py")
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, stable)
+        log(f"keep-warm: loop.py updated from {BASE_BRANCH} ({co.name}); running the new copy")
+        os.environ["_LOOP_SELF_UPDATED"] = "1"
+        os.execv(sys.executable, [sys.executable, str(stable), *sys.argv[1:]])
+    return
+
+
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
@@ -2996,6 +3028,7 @@ def remote_keep_warm(args) -> int:
     except OSError:
         pass  # launchd already made it a session leader
     root = Path.home() / "Library/Caches/cmux-warm"
+    self_update(root)
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
