@@ -162,6 +162,8 @@ class HostRootTests(unittest.TestCase):
             "RUNNER_NAME": runner, "GITHUB_WORKSPACE": str(ws), "TEST_LOG": str(job / "seen.json"),
             "CMUX_NEXT_RUNNER": "glaeda-side-std-xcode-26.6", "CMUX_NEXT_COMPILATION_CACHE": "1",
             "DEVELOPER_DIR": DEVELOPER_DIR,
+            # The bare compile: the product parts (dev-product-components.sh) fetch and build for real.
+            "CMUX_NEXT_DEV_PRODUCT": "0",
         })
         env.update(overrides)
         proc = subprocess.Popen(["/bin/bash", str(ws / "scripts/cmux-next/compile-dev-release.sh"),

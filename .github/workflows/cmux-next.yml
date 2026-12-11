@@ -6499,6 +6499,13 @@ jobs:
           CMUX_NEXT_CODE_SIGN_ENTITLEMENTS: cmux.next-dev.entitlements
           CMUX_NEXT_AUTH_CALLBACK_SCHEME: cmux-next-dev
           CMUX_NEXT_TUI_MODE: tree
+          # The published DEV app ships what NIGHTLY ships (scripts/cmux-next/dev-product-components.sh); the R2 keys reach only its engine fetch.
+          CMUX_NEXT_DEV_PRODUCT: "1"
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+          CMUX_CEF_R2_ENV_FILE: /dev/null
+          CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
           # A DEV app without bin/cmux-cloud-v2-bridge offers no Cloud: fail the compile instead of shipping it.
           CMUX_NEXT_CLOUD_V2_BRIDGE_REQUIRED: "1"
           # Why: note-448
@@ -7002,6 +7009,12 @@ jobs:
           CMUX_NEXT_CODE_SIGN_ENTITLEMENTS: cmux.next-dev.entitlements
           CMUX_NEXT_AUTH_CALLBACK_SCHEME: cmux-next-dev
           CMUX_NEXT_TUI_MODE: tree
+          # The published DEV app's parts (scripts/cmux-next/dev-product-components.sh); the R2 keys reach only its engine fetch.
+          CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
+          CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
+          CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY }}
+          CMUX_CEF_R2_ENV_FILE: /dev/null
+          CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CMUX_NEXT_BROWSER_DATA_IMPORT: full
           CMUX_NEXT_COMPILATION_CACHE: ${{ vars.CMUX_NEXT_DEV_COMPILATION_CACHE || '1' }}
           CMUX_NEXT_SWIFT_COMPILATION_MODE: ${{ vars.CMUX_NEXT_DEV_SWIFT_COMPILATION_MODE || 'auto' }}

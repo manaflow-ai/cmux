@@ -73,11 +73,36 @@ lock="$host_root/lock"
 cas_seed_token="${CMUX_NEXT_DEV_CAS_TOKEN:-}"
 cas_seed_gh_token="${CMUX_NEXT_DEV_CAS_GH_TOKEN:-}"
 unset CMUX_NEXT_DEV_CAS_TOKEN CMUX_NEXT_DEV_CAS_GH_TOKEN
+# Every caller builds the published DEV app (the DEV daily's compile step, its build-fleet step and the
+# per-landing compile whose app the daily reuses), which ships what NIGHTLY ships: dev-product-components.sh
+# fetches the pinned Chromium engine and starts the helper builds before the compile, and bundles and checks
+# them after it. CMUX_NEXT_DEV_PRODUCT=0 builds the bare compile (tests). The engine's read-only R2
+# credentials reach only that fetch, never the build's environment.
+dev_product="${CMUX_NEXT_DEV_PRODUCT:-1}"
+cef_r2_env=()
+for name in CMUX_CEF_R2_ACCOUNT_ID CMUX_CEF_R2_ACCESS_KEY_ID CMUX_CEF_R2_SECRET_ACCESS_KEY; do
+  [[ -z "${!name:-}" ]] || cef_r2_env+=("$name=${!name}")
+  unset "$name"
+done
+product_state=""
 
 # Closing this script's fd 9 drops its share of the lock; a child still running
 # keeps it until it exits.
 release_lock() { exec 9>&-; }
 trap 'exit 143' TERM INT HUP
+if [[ "$dev_product" == 1 ]]; then
+  product_state="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/cmux-next-dev-product"
+  rm -rf -- "$product_state"
+  mkdir -p "$product_state"
+  trap '"$here/dev-product-components.sh" stop "$product_state"' EXIT
+  env ${cef_r2_env[@]+"${cef_r2_env[@]}"} "$here/dev-product-components.sh" start "$product_state"
+  # The compile's embed phases read the fetched engine and remote browser host from this cache, and
+  # fail rather than ship the DEV app without them (embed-cef.sh, embed-remote-browser-host.sh).
+  # check-cmux-scheme-compile.sh embeds the engine only when it sees CMUX_NEXT_DEV_PRODUCT=1.
+  export CMUX_CEF_CACHE_DIR="$product_state/cef-cache" CMUX_NEXT_REQUIRE_CEF=1 CMUX_NEXT_REQUIRE_RB_HOST=1
+  export CMUX_NEXT_DEV_PRODUCT=1
+fi
+cef_r2_env=()
 
 build_root="$workspace"
 derived_data=""
@@ -185,6 +210,10 @@ cas_seed_token="" cas_seed_gh_token=""
 "$build_root/scripts/cmux-next/check-cmux-scheme-compile.sh" "$derived_data"
 app="$(find "$derived_data/Build/Products/Release" -maxdepth 1 -type d -name 'cmux NEXT DEV.app' -print -quit)"
 test -d "$app"
+if [[ "$dev_product" == 1 ]]; then
+  "$here/dev-product-components.sh" bundle "$product_state" "$app"
+  "$here/dev-product-components.sh" verify "$app" "$product_state"
+fi
 "$build_root/scripts/cmux-next/check-app-personalities.sh" "$app"
 ditto -c -k --keepParent "$app" "$archive"
 if [[ "$mode" == host && -f "$here/dev_cas_seed.py" ]]; then
