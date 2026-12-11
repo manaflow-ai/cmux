@@ -226,7 +226,8 @@ class WorkflowStructureTests(unittest.TestCase):
             with self.subTest(name=name):
                 step = self.step(name)
                 self.assertIn("inputs.nightly_next_unsigned_run == ''", step["if"])
-                run = step["run"]
+                # Only executed lines count: the step script's notes may name the build script.
+                run = "\n".join(line for line in step["run"].splitlines() if not line.lstrip().startswith("#"))
                 self.assertIn("background_build.py start", run)
                 command = run[run.index("background_build.py start"):]
                 invocation = command.split("\n", 2)[1]
