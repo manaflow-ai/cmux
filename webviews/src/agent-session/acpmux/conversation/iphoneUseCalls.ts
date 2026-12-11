@@ -108,7 +108,15 @@ const BUTTONS: Record<string, StringKey> = {
   app_switcher: "tools.iphone.button.appSwitch",
 };
 /// Modifiers as the keyboard prints them, so they read the same in every language.
-const MODIFIERS: Record<string, string> = { control: "⌃", ctrl: "⌃", option: "⌥", alt: "⌥", shift: "⇧", command: "⌘", cmd: "⌘" };
+const MODIFIERS: Record<string, string> = {
+  control: "⌃",
+  ctrl: "⌃",
+  option: "⌥",
+  alt: "⌥",
+  shift: "⇧",
+  command: "⌘",
+  cmd: "⌘",
+};
 const MODIFIER_ORDER = ["⌃", "⌥", "⇧", "⌘"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -206,7 +214,13 @@ function keyName(t: Translate, args: Record<string, unknown>): string | undefine
 
 function buttonName(t: Translate, args: Record<string, unknown>): string | undefined {
   const raw = typeof args.button === "string" ? args.button : typeof args.name === "string" ? args.name : "";
-  const key = BUTTONS[raw.trim().toLowerCase().replace(/[\s-]+/g, "_")];
+  const key =
+    BUTTONS[
+      raw
+        .trim()
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_")
+    ];
   return key ? t(key) : undefined;
 }
 

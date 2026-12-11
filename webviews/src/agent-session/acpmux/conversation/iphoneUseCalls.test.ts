@@ -64,9 +64,7 @@ test("long text is cut to one short line", () => {
 
 test("unknown keys and buttons fall back to the plain line; unknown tools to Used iPhone", () => {
   expect(title(en, tool("mcp__cmux__ip_press_key", { key: "hyper" }, "{}"))).toBe("Pressed a key on iPhone");
-  expect(title(en, tool("mcp__cmux__ip_press_button", { button: "action" }, "{}"))).toBe(
-    "Pressed a button on iPhone",
-  );
+  expect(title(en, tool("mcp__cmux__ip_press_button", { button: "action" }, "{}"))).toBe("Pressed a button on iPhone");
   expect(title(en, tool("mcp__cmux__ip_rotate", {}, "{}"))).toBe("Used iPhone");
   expect(title(en, tool("mcp__cmux__ip_list_phones", {}))).toBe("Listing iPhones");
   expect(title(en, tool("mcp__cmux__ip_wait", {}, "{}"))).toBe("Waited for iPhone");
