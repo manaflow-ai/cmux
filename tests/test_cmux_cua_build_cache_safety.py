@@ -324,7 +324,9 @@ def test_reused_build_source_reads_as_used_when_cargo_starts(sha: str) -> None:
     # rsync -a copy, so its files keep the pinned checkout's old times; only
     # src-<sha> gets a fresh .cmux-last-used. A disk reclaim that ages a cache
     # entry by its newest file saw a reused snapshot as idle for days. Each
-    # use must stamp the snapshot before cargo starts.
+    # use must stamp the snapshot before cargo starts. Only mtime counts here:
+    # a read leaves atime alone on the Macs (APFS), though Linux relatime
+    # bumps it when the script reads the owner file.
     with tempfile.TemporaryDirectory(prefix="cmux-cua-build-src-used-") as tmp:
         root = Path(tmp)
         cache_dir = root / "cache"
@@ -344,7 +346,7 @@ for d, dirs, files in os.walk(source):
         continue
     for n in files:
         st = os.lstat(os.path.join(d, n))
-        newest = max(newest, st.st_mtime, st.st_atime)
+        newest = max(newest, st.st_mtime)
 print(newest)
 PY
 exit 42
