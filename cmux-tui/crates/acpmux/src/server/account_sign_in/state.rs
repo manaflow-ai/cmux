@@ -199,7 +199,7 @@ pub fn provider(
     for (id, mark) in adding {
         let row = json!({"id": id, "family": family, "name": id, "signedIn": false, "accountKind": "subscription"});
         let view = account_view(&row, Some(mark), now_ms, None);
-        if view["state"] == "signingIn" {
+        if view.get("state").and_then(Value::as_str) == Some("signingIn") {
             accounts.push(view);
         }
     }
@@ -266,7 +266,10 @@ pub(super) async fn state(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcEr
         .collect();
     let mut reply = json!({"revision": revision, "providers": providers});
     if let Some(key) = params.get("sessionId").and_then(Value::as_str).filter(|k| !k.is_empty()) {
-        reply["chat"] = chat(hub, key).await?;
+        let chat = chat(hub, key).await?;
+        if let Some(fields) = reply.as_object_mut() {
+            fields.insert("chat".into(), chat);
+        }
     }
     Ok(reply)
 }
