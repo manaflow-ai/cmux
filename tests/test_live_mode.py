@@ -820,6 +820,28 @@ class LiveModeTests(unittest.TestCase):
                                "built_commit": "2222222222222222"})
         self.assertIn("live code build of 222222222222 since now", same)
 
+    def test_patch_receipt_names_the_exact_new_dylib(self):
+        log = Path(self.dir) / "live-code.log"
+        receipt = "applied patch-7-1.dylib functions=3 load_ms=12 at=101.300\n"
+        log.write_text(receipt)
+        offset = log.stat().st_size
+        output = "patch.py: /a path/patch-7-1.dylib lookup_s=0.001"
+        wait = live_mode.wait_patch_receipt
+        self.assertIn("no app receipt", wait(log, offset, output, timeout=0))
+        with log.open("a") as f:
+            f.write("applied patch-8-1.dylib functions=3 load_ms=12 at=101.301\n")
+        self.assertIn("no app receipt", wait(log, offset, output, timeout=0))
+        with log.open("a") as f:
+            f.write(receipt)
+        self.assertIsNone(wait(log, offset, output, timeout=0))
+        self.assertIn("no dylib name", wait(log, offset, "compiled", timeout=0))
+
+    def test_patch_receipt_refuses_layout_changes(self):
+        log = Path(self.dir) / "live-code.log"
+        log.write_text("patch-7-1.dylib refused: type layout changed\n")
+        output = "patch.py: /live/patch-7-1.dylib total_s=1"
+        self.assertIn("layout changed", live_mode.wait_patch_receipt(log, 0, output, timeout=0))
+
     def test_a_reload_of_a_running_live_dev_build_patches_instead_of_building(self):
         # scripts/reload.sh asks reload-patch first: exit 0 is the reload, 3 builds.
         tree, source = self.app_tree()
@@ -835,10 +857,22 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(live_mode.reload_patch(args), 3)  # live mode never adopted this tag
         live_mode.write_state(root, {"mode": "live", "kind": "dev", "tag": "t", "app": "/a.app", "binary": "1:1",
                                      "tree": str(tree), "entry": str(dev), "folder": str(dev / "live-code")})
-        applied, result = [], {"exit": 0}
-        stubs = {"identify": lambda path: {"app_bundle_path": "/a.app"}, "binary_id": lambda app: "1:1",
-                 "apply_edits": lambda tree_, entry, files, folder=None: applied.append(files) or {**result, "files": files,
-                                                                                                    "output": "refused"}}
+        applied, result = [], {"exit": 0, "receipt": True, "pid": 42}
+        receipt_wait = live_mode.wait_patch_receipt
+
+        def apply(tree_, entry, files, folder=None):
+            applied.append(files)
+            folder.mkdir(parents=True, exist_ok=True)
+            if result["receipt"] and not result["exit"]:
+                with (folder / "live-code.log").open("a") as f:
+                    f.write("applied patch-7-1.dylib functions=3 load_ms=12 at=101.300\n")
+            if result.get("replace_pid"):
+                result["pid"] += 1
+            return {**result, "files": files, "output": "patch.py: /live/patch-7-1.dylib total_s=1"}
+
+        stubs = {"identify": lambda path: {"app_bundle_path": "/a.app", "pid": result["pid"]},
+                 "binary_id": lambda app: "1:1", "apply_edits": apply,
+                 "wait_patch_receipt": lambda log, offset, output: receipt_wait(log, offset, output, timeout=0)}
         saved = {name: getattr(live_mode, name) for name in stubs}
         for name, stub in stubs.items():
             setattr(live_mode, name, stub)
@@ -847,6 +881,12 @@ class LiveModeTests(unittest.TestCase):
             source.write_text("two")
             self.assertEqual(live_mode.reload_patch(args), 0)
             self.assertEqual(applied, [[str(source.relative_to(tree))]])
+            result["receipt"] = False
+            self.assertEqual(live_mode.reload_patch(args), 3)  # compiled but never applied; old receipt cannot pass
+            result["receipt"] = True
+            result["replace_pid"] = True
+            self.assertEqual(live_mode.reload_patch(args), 3)  # the tag changed process after publication
+            result["replace_pid"] = False
             result["exit"] = 1  # a refused patch (a layout change): build
             self.assertEqual(live_mode.reload_patch(args), 3)
             result["exit"] = 0
