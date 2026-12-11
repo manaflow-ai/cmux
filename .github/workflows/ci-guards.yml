@@ -1317,6 +1317,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
 
+      - name: Validate Nightly launch smoke tooling pin
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_next_launch_smoke_tooling_pin.py
+
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
