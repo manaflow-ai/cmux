@@ -145,10 +145,12 @@ class JobState:
 
 
 class Sim:
-    def __init__(self, workflow: dict, scenario: dict, root: Path, horizon: float = 24 * 60):
+    def __init__(self, workflow: dict, scenario: dict, root: Path, horizon: float = 24 * 60,
+                 decide_path: Path | None = None):
         self.wf = workflow
         self.sc = scenario
         self.root = root
+        self.decide_path = decide_path
         self.world = World(scenario)
         self.horizon = horizon
         self.jobs: dict[str, dict] = {k: v for k, v in workflow["jobs"].items() if isinstance(v, dict)}
@@ -636,6 +638,7 @@ class Sim:
                         "payload": {"schedule": run.spec["schedule"]} if run.spec.get("schedule") else {}},
             "env": self._decide_env(run, step, ev), "refs": refs, "releases": releases, "commit_dates": dates,
             "compare": self.sc.get("compare", {}),
+            **({"decidePath": str(self.decide_path)} if self.decide_path is not None else {}),
         }
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
             json.dump(world, handle)
