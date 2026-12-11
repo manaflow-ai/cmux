@@ -66,6 +66,9 @@ pub struct DaemonPolicy {
     /// (`CMUX_MOBILE_AGENT_TAB_HOST`): filled in on a phone's agent tab, start or trust call that
     /// names none, so it runs on this Mac's acpmux as the Mac's own would.
     agent_tab_host: Option<String>,
+    /// The phone opened `daemon` with `strict: true`. Unknown request fields are then rejected
+    /// against the advertised cmux-mobile-api schema instead of being forwarded.
+    strict: bool,
 }
 
 impl DaemonPolicy {
@@ -74,7 +77,15 @@ impl DaemonPolicy {
             projection_subject: format!("ios-device:{device_id}"),
             device_id: device_id.to_string(),
             agent_tab_host: None,
+            strict: false,
         }
+    }
+
+    /// Require requests to match the method schemas advertised by the Mac's `api` service.
+    #[must_use]
+    pub fn with_strict(mut self, strict: bool) -> Self {
+        self.strict = strict;
+        self
     }
 
     /// The phone's device id this policy was made for.
@@ -103,6 +114,18 @@ impl DaemonPolicy {
         let Some(command) = object.get("cmd").and_then(Value::as_str) else {
             return Verdict::Refuse(error_line(id, "bad_request", "missing cmd"));
         };
+        let problems =
+            cmux_mobile_api::contract().check_request_fields(&format!("daemon/{command}"), &object);
+        if !problems.is_empty() {
+            if self.strict {
+                return Verdict::Refuse(error_line(
+                    id,
+                    "unknown_field",
+                    &format!("{command}: {}", problems.join("; ")),
+                ));
+            }
+            tracing::info!(command, problems = problems.join("; "), "phone request off its schema");
+        }
         if command_names(line).is_none_or(|names| names.len() != 1) {
             return Verdict::Refuse(error_line(id, "bad_request", "a request names one cmd"));
         }
