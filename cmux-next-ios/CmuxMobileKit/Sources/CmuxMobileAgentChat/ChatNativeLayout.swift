@@ -22,11 +22,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var frame: CGRect
         /// A markdown heading: VoiceOver reads it as a heading (rotor navigation).
         var isHeader = false
-        /// The first piece of a run cut into several labels (`ChatTallText`): the whole run's
-        /// text, which assistive technologies read once, here.
-        var spoken: String?
-        /// A later piece of a cut run: it continues the text before it and is not read on its own.
-        var continues = false
     }
 
     struct Symbol {
@@ -103,9 +98,6 @@ struct ChatNativeLayout: @unchecked Sendable {
         var body: NSAttributedString
         /// The code's own size (wider than the card when lines do not wrap).
         var bodySize: CGSize
-        /// Code taller than one label draws (`ChatTallText`): its lines in pieces, each with its
-        /// frame in the card's scroll area. Empty: `body` is drawn whole.
-        var bodyPieces: [Text] = []
         var lineCount: Int
         /// The card is cut to its cap with "Show all N lines".
         var capped: Bool
@@ -133,12 +125,6 @@ struct ChatNativeLayout: @unchecked Sendable {
 
     /// nil: the row stays SwiftUI (math needs the web renderer).
     static func make(_ kind: ChatRow.Kind, id: String, expanded: Bool, environment: ChatNativeEnvironment) -> ChatNativeLayout? {
-        // No label is given more text than it draws: a very tall run is cut at line ends.
-        makeWhole(kind, id: id, expanded: expanded, environment: environment).map(ChatTallText.cut)
-    }
-
-    /// The row with each text run in one label, however tall.
-    static func makeWhole(_ kind: ChatRow.Kind, id: String, expanded: Bool, environment: ChatNativeEnvironment) -> ChatNativeLayout? {
         // At accessibility sizes the SwiftUI rows stack and wrap (`ChatNativeEligibility`).
         guard !environment.category.isAccessibilityCategory else { return nil }
         let styles = NativeTextStyles(category: environment.category)
@@ -166,7 +152,7 @@ struct ChatNativeLayout: @unchecked Sendable {
         case .paragraph(let source):
             if ChatInlineText.needsWeb(source) { return nil }
             let text = ChatInlineText.make(source, font: body, color: .label)
-            let size = measure(text, width: width)
+            let size = measureRun(text, width: width)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 0, y: 0, width: width, height: size.height))])),
                                     height: size.height)
         case .heading(let level, let source):
@@ -179,7 +165,7 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: top + size.height)
         case .quote(let source):
             let text = ChatInlineText.make(source, font: body, color: .secondaryLabel)
-            let size = measure(text, width: width - 15)
+            let size = measureRun(text, width: width - 15)
             return ChatNativeLayout(content: .drawn(Drawn(texts: [Text(text: text, frame: CGRect(x: 15, y: 0, width: width - 15, height: size.height))],
                                                           bars: [CGRect(x: 0, y: 0, width: 3, height: size.height)])),
                                     height: size.height)
@@ -410,6 +396,30 @@ struct ChatNativeLayout: @unchecked Sendable {
         let rect = text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                      options: leading ? [.usesLineFragmentOrigin, .usesFontLeading] : [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: (rect.width * 3).rounded(.up) / 3, height: (rect.height * 3).rounded(.up) / 3)
+    }
+
+    /// The most a text run's frame is taller than the text its label draws, in points.
+    static let slackLimit: CGFloat = 34
+    /// A run shorter than this is not measured a second time (its slack is far under the limit).
+    private static let slackCheckedFrom: CGFloat = 272
+
+    /// The size of a paragraph's or a quote's frame at `width`: `measure`'s, until that is more
+    /// than `slackLimit` taller than the text the label draws; from there the drawn text's height
+    /// plus `slackLimit`.
+    ///
+    /// `measure` counts the font's leading under every line and UILabel draws none, centering its
+    /// text in the frame, so the frame's extra height (at body size about 1.7 pt a line) showed
+    /// as blank chat above and below the text. A dozen lines hid it in the space between blocks;
+    /// an answer that was one paragraph of 4,000 words (some 570 lines) had about 500 pt of
+    /// blank at each end, a screen of nothing where its last lines should be (fleet pair,
+    /// 2026-12-11). Under the limit nothing changes, and a paragraph that grows past it while
+    /// it streams keeps growing a line at a time.
+    static func measureRun(_ text: NSAttributedString, width: CGFloat) -> CGSize {
+        let size = measure(text, width: width)
+        guard size.height >= slackCheckedFrom else { return size }
+        let drawn = measureDrawn(text, width: width).height
+        guard size.height - drawn > slackLimit else { return size }
+        return CGSize(width: size.width, height: drawn + slackLimit)
     }
 
     /// Text at `width` exactly as a multi-line UILabel draws it: lines at their glyphs' own heights

@@ -1,12 +1,13 @@
 import XCTest
 
-/// An answer that is one very long paragraph is drawn, all of it.
+/// An answer that is one very long paragraph is drawn to its end.
 ///
-/// One paragraph of about 4,000 words (21,000 pt) showed as an empty stretch of chat: its text was
-/// there for VoiceOver, but its one label was taller than the system draws, so nothing was on
-/// screen (fleet pair, 2026-12-11). The chat now draws such a run as several labels
-/// (`ChatTallText`). This opens the stress chat on an answer of N words and looks at the pixels:
-/// at the paragraph's end, in its middle and at its start there is text on screen.
+/// One paragraph of about 4,000 words ended in a screen of blank chat: its row was some 1,000 pt
+/// taller than the text its label drew (the font's leading, counted under every line and never
+/// drawn), half of it blank above the text and half below (fleet pair, 2026-12-11). The row now
+/// hugs its text (`ChatNativeLayout.measureRun`). This opens the stress chat on an answer of N
+/// words and looks at the pixels: at the paragraph's end, a few screens up and a long way up
+/// there is text on screen.
 final class ChatTallParagraphUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = true
