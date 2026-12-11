@@ -18,6 +18,10 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      enabled:
+        description: Allow either fetch job to take a runner for this event.
+        type: boolean
+        default: true
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
@@ -34,7 +38,7 @@ jobs:
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ inputs.enabled && github.event_name == 'pull_request' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
@@ -81,9 +85,11 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    # Every other event (push, schedule, dispatch, NIGHTLY's callers) keeps the token read on owned runners.
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
+    # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
+    # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
+    if: ${{ inputs.enabled && github.event_name != 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra deploy key
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -111,10 +117,15 @@ jobs:
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d" && cd "$d" || soft "no room for the cmux-infra tree"
           # Port 443 (ssh.github.com): runners that block 22 still reach it.
           git init -q && git remote add origin ssh://git@ssh.github.com:443/manaflow-ai/cmux-infra.git \
-            && git sparse-checkout set --no-cone /cmux/scripts/ci/ || soft "could not set up the cmux-infra tree"
+            && git sparse-checkout set --no-cone /cmux/scripts/ci/ /cmux/tests/ /cmux/infra-only.txt || soft "could not set up the cmux-infra tree"
           if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
             echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
+            # The copied guard tests ride the same ref (design step 1): files cmux never gets (infra-only.txt) stay out.
+            if [ -d cmux/tests ]; then
+              grep -E '^tests/' cmux/infra-only.txt 2>/dev/null | while IFS= read -r f; do rm -rf "cmux/$f"; done || true
+              echo "tests=1" >> "$GITHUB_OUTPUT"
+            fi
           else
             soft "cmux-infra $ref fetch failed"
           fi
@@ -129,3 +140,14 @@ jobs:
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
+      - name: Upload its copied tests for this run's jobs (one day)
+        if: steps.fetch.outputs.tests == '1'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-tests-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/cmux/tests
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: warn
