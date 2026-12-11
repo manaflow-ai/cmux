@@ -173,8 +173,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(self.job.get("concurrency"), {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
-            "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
+            "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
+                     "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
                      "format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
@@ -403,6 +403,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         one_steps = jobs["nightly-next-one"].get("steps") or []
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
+        self.assertEqual(
+            hand.get("run"),
+            "bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh",
+        )
+        hand_script = (ROOT / "scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh").read_text(
+            encoding="utf-8"
+        )
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
             self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
@@ -532,11 +539,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Hand the deltas job its inputs"):
+        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
+                     "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
-        # What later jobs and Sentry need still runs.
-        for name in ("Upload nightly variant artifacts", "Upload tested DMG digests"):
+        pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
+        self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
+        self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
+        # Read the live ref after uploads that are still needed when a new push arrives mid-upload.
+        for name in ("Upload nightly variant artifacts", "Upload nightly variant artifacts (retry)",
+                     "Upload tested DMG digests", "Upload tested DMG digests (retry)",
+                     "Upload SSH daemon assets", "Upload SSH daemon assets (retry)",
+                     "Keep the nightly-next dSYMs for publication", "Keep the cmux-tui client dSYMs for Sentry"):
+            self.assertLess(names.index(name), hand, name)
             self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
@@ -545,18 +560,31 @@ class NightlyNextOneJobTests(unittest.TestCase):
             remote = Path(tmp) / "remote.git"
             git_fixture_env.init_repo(remote, "--bare")
             work = Path(tmp) / "work"
-            subprocess.run(["git", "init", "-q", str(work)], check=True)
+            git_fixture_env.init_repo(work)
             git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t"]
+            ref = "refs/heads/nightly-next"
             subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "a"], check=True)
-            subprocess.run(git + ["push", "-q", str(remote), "HEAD:refs/heads/nightly-next"], check=True)
-            sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-            for tip, want in ((sha, ""), ("0" * 40, "NEWER_PUSH_WAITING=1\n")):
-                env_file = Path(tmp) / "env"
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
+            tip = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+            env_file = Path(tmp) / "env"
+
+            def probe(url: Path) -> str:
                 env_file.write_text("")
-                env = dict(os.environ, TIP_SHA=tip, REPOSITORY="x/y", NIGHTLY_NEXT_REMOTE=str(remote),
-                           GITHUB_ENV=str(env_file))
-                subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True)
-                self.assertEqual(env_file.read_text(), want, tip)
+                env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
+                       "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
+                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True)
+                if url == remote:
+                    self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
+                return env_file.read_text()
+
+            self.assertEqual(probe(remote), "")
+            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "new push"], check=True)
+            # The glob passed to ls-remote also matches this suffix on a different branch.
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:refs/heads/example/{ref}"], check=True)
+            self.assertEqual(probe(remote), "")
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
+            self.assertEqual(probe(remote), "NEWER_PUSH_WAITING=1\n")
+            self.assertEqual(probe(Path(tmp) / "missing.git"), "")
 
     def test_the_feed_waits_on_no_delta_when_the_deltas_follow_it(self) -> None:
         # The item is written full-only then, so the wait before the Sparkle key stops an unfinished prebuild
@@ -640,14 +668,17 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
-            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
-            "!env.LEFT_SLOT",
+            "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && "
+            "needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT",
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
+        zig_install_script = (ROOT / "scripts/ci/nightly-steps/inline-03-install-zig.sh").read_text(encoding="utf-8")
+        cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
+        self.assertLess(zig_install_script.index(cache), zig_install_script.index("./scripts/install-zig-ci.sh"))
         for install_steps in (steps, split):
             install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
