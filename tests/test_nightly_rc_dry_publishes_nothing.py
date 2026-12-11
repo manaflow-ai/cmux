@@ -437,6 +437,41 @@ class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
         self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
 
+class RcTuiDispatchConcurrencyTests(unittest.TestCase):
+    def test_intel_dry_dispatch_has_its_own_workflow_group(self) -> None:
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        concurrency = yaml.safe_load(path.read_text(encoding="utf-8"))["concurrency"]
+        self.assertIs(concurrency["cancel-in-progress"], False)
+        prefix, expression = concurrency["group"].split("${{", 1)
+        self.assertEqual(prefix, "cmux-tui-artifacts-")
+        self.assertTrue(expression.endswith("}}"))
+        sha = "a" * 40
+        other_sha = "b" * 40
+        cases = (
+            ("feat-cmux-next", "workflow_dispatch", "intel", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "intel", other_sha, f"rc-dry-dispatch-{other_sha}"),
+            ("feat-cmux-next", "workflow_dispatch", "", sha, f"sha-{sha}"),
+            ("rc-dry/intel-check", "workflow_dispatch", "", sha, f"rc-dry-dispatch-{sha}"),
+            ("feat-cmux-next", "push", "", sha, f"push-{sha}"),
+            ("nightly-next", "push", "", sha, f"nightly-push-{sha}"),
+            ("rc/v2.0.0", "push", "", sha, f"rc-push-{sha}"),
+            ("rc-dry/intel-check", "push", "", sha, f"rc-push-{sha}"),
+            ("main", "push", "", sha, "main"),
+            ("main", "workflow_dispatch", "", sha, "main"),
+            ("lane/example", "push", "", sha, "ref-refs/heads/lane/example"),
+            ("lane/example", "workflow_dispatch", "", sha, f"sha-{sha}"),
+        )
+        for branch, event, rc_dry, source_sha, expected in cases:
+            with self.subTest(branch=branch, event=event, rc_dry=rc_dry, sha=source_sha):
+                context = {
+                    "github.ref": f"refs/heads/{branch}",
+                    "github.event_name": event,
+                    "github.sha": source_sha,
+                    "inputs.rc_dry": rc_dry,
+                }
+                self.assertEqual(Evaluator(context.get).evaluate(expression[:-2]), expected)
+
+
 class UniversalPublisherWaitTests(unittest.TestCase):
     def test_only_terminal_build_failure_stops_an_active_publisher(self) -> None:
         script = (ROOT / "scripts/cmux-next/pin-cmux-tui.sh").read_text(encoding="utf-8")
