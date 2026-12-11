@@ -4,7 +4,6 @@
 //! dashboard or the WebSocket protocol starts. The token comes only from a
 //! header (`server/ws_auth.rs`), never the URL.
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::config::{Config, StoreMode};

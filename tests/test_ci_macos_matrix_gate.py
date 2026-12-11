@@ -843,7 +843,13 @@ class MatrixJobWiringTest(unittest.TestCase):
             hand = steps[names.index(HANDOFF)]
             self.assertEqual(hand["with"]["name"], artifact, name)
             self.assertIn(dmg, hand["with"]["path"], name)
-            self.assertNotIn("continue-on-error", hand, name)
+            # A failed handoff still fails the job: a soft first try is followed by its retry
+            # (tests/test_nightly_artifact_uploads_retry.py), which is not soft.
+            if hand.get("continue-on-error"):
+                retry = steps[names.index(HANDOFF) + 1]
+                self.assertIn(f"steps.{hand['id']}.outcome == 'failure'", retry["if"], name)
+                self.assertEqual(retry["with"]["name"], artifact, name)
+                self.assertNotIn("continue-on-error", retry, name)
             verify = next(i for i, n in enumerate(names) if n and n.startswith("Verify ") and "DMG artifact" in n)
             self.assertLess(verify, names.index(HANDOFF), name)
 
