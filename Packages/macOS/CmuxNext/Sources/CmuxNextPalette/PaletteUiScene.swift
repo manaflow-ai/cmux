@@ -38,6 +38,10 @@ public struct PaletteUiScene {
             content.glass.materialOverride = .opaque
             panel.backgroundColor = .windowBackgroundColor
             FocusRoute(.system, "End editing for the Palette capture").moveKeyboard(in: panel, to: nil)
+            // The command page defers hidden providers and its first search render until the
+            // frame opened above has committed. Let that frame and its model update land before
+            // replacing the scroll host for an offscreen bitmap capture.
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
             content.prepareForOffscreenCapture()
         }
         return [registry, palette, scope]
