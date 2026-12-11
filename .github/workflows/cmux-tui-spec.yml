@@ -887,13 +887,15 @@ jobs:
   # runs here as well: it is the only test build of the v2 gate registry (benches/v2/mod.rs),
   # no hosted job ran it, and #42725 left two of its tests red on base. The same Python test
   # asks for every tests/v2_*.rs of acpmux that holds a test a plain run starts.
-  # tests/permission_matrix.rs runs here too: every harness x access level x chat x host x
+  # tests/stand_in_tests/permission_matrix.rs and durable_watch_lifecycle.rs (in the stand_in_tests binary since #77270) run here too: every harness x access level x chat x host x
   # default-policy combination a person meets, so a change to acpmux's permission handling
   # shows its red on its own pull request (Leo, 2026-11-17: "we need to test out more of these
   # permission related combinations in ci"). The job and
   # step keep their names: the scope step finds earlier runs by them.
-  # tests/daemon_list_order_start.rs (the start task sorts the list order before any chat log
-  # is read) runs here too: no pull request check ran it.
+  # tests/deny_tests/daemon_list_order_start.rs (in deny_tests since #77270; the start task sorts the
+  # list order before any chat log is read) runs here too: no pull request check ran it. #77270 folded
+  # both files into those binaries and left their old --test names here; cargo refused the whole run
+  # ("no test target named `permission_matrix`"), red on every pull request with full-ci.
       - name: Drop the mirror-borrowing git store
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
@@ -1150,8 +1152,8 @@ jobs:
           head_log="$RUNNER_TEMP/acpmux-tests-head.log"
           suites=(--locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core
             -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
-            --test v2_gate_home --test v2_chat_recorded_stream --test permission_matrix
-            --test daemon_list_order_start --test durable_watch_lifecycle --test transfer_cli --no-fail-fast)
+            --test v2_gate_home --test v2_chat_recorded_stream --test stand_in_tests
+            --test deny_tests --test transfer_cli --no-fail-fast)
           # Probe commits can predate a workspace split (for example, acpmux-sandbox was added after several
           # historical batch reds).  Cargo rejects an absent -p selector before it runs any tests, so retain the
           # current package coverage while dropping only selectors that are not members of this checked-out tree.
@@ -2093,7 +2095,7 @@ jobs:
         working-directory: webviews
         run: |
           bun install --frozen-lockfile
-          ./node_modules/.bin/playwright install --with-deps chromium
+          "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
 
       - name: The wasm client against the daemon in Chromium
         if: ${{ steps.tree.outputs.hit != 'true' }}
