@@ -564,6 +564,7 @@ jobs:
             /.gitmodules
             /scripts/ci/
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts-local
 
       - name: Read the Node pins
         id: node-pins
@@ -1337,6 +1338,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
+      - *ci-infra-scripts-local
 
       - name: Mint the owned-pool routing token
         id: route-token
