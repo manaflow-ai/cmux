@@ -27,10 +27,15 @@ file=Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/LabelText.swift
 trap 'git checkout -- "$file" 2>/dev/null || true' EXIT
 res="$out/result.txt"; : > "$res"
 export CMUX_DEV_BACKEND_MODE=local CMUX_DEV_BUILD_SWEEP=0
+# A tagged launch needs an identity (reload.sh refuses one without), and a fleet worker has no ~/.secrets.
+# The reload timing does not sign in, so a placeholder agent identity, 0600 in OUT, lets the DEV build launch.
+creds="$out/agent.env"
+( umask 077; printf "CMUX_UITEST_STACK_EMAIL=reload-patch-path@measure.invalid\nCMUX_UITEST_STACK_PASSWORD=unused\n" > "$creds" )
+[ -f "$HOME/.secrets/cmux.env" ] && creds="$HOME/.secrets/cmux.env"
 arm() { # NAME [ENV=VALUE...]: one reload of the tag, timed
   local name="$1"; shift
   local t=$SECONDS rc
-  env "$@" ./scripts/reload.sh --tag rpp --launch > "$out/$name.log" 2>&1; rc=$?
+  env "$@" ./scripts/reload.sh --tag rpp --launch --auth-profile agent --credentials-file "$creds" > "$out/$name.log" 2>&1; rc=$?
   local took=$((SECONDS - t)) path=build
   grep -q "^live patch: .* patched into the running" "$out/$name.log" && path=patch
   echo "${name}_s $took rc=$rc path=$path" | tee -a "$res"
@@ -40,6 +45,7 @@ edit() { # a comment line at the end of the file: the file changes, its types do
   printf '\n// reload-patch-path %s\n' "$1" >> "$file"
 }
 arm first
+grep -q "^first_s .* rc=0" "$res" || { cat "$out/first.log" | tail -40; exit 1; }
 sleep 5  # the watcher starts after the launch: let it read the build's compile commands
 edit 1; arm patch
 edit 2; arm full CMUX_RELOAD_PATCH=0

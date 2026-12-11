@@ -406,6 +406,8 @@ jobs:
           # failed jobs, so the legs that passed are not built again; at 3 failed attempts it stops
           # (scripts/ci/cmux_tui_tree_request_rerun.py).
           # A run whose build leg failed on a Rust compile error is not re-run: the same source fails the same way.
+          # A stopped run whose build leg never got a runner re-runs in full: a failed-jobs re-run keeps the select
+          # jobs' runner label, and release run 48411368153 waited 45 min while its legs queued on it again.
           # PUBLISHED_AFTER_WAIT: the check above ran before the first gh call, and gh_budget_wait.sh can hold that
           # call up to an hour (every request queued in one API hour fires at its reset, about :56). On 2026-11-30
           # run 46525583135 checked at 22:21Z, waited 2,075 s, and requests of that burst re-ran runs whose tree
@@ -525,5 +527,5 @@ jobs:
             exit 0
           fi
           # The tree only: the PR's own run tests the daemon (daemon_tests=false, as the hot verify look asks).
-          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false
+          past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false -f mac_live_only=true || past_limit gh workflow run cmux-tui-artifacts.yml --repo "$REPO" --ref "$branch" -f daemon_tests=false  # MAC_LIVE_ONLY: darwin leg only (a branch older than the input takes the full build)
           echo "requested the cmux-tui tree and Mac live update of #$PR head ${sha:0:12} on $branch: files.cmux.com/cmux-tui/$sha/mac-live.json once it publishes, then \`cmux app try $PR\`" >> "$GITHUB_STEP_SUMMARY"

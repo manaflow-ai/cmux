@@ -61,14 +61,31 @@ impl HubCarrier {
         );
         let mut last = String::from("the hub named no relay");
         let mut found = None;
+        let mut first: Option<(String, String)> = None;
         for relay in order {
             match self.circuit_on(daemon, &relay, &answer, early, &mut stages).await {
                 Ok(circuit) => {
                     self.homes.carried(daemon, &relay);
+                    // Which relay a circuit rides, when it is not the first in its order, and
+                    // why the first did not carry: the path a slow circuit took, in the log.
+                    if let Some((skipped, why)) = &first {
+                        stages.fell_back = true;
+                        tracing::info!(
+                            daemon,
+                            relay = %relay,
+                            first = %skipped,
+                            "hub carrier: a circuit rides a fallback relay; the first did not carry: {why}"
+                        );
+                    }
                     found = Some(circuit);
                     break;
                 }
-                Err(e) => last = e,
+                Err(e) => {
+                    if first.is_none() {
+                        first = Some((relay.clone(), e.clone()));
+                    }
+                    last = e;
+                }
             }
         }
         let (link, session) = found.ok_or(last)?;

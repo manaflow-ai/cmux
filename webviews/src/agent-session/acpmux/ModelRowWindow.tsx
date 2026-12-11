@@ -5,9 +5,10 @@
 // its heading are in the DOM, with an empty block for each run of items left out, so the scroll height
 // stays the whole list's and per-key work stays the same whatever the match count.
 //
-// Rows stay in the list's normal flow (no absolute rows), so the tests and styles that read rows as
-// the list's children keep working. Names wrap, so rows differ in height: each drawn row is measured,
-// and a row never drawn takes the smallest height measured for its kind.
+// Rows stay in the list's normal flow (no absolute rows): the FLIP glide's keyframe owns the rows'
+// transform, and the tests and styles that read rows as the list's children keep working. Names wrap,
+// so rows differ in height: each drawn row is measured, and a row never drawn takes the smallest
+// height measured for its kind.
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 /** One item of the column: a model row or a group heading. `key` is the row's `data-flip`. */
@@ -141,6 +142,7 @@ export function ModelRowWindow({
   marksKey,
   renderItem,
   onShown,
+  onOwnCommit,
 }: {
   list: HTMLElement | null;
   items: readonly WindowItem[];
@@ -150,6 +152,8 @@ export function ModelRowWindow({
   marksKey: string;
   renderItem(index: number): ReactNode;
   onShown(list: HTMLElement): void;
+  /** After a commit only the window caused (a scroll, rows measured), never a parent's. */
+  onOwnCommit(list: HTMLElement): void;
 }) {
   const [sizes, setSizes] = useState<Sizes>(EMPTY);
   const [view, setView] = useState<View>();
@@ -163,8 +167,9 @@ export function ModelRowWindow({
   const shown = shownOf(items, offsets, view, focus);
   const shownKey = shown.join(",");
 
-  // The view as last set, for the listeners below.
+  // The view as last set, for the listeners below; and whether the next commit is the window's own.
   const viewRef = useRef<View | undefined>(undefined);
+  const ownCommit = useRef(false);
   // Scrolling moves the drawn items a step at a time; a resize measures again.
   useLayoutEffect(() => {
     if (!list) return;
@@ -173,6 +178,7 @@ export function ModelRowWindow({
       const top = previous ? quantized(list.scrollTop, previous.height) : 0;
       if (!previous || top === previous.top) return;
       viewRef.current = { ...previous, top };
+      ownCommit.current = true;
       setView(viewRef.current);
     };
     list.addEventListener("scroll", scrolled, { passive: true });
@@ -182,6 +188,7 @@ export function ModelRowWindow({
       const width = list.clientWidth;
       if (!previous || (height === previous.height && width === previous.width)) return;
       viewRef.current = { ...previous, height, width };
+      ownCommit.current = true;
       setView(viewRef.current);
     };
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(resized) : undefined;
@@ -204,6 +211,10 @@ export function ModelRowWindow({
   useLayoutEffect(() => {
     if (!list) return;
     viewRef.current = view;
+    if (ownCommit.current) {
+      ownCommit.current = false;
+      onOwnCommit(list);
+    }
     if (reset.current !== resetKey) {
       reset.current = resetKey;
       scrollListTo(list, 0);
@@ -221,6 +232,10 @@ export function ModelRowWindow({
       first && firstIndex !== undefined ? Math.max(0, first.offsetTop - offsets[firstIndex]!) : (view?.margin ?? 0);
     // A list not laid out (a test DOM) takes the window's height, so it still draws rows.
     const height = list.clientHeight || list.ownerDocument.defaultView?.innerHeight || 0;
+    // The focused row's slot as the next layout draws it (from the heights just measured, so a glide's
+    // transform never moves it). Followed again while the window moves and the rows around it are first
+    // measured, so it ends in view; never after, or a wheel scroll that draws new rows would pull the
+    // list back to it.
     if (followed.current !== followKey) {
       followed.current = followKey;
       settling.current = true;
@@ -242,9 +257,13 @@ export function ModelRowWindow({
     const nextView = { top: quantized(list.scrollTop, height), height, margin, width };
     const moved = !view || !sameView(view, nextView);
     if (!next && !moved) settling.current = false;
-    if (next) setSizes(next);
+    if (next) {
+      ownCommit.current = true;
+      setSizes(next);
+    }
     if (moved) {
       viewRef.current = nextView;
+      ownCommit.current = true;
       setView(nextView);
     }
     const marks = `${shownKey}\u0001${marksKey}`;

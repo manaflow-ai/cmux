@@ -10,8 +10,8 @@ import Foundation
 nonisolated enum LegacySidebarRegion {
     static func make(sections: [LayoutSection], width: CGFloat, look: SectionsLookVariant,
                      collapsed: Set<LayoutSectionID>, metrics m: SidebarRegionMetrics,
-                     labelWidths: [LayoutItemID: CGFloat] = [:], appHeights: [LayoutSectionID: CGFloat] = [:],
-                     iconWidths: [LayoutItemID: CGFloat] = [:]) -> SidebarRegionLayout {
+                     labelWidths: [LayoutItemID: CGFloat], appHeights: [LayoutSectionID: CGFloat],
+                     iconWidths: [LayoutItemID: CGFloat], iconOnlyListRows: Bool) -> SidebarRegionLayout {
         // An app section shows only with content (a height from its provider).
         let shown = sections.filter { section in
             switch section.content {
@@ -67,20 +67,20 @@ nonisolated enum LegacySidebarRegion {
                     let lines = min(flow.lines, section.maxRows ?? flow.lines)
                     sectionCapped += CGFloat(lines) * flow.lineHeight + CGFloat(max(0, lines - 1)) * flow.gap
                 } else {
+                    let rowWidth = max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m))
                     for (index, item) in section.items.enumerated() {
                         if index > 0 { y += m.rowGap }
-                        let rowWidth = max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m))
-                        if item.showsLabel {
-                            result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
-                                                                frame: CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)))
+                        let kind: SidebarRegionRow.Kind
+                        let frame: CGRect
+                        if item.showsLabel || !iconOnlyListRows {
+                            kind = .item(item.id, section: section.id)
+                            frame = CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)
                         } else {
-                            // Hide Label on a list item draws its icon alone on the glyph column (Rust list_row, #79021).
-                            let side = m.rowHeight
-                            let shift = m.glyphColumn.map { max(0, $0 - side / 2) } ?? 0
-                            result.rows.append(SidebarRegionRow(kind: .tile(item.id, section: section.id),
-                                                                frame: CGRect(x: x + shift, y: y, width: min(side, max(0, rowWidth - shift)),
-                                                                              height: side)))
+                            let shift = m.glyphColumn.map { max(0, $0 - m.rowHeight / 2) } ?? 0
+                            kind = .tile(item.id, section: section.id)
+                            frame = CGRect(x: x + shift, y: y, width: min(m.rowHeight, max(0, rowWidth - shift)), height: m.rowHeight)
                         }
+                        result.rows.append(SidebarRegionRow(kind: kind, frame: frame))
                         y += m.rowHeight
                     }
                     let lines = min(section.items.count, section.maxRows ?? section.items.count)
