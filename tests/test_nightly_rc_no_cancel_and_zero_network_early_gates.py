@@ -227,6 +227,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
         step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
         self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["run"], "bash -e scripts/nightly/rc-redundant-run.sh")
         self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
         self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
 
@@ -254,7 +255,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
                     "HEAD_SHA": SHA_A,
                     "GITHUB_OUTPUT": str(out_file),
                 }
-                proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                proc = subprocess.run(["bash", "-ec", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
                 out_text = out_file.read_text() if out_file.exists() else ""
                 return proc.returncode, proc.stdout + proc.stderr, out_text
 
