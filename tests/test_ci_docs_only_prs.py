@@ -512,7 +512,8 @@ class Fallback(unittest.TestCase):
                          "the fallback listens for every event a filtered one does but a description edit")
         self.assertTrue({"synchronize", "labeled"} <= set(config["types"]))
         gate = jobs["gate"]
-        self.assertNotIn("needs", gate)
+        # Its only need is the ci-stable scripts/ci it lays before the planner runs (RFD 0284).
+        self.assertEqual(gate.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
         self.assertIn("--fallback-plan", gate["steps"][-1]["run"])
         self.assertEqual(__import__("json").loads(gate["steps"][-1]["env"]["CALLS"]), self.calls)
         group = fallback["concurrency"]["group"]
@@ -590,11 +591,14 @@ class ZeroJobSibling(unittest.TestCase):
         runs = self.siblings(conclusion="failure", jobs=0)
         runs[1] = self.sibling("cmux-next-guards.yml", conclusion="failure", jobs=0, ident=2)
         runs[5] = self.sibling("pr-router.yml", conclusion="failure", jobs=0, ident=3)
+        # cmux-next-guards.yml is pr-router.yml's callee now, not one the fallback calls: it is named, like the router.
         missing = self.plan(runs)
-        self.assertEqual(missing, ["ci.yml", "cmux-next-guards.yml"])
+        self.assertEqual(missing, ["ci.yml"])
         report = docs.zero_job_report(runs, self.since, missing)
         self.assertEqual(len(report), 3, report)
         self.assertIn("ci.yml run 1 ended failure with zero jobs, never started; called here", report)
+        self.assertIn("cmux-next-guards.yml run 2 ended failure with zero jobs, never started; not callable here: "
+                      "rerun it", report)
         self.assertIn("pr-router.yml run 3 ended failure with zero jobs, never started; not callable here: rerun it",
                       report)
 
@@ -630,8 +634,8 @@ class ZeroJobSibling(unittest.TestCase):
         event = pull_request_event("synchronize", changed=len(files))
         runs = [{"path": f".github/workflows/{n}", "created": 1000.0, "status": "completed", "conclusion": "success",
                  "jobs": 4} for n in self.calls]
-        runs[0] = dict(runs[0], conclusion="startup_failure", jobs=0)
-        self.assertEqual(runs[0]["path"], ".github/workflows/ci.yml")
+        ci = [run["path"] for run in runs].index(".github/workflows/ci.yml")
+        runs[ci] = dict(runs[ci], conclusion="startup_failure", jobs=0)
         self.assertEqual(docs.plan_fallback(event, self.calls, files, runs, self.since), ["ci.yml"])
 
     def test_read_runs_reads_jobs_only_where_they_decide(self):

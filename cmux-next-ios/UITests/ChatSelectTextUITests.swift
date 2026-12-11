@@ -1,11 +1,12 @@
 import XCTest
 
-/// Aziz, 2026-12-03: transcript rows get no long-press menu. A hold on chat text selects it in
+/// Aziz, 2026-12-03: agent rows get no long-press menu. A hold on an agent's text selects it in
 /// place, as text does everywhere on iOS: the held word with handles, the loupe while it is held,
 /// then the edit menu's Copy and Look Up (the shared `InPlaceTextSelection`, whose stand-in text
 /// view is `chat.inPlaceSelection`). The row's actions are the answer's copy, share, retry and
-/// more buttons; a prompt's Edit and Resend is in its answer's More menu. Before (CMUX-33), a
-/// hold lifted the row into a menu whose Select Text opened the text in a sheet.
+/// more buttons. Before (CMUX-33), a hold lifted the row into a menu whose Select Text opened the
+/// text in a sheet. The person's own messages open a menu on a hold (Aziz, 2026-12-10), which
+/// `ChatMessageHoldUITests` covers.
 ///
 /// Both transcript paths: the native rows (standard text size) select a range in place; the
 /// SwiftUI rows (every row at accessibility sizes) take the hold with `.textSelection` and show
@@ -29,17 +30,8 @@ final class ChatSelectTextUITests: XCTestCase {
                 self.assertNoMenu(app)
                 self.attach(app, "native-\(mode)-hold-answer")
                 self.dismiss(selection, in: app)
-
-                // The person's prompt, in its bubble.
-                let prompt = app.descendants(matching: .any)
-                    .matching(NSPredicate(format: "label BEGINSWITH %@", "Audit the transport switch")).firstMatch
-                if prompt.exists, prompt.frame.minY > app.navigationBars.firstMatch.frame.maxY + 8 {
-                    prompt.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(forDuration: 1.0)
-                    XCTAssertTrue(self.selected(selection, in: app), "a hold on the prompt selects in place\n\(app.debugDescription)")
-                    self.assertNoMenu(app)
-                    self.attach(app, "native-\(mode)-hold-prompt")
-                    self.dismiss(selection, in: app)
-                }
+                // The person's own message opens its menu on a hold instead (Aziz, 2026-12-10):
+                // `ChatMessageHoldUITests`.
             }
         }
     }
