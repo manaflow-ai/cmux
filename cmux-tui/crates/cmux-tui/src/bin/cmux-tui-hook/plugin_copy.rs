@@ -26,7 +26,7 @@
 //! own terminal.
 
 use std::ffi::OsString;
-use std::io::{Read as _, Write as _};
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Set by the plugin's hook commands (cmux_tui_hooks::CLAUDE_PLUGIN_ORIGIN_ENV).
@@ -123,11 +123,28 @@ pub(super) fn claim_terminal(
         return;
     }
     let line = format!("export {OWNER_ENV}={terminal}/{session}\n");
-    let _ = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(file)
-        .and_then(|mut file| file.write_all(line.as_bytes()));
+    let _ = (|| -> std::io::Result<()> {
+        let mut file =
+            std::fs::OpenOptions::new().read(true).write(true).create(true).open(file)?;
+        fs4::FileExt::lock_exclusive(&file)?;
+        let mut contents = String::new();
+        file.read_to_string(&mut contents)?;
+        let mut rewritten = String::with_capacity(contents.len() + line.len());
+        for existing in contents.lines() {
+            if !existing.starts_with(&format!("export {OWNER_ENV}=")) {
+                rewritten.push_str(existing);
+                rewritten.push('\n');
+            }
+        }
+        rewritten.push_str(&line);
+        if rewritten != contents {
+            file.seek(SeekFrom::Start(0))?;
+            file.set_len(0)?;
+            file.write_all(rewritten.as_bytes())?;
+            file.flush()?;
+        }
+        fs4::FileExt::unlock(&file)
+    })();
 }
 
 /// Whether this run is the plugin's copy of a Claude hook.
