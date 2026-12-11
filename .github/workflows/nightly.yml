@@ -640,6 +640,9 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
+          SKIP_UNCHANGED_APP: ${{ vars.NIGHTLY_SKIP_UNCHANGED_APP }}
+          FORCE: ${{ steps.decide.outputs.force }}
+          EVENT_NAME: ${{ github.event_name }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
@@ -5367,7 +5370,7 @@ jobs:
       - name: Download nightly variant artifacts (parallel)
         id: variants-parallel
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 40 || 10 }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: &pool-spares-5 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
