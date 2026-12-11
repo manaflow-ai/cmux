@@ -38,6 +38,7 @@ mod customize_library_tool;
 mod customize_tools;
 mod device_tools;
 mod exec_listing;
+mod iphone_tools;
 mod keybinding_tools;
 mod keys_tools;
 mod live_code_tools;
@@ -1479,6 +1480,9 @@ impl<B: Backend> Server<B> {
         if let Some(result) = device_tools::call(name, &arguments) {
             return Ok(result);
         }
+        if let Some(result) = self.call_iphone(name, &arguments) {
+            return Ok(result);
+        }
         if let Some(result) = usage_insights_tool::call(name, &arguments) {
             return Ok(result);
         }
@@ -1687,6 +1691,7 @@ impl<B: Backend> Server<B> {
             }
             code_mode::Request::Call { name, mut arguments } => {
                 code_mode::computer_use::script_arguments(&name, &mut arguments);
+                code_mode::iphone_use::script_arguments(&name, &mut arguments);
                 let mut result = self.call(&json!({"name": name, "arguments": arguments}));
                 // A guessed name (`context`, `terminal_send`) gets the tools
                 // a docs search for it finds, so the next call can be right
