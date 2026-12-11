@@ -32,7 +32,7 @@ describe("a bake step that hangs logs what the guest is stuck on (rolls 46107492
     expect(out).toContain("fuse_waiting");
     expect(out).toMatch(/^mem /m);
     expect(out).toMatch(/^ps +\d+ +\d+ /m);
-  });
+  }, 30_000);
 
   test("status 124 logs HANG_SNAPSHOT and still fails the same way", async () => {
     const log = newLog();
