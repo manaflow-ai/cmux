@@ -238,6 +238,9 @@ final class ChatShiftRecorder {
     /// The drags so far, and the steps of the one under way (`dragBegan`, `dragStep`).
     private var pan = 0
     private var panSteps = 0
+    /// Ticks of the display that found nothing laid out before the frame now (30: the link was let go):
+    /// the page stood still that long, where no tick at all means the main thread was busy.
+    private var idleBefore = 0
     /// Within one display frame: the unexplained moves of each layout pass, summed, and their sizes summed.
     private var passSum: CGFloat = 0
     private var passSize: CGFloat = 0
@@ -301,6 +304,7 @@ final class ChatShiftRecorder {
             frame.driven = driven
         }
         pending = frame
+        if idleTicks > 0 || token == nil { idleBefore = token == nil ? 99 : idleTicks }
         idleTicks = 0
         if token == nil { token = FrameClock.shared.subscribe { [weak self] tick in self?.displayed(tick) } }
     }
@@ -518,7 +522,9 @@ final class ChatShiftRecorder {
             let tail: String = String(format: " h=%.0f dH=%.1f room=%.0f over=%.1f mode=%@ anim=%@ fol=%d dt=%.1f why=", Double(frame.contentHeight),
                                       Double(heightDelta), Double(frame.roomBefore), Double(over), mode ?? "-", text(shownOffset),
                                       following ? 1 : 0, Double(dt * 1000))
-            Self.logFrame(head + middle + tail + Self.recentCauses())
+            let gap: String = String(format: " gap=%.0f idle=%d dec=%d", (frame.time - before.time) * 1000, idleBefore, before.decelerating ? 1 : 0)
+            idleBefore = 0
+            Self.logFrame(head + middle + gap + tail + Self.recentCauses())
         }
 
         // Rows on screen that moved by another amount than the reader's row: one between them changed height.
