@@ -18,9 +18,16 @@ import Testing
     private let folder = FileManager.default.temporaryDirectory.appending(path: "chief-unsent-\(UUID().uuidString)")
     private let photo = Data((0..<4096).map { UInt8($0 % 251) })
 
+    /// The stores made so far: a "relaunch" reads the folder after the last run's writes landed
+    /// (one process has one store; its writes are off the main thread).
+    private final class Made { var stores: [UnsentStore] = [] }
+    private let made = Made()
+
     private func disk(account: String? = "acct_1", messages: Int = UnsentStore.messageLimit, bytes: Int = UnsentStore.byteLimit) -> UnsentStore {
+        made.stores.forEach { $0.flush() }
         let store = UnsentStore(directory: folder, messageLimit: messages, byteLimit: bytes)
         store.activate(account: account)
+        made.stores.append(store)
         return store
     }
 
