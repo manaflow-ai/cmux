@@ -96,6 +96,12 @@ struct AccountPage: View {
             } header: {
                 Text("Sign-in methods")
             }
+            // Sign out above Delete Account: the same row, confirmation and path as the end of Settings.
+            Section {
+                // Not while a deletion is checked or in flight, like Delete Account below.
+                SignOutRow(auth: auth)
+                    .disabled(deleting || checkingDeletion)
+            }
             Section {
                 Button(role: .destructive) {
                     // Set here, before the next render, so a second tap

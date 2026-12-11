@@ -25,6 +25,12 @@ fi
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 TOOL="$ROOT_DIR/scripts/ci/signing-keychain.sh"
 TMP_DIR="$(mktemp -d)"
+# A home of this job's own: the keychain file, the tool's lookups ($HOME/Library/Keychains) and the
+# relative keychain names `security` resolves all land here, never in the runner user's home. On the
+# AWS ci-v2 Macs the job's HOME was not a directory it could create keychains in
+# ("SecKeychainCreate cmux-real-import-test-NNNN.keychain: UNIX[Permission denied]", 2026-12-10).
+export HOME="$TMP_DIR/home"
+mkdir -p "$HOME/Library/Keychains"
 NAME="cmux-real-import-test-$$.keychain"
 KEYCHAIN_FILE="$HOME/Library/Keychains/$NAME-db"
 SUBJECT="cmux CI throwaway signing test $$"

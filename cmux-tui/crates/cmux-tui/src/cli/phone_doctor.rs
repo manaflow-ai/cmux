@@ -33,6 +33,7 @@ const USAGE: &str = "usage: cmux phone doctor
   the phone host (cmux-mobile-host) and each paired iPhone; cmux device doctor shows the same rows";
 
 /// `auth.status` and `settings.get` are local reads of the app's state.
+// timeout: bound local app-socket reads so an unavailable app returns NoApp instead of hanging doctor
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 /// How much of each hostd log's end is read.
 const LOG_TAIL_BYTES: u64 = 2 * 1024 * 1024;
