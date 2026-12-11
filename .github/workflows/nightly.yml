@@ -323,7 +323,6 @@ jobs:
           fetch-depth: 1
           sparse-checkout: /scripts/ci/nightly_handoff_gate.py
           sparse-checkout-cone-mode: false
-      - *ci-infra-scripts
       - name: Require the classic NIGHTLY handoff for publication-capable main events
         env:
           CLASSIC_NIGHTLY_HANDOFF: ${{ vars.CLASSIC_NIGHTLY_HANDOFF }}
