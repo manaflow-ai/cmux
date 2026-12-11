@@ -2,14 +2,15 @@
 import CmuxMobileMarkdown
 import UIKit
 
-/// `devswitch.chat.nativeKinds` at `more`: the height of a SwiftUI row whose height its words
-/// decide by one rule, from a text measure, with no view built to learn it.
+/// `devswitch.chat.nativeKinds` at `sized` or `more`: the height of a SwiftUI row whose height its
+/// words decide by one rule, from a text measure, with no view built to learn it.
 ///
-/// The running turn's rows keep their SwiftUI views (a spinner, a label that shimmers, a clock):
-/// what they draw is unchanged. Each was built twice on the main thread, once in the off-screen
-/// sizer for its height (`ChatSteadyHeights.measure`) and once in its cell, every time it changed:
-/// at each stream's start (the working line), at each call a tool group took or finished. Here the
-/// first build goes. A row gets a height only where the lines its label wraps to are certain
+/// The rows keep their SwiftUI views (the steered message's bubble; the running turn's spinner, its
+/// label that shimmers, its clock): what they draw is unchanged. Each was built twice on the main
+/// thread, once in the off-screen sizer for its height (`ChatSteadyHeights.measure`) and once in
+/// its cell, every time it changed: a steered message as its turn came into the list, the working
+/// line at each stream's start, a tool group at each call it took or finished. Here the first
+/// build goes. A row gets a height only where the lines its label wraps to are certain
 /// (the same count with a few points more or less room) and fit its 44 pt target, so the height
 /// is the row's `minHeight` rule; anything else (a label near a line break, three lines, an
 /// opened row, an accessibility text size) is measured as before.
@@ -30,6 +31,8 @@ enum ChatHostedHeights {
         guard !category.isAccessibilityCategory, width > 120 else { return nil }
         let styles = NativeTextStyles(category: category)
         switch row.kind {
+        case .steer(let message):
+            return steer(message, width: width, styles: styles)
         case .working(let label, let since):
             return working(label, timed: since != nil, width: width, styles: styles)
         case .tool(let call), .edit(let call, _):
@@ -86,6 +89,22 @@ enum ChatHostedHeights {
         guard !label.contains("\n"), let lines = lines(label, font, width: width, margin: margin),
               CGFloat(lines) * (font.lineHeight + abs(font.leading)) <= 42 else { return nil }
         return 32
+    }
+
+    /// `UserBubble` for the person's own steered message: body text 4 pt between lines, 11 pt above
+    /// and below, in a bubble at most 80% of the cell (the column and its two 20 pt margins) wide;
+    /// the row a whole number of points tall. SwiftUI moves a word down to a lone last word, which
+    /// changes the lines' words and not their count. Its Show more fold is SwiftUI's guess from the
+    /// text's length: a message near it is measured; so is one with an attachment or a quoted reply.
+    private static func steer(_ message: SteeredMessage, width: CGFloat, styles: NativeTextStyles) -> CGFloat? {
+        let text = message.text
+        guard message.incoming == nil, message.attachments.isEmpty, NextStepAsk.replyQuote(text) == nil,
+              !text.isEmpty, text.last?.isNewline != true, PromptFold.roughLines(text, chars: 34) <= PromptFold.lines - 2 else { return nil }
+        let font = styles.font(.body)
+        let room = min(UserBubble.maxWidth(in: width + 40), width) - 32
+        guard let lines = lines(text, font, width: room, margin: 3), lines <= PromptFold.lines else { return nil }
+        let words = CGFloat(lines) * font.lineHeight + CGFloat(lines - 1) * 4
+        return ceil((words * 3).rounded(.up) / 3 + 22)
     }
 
     /// `ChatRowView`'s working line: a 22 pt spinner, 8 pt, the label in body and, from 5 s on, the

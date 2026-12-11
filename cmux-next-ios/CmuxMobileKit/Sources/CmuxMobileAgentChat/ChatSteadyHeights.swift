@@ -40,18 +40,23 @@ enum ChatListEngine {
         #endif
     }()
 
-    /// `chat.nativeKinds` at `more`: the person's steered message draws natively, and the running
-    /// turn's rows whose height their words decide take it from a text measure
-    /// (`ChatHostedHeights`). Developer builds only, read once a launch;
-    /// `CMUX_MOBILE_CHAT_NATIVE_KINDS` says it for one launch.
-    static let moreNativeKinds: Bool = {
+    /// `chat.nativeKinds`: at `sized` and `more`, SwiftUI rows whose height their words decide take
+    /// it from a text measure (`ChatHostedHeights`); at `more` the person's steered message also
+    /// draws natively. Developer builds only, read once a launch; `CMUX_MOBILE_CHAT_NATIVE_KINDS`
+    /// says it for one launch.
+    enum NativeKinds: String { case today, sized, more }
+
+    static let nativeKinds: NativeKinds = {
         #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_NATIVE_KINDS"] { return asked == "more" }
-        return DevSwitch.chatNativeKinds.current() == "more"
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_NATIVE_KINDS"] { return NativeKinds(rawValue: asked) ?? .today }
+        return NativeKinds(rawValue: DevSwitch.chatNativeKinds.current()) ?? .today
         #else
-        return false
+        return .today
         #endif
     }()
+
+    static var moreNativeKinds: Bool { nativeKinds == .more }
+    static var sizesFromText: Bool { nativeKinds != .today }
 
     /// `chat.openLand` at `together`: the rows a chat opens on are first drawn in the frame the
     /// composer takes its place (`ChatTranscriptController.holdOpeningRows`). Developer builds
@@ -180,8 +185,8 @@ final class ChatSteadyHeights {
     /// The height `row` draws at in a cell `width` wide: the same content, margins and fitting
     /// call as the cell on screen (`ChatRowLookup.configure`, `ChatRowCell`).
     func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat, fromText: Bool = true) -> CGFloat {
-        // `devswitch.chat.nativeKinds` at `more`: a row whose height its words decide builds no view here.
-        if fromText, ChatListEngine.moreNativeKinds,
+        // `devswitch.chat.nativeKinds` at `sized` or `more`: a row whose height its words decide builds no view here.
+        if fromText, ChatListEngine.sizesFromText,
            let height = ChatHostedHeights.height(row, width: width - 40, category: host.traitCollection.preferredContentSizeCategory,
                                                  disclosures: context.surface.disclosures) {
             #if DEBUG
