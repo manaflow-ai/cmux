@@ -820,7 +820,9 @@ function showChatDisplay(values: Values): void {
   railControlOn = railControl;
   unreadBanner = banner;
   threadMinimapArm = threadMinimap;
+  const detailChanged = detail !== chatDetail;
   chatDetail = detail;
+  if (first || detailChanged) for (const listener of detailListeners) listener(detail);
   featureTipsOn = tips;
   autoCloudLab = lab;
   setAutoCloudLab(lab);
@@ -955,6 +957,13 @@ const transcriptViewSnapshot = () => transcriptViewOfDetail(chatDetail);
 const presentationSnapshot = () => presentationOfDetail(chatDetail);
 /// The Chat Detail setting: the level of a chat without its own (conversation/chatDetailChoice.ts).
 export const defaultChatDetail = (): ChatDetail => chatDetail;
+const detailListeners = new Set<(detail: ChatDetail) => void>();
+/// Calls `listener` with the Chat Detail setting the host sends first and with each change of it,
+/// before the page's display listeners redraw (chatDetailChoice.ts drops the picks it supersedes).
+export function onDefaultChatDetail(listener: (detail: ChatDetail) => void): () => void {
+  detailListeners.add(listener);
+  return () => void detailListeners.delete(listener);
+}
 export const useDefaultChatDetail = (): ChatDetail =>
   useSyncExternalStore(subscribe, chatDetailSnapshot, chatDetailSnapshot);
 /// The default level as the old Transcript View the disclosure reads.

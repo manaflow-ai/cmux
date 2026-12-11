@@ -298,6 +298,8 @@ cmux-image-linear.workspace = true
 # NFC tool call paths on macOS, as git shows them (src/path_canon.rs).
 unicode-normalization.workspace = true
 wait-timeout.workspace = true
+# The Linux sandbox, the accept-error rules and the daemon prefix (the acpmux crate split, slice 1).
+acpmux-sandbox = { path = "../acpmux-sandbox" }
 zeroize.workspace = true
 regex = "1"
 # Agent session links (agent_link), shared with the web client's routes.

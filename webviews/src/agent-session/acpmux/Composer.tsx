@@ -24,6 +24,7 @@ import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
 // iMessage colors (--cmux-messages-blue); build-agent-pane-web.sh inlines the sheet.
 import "../../theme/messages.css";
+import "../../theme/askCards.css";
 import type { ConnectKind, OffloadKind, OffloadReasons } from "./environments";
 import type { RunModeRows } from "./sandboxRun";
 import { ComposerListLayer } from "./backdropLayer";
@@ -184,7 +185,11 @@ import {
 } from "./composerPlusRegistry";
 import { ComposerPlusMenu } from "./ComposerPlusMenu";
 import { loadRecentCommandNames, recentCommands, rememberRecentCommand } from "./recentCommands";
-import { openPicker } from "./pickerOpeners";
+import { openPicker, openAccountsSwitcher, openAddAccount } from "./pickerOpeners";
+import { openModelSettings } from "./links";
+import { authBlocksSend, authLoginText, authParty, canSessionLogin } from "./sessionAuth";
+import { shortUnsignedBrand, useSignIn } from "./signIn";
+import { UnsignedTopStrip } from "./UnsignedTopStrip";
 import { useExperimentSwitch } from "../../experiments/switches";
 import { experimentArm } from "../../experiments/experiment";
 import { promptSuggestionLook } from "./promptSuggestionLook.experiment";
@@ -884,6 +889,7 @@ function ComposerFrame({
 }: Props) {
   acpmuxPerf.render("composer");
   const t = useT();
+  const signInCtx = useSignIn();
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
   // The chat's peer link for the quiet row, as acpmux reports it; null on this Mac (peerLink.ts).
@@ -3365,7 +3371,7 @@ function ComposerFrame({
           emptyQuietSlot ||
           (Boolean(authBlock || authBlocked || blockSend || blocked?.reason || startHoldsSend) && !shell)
         }
-        className={`acpmux-send${(shell ? shellText.trim() : !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
+        className={`acpmux-send${(shell ? shellText.trim() : !authBlock && !authBlocked && !blockSend && !blocked?.reason && !startHoldsSend && hasDraft) ? " acpmux-send-ready" : ""}`}
         aria-label={shell ? t("composer.shellRun") : t(COMPOSER_LABELS.send)}
         title={
           shell
@@ -3396,7 +3402,13 @@ function ComposerFrame({
         <SendSlotGlyph
           glyph={quietActions && !shell ? "return" : "arrow"}
           // Slot state (composer/sendSlotTransitions.ts): draft to send, send not yet taken by host, or nothing.
-          state={hasDraft || listening ? "send-ready" : sendingShown ? "sending" : "idle"}
+          state={
+            (shell ? Boolean(shellText.trim()) : !authBlock && !authBlocked && (hasDraft || listening))
+              ? "send-ready"
+              : sendingShown
+                ? "sending"
+                : "idle"
+          }
           memory={morphMemory}
           scope={sessionId}
         />
@@ -3500,11 +3512,6 @@ function ComposerFrame({
           {t(remote.note)}
         </p>
       )}
-      {!remote.note && authBlock && !authChecking && (
-        <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="alert">
-          {authBlock}
-        </p>
-      )}
       {!remote.note && !authBlock && blocked?.reason && !blocked.shownAbove && (
         <p className="acpmux-composer-remote-note acpmux-composer-trust-note" role="note">
           {t(blocked.reason)}
@@ -3574,6 +3581,44 @@ function ComposerFrame({
       {!shell && <ExtensionChips chips={extensionChips} onPick={pickChip} />}
       <ComposerBox
         handle={box}
+        topBanner={
+          !remote.note && authBlock && !authChecking
+            ? (() => {
+                const verdict = signInCtx?.sessionAuth;
+                const party = verdict && authBlocksSend(verdict) ? authParty(verdict, t) : undefined;
+                const isPlainLocalLogin =
+                  !verdict || !authBlocksSend(verdict) || (verdict.state === "signedOut" && party?.kind === "login");
+                const isRouteAuthNeeded = verdict?.state === "routeAuthNeeded" || party?.kind === "route";
+                const routeCanTerminalLogin = isRouteAuthNeeded && canSessionLogin(verdict);
+                const harnessId = verdict?.harness ?? snapshot.summary?.harness ?? snapshot.summary?.family;
+                const brand = shortUnsignedBrand(harnessId);
+                const lead = isPlainLocalLogin && brand ? `No ${brand} account connected.` : undefined;
+                const detail = isPlainLocalLogin && brand ? "Add an account to send messages." : authBlock;
+                const preferFallback = party?.kind === "cmux" || party?.kind === "apiKey" || isRouteAuthNeeded;
+                const actionLabel =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? "Switch account"
+                    : preferFallback
+                      ? authLoginText(verdict, t)
+                      : t("picker.addAccount");
+                const onFallbackAction =
+                  isRouteAuthNeeded && !routeCanTerminalLogin
+                    ? () => {
+                        if (!openAccountsSwitcher() && !openAddAccount()) openModelSettings();
+                      }
+                    : () => signInCtx?.loginSession?.();
+                return (
+                  <UnsignedTopStrip
+                    {...(lead ? { lead } : {})}
+                    detail={detail}
+                    actionLabel={actionLabel}
+                    preferFallback={preferFallback}
+                    onFallbackAction={onFallbackAction}
+                  />
+                );
+              })()
+            : undefined
+        }
         onPersonEdit={() => {
           typedAt.current = performance.now();
         }}
