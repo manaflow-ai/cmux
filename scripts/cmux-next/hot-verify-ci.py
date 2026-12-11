@@ -150,7 +150,11 @@ def verdict(text: str) -> dict:
 
 def app_buildable(plan: dict) -> bool:
     """Whether a fleet app build of the head covers every build reason in PLAN (the engine's --json plan): the same
-    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies."""
+    test as hot-verify.py can_build_swift_app. The text plan cuts each reason's paths at 5, so it never qualifies.
+    A plan that carries the engine's own answer (fleet_app, hot-verify.py plan) is decided by it, so the rule lives
+    in the engine once (cmux#78616: a Native/ helper source the engine builds, this copy refused)."""
+    if isinstance(plan.get("fleet_app"), bool):
+        return plan["fleet_app"] and plan.get("needs_build") is True
     build = plan.get("build")
     if not (isinstance(build, dict) and build and set(build) <= APP_BUILD_REASONS):
         return False
@@ -158,7 +162,8 @@ def app_buildable(plan: dict) -> bool:
     copy = (lambda path: path.endswith((".xcstrings", ".strings")))
     return all(isinstance(paths, list) and paths and all(isinstance(path, str) and (copy(path) if reason == "strings"
                                                                                     else swift(path)
-                                                                                    or bundled_resource(path))
+                                                                                    or bundled_resource(path)
+                                                                                    or helper_source(path))
                                                          for path in paths)
                for reason, paths in build.items())
 
@@ -168,6 +173,12 @@ def bundled_resource(path: str) -> bool:
     parts = path.split("/")
     return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+def helper_source(path: str) -> bool:
+    """hot-verify.py helper_source: source of a helper the complete app builds from Native/ (cmux#78616)."""
+    name = path.rsplit("/", 1)[-1]
+    return path.startswith("Native/") and not name.startswith(".") and not name.endswith(RESOURCE_NOT_DATA)
 
 
 def app_built(receipt: dict) -> bool:
@@ -349,8 +360,10 @@ def stage(out: Path, pr: int, head: str, staging: Path, text_path: Path) -> dict
 # ---------------------------------------------------------------- the comment
 
 
-def uploaded_names(staged: dict) -> list[str]:
-    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4."""
+def uploaded_names(staged: dict, said: str | None = None) -> list[str]:
+    """The names pr-media.py put on the branch for STAGED: each file, and the gif it makes from an mp4. SAID (its
+    output, `uploaded PR/NAME` per file) narrows them to what it reports uploaded: it drops a gif it could not
+    make and uploads the rest, so a gif named from STAGED alone would be a broken image in the comment."""
     names = []
     for item in staged.get("staged") or []:
         name = str(item.get("name") or "") if isinstance(item, dict) else ""
@@ -358,7 +371,11 @@ def uploaded_names(staged: dict) -> list[str]:
             names.append(name)
             if name.endswith(".mp4"):
                 names.append(name[:-4] + ".gif")
-    return names
+    if said is None:
+        return names
+    landed = {line.split("/", 1)[1].strip() for line in said.splitlines()
+              if line.startswith("uploaded ") and "/" in line}
+    return [name for name in names if name in landed]
 
 
 def raw_url(repo: str, pr: int, name: str) -> str:
@@ -623,7 +640,7 @@ RESULT_STATES = ("done", "failed", "cancelled", "unsubmitted")
 
 def look_result(text: str, pr: int, head: str) -> dict:
     """The controller's look_result (cmuxterm-hq build-fleet/cmd/controller/hot_verify_look.go) for PR at HEAD:
-    {state, step, url (the signed out.tar GET, or ""), reason}. Refused when it names another PR or head."""
+    {state, step, url (the signed out.tar GET, or ""), lost ("queue" or ""), reason}. Refused when it names another PR or head."""
     try:
         data = json.loads(text)
     except ValueError:
@@ -641,7 +658,12 @@ def look_result(text: str, pr: int, head: str) -> dict:
     code = data.get("exit_code")
     reason = " ".join(str(data.get("error") or "").split())[:300]
     waited = data.get("queued_s")
-    return {"state": state, "step": step, "url": url,
+    # queue: the controller cancelled the step because no fleet Mac started it within its queue bound
+    # (hot_verify_look.go hotLookQueueFor). The pool the look waits for was full the whole time; a second look
+    # queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 9 of 19 GUI Macs claim-paused by runner
+    # jobs), so the result run starts none.
+    capped = state == "cancelled" and reason.startswith("no fleet Mac took the look within")
+    return {"state": state, "step": step, "url": url, "lost": "queue" if capped else "",
             "reason": f"step {step or 'none'} {state}" + (f" (exit {code})" if isinstance(code, int) else "")
                       + (f" after {waited} s in the queue" if isinstance(waited, int) and waited > 0 else "")
                       + (f": {reason}" if reason else "")}
@@ -684,6 +706,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("--gallery", action="store_true")
             p.add_argument("--event-at", type=float)
             p.add_argument("--uploaded", action="store_true")
+            p.add_argument("--uploaded-log", type=Path, help="pr-media.py's output: only the files it uploaded")
             p.add_argument("--stage-json", type=Path, required=True)
     a = ap.parse_args(argv)
     try:
@@ -702,13 +725,13 @@ def main(argv: list[str] | None = None) -> int:
             print(nightly_commit(a.feed.read_text(errors="replace") if a.feed.is_file() else ""))
         elif a.command == "result":
             found = look_result(os.environ.get("LOOK_RESULT", ""), a.pr, a.head)
-            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "reason")), end="")
+            print("".join(f"{key}={found[key]}\n" for key in ("state", "step", "url", "lost", "reason")), end="")
         elif a.command == "stage":
             print(json.dumps(stage(a.path, a.pr, a.head, a.stage, a.text)))
         elif a.command == "render":
             staged = read_json(a.stage_json)
             withheld = staged.get("withheld")
-            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged) if a.uploaded else [], a.run_url,
+            print(render(a.path, a.pr, a.head, a.repo, uploaded_names(staged, a.uploaded_log.read_text(errors="replace") if a.uploaded_log and a.uploaded_log.is_file() else None) if a.uploaded else [], a.run_url,
                          a.gallery, a.event_at, withheld if isinstance(withheld, list) else None, time.time()), end="")
         elif a.command == "post":
             print(post(a.path.read_text(), a.pr, a.head, a.repo))

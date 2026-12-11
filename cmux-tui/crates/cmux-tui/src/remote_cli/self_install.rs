@@ -30,6 +30,7 @@ pub const PROBE_CAPABILITIES: &[&str] = &[
     cmux_remote::provider::REMOTE_LINK_STRICT_FLAGS_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_DOWNLOAD_CAPABILITY,
     cmux_remote::SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY,
+    cmux_remote::ssh_bootstrap::REMOTE_NEGOTIATED_FRAMES_CAPABILITY,
 ];
 
 /// `remote update-need --probe-json <file|->` (cx-3r9mt): whether the machine
@@ -94,8 +95,8 @@ pub(super) fn run_probe(args: &[String]) -> anyhow::Result<()> {
     let value = serde_json::json!({
         "app": "cmux-tui",
         "version": env!("CARGO_PKG_VERSION"),
-        "distribution_version": DISTRIBUTION_VERSION,
-        "npm_bootstrap_version": NPM_BOOTSTRAP_VERSION,
+        "distribution_version": distribution_version(),
+        "npm_bootstrap_version": npm_bootstrap_version(),
         "build_identity": crate::build_identity::identity(),
         // cx-3r9mt: what `remote update-need` orders builds by.
         "build_time": crate::build_identity::time(),

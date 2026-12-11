@@ -222,13 +222,36 @@
   background: none;
 }
 .acpmux-md ul {
-  padding-left: 22px;
+  --acpmux-ul-indent: 1.65em;
+  padding-left: var(--acpmux-ul-indent);
 }
-/* A number hangs left of its item, and WebKit puts about 1.2em between it and the text. The
-   editor scrolls and clips at its own edge, so this padding is all the room a number has: 22px
-   cut the left of "1." (Austin 2026-10-20). 3em holds "10." in SF and in DejaVu Sans (the gallery runner). */
+/* Ordered list numbers draw at a fixed 0.55em (~7.7px) lead via a left-aligned counter rather than
+   WebKit's right-aligned UA ::marker, which needed 3em of padding to avoid clipping "10." (Austin
+   2026-10-20) and left ~24px of empty space before single-digit items. Multi-digit lists widen via
+   data-ol-digits (MarkdownField.tsx) so numbers never touch item text. */
 .acpmux-md ol {
-  padding-left: 3em;
+  --acpmux-ol-lead: 0.55em;
+  --acpmux-ol-indent: 1.9em;
+  list-style: none;
+  padding-left: var(--acpmux-ol-indent);
+}
+.acpmux-md ol[data-ol-digits="2"] {
+  --acpmux-ol-indent: 2.6em;
+}
+.acpmux-md ol[data-ol-digits="3"] {
+  --acpmux-ol-indent: 3.3em;
+}
+.acpmux-md ol[data-ol-digits="4"] {
+  --acpmux-ol-indent: 4em;
+}
+.acpmux-md ol > li::before {
+  content: counter(list-item) ".";
+  position: absolute;
+  left: calc(var(--acpmux-ol-lead) - var(--acpmux-ol-indent));
+  top: 0;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
 }
 .acpmux-md li > p {
   margin: 0;
@@ -343,9 +366,12 @@
   border: 2px solid var(--agent-accent);
   pointer-events: none;
 }
-/* A selected numbered item: around its number, inside the editor's edge. */
+/* A selected list item: around its marker, inside the editor's edge. */
+.acpmux-md ul > li.ProseMirror-selectednode::after {
+  left: calc(var(--grid-half-step) - var(--acpmux-ul-indent));
+}
 .acpmux-md ol > li.ProseMirror-selectednode::after {
-  left: calc(2px - 3em);
+  left: calc(var(--grid-half-step) - var(--acpmux-ol-indent));
 }
 .acpmux-md img.ProseMirror-separator {
   display: inline !important;
@@ -504,11 +530,56 @@
   width: calc(var(--cmux-control-height, 24px) * 2 * var(--acpmux-video-ratio, 1));
   min-width: 0;
 }
-/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A thumbnail or
-   a video's poster is as tall as two control rows so it sits in a line of text; an image that could
-   not be drawn keeps the strip's tile, which has room for its note, Retry and ×. */
+/* An image, a PDF, a video or a file: the strip's own chip (composerAttachments.css). A video's
+   poster is as tall as two control rows so it sits in a line of text; an image that could not be
+   drawn keeps the strip's tile, which has room for its note, Retry and ×. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image:not(.acpmux-attachment-image-failed) {
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);
+}
+/* An image in the text is a picture of all of it, as Messages draws one in its field: its own shape
+   (imageWork.ts thumbRatio, 0.4:1 to 4:1), at most --acpmux-inline-image-height tall and
+   --acpmux-inline-image-width wide, so a wide screenshot is a whole wide strip and a tall one a
+   whole narrow one, never a two-line crop of its middle. Its height comes from its width bound and
+   its shape (--acpmux-thumb-ratio, set on the picture and on a loading chip), so its box is final
+   before it decodes. `contain`: a shape not known yet letterboxes the picture, never crops it. */
+.acpmux-md-inline-chip {
+  --acpmux-inline-image-height: 120px; /* imageWork.ts INLINE_THUMB_HEIGHT */
+  --acpmux-inline-image-width: 320px;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, .acpmux-attachment-pending, [data-video-shape]) {
+  --acpmux-thumb-width: auto;
+  width: auto;
+  height: auto;
+}
+.acpmux-md-inline-chip[data-chip="strip"]
+  .acpmux-attachment-image:not(.acpmux-attachment-image-failed, [data-video-shape])
+  img:not(.acpmux-attachment-instant) {
+  min-width: 0;
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  object-fit: contain;
+}
+/* An image in the text whose picture is still on its way (attachmentIntake.tsx `data-glyph`): its
+   glyph in the box the picture lands in, a square until its shape is known. */
+.acpmux-md-inline-chip[data-chip="strip"] .acpmux-attachment-image[data-glyph] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
+  aspect-ratio: var(--acpmux-thumb-ratio, 1);
+}
+/* A loading image in the text whose header gave its shape: the box its picture lands in. */
+.acpmux-md .acpmux-md-inline-chip[data-state="loading"][data-sized] {
+  max-width: var(--acpmux-inline-image-width);
+  height: min(
+    var(--acpmux-inline-image-height),
+    calc(var(--acpmux-inline-image-width) / var(--acpmux-thumb-ratio, 1))
+  );
 }
 /* A text file's page card in the text: as tall as a thumbnail there, two lines over its label. */
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card {
@@ -706,4 +777,12 @@
 .acpmux-md .is-titled[data-title][data-icon]::after {
   margin-inline-start: calc(-1 * (var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon)));
   padding-inline-start: calc(var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon) + var(--ds-space-1, 4px));
+}
+
+/* idleCaret.ts: after a quiet spell the page's caret stops blinking and stays drawn. A blinking
+   caret on a shown, idle pane kept the GPU process waking at the refresh rate. */
+html.caret-still [contenteditable],
+html.caret-still input,
+html.caret-still textarea {
+  caret-animation: manual;
 }

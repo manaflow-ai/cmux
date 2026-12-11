@@ -28,7 +28,7 @@ while read -r suite hang stuck; do
     echo "::error title=main-thread-heavy suite red::$suite"
   fi
   echo "::endgroup::"
-done <<< "$runs"
+done < <(printf '%s\n' "$runs")
 if (( ${#skipped[@]} > 0 )); then
   status=1
   echo "::error title=main-thread-heavy suites not run::${#skipped[@]} suites did not fit before the job's deadline at $(job_deadline_hhmm "$end") (JOB_END_EPOCH): ${skipped[*]}"

@@ -14,7 +14,7 @@
 
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
 
   "appearance.sidebarSurface": "separate",

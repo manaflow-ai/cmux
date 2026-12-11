@@ -541,10 +541,64 @@ pub trait Tickets: Send + Sync + 'static {
 
 /// The relay discards arbitrary callback errors. Record the hub's safe diagnostic at the
 /// renewal site, where we also know whether it was asking to Register or Connect.
+///
+/// One line per operation and reason per [`RENEWAL_FAILURE_SAID_EVERY`], then one that says how
+/// many it left out: on 2026-11-30 a Mac's daemon logged "Connect ticket renewal failed: the hub
+/// answered 503 mesh.authority_unavailable" 2,773 times in its last 20k lines, up to 243 a minute.
 fn log_ticket_renewal_failure(operation: &str, reason: &str) {
     let reason = crate::mesh_http::ticket_failure_reason(reason);
-    tracing::warn!("hub carrier: {operation} ticket renewal failed: {reason}");
+    // Each test thread its own: a line one test leaves out never hides another test's.
+    #[cfg(test)]
+    thread_local!(static SAID: std::cell::RefCell<RenewalFailures> = Default::default());
+    #[cfg(test)]
+    let left_out = SAID.with(|said| said.borrow_mut().say(operation, reason, Instant::now()));
+    #[cfg(not(test))]
+    let left_out = {
+        static SAID: Mutex<RenewalFailures> = Mutex::new(RenewalFailures(Vec::new()));
+        SAID.lock().unwrap_or_else(|e| e.into_inner()).say(operation, reason, Instant::now())
+    };
+    match left_out {
+        None => {}
+        Some(0) => tracing::warn!("hub carrier: {operation} ticket renewal failed: {reason}"),
+        Some(n) => tracing::warn!(
+            "hub carrier: {operation} ticket renewal failed: {reason} ({n} more since the last line)"
+        ),
+    }
 }
+
+/// When each ticket renewal failure (operation, sanitized reason) was last said, and how many
+/// repeats it left out since.
+#[derive(Default)]
+pub(crate) struct RenewalFailures(Vec<(String, String, Instant, u64)>);
+
+impl RenewalFailures {
+    /// `Some(left out since the last line)` when this failure is said now, `None` when it is one
+    /// more repeat inside [`RENEWAL_FAILURE_SAID_EVERY`].
+    pub(crate) fn say(&mut self, operation: &str, reason: &str, now: Instant) -> Option<u64> {
+        let rows = &mut self.0;
+        rows.retain(|row| now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY * 4);
+        match rows.iter_mut().find(|row| row.0 == operation && row.1 == reason) {
+            Some(row) if now.saturating_duration_since(row.2) < RENEWAL_FAILURE_SAID_EVERY => {
+                row.3 += 1;
+                None
+            }
+            Some(row) => {
+                row.2 = now;
+                Some(std::mem::take(&mut row.3))
+            }
+            None => {
+                // The reasons are the sanitized few `ticket_failure_reason` keeps; a bound all the same.
+                if rows.len() < 64 {
+                    rows.push((operation.to_owned(), reason.to_owned(), now, 0));
+                }
+                Some(0)
+            }
+        }
+    }
+}
+
+/// How often one ticket renewal failure (operation and reason) is said again while it repeats.
+const RENEWAL_FAILURE_SAID_EVERY: Duration = Duration::from_secs(60);
 
 /// The longest wait between two register asks; the wait doubles from 1 s up to it.
 const REGISTER_WAIT_MAX: Duration = Duration::from_secs(60);
@@ -641,6 +695,11 @@ pub struct DialStages {
     pub noise: Duration,
     /// The service hello and its answer (the far machine's admission included).
     pub answer: Duration,
+    /// The circuit rides a relay later in its dial order than the first: the first (the
+    /// nearest placed relay, or the one that last carried the machine) refused or failed, as it
+    /// does while the far machine's registration there is down. A kept circuit opened so is
+    /// moved back once the first carries again (`hub_carrier_kept_fallback.rs`).
+    pub fell_back: bool,
 }
 
 /// Count a call that got its stream in `gauges.carrier.calls`: a port pipe (ssh, scp, a forwarded
@@ -800,6 +859,10 @@ pub struct HubCarrier {
     iroh: iroh_path::Iroh,
     /// The placed relays' round trips, and which is nearest (`hub_carrier_placed.rs`).
     nearest: Arc<placed::Nearest>,
+    /// Circuits refused at the join on each placed relay's slot (`hub_carrier_slot_faults.rs`).
+    slot_faults: Arc<slot_faults::SlotFaults>,
+    /// A take-over's make-before-break (`hub_carrier_handover.rs`).
+    handover: handover::Handover,
 }
 
 impl std::fmt::Debug for HubCarrier {
@@ -845,6 +908,8 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            slot_faults: Arc::default(),
+            handover: handover::Handover::default(),
         })
     }
 
@@ -888,12 +953,19 @@ impl HubCarrier {
             direct: direct::Direct::default(),
             iroh: iroh_path::Iroh::default(),
             nearest: Arc::default(),
+            slot_faults: Arc::default(),
+            handover: handover::Handover::default(),
         })
     }
 
     /// False once the machine's node key is no longer this carrier's. Checked under the key's
     /// lock, so it never sees a [`Self::rekey`] half done.
     pub fn key_current(&self) -> bool {
+        // Handing over: the lease went to the next daemon; this carrier serves on the Noise key
+        // alone until that daemon's registration replaces its own (`hub_carrier_handover.rs`).
+        if self.handover.on() {
+            return true;
+        }
         let identity = self.identity.read().unwrap_or_else(|e| e.into_inner());
         self.key_check.as_ref().is_none_or(|check| check(&identity.public_key()))
     }
@@ -945,6 +1017,18 @@ impl HubCarrier {
         let mut names: Vec<String> = known.get(daemon)?.iter().cloned().collect();
         names.sort();
         Some(names)
+    }
+
+    /// The machines (keys, standard base64) whose last Register ticket advertised `service`,
+    /// the freshest kept link first, then those with none, each group by key.
+    pub fn peers_serving(&self, service: &str) -> Vec<String> {
+        let mut keys: Vec<String> = {
+            let known = self.peer_services.read().unwrap_or_else(|e| e.into_inner());
+            known.iter().filter(|(_, s)| s.contains(service)).map(|(k, _)| k.clone()).collect()
+        };
+        keys.sort();
+        keys.sort_by_key(|k| self.link_age(k).unwrap_or(Duration::MAX));
+        keys
     }
 
     /// How long since anything came back on a live kept circuit to `daemon`, the freshest of its
@@ -1091,7 +1175,7 @@ impl Drop for HubServe {
 /// Where a peer finds its hub carrier: the daemon's one carrier, set once it starts (peers
 /// start before it, `hub/mod.rs` `build`), and whether one is expected at all.
 #[derive(Clone, Default)]
-pub struct HubCarrierSlot(Arc<std::sync::RwLock<Option<Arc<HubCarrier>>>>, bool);
+pub struct HubCarrierSlot(Arc<std::sync::RwLock<Option<Arc<HubCarrier>>>>, bool, bool);
 
 impl HubCarrierSlot {
     /// A slot for a daemon whose startup may run the carrier: one with the joined machine
@@ -1106,7 +1190,15 @@ impl HubCarrierSlot {
             .mesh_relay
             .as_ref()
             .is_some_and(|relay| relay.credential.as_deref() == Some("join"));
-        Self(Arc::default(), joined)
+        Self(Arc::default(), joined, config.hub_by_name)
+    }
+
+    /// `hubByName`: a saved peer whose config names no hub `daemonId` takes the hub path to
+    /// the machine the hub lists under the same name ([`HubCarrier::lent_machine`]), with its
+    /// configured `ssh://` URL kept as the fallback (docs/design/autocloud-hub.md, "Peer
+    /// entries"). Off by default until tested on the person's Mac and phone.
+    pub fn by_name(&self) -> bool {
+        self.2
     }
 
     /// Whether the carrier runs or this daemon's startup may start it.
@@ -1137,7 +1229,6 @@ impl HubCarrierSlot {
 pub(crate) struct Incoming {
     carrier: Arc<HubCarrier>,
     websocket: SocketAddr,
-    allowed: Arc<RwLock<HashSet<[u8; 32]>>>,
 }
 
 /// A connection to this machine's own cmux-tui session socket: a unix socket, or on Windows the
@@ -1271,9 +1362,9 @@ const LINK_HANDOFF_EVERY: Duration = Duration::from_secs(2);
 /// recorded for it, else the one by this process's environment. The transport's rule
 /// (`wireguard.rs`): there the link is the one key holder and acpmux takes no key lock.
 fn link_serves(home: &std::path::Path) -> bool {
-    let link_dir = crate::cli::mesh_node_key::recorded_link_dir(home)
-        .or_else(crate::wireguard::env_link_state_dir);
-    crate::cli::mesh_node_key::link_serves_node_key(link_dir.as_deref(), home)
+    let link_dir =
+        crate::mesh_node_key::recorded_link_dir(home).or_else(crate::wireguard::env_link_state_dir);
+    crate::mesh_node_key::link_serves_node_key(link_dir.as_deref(), home)
 }
 
 /// The key lock the carrier took itself, with no WireGuard transport running: held while the
@@ -1294,6 +1385,20 @@ impl KeyLease {
         use cmux_link::key_holder::{KeyHolder, KeyHolderError};
         let holder = match KeyHolder::acquire(home) {
             Ok(holder) => Arc::new(holder),
+            // A link that outlived its state directory holds it for nothing: stop that one
+            // process and take the lock (`hub_carrier_orphan_link.rs`).
+            Err(KeyHolderError::KeyHeld { pid: Some(pid) }) if orphan_link::reclaim(home, pid) => {
+                match KeyHolder::acquire(home) {
+                    Ok(holder) => Arc::new(holder),
+                    Err(e) => {
+                        tracing::warn!(
+                            "hub carrier off for this run: the node key lock stayed held after \
+                             its orphaned cmux link was stopped: {e}"
+                        );
+                        return None;
+                    }
+                }
+            }
             Err(KeyHolderError::KeyHeld { pid }) => {
                 tracing::warn!(
                     holder_pid = ?pid,
@@ -1355,7 +1460,7 @@ fn node_key(
     state_dir: &std::path::Path,
     held: Arc<cmux_link::key_holder::KeyHolder>,
 ) -> Result<(Arc<cmux_link::key_holder::KeyHolder>, zeroize::Zeroizing<[u8; 32]>), String> {
-    let (_, private) = crate::cli::mesh_node_key::load_or_create_held(state_dir, &held)
+    let (_, private) = crate::mesh_node_key::load_or_create_held(state_dir, &held)
         .map_err(|e| format!("no node key: {e:#}"))?;
     Ok((held, private))
 }
@@ -1363,7 +1468,7 @@ fn node_key(
 /// The node key where a cmux link serves it, read with no lock as a Noise static key (never
 /// created: the link adopted the key, so it exists; none means the carrier stays off).
 fn linked_node_key(state_dir: &std::path::Path) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-    crate::cli::mesh_node_key::read_noise_static(state_dir)
+    crate::mesh_node_key::read_noise_static(state_dir)
         .map_err(|e| format!("no node key to read beside the cmux link: {e:#}"))
 }
 
@@ -1447,7 +1552,7 @@ pub async fn start_configured(
     // A copy of another machine's home never serves (condition 3), whatever its credential.
     let copied_home = state_dir.to_path_buf();
     if tokio::task::spawn_blocking(move || {
-        crate::cli::cloud_join::copied_from_another_box_at(&copied_home)
+        crate::cloud_join::copied_from_another_box_at(&copied_home)
     })
     .await
     .unwrap_or(true)
@@ -1466,7 +1571,7 @@ pub async fn start_configured(
     let check: KeyCheck = Arc::new(move |public: &[u8; 32]| {
         let held =
             holder.as_ref().is_none_or(|holder| holder.upgrade().is_some()) || link_serves(&home);
-        held && crate::cli::mesh_node_key::public_key_at(&home).is_some_and(|now| now == *public)
+        held && crate::mesh_node_key::public_key_at(&home).is_some_and(|now| now == *public)
     });
     let carrier = HubCarrier::with_key_check(
         Arc::new(PlatformTickets { hub: client, shown: config.shown() }),
@@ -1603,10 +1708,55 @@ pub fn stop_kept(hub: &crate::hub::Hub) -> bool {
     carrier.is_some() || serving.is_some()
 }
 
+/// A take-over begins (`daemon/listener_handover.rs`): the carrier [`start_kept`] started keeps
+/// its relay registration and frees the key lock, the direct port and the iroh endpoint for the
+/// next daemon's carrier (`hub_carrier_handover.rs`). True when a carrier serves.
+pub fn begin_handover(hub: &crate::hub::Hub) -> bool {
+    use crate::no_panic::LockExt;
+    let Some(carrier) = hub.hub_carrier.get() else { return false };
+    let mut kept = hub.hub_carrier_serve.lock_or_recover();
+    let Some(serving) = kept.as_mut() else { return false };
+    carrier.handover.begin();
+    drop(serving.lease.take());
+    for task in [serving.direct.take(), serving.iroh.take()].into_iter().flatten() {
+        task.abort();
+    }
+    tracing::info!("hub carrier: handing over; serving on until the next daemon registers");
+    true
+}
+
+/// Whether the carrier hands over to the next daemon's ([`begin_handover`]).
+pub fn handing_over(hub: &crate::hub::Hub) -> bool {
+    hub.hub_carrier.get().is_some_and(|carrier| carrier.handover.on())
+}
+
+/// The end of a hand-over: waits, at most [`handover::HANDOVER_BOUND`], for the next daemon's
+/// registration to replace this carrier's, then stops it ([`stop_kept`]). True when it was
+/// replaced; false, at once, when no hand-over runs.
+pub async fn end_handover(hub: &crate::hub::Hub) -> bool {
+    let Some(carrier) = hub.hub_carrier.get().filter(|carrier| carrier.handover.on()) else {
+        return false;
+    };
+    let started = tokio::time::Instant::now();
+    let replaced = carrier.handover.ended_within(handover::HANDOVER_BOUND).await;
+    stop_kept(hub);
+    if replaced {
+        tracing::info!(
+            "hub carrier: the next daemon's registration replaced this one after {} ms",
+            started.elapsed().as_millis()
+        );
+    } else {
+        tracing::warn!("hub carrier: no next daemon registered within the bound; unregistering");
+    }
+    replaced
+}
+
 #[path = "hub_carrier_circuit.rs"]
 mod circuit;
 #[path = "hub_carrier_dial.rs"]
 mod dial;
+#[path = "hub_carrier_handover.rs"]
+pub(crate) mod handover;
 #[path = "hub_carrier_incoming.rs"]
 mod incoming;
 #[path = "hub_carrier_kept.rs"]
@@ -1692,6 +1842,9 @@ mod key_lock_tests;
 #[path = "hub_carrier_services_tests.rs"]
 mod services_tests;
 
+#[path = "hub_carrier_orphan_link.rs"]
+mod orphan_link;
+
 #[cfg(test)]
 #[path = "hub_carrier_peer_refresh_tests.rs"]
 mod peer_refresh_tests;
@@ -1707,3 +1860,17 @@ mod kept_hedge_tests;
 #[cfg(test)]
 #[path = "hub_carrier_kept_prune_tests.rs"]
 mod kept_prune_tests;
+
+#[path = "hub_carrier_kept_fallback.rs"]
+mod kept_fallback;
+
+#[path = "hub_carrier_slot_faults.rs"]
+mod slot_faults;
+
+#[cfg(test)]
+#[path = "hub_carrier_kept_fallback_tests.rs"]
+mod kept_fallback_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "hub_carrier_by_name_tests.rs"]
+mod by_name_tests;

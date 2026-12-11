@@ -152,3 +152,22 @@ fn ticket_renewal_log_keeps_the_operation_and_safe_reason() {
     assert!(!log.contains("secret-ticket"));
     assert!(!log.contains("Authorization"));
 }
+
+#[test]
+fn a_repeated_renewal_failure_is_said_once_a_minute_with_what_it_left_out() {
+    let mut said = RenewalFailures::default();
+    let start = Instant::now();
+    let why = "the hub answered 503 mesh.authority_unavailable";
+    assert_eq!(said.say("Connect", why, start), Some(0));
+    for n in 1..=242 {
+        assert_eq!(said.say("Connect", why, start + Duration::from_millis(n * 200)), None);
+    }
+    // Another operation or reason is its own line.
+    assert_eq!(said.say("Register", why, start), Some(0));
+    assert_eq!(said.say("Connect", "the hub: error sending request", start), Some(0));
+    let later = start + RENEWAL_FAILURE_SAID_EVERY;
+    assert_eq!(said.say("Connect", why, later), Some(242));
+    assert_eq!(said.say("Connect", why, later + Duration::from_secs(1)), None);
+    // A failure gone quiet starts over.
+    assert_eq!(said.say("Connect", why, later + RENEWAL_FAILURE_SAID_EVERY * 5), Some(0));
+}

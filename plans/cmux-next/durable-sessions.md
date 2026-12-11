@@ -189,7 +189,7 @@ replayed spool:
    their hosts got `Detach`.
 4. The new daemon adopts PTY hosts of any build (protocol negotiation); the new acpmux adopts agent
    hosts the same way and replays their spools.
-5. The UI reconnects: terminal views re-attach (one replay each), agent panes re-subscribe and page the
+5. The UI reconnects: terminal views re-attach and resume from their offsets, agent panes re-subscribe and page the
    event log from their last `seq`; a turn that ran through the update keeps streaming.
 6. Once the restart is done, the app records `daemon_build_adopted` (debug log + `debug.window_snapshot`
    field) so a tagged build can prove it.
@@ -201,9 +201,15 @@ by a `DemandTimer` deadline) before `server ensure`. An unknown build on either 
 daemon. `AgentPaneHost.findOrStart` reads `_acpmux/status`; it hands off a stale acpmux only when the
 status reports `agentHosts`, because without agent hosts the restart would end its agents.
 
-A daemon restart is ~seconds for normal state but data-dependent (journal replay; a 12 GB journal took
-~3 min, cloud-guest-upgrades.md); the app shows "Updating terminals…" over views during the restart and
-never times them out into "Process exited".
+A restart is a warm takeover (RFD 0082 path 4, `cmux-tui-core/src/server/takeover.rs`): `server
+restart` starts the new owner with `--take-over-from PID:GENERATION` beside the running one, which takes
+the fenced handoff, passes its listening socket over a side socket, forwards any connection it still
+accepts, and signals once it has released the session lease. The socket file never goes away, so views
+reconnect onto the same listener, wait there while the new owner opens the session, and resume from
+their offsets with no replay from row 0 and no "updating" overlay. An owner without
+`daemon-takeover-v1` (an older build) and `--force` keep the stop-then-ensure path, which restores the
+session from its journal (seconds, data-dependent; cloud-guest-upgrades.md); views never time out into
+"Process exited" during it.
 
 ## 4. PTY hosts: same adopt contract
 

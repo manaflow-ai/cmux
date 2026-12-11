@@ -186,6 +186,12 @@ pub struct SessionSummary {
     #[serde(default)]
     #[schemars(default)]
     pub created_by: Option<crate::store::CreatedBy>,
+    /// A one-shot session purged when the connection that made it closes (`acpmux run
+    /// --ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client
+    /// never draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(default)]
+    pub ephemeral: bool,
     /// The pull request URLs its `gh pr create` calls printed, oldest first;
     /// absent from a peer on an older acpmux.
     #[serde(default)]

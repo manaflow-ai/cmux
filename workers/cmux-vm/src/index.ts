@@ -3,6 +3,7 @@
  * Redacted immediately; they are never logged or returned.
  */
 import { Effect, Layer, Redacted } from "effect";
+import { setCloudCreatorRule } from "./domain/principal.ts";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
@@ -21,6 +22,7 @@ import { parseEnvironment, parseTenantList, parseVmQuotas, tenantPolicyLayer, wi
 import { parseHttpsProxyOrigins } from "./network-origin.ts";
 import { entitlementsFromPolicyLayer } from "./proofs/tenant-may-create.ts";
 import { upstreamLayer } from "./upstream/live.ts";
+import { parseCustomerNetwork } from "./upstream/live-create.ts";
 import { vmImagesLayer } from "./upstream/live-images.ts";
 import { sqlSnapshotStoreLayer } from "./db/snapshots.ts";
 import { sqlApiKeyAdminStoreLayer } from "./db/api-keys.ts";
@@ -37,6 +39,8 @@ import { sweepOrphanTunnels, sweepOrphanVms } from "./upstream/orphan-sweep.ts";
 import { addressCensus, censusLogLines, parseDefaultNetworkAddresses } from "./upstream/address-census.ts";
 import { parseAddressReserve } from "./limits/address-reserve.ts";
 import { sweepIdleVms } from "./upstream/idle-sweep.ts";
+import { parseAddressRelease, releasePausedAddresses } from "./upstream/address-release.ts";
+import { clearNetworkHeld, memberNetworks } from "./db/address-release.ts";
 import { cronPlan } from "./cron-plan.ts";
 import type { DeferringHandler } from "./after-response.ts";
 
@@ -60,6 +64,8 @@ export interface Env {
   readonly PAUSED_REPLICAS: DurableObjectNamespace<PausedReplicaObject>;
   /** local, preview, staging or production; anything else counts as production. */
   readonly ENVIRONMENT?: string;
+  /** "off" restores the team-wide rule for Cloud machines (domain/principal.ts reachesCloudResource); unset keeps the creator rule. */
+  readonly CMUX_VM_CLOUD_CREATOR_RULE?: string;
   /** Production tenants (Stack team ids) treated as dev/test: comma or space separated. */
   readonly DEV_TEST_TENANT_IDS?: string;
   /** The manaflow-team flag (cx-b4h.16): Stack team ids entitled without billing; comma or space separated. */
@@ -94,6 +100,12 @@ export interface Env {
   readonly CMUX_VM_TEAM_KEYS?: string;
   /** Provider creates in flight per environment; the rest queue (src/limits/create-admission.ts). Default 3 (measured); "none" turns the queue off. */
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
+  /** "adaptive": the create limit is learned between PROVIDER_CREATE_FLOOR and PROVIDER_CREATE_CEILING, starting at PROVIDER_CREATE_CONCURRENCY (limits/create-admission.ts AdaptiveSettings). Unset or "fixed": the fixed cap. */
+  readonly PROVIDER_CREATE_ADMISSION?: string;
+  /** Adaptive only: the limit's floor (default 3), its ceiling (default 24) and how many creates past their soft deadline stop counting (default twice the ceiling). */
+  readonly PROVIDER_CREATE_FLOOR?: string;
+  readonly PROVIDER_CREATE_CEILING?: string;
+  readonly PROVIDER_CREATE_SLOW_LANE?: string;
   /** Slots for a person's start beside the create slots (limits/create-admission.ts startSlots); unset or 0 is off. */
   readonly PROVIDER_START_SLOTS?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
@@ -102,13 +114,18 @@ export interface Env {
   readonly PROVIDER_DEFAULT_NETWORK_ADDRESSES?: string;
   /** The share (0..0.9) of that default network kept for customers: ours and spares may not take it (src/limits/address-reserve.ts). Default 0.2; "0" turns it off. */
   readonly CUSTOMER_ADDRESS_RESERVE?: string;
+  /** RFD 0250: a provider network id (a /20 made ahead) every customer create joins; mesh creates keep their mesh's. Unset: off. */
+  readonly CMUX_VM_CUSTOMER_NETWORK?: string;
   /** "1": MANAFLOW_TEAM_TENANT_IDS tenants' creates and starts queue as background, keeping the provider create queue's last slot for customers (limits/create-admission.ts). Unset: off. */
   readonly INTERNAL_CREATES_BACKGROUND?: string;
   /** Staging only: the database fault switch, off unless set (src/db/fault.ts). Every other environment ignores it. */
   readonly CMUX_VM_DB_FAULT?: string;
+  /** RFD 0250 paused-VM address release (src/upstream/address-release.ts): unset or "off" is off; "reattach" re-attaches only; minutes (>= 5) also releases mesh VMs paused that long. */
+  readonly CMUX_VM_ADDRESS_RELEASE?: string;
 }
 
 const liveServices = (env: Env) => {
+  setCloudCreatorRule(env.CMUX_VM_CLOUD_CREATOR_RULE !== "off");
   const sql = withDbFault(
     hyperdriveSqlLayer(env.HYPERDRIVE.connectionString),
     parseDbFault(env.CMUX_VM_DB_FAULT, parseEnvironment(env.ENVIRONMENT)),
@@ -136,7 +153,7 @@ const liveServices = (env: Env) => {
     entitlementsFromPolicyLayer.pipe(Layer.provide(policy)),
     durableObjectLimitsLayer(env.TENANT_LIMITS),
     durableObjectReplicaLayer(env.PAUSED_REPLICAS),
-    upstreamLayer({ baseUrl: env.UPSTREAM_API_URL, apiKey: env.UPSTREAM_API_KEY, environment: parseEnvironment(env.ENVIRONMENT), ...createAdmissionOf(env) }),
+    upstreamLayer({ baseUrl: env.UPSTREAM_API_URL, apiKey: env.UPSTREAM_API_KEY, environment: parseEnvironment(env.ENVIRONMENT), ...createAdmissionOf(env), ...customerNetworkOf(env) }),
     // The shared positive membership cache (mesh M4) lives in Postgres, so the webhook revokes it for every isolate.
     Layer.provideMerge(
       stackLayers({
@@ -156,13 +173,22 @@ const liveServices = (env: Env) => {
   );
 };
 
+const createAdmissionSettingsOf = (env: Env) =>
+  parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS, env.PROVIDER_CREATE_ADMISSION, env.PROVIDER_CREATE_FLOOR, env.PROVIDER_CREATE_CEILING, env.PROVIDER_CREATE_SLOW_LANE);
+
 /** The environment's one provider create queue (limits/create-admission.ts), unless PROVIDER_CREATE_CONCURRENCY is "none". */
 const createAdmissionOf = (env: Env) => {
-  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS);
+  const settings = createAdmissionSettingsOf(env);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
   return { createAdmission: durableObjectCreateAdmission(() => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME)), settings, reserve) };
+};
+
+/** RFD 0250: customer creates join CMUX_VM_CUSTOMER_NETWORK; MANAFLOW_TEAM_TENANT_IDS tenants' do not. Unset: off. */
+const customerNetworkOf = (env: Env) => {
+  const id = parseCustomerNetwork(env.CMUX_VM_CUSTOMER_NETWORK);
+  return id === null ? {} : { customerNetwork: { id, internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)) } };
 };
 
 /** The provider snapshot and terminal clients (slice S3a). */
@@ -180,6 +206,7 @@ const meshServices = (env: Env) =>
       tenantIds: parseTenantList(env.CMUX_VM_MESH_TENANT_IDS),
       serviceIds: parseTenantList(env.CMUX_VM_MESH_SERVICE_IDS),
       budgets: { receiverPolicyLeaseMs: parseReceiverPolicyLease(env.CMUX_VM_RECEIVER_POLICY_LEASE_MS) },
+      reattachAddresses: parseAddressRelease(env.CMUX_VM_ADDRESS_RELEASE).reattach,
     }),
   );
 
@@ -209,7 +236,8 @@ const unconfigured: Served = { handler: notConfigured, reap: () => Promise.resol
  */
 const runOrphanSweep = async (env: Env) => {
   const plan = cronPlan(env.ENVIRONMENT);
-  if (!plan.sweepVms && !plan.sweepTunnels && !plan.sweepIdleVms) return;
+  const addressMode = parseAddressRelease(env.CMUX_VM_ADDRESS_RELEASE);
+  if (!plan.sweepVms && !plan.sweepTunnels && !plan.sweepIdleVms && !(plan.addressRelease && addressMode.reattach)) return;
   const config = { baseUrl: env.UPSTREAM_API_URL, apiKey: Redacted.make(env.UPSTREAM_API_KEY), environment: parseEnvironment(env.ENVIRONMENT) };
   const tunnels = !plan.sweepTunnels
     ? Promise.resolve()
@@ -242,6 +270,25 @@ const runOrphanSweep = async (env: Env) => {
       },
       () => console.error(JSON.stringify({ event: "cmux_vm_idle_sweep_failed" })),
     );
+  // RFD 0250: long-paused mesh VMs give their private-network address back; running ones that lost it get it back.
+  const addresses = !plan.addressRelease || !addressMode.reattach
+    ? Promise.resolve()
+    : Effect.runPromise(
+      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks,
+        beforeRelease: (vm) => clearNetworkHeld(vm.tenant, vm.cmuxId), dryRun: false })).pipe(
+        Effect.provide(hyperdriveSqlLayer(env.HYPERDRIVE.connectionString)),
+      ),
+    ).then(
+      (report) => {
+        if (report.candidates.length > 0 || report.healed.length > 0 || report.failed.length > 0 || !report.complete) {
+          console.log(JSON.stringify({
+            event: "cmux_vm_address_release", listed: report.listed, complete: report.complete, candidates: report.candidates.length,
+            released: report.released.length, kept: report.kept.length, healed: report.healed.length, failed: report.failed.length,
+          }));
+        }
+      },
+      () => console.error(JSON.stringify({ event: "cmux_vm_address_release_failed" })),
+    );
   try {
     if (!plan.sweepVms) return;
     const report = await Effect.runPromise(
@@ -258,6 +305,7 @@ const runOrphanSweep = async (env: Env) => {
   } finally {
     await tunnels;
     await idle;
+    await addresses;
   }
 };
 
@@ -345,7 +393,7 @@ const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
   const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
   return handleCreateQueueRead(request, {
     serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
-    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS),
+    settings: createAdmissionSettingsOf(env),
     read: () => queue().readCreateQueue(),
     addresses: () => queue().addressCensus(),
     now: () => Date.now(),

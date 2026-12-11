@@ -66,3 +66,21 @@ fn what_reaches_the_person_is_bounded_and_bad_lines_are_ignored() {
     assert_eq!(row["label"].as_str().unwrap().chars().count(), 80);
     assert!(row["app"].get("pid").is_none(), "a zero pid is no process");
 }
+
+#[test]
+fn prune_with_and_next_expiry_ms_drop_idle_sessions_without_new_events() {
+    let mut table = ActivityTable::default();
+    assert!(table.is_empty());
+    assert_eq!(table.next_expiry_ms(1_000, 500), None);
+    assert!(table.take_with(&json!({"session": "a", "label": "x", "at_ms": 1_000}), 1_000, 500));
+    assert!(table.take_with(&json!({"session": "b", "label": "x", "at_ms": 1_200}), 1_200, 500));
+    assert_eq!(table.next_expiry_ms(1_200, 500), Some(300));
+    assert!(!table.prune_with(1_500, 500), "exact boundary is still kept");
+    assert!(table.prune_with(1_501, 500), "session a expired");
+    assert_eq!(table.rows().as_array().unwrap().len(), 1);
+    assert_eq!(table.rows()[0]["session"], "b");
+    assert_eq!(table.next_expiry_ms(1_501, 500), Some(199));
+    assert!(table.prune_with(1_701, 500), "session b expired");
+    assert!(table.is_empty());
+    assert_eq!(table.next_expiry_ms(1_701, 500), None);
+}

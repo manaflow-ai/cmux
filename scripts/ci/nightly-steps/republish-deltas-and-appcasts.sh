@@ -9,7 +9,7 @@ set -euo pipefail
 # path; the live feed check below is the order check there.
 if [ "${TRACK:-}" != nightly-next ]; then
   tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$CHANNEL_RELEASE_TAG" --jq '.object.type + " " + .object.sha')"
-  read -r tag_type current_sha <<< "$tag_object"
+  read -r tag_type current_sha < <(printf '%s\n' "$tag_object")
   if [ "$tag_type" = tag ]; then
     current_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$current_sha" --jq .object.sha)"
   fi

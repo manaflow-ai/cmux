@@ -205,7 +205,7 @@ def read_admission(github: Any, label: str | Sequence[str], runs: int = RECENT_R
 def dedicated_builder(runner: Mapping[str, Any]) -> bool:
     """A glaeda runner.dedicated runner: it registers with exactly its declared labels, so no `self-hosted`.
 
-    A pool runner that also carries the dedicated label (cmux15's trusted runners did until
+    A pool runner that also carries the dedicated label (the signer Mac's trusted runners did until
     2026-10-27, from runner.trustedNextNightly) applies the pool's capacity units and attempt-1
     rule, so an idle one is not the builder: run 40593692340 was refused there at "Set up runner"
     on attempts 1 and 2."""
@@ -361,7 +361,7 @@ def blacksmith_route(variable: str, snapshot: Mapping[str, Any] | None, now: dt.
 # The all-nightly reservation (vars.CI_NIGHTLY_ONLY_RUNNER) and its warm app builder: one runner per dedicated Mac
 # also carries the builder label, so build-nightly-app lands on the runner whose workspace and caches it last left
 # warm. Any of the plain label's ten runners is cold the first time it builds: run 41340244486 on
-# cmux7s-mac-mini-glaeda-nightly-only-3 took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
+# a dedicated nightly Mac's nightly-only-3 runner took 452 s to check out (14 s warm) and 282 s for Swift packages (1 s warm).
 NIGHTLY_ONLY_LABEL = "glaeda-nightly-only-m4pro"
 NIGHTLY_ONLY_BUILDER_LABEL = "glaeda-nightly-only-m4pro-builder"
 # The xl Mac Studio's own warm builders (two runners), asked for ahead of the M4 Pro pair's builders while
@@ -440,11 +440,12 @@ def main(env: Mapping[str, str] = os.environ,
     repo = env.get("GITHUB_REPOSITORY", "")
     attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip()
     labels = (env.get("OWNED_LABELS") or "").split()
+    xcode_probe = env.get("VERIFY_XCODE_27_2") == "true"
     # A separately enrolled all-nightly mini is an explicit reservation, not an
     # idle-capacity guess. Its first-attempt route survives routing-App quota
     # failures and a busy preceding nightly job. Retries keep the existing picker.
     nightly_only = (env.get("NIGHTLY_ONLY_LABEL") or "").strip()
-    if (not argv and repo == "manaflow-ai/cmux" and attempt == "1"
+    if (not xcode_probe and not argv and repo == "manaflow-ai/cmux" and attempt == "1"
             and env.get("GITHUB_REF") == "refs/heads/nightly-next"
             and env.get("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}
             and nightly_only == NIGHTLY_ONLY_LABEL):
@@ -491,10 +492,23 @@ def main(env: Mapping[str, str] = os.environ,
         try:
             if read_runners is not None:
                 return read_runners(route_token, repo)
-            return pool.GitHub(route_token, repo).runners(use_state=not has_waited)
+            return pool.GitHub(route_token, repo).runners(use_state=not (has_waited or xcode_probe))
         except Exception as error:  # noqa: BLE001 - never fail the job; the next pool takes it
             print(f"::warning title=nightly build runner::could not list owned runners ({str(error)[:200]})")
             return None
+
+    if xcode_probe:
+        if (repo, event, ref, attempt) != ("manaflow-ai/cmux", "workflow_dispatch", "refs/heads/nightly-next", "1"):
+            print("::error::Xcode verification requires attempt 1 of a NIGHTLY NEXT build-only dispatch")
+            return 1
+        versioned = [label for label in labels if label.endswith("-xcode-27.2")]
+        runners = within(BUILDER_READ_SECONDS, read) if versioned else None
+        owned, why = owned_route(versioned, runners)
+        if not owned:
+            print(f"::error::No idle Xcode 27.2 Nightly build runner: {why}")
+            return 1
+        write_output(env, {"owned": owned, "attempt": attempt}, [f"Xcode 27.2 verification: {owned} ({why})"])
+        return 0
 
     # Before the busy wait: a builder that is refusing jobs is skipped at once, not waited on.
     # The trusted pair names the same Mac (trusted_route()), so its runner label's jobs are its admissions too.

@@ -423,6 +423,13 @@ fn costs(bytes: u64) -> Costs {
         let stalled_seen = stalled_seen.len() as u64;
         drop((stalled_tx, stalled_rx));
         drop(session);
+        // The daemon's shutdown (`shutdown.rs`): the journal's last checkpoint, then the seal. A
+        // bare drop is a kill: the store then checkpoints only on its 30 s timer, so the second
+        // restart below replayed the streamed deltas' journal or not by how long the stream ran,
+        // not by the history (chat-x0.1-cpu, run 46557553719: small 24.5 MB, god 37.5 MB, and
+        // god 23.1 MB on run 46536891430), as `fill` ends its home.
+        hub.flush();
+        hub.seal();
         drop(hub);
         Costs {
             log_mb,
@@ -537,11 +544,14 @@ fn god_chat_alone() {
         !god.again_read.is_nan() && !small.again_read.is_nan(),
         "the store opened for the second restart"
     );
-    flat("restart bytes read", small.again_read, god.again_read, 1024.0 * 1024.0);
+    // Judged on the start's whole read, foreground and background together: where one background
+    // reader's bytes fall against the foreground's end is the scheduler's (the lab's cpu cell,
+    // run 47000246352: small read 6.6 MB in the foreground and god 11.4 MB, ratio 1.72, where an
+    // idle runner read 13.0 MB and 11.4 MB, 0.88; god's total was 23.4 MB either way).
     flat(
-        "restart background bytes read",
-        small.again_after_read,
-        god.again_after_read,
+        "restart bytes read",
+        small.again_read + small.again_after_read,
+        god.again_read + god.again_after_read,
         1024.0 * 1024.0,
     );
     // A first start (no restore point yet, no scan ever made a copy) reads each filled segment's

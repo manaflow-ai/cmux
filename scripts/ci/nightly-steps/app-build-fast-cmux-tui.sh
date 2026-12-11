@@ -1,16 +1,41 @@
 #!/usr/bin/env bash
-# nightly.yml build-nightly-app: "Build fast arm64 cmux-tui client". Moved out of the workflow to keep nightly.yml under
+# nightly.yml build-nightly-app: "Start building fast arm64 cmux-tui client". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
+
+state="$RUNNER_TEMP/nightly-helper-builds"
+case "${1:-build}" in
+  start)
+    # The fast TUI build can use the idle cores while Swift, package setup and web bundles run.
+    exec python3 scripts/ci/background_build.py start --state "$state" fast-cmux-tui -- \
+      bash "$0" build
+    ;;
+  join)
+    python3 scripts/ci/background_build.py join --state "$state" fast-cmux-tui
+    exit 0
+    ;;
+  build)
+    ;;
+  *)
+    echo "usage: $0 [start|join|build]" >&2
+    exit 2
+    ;;
+esac
+
 cd cmux-tui
 unset CMUX_GHOSTTY_SRC
 CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"
 CMUX_TUI_GHOSTTY_COMMIT="$(git -C ../ghostty-next rev-parse HEAD)"
 export CMUX_TUI_BUILD_COMMIT CMUX_TUI_GHOSTTY_COMMIT
-cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target aarch64-apple-darwin
+# The build profile the tree's shipped legs use off main (scripts/cmux-next/cmux-tui-build-profiles.json
+# shipped.release_profile; scripts/ci/cmux-tui-release-profile.sh says what it adds to each build).
+source ../scripts/ci/cmux-tui-release-profile.sh \
+  "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["shipped"]["release_profile"])' ../scripts/cmux-next/cmux-tui-build-profiles.json)"
+profile_argv=(${CMUX_TUI_RELEASE_PROFILE_ARGV[@]+"${CMUX_TUI_RELEASE_PROFILE_ARGV[@]}"})
+cargo build -p cmux-tui --bin cmux-tui --bin cmux-tui-host --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
 # The terminal holder, installed beside cmux-tui (its own invocation: std and libc only).
-cargo build -p cmux-holder --bin cmux-holder --release --locked --target aarch64-apple-darwin
-cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-darwin \
+cargo build -p cmux-holder --bin cmux-holder --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"}
+cargo build -p acpmux --bin acpmux --release --locked --target aarch64-apple-darwin ${profile_argv[@]+"${profile_argv[@]}"} \
   $(../scripts/ci/acpmux-build-features.sh crates/acpmux/Cargo.toml aarch64-apple-darwin)
 # The agent screen-detection plugin (its own Cargo workspace), which
 # install-cmux-tui-client.sh installs beside cmux-tui as

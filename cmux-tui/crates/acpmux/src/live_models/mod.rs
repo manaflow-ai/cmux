@@ -9,7 +9,9 @@
 //!   adapter, which reports bare ids without efforts or speed tiers.
 //!
 //! Each probe is one short-lived child, killed as soon as the list arrives,
-//! under its own deadline ([`PROBE_TIMEOUT`]). The hub runs every probe at
+//! under its own deadline ([`PROBE_TIMEOUT`]), which this daemon keeps. The
+//! child runs in a process group of its own that dies with this daemon
+//! however the daemon ends ([`Probe`]). The hub runs every probe at
 //! once beside the ACP probes (`hub/live_models.rs`). The last good list per
 //! harness is kept under `$ACPMUX_HOME/live-models/` ([`Cache`]), keyed by the
 //! program's real path, size and modification time, so a restarted daemon
@@ -25,6 +27,7 @@
 pub mod claude;
 pub mod codex;
 
+use crate::harness_health::agent_files::AuthFingerprint;
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -124,10 +127,21 @@ pub async fn codex_rate_limits(
 }
 
 /// A probe child: line-oriented JSON on stdin and stdout, stderr dropped.
+///
+/// Unix: the child and whatever it starts run in a process group of their own
+/// (`cmux_process::ChildGroup`). Its watchdog kills the group when this daemon
+/// ends by any path: its `process::exit` after "stopped", a panic, a crash or
+/// SIGKILL, none of which drops the probe, so `kill_on_drop` never fires. Its
+/// deadline lives in this daemon (`probe_as`), so nothing else ended an orphan:
+/// on 2026-12-01 a daemon in a restart loop left ~97 `claude` probes (~12 GB)
+/// running. The kill takes the whole group too: a wrapper's `claude` (a
+/// launcher that runs it as a child) outlived a kill of the direct child.
 pub(crate) struct Probe {
     child: Child,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
+    #[cfg(unix)]
+    group: cmux_process::ChildGroup,
 }
 
 impl Probe {
@@ -191,10 +205,21 @@ impl Probe {
             |e| anyhow!(e),
         )
         .await?;
+        // Its watchdog starts first, so the child never runs without one.
+        #[cfg(unix)]
+        let group = cmux_process::ChildGroup::new().context("a process group for the probe")?;
+        #[cfg(unix)]
+        cmd.process_group(group.id());
         let mut child = cmd.spawn().with_context(|| format!("cannot start {program}"))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("{program} has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("{program} has no stdout"))?;
-        Ok(Self { child, stdin, lines: BufReader::new(stdout).lines() })
+        Ok(Self {
+            child,
+            stdin,
+            lines: BufReader::new(stdout).lines(),
+            #[cfg(unix)]
+            group,
+        })
     }
 
     /// Writes one JSON line.
@@ -216,7 +241,11 @@ impl Probe {
         }
     }
 
+    /// Ends the child and, on Unix, every process left in its group; the drop
+    /// reaps the group's watchdog.
     async fn kill(mut self) {
+        #[cfg(unix)]
+        let _ = self.group.signal(libc::SIGKILL);
         let _ = self.child.kill().await;
     }
 }
@@ -228,7 +257,7 @@ pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The program's identity for the cache: its real path, size and
 /// modification time. Unset when the program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CacheKey {
     pub program: PathBuf,
     pub len: u64,
@@ -257,7 +286,14 @@ impl CacheKey {
 struct CacheFile<M> {
     key: CacheKey,
     models: M,
+    /// The list's format ([`CACHE_FORMAT`]); an older file is probed again.
+    #[serde(default)]
+    format: u32,
 }
+
+/// The live list format: 1 marks Claude Code's default model (`is_default`), which a
+/// list cached before it does not, so that list is probed again.
+const CACHE_FORMAT: u32 = 1;
 
 /// The last good live list per harness, one file each.
 pub struct Cache {
@@ -308,7 +344,10 @@ impl Cache {
         let file: CacheFile<Vec<LiveModel>> =
             serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
         let current = CacheKey::of(program.unwrap_or(&file.key.program))?;
-        (current == file.key && !file.models.is_empty()).then_some((file.models, current))
+        // An older list that marks no default (Claude Code's, before CACHE_FORMAT 1) is
+        // probed again; Codex lists always marked theirs.
+        let marked = file.format >= CACHE_FORMAT || file.models.iter().any(|m| m.is_default);
+        (current == file.key && marked && !file.models.is_empty()).then_some((file.models, current))
     }
 
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
@@ -325,7 +364,8 @@ impl Cache {
         crate::home_fs::create_dir_all(&self.dir, 0o777)?;
         let path = self.path(harness);
         let tmp = path.with_extension("json.tmp");
-        let body = serde_json::to_vec(&CacheFile { key: key.clone(), models })?;
+        let body =
+            serde_json::to_vec(&CacheFile { key: key.clone(), models, format: CACHE_FORMAT })?;
         crate::home_fs::write_synced(&tmp, &body)?;
         crate::home_fs::rename(&tmp, &path)
     }
@@ -341,7 +381,7 @@ fn cache_path(dir: &Path, harness: &str) -> PathBuf {
 }
 
 /// A cached ACP list's file: the profile it was probed under, its `(id, name)` pairs,
-/// its reasoning effort levels (when any), and the binary identity it was probed from.
+/// its reasoning effort levels (when any), and the binary and sign-in fingerprints.
 #[derive(Serialize, Deserialize)]
 struct AcpCacheFile {
     profile: String,
@@ -350,15 +390,28 @@ struct AcpCacheFile {
     efforts: std::collections::HashMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     binary: Option<CacheKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth: Option<AuthFingerprint>,
+    // Older files never recorded the source. A fresh model option can upgrade them.
+    #[serde(default)]
+    from_model_option: bool,
 }
 
 /// One loaded entry from [`AcpCache`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpCachedEntry {
     pub profile: String,
+    pub list: AcpModelList,
+}
+
+/// A list from an ACP answer, kept together with its reasoning levels and source.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpModelList {
     pub models: Vec<(String, String)>,
     pub efforts: std::collections::HashMap<String, Vec<String>>,
     pub binary: Option<CacheKey>,
+    pub(crate) auth: Option<AuthFingerprint>,
+    pub from_model_option: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -422,9 +475,13 @@ impl AcpCache {
                 harness.to_owned(),
                 AcpCachedEntry {
                     profile: file.profile,
-                    models,
-                    efforts: file.efforts,
-                    binary: file.binary,
+                    list: AcpModelList {
+                        models,
+                        efforts: file.efforts,
+                        binary: file.binary,
+                        auth: file.auth,
+                        from_model_option: file.from_model_option,
+                    },
                 },
             );
         }
@@ -443,14 +500,12 @@ impl AcpCache {
             harness,
             &AcpCachedEntry {
                 profile: profile_key.to_owned(),
-                models: models.to_vec(),
-                efforts: std::collections::HashMap::new(),
-                binary: None,
+                list: AcpModelList { models: models.to_vec(), ..Default::default() },
             },
         )
     }
 
-    /// Keeps `entry` for `harness` (models, efforts, and binary identity; write to a temporary
+    /// Keeps `entry` for `harness` (models, efforts, and fingerprints; write to a temporary
     /// file, then rename).
     pub fn store_entry(&self, harness: &str, entry: &AcpCachedEntry) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
@@ -462,12 +517,15 @@ impl AcpCache {
         let file = AcpCacheFile {
             profile: entry.profile.clone(),
             models: entry
+                .list
                 .models
                 .iter()
                 .map(|(id, name)| AcpModel { id: id.clone(), name: name.clone() })
                 .collect(),
-            efforts: entry.efforts.clone(),
-            binary: entry.binary.clone(),
+            efforts: entry.list.efforts.clone(),
+            binary: entry.list.binary.clone(),
+            auth: entry.list.auth.clone(),
+            from_model_option: entry.list.from_model_option,
         };
         crate::home_fs::write_synced(&tmp, &serde_json::to_vec(&file)?)?;
         crate::home_fs::rename(&tmp, &path)
@@ -502,6 +560,14 @@ pub fn overlay(models: &mut [Value], live: &[LiveModel]) {
         {
             entry["serviceTiers"] = json!(model.service_tiers);
         }
+    }
+    // Claude Code's own "default" choice names the release it runs, so a picker
+    // can show that release ("Opus 5.5") where it would say "Default".
+    if let Some(default) = live.iter().find(|m| m.is_default)
+        && let Some(choice) = models.iter_mut().find(|m| m["id"] == "default")
+        && choice.get("resolvedModel").and_then(Value::as_str).is_none_or(str::is_empty)
+    {
+        choice["resolvedModel"] = json!(default.id);
     }
     if let Some(default) = live.iter().find(|m| m.is_default)
         && let Some(at) = models.iter().position(|m| m["id"] == default.id.as_str())

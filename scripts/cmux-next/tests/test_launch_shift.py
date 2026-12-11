@@ -179,6 +179,15 @@ class PerceivedTests(unittest.TestCase):
         self.assertGreater(w["shift_score"], 0)
         self.assertEqual(w["settled_match_ms"], round(900 + 2 * 16.7))
 
+    def test_a_view_moving_in_from_off_the_window_appears_it_does_not_shift(self):
+        n = 40
+        rec = recording([PAGE] * n, window=[[80, 220, 1100, 700]] * n)
+        rec["movedRects"] = [[] for _ in range(n)]
+        rec["movedRects"][29] = [{"name": "CEFHostView", "from": [-99684, -99996, 780, 696], "to": [316, 4, 780, 696]}]
+        self.assertEqual(ls.window(rec)["shift_score"], 0)
+        rec["movedRects"][29] = [{"name": "CEFHostView", "from": [216, 4, 780, 696], "to": [316, 4, 780, 696]}]
+        self.assertGreater(ls.window(rec)["shift_score"], 0)
+
     def test_an_older_recording_approximates_the_score(self):
         w = ls.window(recording([PAGE] * 10, moved=[0, 1, 0, 1, 0, 0, 0, 0, 0, 0]))
         self.assertTrue(w["shift_score_approx"])

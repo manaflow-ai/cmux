@@ -33,6 +33,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 COVERS = ROOT / "scripts/ci/nightly_fallback_covers.py"
 CHECK = ROOT / "scripts/cmux-next/check-daemon-capabilities.sh"
 NEEDS = ROOT / "scripts/cmux-next/daemon_capability_needs.py"
@@ -71,6 +75,16 @@ def write(root: Path, rel: str, text: str, mode: int | None = None) -> Path:
 def capabilities_json(optional: list[str]) -> str:
     return json.dumps({"comment": "", "required": ["identify-v1"], "optional": optional,
                        "unservedByBundledDaemon": []}) + "\n"
+
+
+# A stand-in for scripts/ci/app_client_contract.py: `serves` exits STUB_CONTRACT_RC (1: the client lacks a subcommand
+# this app spawns), `digest` prints one, and each call is recorded in CONTRACT_RECORD.
+CONTRACT_STUB = r"""import os, sys
+open(os.environ.get("CONTRACT_RECORD") or os.devnull, "a").write("contract " + " ".join(sys.argv[1:]) + "\n")
+if sys.argv[1] == "digest":
+    print("d" * 64)
+sys.exit(int(os.environ.get("STUB_CONTRACT_RC") or 0) if sys.argv[1] == "serves" else 0)
+"""
 
 
 class AgreeOnCapabilityChange(unittest.TestCase):
@@ -203,6 +217,8 @@ class RefusedFallbackSkips(unittest.TestCase):
                 'prev="$a"; done\necho "install $(cat "$INSTALLED")" >> "$RECORD"\n',
             "scripts/strip-release-bundle.sh": "#!/bin/sh\n",
             "scripts/cmux-next/write-cmux-tui-version.sh": "#!/bin/sh\n",
+            # The contract check passes here: this file is about the capability predicate.
+            "scripts/ci/app_client_contract.py": CONTRACT_STUB,
             # The bundle's static check: refuses the BAD tree's client.
             "scripts/cmux-next/check-daemon-capabilities.sh":
                 '#!/usr/bin/env bash\n[ "$(cat "$INSTALLED")" != "$BAD_COMMIT" ] || '
@@ -230,7 +246,7 @@ class RefusedFallbackSkips(unittest.TestCase):
             write(repo, rel, body, 0o755)
         self.repo = repo
         (self.tmp / "runner").mkdir()
-        self.env = {
+        self.env = git_fixture_env.fixture_env({
             "PATH": os.environ["PATH"], "HOME": str(self.tmp), "RECORD": str(self.record),
             "INSTALLED": str(self.tmp / "installed"), "COUNT": str(self.tmp / "count"),
             "BAD_COMMIT": BAD_COMMIT, "TIP_COMMIT": TIP_COMMIT,
@@ -239,7 +255,10 @@ class RefusedFallbackSkips(unittest.TestCase):
             "CMUX_TUI_CLIENT_COMMIT": TIP_COMMIT, "CMUX_TUI_CLIENT_KEY": TIP_KEY,
             "CMUX_TUI_CLIENT_CACHE": str(self.tmp / "cache"), "TREE_PENDING": "true",
             "TREE_CANDIDATES": TIP_COMMIT, "TREE_FALLBACK": f"{BAD_COMMIT} {BAD_KEY}",
-        }
+            # These cases test the fallback chain under the in-run tree (RFD 0021), which builds the tip's
+            # client set when its tree is not published; off here, as when that build fails.
+            "CMUX_TUI_TREE_IN_RUN": "off",
+        })
         self.next_out = f"commit={NEXT_COMMIT}\\nkey={NEXT_KEY}\\nsource_commit={TIP_COMMIT}\\ntree_from={'1' * 40} 9 1\\n"
 
     def run_step(self, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str], str]:

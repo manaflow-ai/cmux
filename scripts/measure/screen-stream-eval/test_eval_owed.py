@@ -93,7 +93,7 @@ class OwedTests(unittest.TestCase):
         script = (HERE.parent / "screen-stream-eval.sh").read_text()
         tail = script[script.rindex("finish\n"):]
         self.assertLess(tail.index("owed\n"), tail.index("exit 6"))
-        self.assertIn('sed -n \'s/^owes-//p\' <<<"$caps" >"$dir/owes"', script)
+        self.assertIn('sed -n \'s/^owes-//p\' < <(printf \'%s\\n\' "$caps") >"$dir/owes"', script)
         self.assertLess(script.index('>"$dir/owes"'), script.index('SCREEN-STREAM-EVAL-STAGE $name build'))
 
 

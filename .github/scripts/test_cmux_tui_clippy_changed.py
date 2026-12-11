@@ -46,6 +46,7 @@ if [[ "$1" == metadata ]]; then
   exit
 fi
 printf '%s\\n' "$*" >> "$CARGO_LOG"
+[[ -n "${SHARD_LOG:-}" ]] && printf '%s\\n' "${ACPMUX_TEST_SHARD:-unset}" >> "$SHARD_LOG"
 if [[ -n "${STALE_LOCK:-}" ]]; then
   case "$STALE_LOCK" in
     create) echo "error: cannot create the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2 ;;
@@ -83,8 +84,60 @@ case "${CLIPPY_JSON:-}" in
     echo "Caused by:" >&2
     echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
     exit 101 ;;
+  killed-acpmux)
+    if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
+      [[ -n "${ACPMUX_ARTIFACT:-}" ]] && printf '%s\\n' "$ACPMUX_ARTIFACT"
+      echo 'error: could not compile `acpmux` (lib test); 1 warning emitted' >&2
+      echo "Caused by:" >&2
+      echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+      exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_COMPILE_FAIL:-}" ]]; then
+      printf '{"reason":"compiler-message","message":{"level":"error","code":{"code":"E0425"},"message":"cannot find value `x` in this scope","rendered":"error[E0425]: cannot find value `x` in this scope\\\\n  --> crates/acpmux/src/lib.rs:1:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/acpmux/src/lib.rs","line_start":1,"column_start":9}]}}\\n'
+      summary_json; echo '{"reason":"build-finished","success":false}'; exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_KILLED:-}" ]]; then
+      echo 'error: could not compile `acpmux` (lib test)' >&2
+      echo "Caused by:" >&2
+      echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+      exit 101
+    fi
+    if [[ "${ACPMUX_TEST_SHARD}" == "${SHARD_LINT:-}" ]]; then
+      printf '{"reason":"compiler-message","message":{"level":"warning","code":{"code":"clippy::needless_return"},"message":"unneeded `return` statement","rendered":"warning: unneeded `return` statement\\\\n  --> crates/acpmux/src/lib.rs:1:1\\\\n","spans":[{"is_primary":true,"file_name":"crates/acpmux/src/lib.rs","line_start":1,"column_start":1}]}}\\n'
+    fi
+    echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  killed-acpmux-and-other)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo 'error: could not compile `pkg-b` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name pkg_b' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  killed-acpmux-and-unmatched)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo "noise 1" >&2; echo "noise 2" >&2; echo "noise 3" >&2; echo "noise 4" >&2; echo "noise 5" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name other' (signal: 9, SIGKILL: kill)" >&2
+    exit 101 ;;
+  killed-acpmux-and-other-failed)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 9, SIGKILL: kill)" >&2
+    echo 'sccache: wrapper error on pkg-b' >&2
+    echo 'error: could not compile `pkg-b` (lib)' >&2
+    exit 101 ;;
+  killed-acpmux-sigsegv)
+    echo 'error: could not compile `acpmux` (lib test)' >&2
+    echo "Caused by:" >&2
+    echo "  process didn't exit successfully: 'clippy-driver rustc --crate-name acpmux' (signal: 11, SIGSEGV: invalid memory reference)" >&2
+    exit 101 ;;
   ratchet) ratchet_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   warn) lint_json warning; lint_json warning; echo '{"reason":"build-finished","success":true}'; exit 0 ;;
+  orphan)
+    printf '{"reason":"compiler-message","message":{"level":"warning","code":{"code":"unused_imports"},"message":"unused import: `inner::in_dev_bundle`","rendered":"warning: unused import: `inner::in_dev_bundle`\\\\n  --> crates/a/src/lib.rs:1:9\\\\n","spans":[{"is_primary":true,"file_name":"crates/a/src/lib.rs","line_start":1,"column_start":9}]}}\\n'
+    echo '{"reason":"build-finished","success":true}'; exit 0 ;;
   build-script) lint_json error; echo "error: failed to run custom build command for pkg-a v0.1.0" >&2; exit 101 ;;
   deny) lint_json error; summary_json; echo "error: could not compile pkg-a (lib) due to 1 previous error" >&2; echo '{"reason":"build-finished","success":false}'; exit 101 ;;
   compile)
@@ -140,6 +193,8 @@ MANIFEST = ('[package]\nname = "cmux-root"\n\n[workspace]\nmembers = ["crates/a"
 SHARED = ["--", "-W", "clippy::unwrap_used", "-W", "clippy::indexing_slicing", "--cap-lints", "warn"]
 LINT = ["--all-targets", "--message-format=json", *SHARED]
 PANIC = ["--message-format=json", *SHARED]
+# A dependent the change does not touch: its production code and examples, not its tests or benches (split_targets).
+DEPENDENT = ["--lib", "--bins", "--examples", "--message-format=json", *SHARED]
 
 
 class ClippyChangedTests(unittest.TestCase):
@@ -285,9 +340,178 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, "--autofixed-ok", self.head(),
                                 env_extra={"CLIPPY_JSON": "killed", "FIX_FILE": "cmux-tui/crates/b/src/lib.rs",
                                            "FIXABLE": "1"})
-        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.returncode, 137)
         self.assertIn("killed (SIGKILL) on pkg-b (lib test)", result.stdout)
         self.assertFalse(any("--fix" in call for call in self.calls()))
+
+    def add_acpmux_and_hack(self) -> None:
+        self.write("cmux-tui/crates/acpmux/Cargo.toml", '[package]\nname = "acpmux"\n')
+        self.write("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() {}\n")
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "acpmux and hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/acpmux"] = "acpmux"
+        self.members["crates/hack"] = "cmux-workspace-hack"
+
+    def test_killed_acpmux_lib_test_at_j1_recovers_by_sharding(self) -> None:
+        # When unsharded `acpmux (lib test)` is SIGKILLed even at -j1, retry its lib-test target one
+        # ACPMUX_TEST_SHARD at a time while keeping cmux-workspace-hack in the resolve so deps stay Fresh.
+        self.add_acpmux_and_hack()
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        shard_log = self.tmp / "shards.log"
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { return; }\n")
+        result = self.run_check(
+            "--base", self.base, "--lints-on-changed-lines",
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "CARGO_TARGET_DIR": str(target), "SHARD_LOG": str(shard_log)},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(shard_log.read_text().splitlines(), ["unset", "hub", "server", "cli", "rest"])
+        shard_calls = self.calls()[1:]
+        want_shard_call = ["clippy", "--locked", "--keep-going", "-p", "acpmux", "-p", "cmux-workspace-hack",
+                           "--lib", "--profile", "test", "--message-format=json", *SHARED]
+        self.assertEqual(shard_calls, [want_shard_call] * 4)
+
+        # A changed-line lint emitted inside a sharded recovery pass still fails --lints-on-changed-lines.
+        self.log.unlink()
+        shard_log.unlink()
+        result = self.run_check(
+            "--base", self.base, "--lints-on-changed-lines",
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "SHARD_LINT": "cli", "SHARD_LOG": str(shard_log)},
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("clippy%3A%3Aneedless_return (a line this change adds)", result.stdout)
+
+    def test_killed_acpmux_lib_test_shard_compile_error_or_kill_still_fails(self) -> None:
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 1; }\n")
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "SHARD_COMPILE_FAIL": "server"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("clippy found compile errors", result.stdout)
+
+        self.log.unlink()
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "SHARD_KILLED": "hub"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("killed (SIGKILL) on acpmux (lib test)", result.stdout)
+
+    def test_killed_acpmux_lib_test_only_shards_at_j1_and_only_when_sole_killed_unit(self) -> None:
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 2; }\n")
+        # Above -j1, fail fast so the caller's -j1 retry tries unsharded first (keeping the panic ratchet Fresh).
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "2"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("killed (SIGKILL) on acpmux (lib test)", result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+
+        # If another unit was also killed at -j1, do not mask that failure with acpmux sharding.
+        self.log.unlink()
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux-and-other", "CARGO_BUILD_JOBS": "1"},
+        )
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("pkg-b (lib test)", result.stdout)
+        self.assertEqual(len(self.calls()), 1)
+
+        # Unmatched second kill, other `could not compile` failure, or non-SIGKILL (SIGSEGV) all fail closed.
+        for mode in ("killed-acpmux-and-unmatched", "killed-acpmux-and-other-failed", "killed-acpmux-sigsegv"):
+            with self.subTest(mode=mode):
+                self.log.unlink()
+                result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": mode, "CARGO_BUILD_JOBS": "1"})
+                self.assertEqual(result.returncode, 137)
+                self.assertEqual(len(self.calls()), 1)
+
+    def test_killed_acpmux_shard_forwards_unified_features_and_fails_closed_without_them(self) -> None:
+        self.add_acpmux_and_hack()
+        self.uses["pkg-c"] = [("crates/acpmux", None)]
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 3; }\n")
+        # Multi-package run without an acpmux compiler-artifact: fail closed instead of dropping dependent features.
+        result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1"})
+        self.assertEqual(result.returncode, 137)
+        self.assertEqual(len(self.calls()), 1)
+
+        # With acpmux's compiler-artifact recording hub-carrier and test-support, forward them to every shard.
+        self.log.unlink()
+        artifact = json.dumps({
+            "reason": "compiler-artifact",
+            "package_id": "path+file:///w/cmux-tui/crates/acpmux#acpmux@1.0.0",
+            "target": {"name": "acpmux", "kind": ["lib"]},
+            "features": ["build-id", "default", "hub-carrier", "test-support"],
+        })
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1", "ACPMUX_ARTIFACT": artifact},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        want_shard = ["clippy", "--locked", "--keep-going", "-p", "acpmux",
+                      "--features", "acpmux/build-id,acpmux/hub-carrier,acpmux/test-support",
+                      "--lib", "--profile", "test", "--message-format=json", *SHARED]
+        self.assertEqual(self.calls()[1:], [want_shard] * 4)
+
+    def test_confirmed_compile_error_with_later_kill_exits_1_not_137(self) -> None:
+        # Shard `hub` hits a real compile error, then shard `server` is SIGKILLed: confirmed compile error must
+        # report exit 1 (red verdict), never 137 (runner fault).
+        self.add_acpmux_and_hack()
+        self.change("cmux-tui/crates/acpmux/src/lib.rs", "pub fn a() { let _ = 4; }\n")
+        result = self.run_check(
+            "--base", self.base,
+            env_extra={"CLIPPY_JSON": "killed-acpmux", "CARGO_BUILD_JOBS": "1",
+                       "SHARD_COMPILE_FAIL": "hub", "SHARD_KILLED": "server"},
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("clippy found compile errors", result.stdout)
+
+    def test_panic_ratchet_killed_compiler_exits_137(self) -> None:
+        self.change("cmux-tui/crates/b/src/lib.rs")
+        out = self.tmp / "out" / "panic-clippy.jsonl"
+        result = self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra={"CLIPPY_JSON": "killed"})
+        self.assertEqual(result.returncode, 137)
+        self.assertIn("the compiler was killed (SIGKILL)", result.stdout)
+
+    def test_acpmux_lib_test_command_rejects_inverted_arg_order(self) -> None:
+        self.assertIsNone(MODULE.acpmux_lib_test_command(["cargo", "clippy", "--all-targets", "-p", "acpmux"], False))
+
+    def test_acpmux_shard_features_ignores_non_artifact_json_and_ratchet_scope_respects_keep(self) -> None:
+        # A compiler-message mentioning "compiler-artifact" in rendered text must not fool feature extraction.
+        fake_msg = json.dumps({
+            "reason": "compiler-message",
+            "package_id": "path+file:///w/cmux-tui/crates/acpmux#acpmux@1.0.0",
+            "message": {"rendered": 'note: "compiler-artifact"'},
+        })
+        self.assertIsNone(MODULE.acpmux_shard_features(["cargo", "clippy", "-p", "acpmux", "-p", "pkg-c"], [fake_msg]))
+
+        # CMUX_CLIPPY_SEED_MARKER_KEEP=1 keeps .cmux-clippy-workspace-scope alive across a -j1 ratchet retry.
+        target = self.tmp / "keep-scope-target"
+        target.mkdir()
+        scope_file = target / MODULE.SEED_SCOPE
+        scope_file.write_text("hack\n")
+        old_target = os.environ.get("CARGO_TARGET_DIR")
+        old_keep = os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP")
+        os.environ["CARGO_TARGET_DIR"] = str(target)
+        os.environ["CMUX_CLIPPY_SEED_MARKER_KEEP"] = "1"
+        try:
+            self.assertEqual(MODULE.ratchet_scope(["-p", "pkg-a"], []), ["-p", "pkg-a", "-p", MODULE.HACK])
+            self.assertTrue(scope_file.is_file())
+            os.environ.pop("CMUX_CLIPPY_SEED_MARKER_KEEP", None)
+            self.assertEqual(MODULE.ratchet_scope(["-p", "pkg-a"], []), ["-p", "pkg-a", "-p", MODULE.HACK])
+            self.assertFalse(scope_file.is_file())
+        finally:
+            os.environ.pop("CARGO_TARGET_DIR", None) if old_target is None else os.environ.__setitem__("CARGO_TARGET_DIR", old_target)
+            os.environ.pop("CMUX_CLIPPY_SEED_MARKER_KEEP", None) if old_keep is None else os.environ.__setitem__("CMUX_CLIPPY_SEED_MARKER_KEEP", old_keep)
 
     def test_the_autofix_is_not_tried_past_the_job_budget(self) -> None:
         self.change("cmux-tui/crates/b/src/lib.rs")
@@ -373,10 +597,83 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
                                                                  "CARGO_TARGET_DIR": str(target)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
-                                         "cmux-workspace-hack", *LINT]])
+        # pkg-a (changed) keeps every target; pkg-c only depends on it: its lib, bins and examples.
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
+                                         *LINT],
+                                        ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack",
+                                         *DEPENDENT]])
         # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
         self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
+
+    def seed_hack(self) -> Path:
+        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
+        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hack")
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.members["crates/hack"] = "cmux-workspace-hack"
+        target = self.tmp / "seeded-target"
+        target.mkdir()
+        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
+        return target
+
+    def test_seeded_dependents_the_change_does_not_touch_skip_their_tests(self) -> None:
+        # Job 142203384937 changed acpmux and checked its 10 dependents' tests and benches too (cmux-tui's 12 test
+        # targets: 5.2 of 15.5 min). A changed member keeps --all-targets; an untouched dependent gets lib, bins and
+        # examples, each run with the hack so both keep the seed's resolve.
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        self.change("cmux-tui/crates/d/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", "-p", "cmux-workspace-hack", *LINT],
+            ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "cmux-workspace-hack", *DEPENDENT]])
+
+    def test_a_changed_member_that_fails_to_compile_stops_before_its_dependents(self) -> None:
+        # Cargo caches no failed unit: the dependents' run would compile pkg-a again only to fail on it.
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
+                                                                 "FAIL_PACKAGE": "pkg-a"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p",
+                                         "cmux-workspace-hack", *LINT]])
+        self.assertIn("their dependents' check is not run", result.stdout)
+        self.assertIn("-p pkg-c -p pkg-d -p cmux-workspace-hack --lib --bins --examples", result.stdout)
+
+    def test_a_dependent_that_fails_to_compile_fails_the_step(self) -> None:
+        target = self.seed_hack()
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target),
+                                                                 "FAIL_PACKAGE": "pkg-c"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls()), 2, self.calls())
+
+    def test_an_unseeded_run_keeps_one_command_with_every_target(self) -> None:
+        # Without the hack two `-p` commands resolve features apart and would build shared dependencies twice.
+        self.change("cmux-tui/crates/a/src/lib.rs")
+        result = self.run_check("--base", self.base)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
+                                         "pkg-d", *LINT]])
+
+    def test_split_targets(self) -> None:
+        hack, lint = "cmux-workspace-hack", ["--all-targets", "--", "-W", "x"]
+        dep = ["--lib", "--bins", "--examples", "--", "-W", "x"]
+        cargo = ["cargo", "clippy"]
+        command = [*cargo, "-p", "a", "-p", "c", "-p", hack, *lint]
+        self.assertEqual(MODULE.split_targets(command, {"a"}),
+                         [[*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
+        # The hack itself changed: it is a changed member, named once.
+        self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {hack}),
+                         [[*cargo, "-p", hack, *lint], [*cargo, "-p", "c", "-p", hack, *dep]])
+        # Every changed member left out (ci-oops dropped it): only the dependents' run.
+        self.assertEqual(MODULE.split_targets([*cargo, "-p", "c", "-p", hack, *lint], {"a"}),
+                         [[*cargo, "-p", "c", "-p", hack, *dep]])
+        for whole in ([*cargo, "-p", "a", "-p", hack, *lint], [*cargo, "-p", "a", "-p", "c", *lint],
+                      [*cargo, "--workspace", *lint]):
+            self.assertEqual(MODULE.split_targets(whole, {"a"}), [whole])
 
     def test_a_seeded_change_to_the_workspace_hack_names_it_once(self) -> None:
         # Job 141684274763 (cmux#69312) changed only the hack and ran `-p cmux-workspace-hack -p cmux-workspace-hack`.
@@ -408,7 +705,7 @@ class ClippyChangedTests(unittest.TestCase):
 
     def test_a_seeded_workspace_run_leaves_out_a_base_red_the_change_never_reaches(self) -> None:
         # pkg-b reaches no pkg-d: a `-p` run never builds it, but a seeded `--workspace` run does, and failed on the
-        # base's red (the cmux-vmd red of 2026-11-30, #68156).
+        # base's red (the red of 2026-11-30, #68156).
         verdict = self.record_verdict("crates/d/src/lib.rs")
         target = self.tmp / "seeded-target"
         target.mkdir()
@@ -428,7 +725,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("pkg-a", result.stdout)
 
     def test_a_lint_only_finding_passes_as_a_warning_annotation(self) -> None:
-        # Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING SHIT INSTEAD OF JUST BEING OOPS". A lint is reported, never a red.
+        # Leo, 2026-11-20: "Why is lint even stopping stuff instead of just being oops". A lint is reported, never a red.
         self.change("cmux-tui/crates/a/src/lib.rs")
         summary = self.tmp / "summary.md"
         result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn", "GITHUB_STEP_SUMMARY": str(summary)})
@@ -444,7 +741,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("`cmux-tui/crates/a/src/lib.rs:3` clippy::needless_return", text)
 
     def test_lints_on_changed_lines_fails_on_a_lint_on_a_line_the_change_adds(self) -> None:
-        # Leo, 2026-11-29: "lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+        # Leo, 2026-11-29: "lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
         # The fake lint is at crates/a/src/lib.rs:3; the change writes line 3.
         self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
         result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})
@@ -479,6 +776,65 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn("::error", result.stdout)
+
+    def orphan_base(self) -> str:
+        self.write("cmux-tui/crates/a/src/lib.rs", "pub use inner::in_dev_bundle;\nmod inner;\n")
+        self.write("cmux-tui/crates/a/src/caller.rs", "pub fn c() -> bool {\n    in_dev_bundle()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base with a caller")
+        return self.head()
+
+    def test_lints_on_changed_lines_fails_on_an_import_the_change_leaves_unused(self) -> None:
+        # #76577 deleted the last caller of in_dev_bundle; its import (a line #76577 never touched) went unused and
+        # every -D warnings build of acpmux with hub-carrier went red on feat-cmux-next (run 48047652942).
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/caller.rs", "pub fn c() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=1,col=9,"
+                      "title=clippy unused_imports (this change deletes its last use)::", result.stdout)
+
+    def test_lints_on_changed_lines_passes_an_unused_import_the_change_does_not_orphan(self) -> None:
+        # The base's own unused import: the change never mentions the name, so it stays a warning.
+        base = self.orphan_base()
+        self.change("cmux-tui/crates/a/src/other.rs", "pub fn other() {}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_lints_on_changed_lines_passes_a_use_the_change_only_moves(self) -> None:
+        # The call moves to another file: removed once, added once, so the change orphaned nothing.
+        base = self.orphan_base()
+        (self.repo / "cmux-tui/crates/a/src/caller.rs").unlink()
+        self.change("cmux-tui/crates/a/src/moved.rs", "pub fn moved() -> u8 {\n    if in_dev_bundle() { 1 } else { 0 }\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_lints_on_changed_lines_passes_a_name_another_crate_deletes(self) -> None:
+        # dead_code and unused_imports are judged per crate: #77258 deleted `Box::pin(` lines in acpmux only, and the
+        # rule blamed it for cmux-tui's old dead `fn pin` (run 48098878355).
+        base = self.orphan_base()
+        self.write("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    in_dev_bundle()\n}\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "another crate names it too")
+        base = self.head()
+        self.change("cmux-tui/crates/b/src/lib.rs", "pub fn d() -> bool {\n    false\n}\n")
+        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "orphan"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("::error", result.stdout)
+
+    def test_crate_of_names_the_folder_rustc_compiled(self) -> None:
+        self.assertEqual(MODULE.crate_of("crates/acpmux/src/hub/session.rs"), "crates/acpmux")
+        self.assertEqual(MODULE.crate_of("crates/cmux-tui-lib/../cmux-tui/src/link/start_chat_cli.rs"),
+                         "crates/cmux-tui")
+        self.assertEqual(MODULE.crate_of("build-support/a.rs"), "build-support")
+
+    def test_lint_names_reads_the_items_a_dead_code_message_quotes(self) -> None:
+        self.assertEqual(MODULE.lint_names("unused import: `app_orphan::in_dev_bundle`"), {"in_dev_bundle"})
+        self.assertEqual(MODULE.lint_names("methods `prepare_turn` and `validate_prepared` are never used"),
+                         {"prepare_turn", "validate_prepared"})
+        self.assertEqual(MODULE.lint_names("unused imports: `self::{a, b}`"), {"a", "b"})
 
     def test_changed_lines_follows_a_rename_and_counts_only_its_edits(self) -> None:
         self.write("cmux-tui/crates/a/src/old.rs", "".join(f"fn f{i}() {{}}\n" for i in range(20)))
@@ -1040,11 +1396,14 @@ class ClippyChangedTests(unittest.TestCase):
         out = self.tmp / "out" / "panic-clippy.jsonl"
         self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
         calls = self.calls()
-        self.assertEqual(len(calls), 2, calls)
-        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
-                                    "-p", "cmux-workspace-hack", *LINT])
-        self.assertNotIn("--workspace", calls[1])
-        self.assertEqual(calls[1][calls[1].index("-p"):calls[1].index("--lib")],
+        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "cmux-workspace-hack",
+                                    *LINT])
+        self.assertEqual(calls[1], ["clippy", "--locked", "--keep-going", "-p", "pkg-c", "-p", "pkg-d",
+                                    "-p", "cmux-workspace-hack", *DEPENDENT])
+        # The ratchet's targets are the dependents' own: every unit it builds is Fresh after the two runs.
+        self.assertNotIn("--workspace", calls[2])
+        self.assertEqual(calls[2][calls[2].index("-p"):calls[2].index("--lib")],
                          ["-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", "-p", "cmux-workspace-hack"])
         self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
 
@@ -1372,7 +1731,7 @@ class SeedSelectionTest(unittest.TestCase):
         seen: list[list[str]] = []
         original = MODULE.run_clippy
 
-        def fake(command, cwd, repo, text=None, hidden=frozenset()):
+        def fake(command, cwd, repo, text=None, hidden=frozenset(), env=None):
             seen.append(command)
             return MODULE.ClippyRun(101, [], None, [], 1, 0)
 
@@ -1386,6 +1745,25 @@ class SeedSelectionTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
                                  "--all-targets"]])
+
+    def test_names_the_workspace_hack_as_a_seeded_pull_request_does(self) -> None:
+        seen: list[list[str]] = []
+        original = MODULE.run_clippy
+
+        def fake(command, cwd, repo, text=None, hidden=frozenset(), env=None):
+            seen.append(command)
+            return MODULE.ClippyRun(0, [], None, [], 0, 0)
+
+        MODULE.run_clippy = fake
+        try:
+            MODULE.seed_selection(Path("/r"), "core", {"crates/core": "core", "crates/app": "app",
+                                                       "crates/hack": MODULE.HACK}, {"core": {"app"}},
+                                  ["--all-targets"], frozenset())
+        finally:
+            MODULE.run_clippy = original
+        self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
+                                 "-p", MODULE.HACK, "--all-targets"]])
+
 
 if __name__ == "__main__":
     unittest.main()

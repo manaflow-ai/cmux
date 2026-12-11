@@ -116,6 +116,13 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-merged",
+        &[(
+            "The merge line after gh merged a pull request (gh's stdout in out.txt)",
+            "acpmux gh-merged --out out.txt -- pr merge 12 --squash",
+        )],
+    ),
+    (
         "gh-read",
         &[
             (
@@ -345,6 +352,7 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[
             ("List this agent session's background tasks", "acpmux bg list"),
             ("Start a background test command", "acpmux bg start \"cargo test -p acpmux\""),
+            ("Stop a background task you started", "acpmux bg stop bg-0123456789ab"),
         ],
     ),
     (
@@ -352,6 +360,8 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         &[("Start a background test command", "acpmux bg start \"cargo test -p acpmux\"")],
     ),
     ("bg list", &[("List this agent session's background tasks", "acpmux bg list")]),
+    ("bg output", &[("Read a background task's output", "acpmux bg output bg-0123456789ab")]),
+    ("bg stop", &[("Stop a background task you started", "acpmux bg stop bg-0123456789ab")]),
     ("notices", &[("Read a session's inbox notices", "acpmux notices review-27310")]),
     ("open", &[("Open a session in a new cmux workspace", "acpmux open review-27310")]),
     ("open-tab", &[("Open a session as a cmux tab", "acpmux open-tab review-27310")]),

@@ -84,8 +84,51 @@ pub fn without_whitespace(secret: &str) -> String {
         .collect()
 }
 
+/// CI only: the base `claude_token.add` asks about a Claude token instead of Anthropic's, a model
+/// stub on this machine's loopback (the Cloud chat proof's `--model-stub`, whose login is made up
+/// and which Anthropic refuses: runs 46450242852 and 46450289766). Only `http://127.0.0.1:PORT` or
+/// `http://localhost:PORT` counts, so the switch never sends a pasted token off the machine.
+pub const CI_ANTHROPIC_CHECK_BASE_ENV: &str = "ACPMUX_CI_ANTHROPIC_CHECK_BASE";
+
+/// The loopback base [`CI_ANTHROPIC_CHECK_BASE_ENV`] names, read at each call; none when unset or
+/// not a loopback URL.
+pub fn ci_anthropic_check_base() -> Option<String> {
+    loopback_base(std::env::var(CI_ANTHROPIC_CHECK_BASE_ENV).ok().as_deref())
+}
+
+/// CI only: the file under a machine's agent-auth folder (`codex_cloud_auth::CHOICE_DIR`) where the
+/// Cloud chat proof's `--model-stub` names the stub it started on this machine's loopback. While it
+/// holds a loopback base, a start's team route (`claudeTeamRoute`) and its delivered credential are
+/// set aside, so the machine's own choice, the one pointed at the stub, decides the route for
+/// Claude and Codex alike: the app picks the team route itself for a team account, which sent the
+/// proof's made-up logins to the Cloud service and to ChatGPT instead (401, the stub logged no
+/// request). Only `http://127.0.0.1:PORT` or `http://localhost:PORT` counts, so no route leaves
+/// the machine on it.
+pub const CI_MODEL_STUB_FILE: &str = "ci-model-stub";
+
+/// The loopback base HOME's [`CI_MODEL_STUB_FILE`] names, read at each start; none when absent or
+/// not a loopback URL.
+pub fn ci_model_stub_base(home: &std::path::Path) -> Option<String> {
+    let path = home.join(crate::codex_cloud_auth::CHOICE_DIR).join(CI_MODEL_STUB_FILE);
+    loopback_base(std::fs::read_to_string(path).ok().as_deref())
+}
+
+fn loopback_base(value: Option<&str>) -> Option<String> {
+    let value = value?.trim().trim_end_matches('/');
+    let port =
+        ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|p| value.strip_prefix(p))?;
+    (!port.is_empty() && port.len() <= 5 && port.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| value.to_owned())
+}
+
 /// What a Claude Code setup token starts with.
 pub const CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat";
+
+/// The made-up Claude login of the shared model stub (scripts/cmux-next/proof_model_stub.py
+/// `claude_login`; a test pins the two). Anthropic never issued it and always refuses it, so it is
+/// saved unasked, as when Anthropic is not reached: the proof's chat talks to the stub, not
+/// Anthropic (run 46450242852: the nightly Cloud chat proof could not add its connection).
+pub const MODEL_STUB_CLAUDE_TOKEN_PREFIX: &str = "sk-ant-oat01-proofstub";
 
 /// The prefix a provider's keys start with; None: no shape is checked.
 fn prefix(provider: &str) -> Option<&'static str> {
@@ -153,6 +196,15 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     if !shape_ok(provider, key) {
         return Verdict::BadShape;
     }
+    if provider == "anthropic" && key.starts_with(MODEL_STUB_CLAUDE_TOKEN_PREFIX) {
+        return Verdict::Unreachable(
+            "the model stub's made-up login: not asked of Anthropic".into(),
+        );
+    }
+    #[cfg(test)]
+    let overridden = test_base::get();
+    #[cfg(test)]
+    let base = base.or(overridden.as_deref());
     let Some(base) = base.or_else(|| default_base(provider)) else {
         return Verdict::Unreachable("no check for this provider".into());
     };
@@ -182,6 +234,37 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
         // Google and xAI answer a key they do not know with 400.
         400 if matches!(provider, "google" | "xai") => Verdict::BadKey(status),
         _ => Verdict::Unreachable(format!("HTTP {status}")),
+    }
+}
+
+/// Tests: where [`check`] asks when its caller names no base, on this thread, so a handler test
+/// never asks a real provider about a fixture key (a networked host answered 401 and the save
+/// was refused; an offline one saved it).
+#[cfg(test)]
+pub(crate) mod test_base {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// Clears the base when dropped.
+    pub(crate) struct Guard;
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            BASE.with(|b| *b.borrow_mut() = None);
+        }
+    }
+
+    /// Points [`super::check`] at BASE on this thread until the guard drops.
+    pub(crate) fn set(base: &str) -> Guard {
+        BASE.with(|b| *b.borrow_mut() = Some(base.to_owned()));
+        Guard
+    }
+
+    pub(super) fn get() -> Option<String> {
+        BASE.with(|b| b.borrow().clone())
     }
 }
 

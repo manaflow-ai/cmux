@@ -142,8 +142,6 @@ export function rowsInSection(section: string): SchemaRow[] {
   return schema.rows.filter((row) => row.section === section);
 }
 
-export type RowGroup = { key: string; title: LocalizedText; rows: SchemaRow[] };
-
 export function isSection(id: string | undefined): id is string {
   return id !== undefined && sections.some((section) => section.id === id);
 }

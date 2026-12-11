@@ -13,6 +13,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cas-replay.yml"
@@ -93,7 +100,10 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(builders, ["cas_replay_build", "a1"])
         producer = self.jobs["cas_replay_build"]
         self.assertEqual(producer["outputs"]["artifact_name"], "${{ steps.artifact_name.outputs.name }}")
-        self.assertEqual(producer["outputs"]["artifact_transport"], "${{ steps.artifact-transport.outputs.transport }}")
+        self.assertEqual(
+            producer["outputs"]["artifact_transport"],
+            "${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}",
+        )
         self.assertEqual(producer["permissions"], {"contents": "read", "id-token": "write"})
         name_step = named_step(producer, "Name run-scoped cas-replay artifact")
         self.assertIn("GITHUB_RUN_ID", name_step["run"])
@@ -108,7 +118,14 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(r2_upload["if"], "steps.artifact-transport.outputs.transport == 'r2'")
         upload = named_step(producer, "Upload cas-replay executable without OIDC")
         self.assertEqual(upload["uses"], "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
-        self.assertEqual(upload["if"], "steps.artifact-transport.outputs.transport == 'github'")
+        self.assertEqual(
+            upload["if"],
+            "steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'",
+        )
+        # A store outage falls back to GitHub artifacts; any other R2 upload failure still fails the job.
+        self.assertEqual((r2_upload["id"], r2_upload["continue-on-error"]), ("r2-upload", True))
+        strict = named_step(producer, "Fail on a non-infrastructure R2 upload error")
+        self.assertIn("failure_kind != 'infrastructure'", strict["if"])
         self.assertEqual(upload["with"]["name"], "${{ steps.artifact_name.outputs.name }}")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/cas-replay-artifact")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
@@ -166,6 +183,82 @@ class CasReplayWorkflow(unittest.TestCase):
             download_indexes = [i for i, step in enumerate(steps) if "Download cas-replay executable" in step.get("name", "")]
             verify_index = next(i for i, step in enumerate(steps) if step.get("name") == "Verify cas-replay provenance and install it")
             self.assertTrue(all(index < verify_index for index in download_indexes))
+
+    def test_b1_pull_request_replays_only_when_its_inputs_change(self) -> None:
+        b1 = self.jobs["b1"]
+        checkout = next(step for step in b1["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["fetch-depth"], 2)
+        scope = named_step(b1, "Decide whether this run needs the seed replay")
+        self.assertEqual(scope["id"], "scope")
+        gated = {
+            "Download cas-replay executable from R2",
+            "Download cas-replay executable without OIDC",
+            "Verify cas-replay provenance and install it",
+            "Replay main's newest DerivedData seeds (B1)",
+            "Keep the rows",
+        }
+        for step in b1["steps"]:
+            if step.get("name") in gated:
+                self.assertIn("steps.scope.outputs.replay == 'true'", step.get("if", ""), step["name"])
+        # The driver's own unit test still runs on every pull request.
+        self.assertNotIn("if", named_step(b1, "Test the replay driver"))
+
+        cases = [
+            ("pull_request", ["tests/test_cas_mac_update_replay.py"], "false"),
+            ("pull_request", ["scripts/cas/web_ota_replay.py", "README.md"], "false"),
+            ("pull_request", ["scripts/cas/derived_data_replay.py"], "true"),
+            ("pull_request", ["cmux-tui/crates/cmux-cas/src/lib.rs"], "true"),
+            ("pull_request", [".github/workflows/cas-replay.yml"], "true"),
+            ("push", ["tests/test_cas_mac_update_replay.py"], "true"),
+            ("workflow_dispatch", [], "true"),
+        ]
+        for event, files, want in cases:
+            with self.subTest(event=event, files=files):
+                self.assertEqual(self._run_scope(scope["run"], event, files), want)
+        # A push replays only a main seed run it has not replayed (ask-2289d6af54).
+        self.assertEqual(self._run_scope(scope["run"], "push", ["webviews/x.ts"], seen="true"), "false")
+        self.assertEqual(self._run_scope(scope["run"], "push", ["webviews/x.ts"], seen="false"), "true")
+        self.assertEqual(self._run_scope(scope["run"], "pull_request", ["scripts/cas/derived_data_replay.py"], seen="true"), "true")
+        seen = named_step(b1, "Has this seed run been replayed?")
+        self.assertEqual(seen["with"]["key"], named_step(b1, "Save the B1 marker")["with"]["key"])
+        self.assertIn("steps.scope.outputs.replay == 'true'", named_step(b1, "Save the B1 marker")["if"])
+        # No parent to diff against: replay rather than skip.
+        self.assertEqual(self._run_scope(scope["run"], "pull_request", None), "true")
+
+    def test_a1_pull_request_replays_only_when_its_inputs_change(self) -> None:
+        a1 = self.jobs["a1"]
+        scope = named_step(a1, "Decide whether this pull request needs the A1 replay")
+        self.assertEqual((scope["id"], scope["if"]), ("prscope", "github.event_name == 'pull_request'"))
+        for step in a1["steps"]:
+            if "steps.seen.outputs.cache-hit != 'true'" in step.get("if", ""):
+                self.assertIn("steps.prscope.outputs.replay != 'false'", step["if"], step["name"])
+        for path in ("scripts/cas/acpmux_update_replay.py", "cmux-tui/crates/cmux-cas", ".github/workflows/cas-replay.yml"):
+            self.assertIn(path, scope["run"])
+
+    @staticmethod
+    def _run_scope(script: str, event: str, files: list[str] | None, seen: str = "") -> str:
+        import os
+        import subprocess
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
+            git("init", "-q")
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
+            if files is not None:
+                for name in files or ["unrelated.txt"]:
+                    path = repo / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text("x\n", encoding="utf-8")
+                git("add", "-A")
+                git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "change")
+            out = Path(tmp) / "out"
+            env = {**os.environ, "EVENT": event, "SEEN": seen, "GITHUB_OUTPUT": str(out)}
+            subprocess.run(["bash", "-c", script], cwd=repo, env=env, check=True, capture_output=True)
+            lines = out.read_text(encoding="utf-8").splitlines()
+            return dict(line.split("=", 1) for line in lines)["replay"]
 
 
 if __name__ == "__main__":

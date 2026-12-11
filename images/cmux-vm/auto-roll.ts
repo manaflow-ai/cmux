@@ -593,6 +593,22 @@ const fixCommits = (range: string, paths: string[]): FixCommit[] => {
   });
 };
 
+/** Subjects of the roll's own bot commits: they change the lock (an image input) but are the bake's output, not input. */
+export const ROLL_COMMIT_SUBJECT = /^cmux-vm: image (roll|rollback|widen) /u;
+
+/**
+ * Image-input commits on TIP's first-parent line that no promoted roll baked, newest first: those after the newest
+ * roll commit's Image-Roll-Source trailer (the commit its bake checked out), less the roll's own commits. A roll
+ * commit from before the trailer counts as its own source. No roll commit on TIP: none (nothing to bound the range).
+ */
+export function unbakedImageChanges(tip: string): FixCommit[] {
+  const last = git(["log", "--first-parent", "-1", "--format=%H%x1f%(trailers:key=Image-Roll-Source,valueonly,separator=)", "-E", "--grep", "^cmux-vm: image roll ", tip]);
+  const [rollSha, source] = (last.status === 0 ? last.stdout.trim() : "").split("\x1f");
+  if (!rollSha) return [];
+  const from = source && /^[0-9a-f]{40}$/u.test(source.trim()) && gitOk(["cat-file", "-e", `${source.trim()}^{commit}`]) ? source.trim() : rollSha;
+  return fixCommits(`${from}..${tip}`, IMAGE_PATHS).filter((c) => !ROLL_COMMIT_SUBJECT.test(c.subject));
+}
+
 export type Plan = { roll: boolean; reason: string; pin: string; cmuxTui: string; dryRun: boolean; fixes: FixCommit[]; fixesTruncated: boolean };
 
 /**
@@ -810,7 +826,23 @@ async function plan(opts: { event: string; commit: string; before: string; dryRu
     // 2026-11-28 the lock pinned c6cd14b5 from 09:21Z to 18:48Z (11.2 h behind at promotion) and 11 of 19 rolls
     // failed with nothing to retry them until the next trigger. Nothing newer: nothing rolls.
     const newer = (await channelPin(pinned, opts.tip, opts.lock, opts.channel)) ?? (await newestPublished(pinned, opts.tip, opts.lock));
-    if (newer.pin === "") return none(newer.why);
+    if (newer.pin === "") {
+      // No newer build, but image inputs no promoted roll baked: rebake the tip with the pinned cmux-tui. A push roll
+      // waits in the one shared concurrency group, and GitHub keeps one waiting run per group, so a later request
+      // replaces it before its plan runs. 2026-12-01 04:30Z: this tick's dispatch 46576213112 replaced push roll
+      // 46576095314 for #70928's smoke fix, then planned "cmux-tui stays", and no later roll baked the fix.
+      const unbaked = dryRun ? [] : unbakedImageChanges(opts.tip);
+      if (unbaked.length === 0) return none(newer.why);
+      return {
+        roll: true,
+        reason: `${unbaked.length} image-input commit(s) after the last promoted roll's source are not baked yet; ${newer.why}`,
+        pin: "",
+        cmuxTui: pinned,
+        dryRun,
+        fixes: unbaked,
+        fixesTruncated: unbaked.length >= FIX_LIMIT,
+      };
+    }
     opts = { ...opts, commit: newer.pin };
   }
   if (opts.commit === "") {

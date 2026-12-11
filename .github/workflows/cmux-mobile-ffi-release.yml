@@ -87,7 +87,7 @@ jobs:
     # The exact protected ref only (the ffi-release environment admits only it),
     # with a build to publish: called by the build's release job, or dispatched.
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.source != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 25
     # Never cancelled: two runs of one commit publish one at a time, so the
     # second sees the first's release and checks its checksum.
@@ -283,7 +283,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/archive.zip"
-            if curl -fsSL -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/archive.zip" "$url" 2>"$check/read.err"; then found=1; break; fi
             echo "read $attempt of $url failed: $(tr '\n' ' ' < "$check/read.err")"
             [[ "$attempt" == 6 ]] || sleep 10
           done
@@ -303,7 +303,7 @@ jobs:
     # next one (check-mobile-ffi-pin.sh fails base after 90 min behind).
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' && inputs.source != '' && needs.publish.result == 'success' }}
     environment: ffi-release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 20
     permissions:
       contents: read

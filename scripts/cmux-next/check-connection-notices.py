@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A connection state the person can do nothing about stays quiet: no new UI shows one with no action and no bound.
 
-Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load faster/percievably load
+Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load faster/percievably load
 faster / whatever it takes / desktop gui, ios, remote, cloud, etc". The rule (cmuxterm-hq docs/handbook/
 connection-state-with-no-action-or-bound.md): a reconnecting, retrying, handshaking, restoring, "Getting access",
 offline or disconnected state says nothing until it has lasted the shared bound, unless the person can act on it.
@@ -147,6 +147,9 @@ BOUND_COPIES: tuple[tuple[str, str, int], ...] = (
      r"connectionQuiet: Duration = \.milliseconds\(([0-9_]+)\)", 1),
     ("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/QuietStatusGate.swift",
      r"threshold: Duration = \.seconds\(([0-9_]+)\)", 1000),
+    # How long a conversation read the person waits on (a video to play) retries before it says it failed.
+    ("Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationRetry.swift",
+     r"bound: Duration = \.milliseconds\(([0-9_]+)\)", 1),
 )
 
 # A person action on the same unit.
@@ -162,7 +165,8 @@ PERSON_ACTIONS = re.compile(
     r"|\bButton\s*[({]|\bNSButton\b|\.onTapGesture\b|\baddAction\b|#selector\(|\bUIAction\b|\.swipeActions\b"  # Swift
     r"|\baction:\s*\{|\bactions:\s*\[|\baction:\s*\."
     # A Swift model that names the person's action for its state (`var action: Action?`), drawn by a view.
-    r"|\bvar\s+action\s*:\s*\w*Action\?"
+    # The type may be qualified (`var action: HomeChiefConnection.Action?`, a Rust view's row in Swift, #70307).
+    r"|\bvar\s+action\s*:\s*(?:\w+\.)*\w*Action\?"
     # A sidebar section's click handler for its own rows (`func activate(_ id: LayoutItemID) -> Bool`).
     r"|\bfunc\s+activate\s*\(\s*_\s+\w+\s*:\s*LayoutItemID\b"
     # A web list row's click handler (`run: () => goTo("github")`, `run: github.onRetry`): the person picks the row.

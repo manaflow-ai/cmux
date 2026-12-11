@@ -624,7 +624,7 @@ test("repository search survives an outside click, Back returns, and Escape clos
   }
 });
 
-test("Cloud lists this Mac's folders with the repositories but no typed paths; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
+test("Cloud lists this Mac's folders with the repositories and a typed Mac path; a Git URL row clones on the machine (cmux#53226, cmux#65405)", async () => {
   const gh = host({ "github.status": ready, "github.repos.list": installed });
   rememberAddedRepo({ fullName: "acme/api", private: true }, 2);
   rememberAddedRepo({ fullName: "acme/web", private: false }, 1);
@@ -650,19 +650,22 @@ test("Cloud lists this Mac's folders with the repositories but no typed paths; a
     // This Mac's folders are listed too: a Cloud start copies the picked one to the machine.
     expect(labels(".ui-combobox-scroll [role=option]")).toEqual(["acme/api", "acme/web", "app", "notes"]);
     expect(option("acme/api")?.querySelector(".acpmux-location-action-icon svg")).toBeTruthy();
+    // A typed path of this Mac is offered too: the Cloud start copies it like a listed folder (#63257).
     await type("/Users/me/elsewhere");
-    expect(doc().querySelectorAll("[data-use-path]").length).toBe(0);
+    expect(doc().querySelector("[data-use-path]")?.textContent).toContain("/Users/me/elsewhere");
     await type("");
     await openSources();
     expect(labels(".acpmux-add-project-palette [data-source]")).toEqual([
       "GitHub repository",
+      "Folder on this Mac",
       "Folder on a Cloud machine",
       "Git URL",
       "Empty project",
     ]);
     expect(source("folders")?.querySelector(".acpmux-source-status")?.textContent).toBe("None yet");
     expect(source("url")).not.toBeNull();
-    expect(source("browse")).toBeNull();
+    // A folder of this Mac goes to Cloud as itself, so the panel chooses one here too.
+    expect(source("browse")).not.toBeNull();
     await press(source("folders")!);
     expect(message()).toBe("No Cloud folders yet");
     await key("Escape");
@@ -683,11 +686,13 @@ test("Cloud folders group by peer and picking one passes its exact peer and fold
         { id: "2", peer: "peer-south", host: "South", hostKind: "cloud", cwd: "/home/cmux/work/api" },
         { id: "3", peer: "peer-north", hostKind: "cloud", cwd: "/home/cmux/chats/private-scratch" },
         { id: "4", peer: "peer-ssh", hostKind: "ssh", cwd: "/home/me/private-ssh" },
+        // A hub-discovered personal Mac (`where: "device"`) is never a Cloud machine folder even if an older relay stripped `peer.where`.
+        { id: "6", peer: "macbook-pro-189", where: "device", cwd: "/Users/me/work/mac-repo" },
         { id: "5", hostKind: "local", cwd: FOLDER },
       ],
-      peers: ["peer-north", "peer-south", "peer-ssh"],
-      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", "peer-ssh": "ssh" },
-      peerConnected: { "peer-north": true, "peer-south": true },
+      peers: ["peer-north", "peer-south", "peer-ssh", "macbook-pro-189"],
+      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", "peer-ssh": "ssh", "macbook-pro-189": "cloud" },
+      peerConnected: { "peer-north": true, "peer-south": true, "macbook-pro-189": true },
     },
     gh.store,
   );
@@ -732,6 +737,64 @@ test("Cloud folders group by peer and picking one passes its exact peer and fold
     await openFolderMenu();
     expect(labels(".ui-combobox-pinned [role=option]")).toEqual(["Add project…", "No folder"]);
     expect(doc().querySelectorAll(".ui-combobox-pinned [data-no-folder] > svg")).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+test("a Cloud machine's mirror folders and a failed start's folder list no project and no machine section (cmux#76192)", async () => {
+  const gh = host({ "github.status": status("not_connected") });
+  const lease = "lease-lease_2bk_35f1893e";
+  const { root } = await renderTray(
+    {
+      sessions: [
+        { id: "1", peer: "peer-north", host: "North", hostKind: "cloud", cwd: "/home/cmux/work/api" },
+        // A Mac folder the lease machine held for one chat's start, which then failed.
+        {
+          id: "2",
+          peer: lease,
+          hostKind: "cloud",
+          cwd: "/home/cmux/chats/folders/s_019af2/cmuxterm-hq",
+          lane: "failed",
+        },
+        // A mirror folder of a chat that did work: still the Mac's folder, never the machine's project.
+        {
+          id: "3",
+          peer: "peer-north",
+          host: "North",
+          hostKind: "cloud",
+          cwd: "/root/chats/folders/s_7/site",
+          turnCount: 4,
+        },
+        // A start whose first prompt went out and failed, in a real folder of the machine.
+        { id: "4", peer: lease, hostKind: "cloud", cwd: "/home/cmux/work/never", lane: "failed", turnCount: 1 },
+        // A chat that worked before it failed keeps its folder.
+        {
+          id: "5",
+          peer: "peer-south",
+          host: "South",
+          hostKind: "cloud",
+          cwd: "/home/cmux/work/web",
+          lane: "failed",
+          turnCount: 2,
+        },
+      ],
+      peers: ["peer-north", "peer-south", lease],
+      peerKinds: { "peer-north": "cloud", "peer-south": "cloud", [lease]: "cloud" },
+      peerConnected: { "peer-north": true, "peer-south": true, [lease]: true },
+    },
+    gh.store,
+  );
+  try {
+    await openFolderMenu();
+    const rows = [...doc().querySelectorAll<HTMLElement>("[role=option] [data-section]")];
+    expect(rows.map((row) => row.dataset.section)).toEqual(["North", "South"]);
+    expect(doc().body.textContent).not.toContain(lease);
+    expect(doc().body.textContent).not.toContain("chats/folders");
+    expect(option("cmuxterm-hq")).toBeUndefined();
+    expect(option("site")).toBeUndefined();
+    expect(option("never")).toBeUndefined();
+    expect(option("web")).toBeDefined();
   } finally {
     await act(async () => root.unmount());
   }

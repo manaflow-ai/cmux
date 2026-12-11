@@ -20,6 +20,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT_SRC = ROOT / "scripts" / "ios-live" / "ios-live"
 CAP = 16384
@@ -28,6 +36,10 @@ SESSION_VARS = ("IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
 
 # reach HOST CMD: the broker relay. Over CAP bytes it refuses, as the relay does; it never passes stdin on.
 REACH = f"""#!/usr/bin/env bash
+if [[ "$1" == unreachable ]]; then
+  echo "reach: unreachable: the broker relay refused this host" >&2
+  exit 1
+fi
 shift
 cmd="$*"
 n="$(printf %s "$cmd" | wc -c | tr -d ' ')"
@@ -41,6 +53,14 @@ HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec ba
 
 # The host.sh the host runs: says which copy it is and echoes its args; for swift it hashes the patch it was handed.
 STUB = """#!/usr/bin/env bash
+# shot and pull-part as host.sh has them (the shot is random bytes, over two parts of pull-part's 190000).
+case "$1" in
+  shot) [[ -z "${FAKE_SHOT_FAIL:-}" ]] || { echo "ios-live: simctl screenshot wrote no $2: $FAKE_SHOT_FAIL"; exit 1; }
+    cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
+  pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
+  # test-start: the runtime it was sent (ios-live test --runtime), then a refusal, so the client stops there.
+  test-start) echo "${CMUX_CI_IOS_SIM_RUNTIME:-none}" >"$HOME/test-start.runtime"; exit 1 ;;
+esac
 echo "stub=$STUB_TAG"
 echo "args=$*"
 case "$1" in
@@ -50,11 +70,14 @@ esac
 """
 
 
+def git_env() -> dict[str, str]:
+    return dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
+
+
 def git(cwd: Path, *args: str) -> str:
-    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True,
-                          env=env).stdout.strip()
+                          env=git_env()).stdout.strip()
 
 
 def stub(tag: str, pad: int) -> str:
@@ -78,7 +101,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.host_home.mkdir()
         # GitHub: what is pushed. The fleet mirror: a full clone the host reads from without a fetch.
         self.github = self.tmp / "github.git"
-        git(self.tmp, "init", "-q", "--bare", "-b", "feat-cmux-next", str(self.github))
+        git_fixture_env.init_repo(self.github, "--bare", "-b", "feat-cmux-next", cwd=self.tmp, env=git_env())
         git(self.github, "config", "uploadpack.allowFilter", "true")
         git(self.github, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.co = self.tmp / "checkout"
@@ -90,7 +113,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.commit_host_sh("base", 100_000)
         self.mirror_dir = self.tmp / "fleet-git"
         self.mirror_dir.mkdir()
-        git(self.tmp, "clone", "-q", "--mirror", str(self.github), str(self.mirror_dir / "cmux.git"))
+        git_fixture_env.clone_repo(self.github, self.mirror_dir / "cmux.git", "--mirror", cwd=self.tmp, env=git_env())
         self.env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(self.mirror_dir), FAKE_REACH_LOG=str(self.log),
@@ -128,6 +151,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertGreaterEqual((self.co / "scripts/ios-live/host.sh").stat().st_size, 100_000)
         r = self.ok("slots")
         self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: 1 of 1\n", r.stdout)
         self.assertEqual(r.stderr, "")
         big = self.sizes()
         self.assertEqual(len(big), 1)  # one round trip
@@ -136,6 +160,19 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.ok("slots")
         self.assertEqual(self.sizes(), big)
         self.assertLess(big[0], 4096)
+
+    def test_slots_marks_partial_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable,fakehost")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: unknown (1 of 1 on 1 of 2 hosts)\n", r.stdout)
+        self.assertIn("unreachable did not report slots", r.stderr)
+
+    def test_slots_marks_unavailable_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout, "free: unknown (no host reported slots)\n")
+        self.assertIn("unreachable did not report slots", r.stderr)
 
     def test_cached_by_sha_then_no_git_needed(self) -> None:
         sha = git(self.co, "rev-parse", "HEAD")
@@ -172,6 +209,49 @@ class IosLiveBrokerTransport(unittest.TestCase):
         diff = git(self.co, "diff", "--binary", "HEAD") + "\n"
         self.assertIn(hashlib.sha256(diff.encode()).hexdigest(), r.stdout)
         self.assertIn("args=swift tester", r.stdout)
+
+    def test_shot_comes_back_in_parts_when_rsync_cannot(self) -> None:
+        # The relay carries no stdin, so `rsync -e reach` fails (fs-agent-lane-61, 2026-12-01: "the broker relay carries
+        # no stdin, and this command has some; nothing was run"); the shot comes over host_sh, each answer under the
+        # relay's 262144-byte stdout cap.
+        out = self.tmp / "shot.png"
+        r = self.ok("shot", str(out), IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.stdout.strip(), str(out))
+        remote = self.host_home / "ios-live" / "slots" / "1" / "shot.png"
+        self.assertEqual(out.read_bytes(), remote.read_bytes())
+        self.assertGreaterEqual(len(self.sizes()), 4)  # the shot, then three parts of 450000 bytes
+        self.assertFalse(Path(str(out) + ".part").exists())
+
+    def test_failed_shot_says_why(self) -> None:
+        # The host's shot failed and `ios-live shot` exited 1 with no word and no file (c-7ad32b0e51, 2026-12-01: "shot
+        # printed nothing and wrote no file"): host_sh's answer went to /dev/null and set -e ended the script.
+        out = self.tmp / "shot.png"
+        r = self.run_client("shot", str(out), IOS_LIVE_AT="fakehost/1", FAKE_SHOT_FAIL="device not booted")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the shot failed on fakehost/1 (rc 1)", r.stderr)
+        self.assertIn("device not booted", r.stderr)
+        self.assertFalse(out.exists())
+
+    def test_test_runtime_reaches_host_sh_as_its_env(self) -> None:
+        # 2026-12-06: agents ran iOS 26.5 only by calling host.sh test-start by hand with CMUX_CI_IOS_SIM_RUNTIME=23F77;
+        # `ios-live test` sent no runtime.
+        seen = self.host_home / "test-start.runtime"
+        r = self.run_client("test", "--runtime", "23F77", "test", "only=X", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("test-start failed on fakehost/1", r.stderr)
+        self.assertEqual(seen.read_text().strip(), "23F77")
+        r = self.run_client("test", "--ref", git(self.co, "rev-parse", "HEAD"), "--runtime", "23F77", "test",
+                            IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "23F77", r.stderr)
+        seen.unlink()
+        self.run_client("test", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "none")
+        seen.unlink()
+        r = self.run_client("test", "--runtime", "26.5", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("--runtime wants a simulator runtime build such as 23F77", r.stderr)
+        self.assertEqual(self.sizes(), [])
+        self.assertFalse(seen.exists())
 
     def test_patch_over_the_cap_is_refused_before_reach(self) -> None:
         (self.co / "cmux-next-ios" / "Big.swift").write_text(os.urandom(12_000).hex())

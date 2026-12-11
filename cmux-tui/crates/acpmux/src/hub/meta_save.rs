@@ -432,7 +432,7 @@ impl Hub {
             self.remove_cached_closed_summary(&session.id);
             return Ok(());
         }
-        let meta = session.meta();
+        let meta = session.meta_shared();
         // Every other change of a ledgered field (a generated title, a workspace move, the
         // account, the branch) reaches the ledger with the save that carries it.
         self.ledger.note_session_info(&session.id, super::ledger::TurnContext::of(&meta).info);

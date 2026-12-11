@@ -42,17 +42,17 @@ const SCRIPTS: &[Script] = &[
         path: "zsh/ghostty-integration",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/zsh/ghostty-integration"),
-            include_str!("shell_integration/agent-shims.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/agent-shims.zsh"),
             include_str!("shell_integration/shell-state.zsh"),
             include_str!("shell_integration/incognito-history.zsh"),
-            include_str!("shell_integration/omz-update.zsh"),
+            include_str!("../../../../Resources/cmux-cli-path/zsh/omz-update.zsh"),
         ),
     },
     Script {
         path: "bash/ghostty.bash",
         contents: concat!(
             include_str!("../../../../ghostty-next/src/shell-integration/bash/ghostty.bash"),
-            include_str!("shell_integration/agent-shims.bash"),
+            include_str!("../../../../Resources/cmux-cli-path/bash/agent-shims.bash"),
             include_str!("shell_integration/shell-state.bash"),
             include_str!("shell_integration/incognito-history.bash"),
         ),
@@ -73,7 +73,7 @@ const SCRIPTS: &[Script] = &[
     // own vendor file; fish reads every `vendor_conf.d` file at startup.
     Script {
         path: "fish/vendor_conf.d/cmux-tui-agent-shims.fish",
-        contents: include_str!("shell_integration/cmux-tui-agent-shims.fish"),
+        contents: include_str!("../../../../Resources/cmux-cli-path/fish/agent-shims.fish"),
     },
     Script {
         path: "fish/vendor_conf.d/cmux-tui-incognito-history.fish",
@@ -255,6 +255,8 @@ fn keys_to_unset_in_child_from(
 ) -> Vec<&'static str> {
     let mut keys = inherited_keys_to_unset_from(env, inherited);
     keys.extend(CALL_BOUND_ENV);
+    #[cfg(unix)]
+    keys.push(cmux_holder::TEST_OPENPTY_FAILURES_ENV);
     keys
 }
 
