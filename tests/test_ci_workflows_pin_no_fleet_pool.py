@@ -86,13 +86,17 @@ class WorkflowsPinNoFleetPool(unittest.TestCase):
         """A queued measurement has no performance result and must not create a base red."""
         path = WORKFLOWS / "acpmux-harness-parity-nightly.yml"
         text = path.read_text(encoding="utf-8")
-        self.assertRegex(
-            text,
-            r'75\)\s+\n\s+echo "::warning::still queued for a quiet Mac after 3 h '
-            r'\(exit 75\); nothing ran, so this parity pass has no result"\s*\n'
-            r'\s+# A queue timeout leaves the measurement step queued or cancelled without running any harness\.'
-            r'[\s\S]*?\n\s+status=0\s*\n\s+;;',
+        queue_timeout = text.split("            75)", 1)[1].split("            *)", 1)[0]
+        self.assertIn(
+            'echo "::warning::still queued for a quiet Mac after 3 h '
+            '(exit 75); nothing ran, so this parity pass has no result"',
+            queue_timeout,
         )
+        self.assertIn(
+            "# A queue timeout leaves the measurement step queued or cancelled without running any harness.",
+            queue_timeout,
+        )
+        self.assertRegex(queue_timeout, r"\bstatus=0\s*\n\s+;;")
 
     def test_detects_a_continued_client_call_with_a_pool(self) -> None:
         text = ('          "$client" run --class exclusive --measurement --pool perf-lead --label bench \\\n'
