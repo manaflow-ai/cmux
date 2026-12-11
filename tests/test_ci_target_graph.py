@@ -269,6 +269,7 @@ class DroppedTargetCase(unittest.TestCase):
             self.assertEqual(self.graph.main(["--dump", str(stale)]), self.graph.REFUSED)
             self.assertEqual(self.graph.main(["--check", "--dump", str(stale)]), self.graph.REFUSED)
             self.assertEqual(self.graph.main(["--reach", "--dump", str(stale)]), self.graph.REFUSED)
+            self.assertEqual(self.graph.main(["--matrix", "--dump", str(stale)]), self.graph.REFUSED)
         self.assertIn("NewLeaf", err.getvalue())
         self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
         self.path.unlink()
@@ -299,6 +300,19 @@ class DroppedTargetCase(unittest.TestCase):
         report = json.loads(out.getvalue())
         self.assertEqual(report["targets"][0]["target"], "Core")
         self.assertEqual(report["targets"][0]["reachable_swift_files"], 2)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
+
+    def test_matrix_uses_the_supplied_dump_without_writing_graph(self):
+        current = self.dump(("Core", "regular", []), ("Feedback", "regular", ["Core"]),
+                            ("FeedbackTests", "test", ["Feedback"]))
+        files = ["Packages/macOS/CmuxNext/Sources/Core/a.swift",
+                 "Packages/macOS/CmuxNext/Sources/Feedback/b.swift"]
+        with mock.patch.object(self.graph, "tracked_swift_inventory", return_value=files):
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(self.graph.main(["--matrix", "--dump", str(current)]), 0)
+        rows = {row["changed_target"]: row for row in json.loads(out.getvalue())["cases"]}
+        self.assertEqual(rows["Core"]["affected_test_targets"], ["FeedbackTests"])
+        self.assertEqual(rows["Core"]["affected_swift_files"], 2)
         self.assertEqual(self.path.read_text(encoding="utf-8"), self.committed)
 
     def test_the_refusal_is_not_argparse_usage_status(self):
@@ -390,6 +404,45 @@ class PluginDependencyCase(unittest.TestCase):
             {"name": "Core", "type": "regular", "dependencies": [], "pluginUsages": None},
         ]}
         self.assertEqual(load_graph_module().build_graph(manifest)["targets"]["Core"]["targets"], [])
+
+
+
+class ChangeMatrixCase(unittest.TestCase):
+    def test_all_single_target_edits_include_tools_and_tests(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": ["Gen"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["App", "Core"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Core/core.swift",
+                 "Sources/App/app.swift", "Tests/Tests/test.swift", "Sources/Alone/alone.swift"]
+        cases = load_graph_module().change_matrix(graph, files + files)["cases"]
+        rows = {row["changed_target"]: row for row in cases}
+        self.assertEqual(len(rows), len(graph["targets"]))
+        self.assertEqual(rows["Tool"]["affected_targets"], ["App", "Core", "Gen", "Tests", "Tool"])
+        self.assertEqual(rows["Tool"]["affected_swift_files"], 3)
+        self.assertEqual(rows["Gen"]["affected_buildable_targets"], ["App", "Core"])
+        self.assertEqual(rows["Core"]["affected_test_targets"], ["Tests"])
+        self.assertEqual(rows["Tests"]["affected_buildable_targets"], [])
+        self.assertEqual(rows["Alone"]["affected_test_targets"], [])
+        self.assertEqual(rows["Alone"]["affected_swift_files"], 1)
+
+    def test_missing_dependency_or_cycle_refuses_simulation(self):
+        module = load_graph_module()
+        for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
+                               ({"A": ["B"]}, "missing dependency B")]:
+            with self.subTest(edges=edges):
+                graph = {"targets": {name: {"kind": "regular", "path": "Sources/" + name, "targets": deps}
+                                     for name, deps in edges.items()}}
+                with self.assertRaisesRegex(ValueError, message):
+                    module.change_matrix(graph, [])
+
+    def test_empty_graph(self):
+        self.assertEqual(load_graph_module().change_matrix({"targets": {}}, [])["cases"], [])
+
 
 
 if __name__ == "__main__":
