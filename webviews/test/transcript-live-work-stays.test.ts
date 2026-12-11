@@ -40,15 +40,30 @@ async function liveTurn() {
   });
   const update = (u: Record<string, unknown>) => ({ method: "session/update", params: { sessionId: CHAT, update: u } });
   const thought = (text: string) =>
-    record("agent_thought_chunk", "in", update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }));
+    record(
+      "agent_thought_chunk",
+      "in",
+      update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text } }),
+    );
   const call = (id: string, title: string) =>
     record(
       "tool_call",
       "in",
-      update({ sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status: "completed", rawInput: { command: title } }),
+      update({
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        title,
+        kind: "execute",
+        status: "completed",
+        rawInput: { command: title },
+      }),
     );
   const say = (text: string) =>
-    record("agent_message_chunk", "in", update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }));
+    record(
+      "agent_message_chunk",
+      "in",
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } }),
+    );
   const summary = (extra: Record<string, unknown>) => ({
     sessionId: CHAT,
     cwd: "/home/dev/x",
@@ -71,7 +86,10 @@ async function liveTurn() {
   const { client, rows } = await connectClient(daemon, CHAT, clock);
   const startedAt = at();
   const running = () => summary({ status: "running", turn: { turnId: "t2", startedAt } });
-  daemon.push([record("user_message", "mux", { text: "Second", turnId: "t2" }), record("turn_started", "mux", { turnId: "t2" })]);
+  daemon.push([
+    record("user_message", "mux", { text: "Second", turnId: "t2" }),
+    record("turn_started", "mux", { turnId: "t2" }),
+  ]);
   daemon.changed(running());
   await clock.advance(50);
   daemon.push([thought("weighing-the-lanes"), call("c1", "probe-one"), call("c2", "probe-two")]);
