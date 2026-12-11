@@ -4,7 +4,7 @@
 # try-pr.sh opens pull requests in one by default (docs/cmux-next/hot-reload.md, "Try a pull request").
 #
 #   side-instance.sh make NAME [--from APP] [--label TEXT] [--live-code] [--neutral-shell] [--swap BUILD]
-#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE]
+#                         [--customize] [--keep-icon] [--fresh] [--bundle-env KEY=VALUE] [--with-data]
 #                                   copy APP (default /Applications/cmux NEXT.app, refused when built
 #                                   over 7 days ago; --from takes any build) as NAME; remade
 #                                   from another app, it clears the state of the identity it replaces.
@@ -19,6 +19,9 @@
 #                                   --swap BUILD: the copy runs BUILD's executable and resource bundles
 #                                   (swap-binary.sh build REF BUILD: a commit's Swift built as the
 #                                   nightly builds it), sealed like any copy, so it launches cold
+#                                   --with-data: the new copy starts with APP's own data (its chats, settings,
+#                                   sign-in, web storage): each data root of APP's identity is cloned to the
+#                                   copy's (see clone)
 #                                   Every copy shows the SIM icon (side-icon/AppIcon-Side.icns: a dark tile
 #                                   with an amber SIM band) so it is never taken for the real app in the Dock or
 #                                   the app switcher; --keep-icon keeps the original's icon (a look of the icon)
@@ -81,6 +84,25 @@
 #                                   cmux-side-<hash>.sock in the per-user TMPDIR when that is too long for a Unix socket
 #   side-instance.sh logs NAME      the files launch sends the copy's stdout and stderr to (one per line):
 #                                   hot-verify.py reads their ends when the copy's socket never answers
+#   side-instance.sh history NAME [--json]
+#                                   the builds NAME ran, newest first: 0 is the copy in place, 1 the one before
+#                                   it... (commit, build time, when it was replaced). A remake keeps the copy it
+#                                   replaces under NAME/history (APFS clones cost no space until a file changes),
+#                                   the newest CMUX_SIDE_KEEP (default 5); CMUX_SIDE_KEEP=0 keeps none
+#   side-instance.sh rollback NAME [N | COMMIT]
+#                                   put build N of `history` (default 1, the one before) or the newest one of
+#                                   COMMIT (a hex prefix) back in place: two renames, no copy, no seal, with
+#                                   NAME's data, settings and sign-in; a running copy is stopped and relaunched
+#                                   where it was. The build it replaces becomes 1, so a second rollback goes back
+#                                   (Leo, 2026-12-10: "you can roll back and clone and whatever the thing really
+#                                   quickly. we want it to feel as ergonomic as an electron app")
+#   side-instance.sh clone NAME NEW [--label TEXT] [--launch [--parked|--shown|--front]]
+#                                   fork NAME as NEW with its data: the copy and every data root of its
+#                                   identity cloned (APFS clonefile), under NEW's own bundle id, socket and
+#                                   folders, so NEW starts where NAME was (its chats, settings, sign-in) and
+#                                   the two never share state again. A running NAME is copied as it is on
+#                                   disk (crash-consistent). NAME may also be any installed app:
+#                                   `make NEW --from APP --with-data` does the same for, say, cmux NEXT DEV
 #   side-instance.sh list           the side instances and whether each runs
 #   side-instance.sh remove NAME [--keep-sign-in]
 #                                   stop it, then delete the folder make wrote and the state the copy
@@ -173,7 +195,7 @@ only_make_layout() {
   for entry in "$dir"/* "$dir"/.[!.]*; do
     [[ -e "$entry" ]] || continue
     case "$(basename "$entry")" in
-      config|web-overlay|web-slot|live-code|customize|shell-home|home|capture|*.app) ;;
+      config|web-overlay|web-slot|live-code|customize|shell-home|home|capture|history|*.app) ;;
       *) return 1 ;;
     esac
   done
@@ -287,18 +309,139 @@ clear_state() {
     path="$HOME/Library/Application Support/cmux-next/helper/$helper"
     if [[ -e "$path" ]]; then rm -rf "${path:?}"; fi
   fi
-  # cmux/builds: the same roots of a build from before NEXT's own folder (cmux-next/builds).
-  for path in "$HOME/Library/Application Support/cmux-next/builds/$key" "$HOME/.acpmux/builds/$key" \
-    "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.cmux/chief/$key" "$HOME/.cmux/chief/$key@"* \
-    "$HOME/Library/Application Support/cmux-next/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
-    "$HOME/Library/Application Support/cmux/builds/$bundle" \
-    "$HOME/.cmux/chief/$bundle" "$HOME/.cmux/chief/$bundle@"* "$HOME/Library/Preferences/$bundle.plist" \
-    "$HOME/Library/Caches/$bundle" "$HOME/Library/HTTPStorages/$bundle" "$HOME/Library/WebKit/$bundle" \
-    "$HOME/Library/Saved Application State/$bundle.savedState" "$HOME/Library/Application Support/$bundle" \
-    "$HOME/Library/Application Support/cmux-next/$bundle" "$HOME/Library/Application Support/cmux/$bundle"; do
+  while IFS= read -r path; do
     if [[ -e "$path" ]]; then rm -rf "$path"; fi
+  done < <(identity_roots "$bundle" "$key"; identity_chief_extra "$bundle" "$key")
+}
+
+# BUNDLE KEY: every data root one identity of a copy keeps, one per line, in a fixed order (two identities' lists
+# pair up line by line: clone_state reads them so). clear_state deletes them and clone_state clones them, so a root
+# added here is both cleared and carried. cmux/builds: the same roots of a build from before NEXT's own folder.
+identity_roots() {
+  local bundle="$1" key="$2"
+  printf '%s\n' "$HOME/Library/Application Support/cmux-next/builds/$key" "$HOME/.acpmux/builds/$key" \
+    "$HOME/Library/Application Support/cmux/builds/$key" "$HOME/.cmux/chief/$key" \
+    "$HOME/Library/Application Support/cmux-next/builds/$bundle" "$HOME/.acpmux/builds/$bundle" \
+    "$HOME/Library/Application Support/cmux/builds/$bundle" "$HOME/.cmux/chief/$bundle" \
+    "$HOME/Library/Preferences/$bundle.plist" "$HOME/Library/Caches/$bundle" "$HOME/Library/HTTPStorages/$bundle" \
+    "$HOME/Library/WebKit/$bundle" "$HOME/Library/Saved Application State/$bundle.savedState" \
+    "$HOME/Library/Application Support/$bundle" "$HOME/Library/Application Support/cmux-next/$bundle" \
+    "$HOME/Library/Application Support/cmux/$bundle"
+}
+# BUNDLE KEY: the chief folders of each workspace (~/.cmux/chief/<key>@<suffix>) that exist, one per line.
+identity_chief_extra() {
+  local path
+  for path in "$HOME/.cmux/chief/$2@"* "$HOME/.cmux/chief/$1@"*; do
+    if [[ -e "$path" ]]; then printf '%s\n' "$path"; fi
   done
 }
+
+# SRC_BUNDLE SRC_KEY BUNDLE KEY: clone every data root of one identity (an app's chats, settings, sign-in, web
+# storage) to another's: APFS clonefile, so about a second and no space until a file changes (RFD 0168: forking is
+# the primitive). Sockets and pid files stay behind: they belong to the source's processes. Preferences go through
+# cfprefsd (`defaults export | import`), which holds newer values than the file while the source runs.
+clone_state() {
+  local sb="$1" sk="$2" b="$3" k="$4" s d n=0 i prefs
+  local -a from=() to=()
+  while IFS= read -r s; do from+=("$s"); done < <(identity_roots "$sb" "$sk")
+  while IFS= read -r d; do to+=("$d"); done < <(identity_roots "$b" "$k")
+  while IFS= read -r s; do
+    from+=("$s")
+    case "$s" in
+      "$HOME/.cmux/chief/$sk@"*) to+=("$HOME/.cmux/chief/$k@${s#"$HOME/.cmux/chief/$sk@"}") ;;
+      *) to+=("$HOME/.cmux/chief/$b@${s#"$HOME/.cmux/chief/$sb@"}") ;;
+    esac
+  done < <(identity_chief_extra "$sb" "$sk")
+  for i in "${!from[@]}"; do
+    s="${from[$i]}" d="${to[$i]}"
+    [[ -e "$s" && ! -e "$d" ]] || continue
+    mkdir -p "$(dirname "$d")"
+    if [[ "$s" == "$HOME/Library/Preferences/$sb.plist" ]]; then
+      prefs="$(defaults export "$sb" - 2>/dev/null || true)"
+      if [[ -n "$prefs" ]] && printf '%s' "$prefs" | defaults import "$b" - 2>/dev/null; then n=$((n + 1)); continue; fi
+    fi
+    # A socket is not copied (cp says so and fails): what else it copied stays, and it is cleaned below.
+    cp -cR "$s" "$d" 2>/dev/null || true
+    [[ -e "$d" ]] || cp -R "$s" "$d" 2>/dev/null || true
+    if [[ -d "$d" ]]; then find "$d" \( -type s -o -name '*.pid' -o -name '*.sock' \) -delete 2>/dev/null || true; fi
+    if [[ -e "$d" ]]; then n=$((n + 1)); fi
+  done
+  echo "$name: cloned $n data root(s) of $sb"
+}
+
+# APP KEY...: the first of KEYs APP's Info.plist holds, or nothing.
+build_fact() {
+  local app="$1" k v; shift
+  for k in "$@"; do
+    v="$("$buddy" -c "Print :$k" "$app/Contents/Info.plist" 2>/dev/null || true)"
+    if [[ -n "$v" ]]; then printf '%s\n' "$v"; return 0; fi
+  done
+  return 0
+}
+build_commit() { build_fact "$1" CMUXCommit CMUXGitCommit CMUXBuildCommit; }
+build_time() {
+  local t; t="$(build_fact "$1" CMUXBuildTime CMUXBuildDate)"
+  if [[ -z "$t" ]]; then t="$(stat -f %Sm -t %Y-%m-%dT%H:%M:%S "$1/Contents/Info.plist" 2>/dev/null || true)"; fi
+  printf '%s\n' "$t"
+}
+
+# History: a remake keeps the copy it replaces (Leo, 2026-12-10: "you can roll back and clone and whatever the thing
+# really quickly. we want it to feel as ergonomic as an electron app"). NAME/history/<seq>/app is the copy, sealed
+# and launchable, and NAME/history/<seq>/side-instance its marker; the folder is named `app`, not *.app, so Launch
+# Services never registers it (it would answer the copy's URL scheme). Newest first.
+history_list() {
+  [[ -d "$dir/history" ]] || return 0
+  find "$dir/history" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -r
+}
+# APP MARKER_TEXT: move APP into the history as its newest entry (a rename: no copy, no space).
+history_put() {
+  local app="$1" meta="$2" keep="${CMUX_SIDE_KEEP:-5}" seq entry
+  [[ -n "$app" && -d "$app" ]] || return 0
+  [[ "$keep" =~ ^[0-9]+$ ]] || die "CMUX_SIDE_KEEP is a count of builds, not $keep"
+  if (( keep == 0 )); then rm -rf "$app"; return 0; fi
+  mkdir -p "$dir/history"
+  seq=$(( $(cat "$dir/history/.seq" 2>/dev/null || echo 0) + 1 ))
+  echo "$seq" >"$dir/history/.seq"
+  entry="$dir/history/$(printf %06d "$seq")"
+  mkdir "$entry"
+  mv "$app" "$entry/app"
+  { printf '%s\n' "$meta" | grep -v -E '^(state|replaced)=' || true; echo "replaced=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } >"$entry/side-instance"
+}
+# Keep the newest CMUX_SIDE_KEEP entries. A dropped entry's identity, when neither the copy in place nor a kept entry
+# has it, has its state cleared as remove would.
+history_prune() {
+  local keep="${CMUX_SIDE_KEEP:-5}" n=0 e b k h live
+  [[ -d "$dir/history" ]] || return 0
+  live="$(sed -n 's/^bundle=//p' "$marker")"
+  while IFS= read -r e; do
+    n=$((n + 1))
+    (( n > keep )) || continue
+    b="$(sed -n 's/^bundle=//p' "$e/side-instance" 2>/dev/null)"
+    k="$(sed -n 's/^key=//p' "$e/side-instance" 2>/dev/null)" h="$(sed -n 's/^helper=//p' "$e/side-instance" 2>/dev/null)"
+    rm -rf "$e"
+    if [[ -n "$b" && "$b" != "$live" ]] && ! grep -qx "bundle=$b" "$dir/history"/[0-9]*/side-instance 2>/dev/null; then
+      clear_state "$b" "$k" "$h"
+    fi
+  done < <(history_list)
+}
+# The key the app names its state roots by (BuildIdentity.key, CmuxNextCompat): BUNDLE, plus --<tag> when the bundle
+# ships a CMUX_TAG (cmux NEXT ships cmux-next) other than the tag its id ends in.
+identity_key() {
+  python3 - "$1" "$2" <<'PY'
+import re, sys
+bundle, shipped = sys.argv[1:]
+def slug(raw):
+    s = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
+    return s or None
+suffix = None
+for prefix in ("com.cmuxterm.app.nightly", "com.cmuxterm.app.staging", "com.cmuxterm.app.debug", "com.cmuxterm.app.rc", "com.cmuxterm.app"):
+    if bundle == prefix: break
+    if bundle.startswith(prefix + "."): suffix = bundle[len(prefix) + 1:]; break
+tag, own = slug(shipped), suffix and slug(suffix)
+print(bundle + ("--" + tag if tag and tag != own else ""))
+PY
+}
+now_s() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 
 # BUNDLE: drop every privacy row of BUNDLE (`tccutil reset All`, no admin needed; a no-op for an id macOS never saw).
 # SIDE_INSTANCE_TCCUTIL: a stand-in for tests.
@@ -545,7 +688,7 @@ park_stop() {
 case "$cmd" in
   make)
     # SIDE_INSTANCE_DEFAULT_APP: a stand-in for tests (tests/test_side_instance_stale_default.py).
-    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" bundle_env=()
+    from="${SIDE_INSTANCE_DEFAULT_APP:-/Applications/cmux NEXT.app}" label="cmux $name" live="" neutral="" swap="" own_customize="" keep_icon="" fresh="" with_data="" bundle_env=()
     chosen=""
     while [[ $# -gt 0 ]]; do
       case "$1" in
@@ -556,6 +699,7 @@ case "$cmd" in
         --customize) own_customize=1; shift ;;
         --keep-icon) keep_icon=1; shift ;;
         --fresh) fresh=1; shift ;;
+        --with-data) with_data=1; shift ;;
         --swap) [[ $# -ge 2 ]] || usage 1; swap="$2"; shift 2 ;;
         --bundle-env)
           [[ $# -ge 2 && "$2" =~ ^[A-Z_][A-Z_0-9]*= ]] || die "--bundle-env needs KEY=VALUE"
@@ -577,6 +721,7 @@ case "$cmd" in
       chosen=1
     fi
     [[ -f "$from/Contents/Info.plist" ]] || die "no app at $from"
+    [[ -z "$fresh" || -z "$with_data" ]] || die "--fresh starts from zero and --with-data from the app's data: one of them"
     # The default app is whatever someone once installed: a fleet Mac's /Applications/cmux NEXT.app was a Safari
     # download of a 2026-10-28 build that nothing updates, and each copy of it read inside ~/Downloads at launch
     # (before the LAUNCH-NO-TCC-PROMPTS fixes of 2026-10-30, #28820), so every new side instance put macOS's
@@ -593,7 +738,11 @@ case "$cmd" in
       # The identity this make replaces: a copy remade from another app (a nightly, then a rebuild's
       # DEV build) gets another bundle id or key, and the old one's state would be left behind.
       old_bundle="$(sed -n 's/^bundle=//p' "$marker")" old_key="$(sed -n 's/^key=//p' "$marker")" old_helper="$(sed -n 's/^helper=//p' "$marker")"
-      old="$(sed -n 's/^app=//p' "$marker")"; if [[ -n "$old" && -d "$old" ]]; then rm -rf "$old"; fi
+      # Kept, not deleted: `rollback` puts it back in seconds (history_put; CMUX_SIDE_KEEP=0 deletes it as before).
+      old="$(sed -n 's/^app=//p' "$marker")"
+      if [[ -n "$old" && -d "$old" ]]; then
+        if half_made; then rm -rf "$old"; else history_put "$old" "$(cat "$marker")"; fi
+      fi
     elif [[ -e "$dir" ]] && only_make_layout; then
       for old in "$dir"/*.app; do [[ -d "$old" ]] && rm -rf "$old"; done
       echo "$name: remaking a make that did not finish (no marker, only make's own folders)"
@@ -605,6 +754,16 @@ case "$cmd" in
       echo "$name: $dir was not a side instance; moved aside to $aside"
     fi
     mkdir -p "$dir/config" "$dir/web-overlay" "$dir/web-slot"
+    # clone: the source copy's own settings, customize folder and web overlay come along (its web-dev.json does not:
+    # it points at the source's dev server, which the clone must not share).
+    if [[ -n "${SIDE_INSTANCE_CLONE_DIR:-}" && -d "$SIDE_INSTANCE_CLONE_DIR" ]]; then
+      for part in config/cmux-next.json config/debug-tunables.json config/customize customize web-overlay; do
+        if [[ -e "$SIDE_INSTANCE_CLONE_DIR/$part" ]]; then
+          rm -rf "${dir:?}/$part"; mkdir -p "$(dirname "$dir/$part")"
+          cp -cR "$SIDE_INSTANCE_CLONE_DIR/$part" "$dir/$part" 2>/dev/null || cp -R "$SIDE_INSTANCE_CLONE_DIR/$part" "$dir/$part"
+        fi
+      done
+    fi
     app="$dir/$label.app"
     # bundle= and key= name the identity whose state is on disk until this make finishes: the one it replaces, which a
     # make over this half-made one still clears.
@@ -613,6 +772,13 @@ case "$cmd" in
     cp -cR "$from" "$app" 2>/dev/null || { rm -rf "$app"; cp -R "$from" "$app"; }
     plist="$app/Contents/Info.plist"
     original="$("$buddy" -c "Print :CFBundleIdentifier" "$plist")"
+    # --with-data: the identity whose data the copy starts from (the app's own, before this make renames it).
+    src_bundle="$original" src_key=""
+    if [[ -n "$with_data" ]]; then
+      src_key="$(identity_key "$original" "$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$plist" 2>/dev/null || true)")"
+      # A clone of a side copy is named from the app the copy came from, not nested (X.side-a-HASH.side-b-HASH).
+      if [[ "$original" =~ ^(.+)\.side-[a-z0-9-]+-[0-9a-f]{6}(-f[0-9a-f]{6})?$ ]]; then original="${BASH_REMATCH[1]}"; fi
+    fi
     # The root's hash keeps two roots' NAMEs (a measurement's and yours) apart: their data roots
     # follow the bundle id.
     bundle="$original.side-$name-$(printf %s "$root" | shasum | cut -c1-6)"
@@ -745,20 +911,7 @@ PY
     # plus --<tag> when the bundle ships a CMUX_TAG (cmux NEXT ships cmux-next) other than the
     # tag its id ends in. The id here is already a path component, so no hash is added.
     shipped_tag="$("$buddy" -c "Print :LSEnvironment:CMUX_TAG" "$plist" 2>/dev/null || true)"
-    key="$(python3 - "$bundle" "$shipped_tag" <<'PY'
-import re, sys
-bundle, shipped = sys.argv[1:]
-def slug(raw):
-    s = re.sub(r"[^a-z0-9]+", "-", raw.lower()).strip("-")
-    return s or None
-suffix = None
-for prefix in ("com.cmuxterm.app.nightly", "com.cmuxterm.app.staging", "com.cmuxterm.app.debug", "com.cmuxterm.app.rc", "com.cmuxterm.app"):
-    if bundle == prefix: break
-    if bundle.startswith(prefix + "."): suffix = bundle[len(prefix) + 1:]; break
-tag, own = slug(shipped), suffix and slug(suffix)
-print(bundle + ("--" + tag if tag and tag != own else ""))
-PY
-)"
+    key="$(identity_key "$bundle" "$shipped_tag")"
     printf 'app=%s\nbundle=%s\nkey=%s\nfrom=%s\nversion=%s\nlive=%s\nsocket=%s\nfresh=%s\nhelper=%s\n' "$app" "$bundle" "$key" "$from" "$version" "$live" "$sock" "$fresh" "$helper_id" >"$marker"
     # The replaced identity's state goes once the new copy is in place (none of its processes run:
     # make refuses while the copy runs, and stop ends what ran from it).
@@ -766,7 +919,10 @@ PY
       clear_state "$old_bundle" "$old_key" "$old_helper"
       echo "$name: cleared the state of its earlier identity $old_bundle"
     fi
-    if [[ -n "$fresh" ]]; then
+    if [[ -n "$with_data" ]]; then
+      # Its data is the source's, sign-in included: no kept session is put over it.
+      clone_state "$src_bundle" "$src_key" "$bundle" "$key"
+    elif [[ -n "$fresh" ]]; then
       # From zero: no kept session, and no privacy row under either new id.
       rm -rf "${kept:?}"
       tcc_reset "$bundle"; tcc_reset "$helper_id"
@@ -774,6 +930,7 @@ PY
     else
       restore_sign_in "$bundle"
     fi
+    history_prune
     echo "$name: $app ($bundle)"
     ;;
   launch)
@@ -793,6 +950,8 @@ PY
     case "$placement" in parked|shown|front) ;; *) die "CMUX_SIDE_PLACEMENT is parked, shown or front, not $placement" ;; esac
     app="$(app_of)"
     if running; then echo "$name already runs (pid $(pid_of))"; exit 0; fi
+    # Where it was asked to run, so rollback relaunches it there.
+    echo "$placement" >"$dir/placement"
     # On a Mac with a memory budget for agents' apps (leo-workspace tools/mac_budget.py, linked as mac-budget on
     # Leo's laptop), an agent's copy waits its turn while agents already hold the budget or the Mac is short of
     # memory, and is recorded with its owner and a deadline so the budget's reaper quits it once its owner ends.
@@ -874,7 +1033,9 @@ PY
         health="$( (eval "$(cli_env)"; exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 "$app/Contents/Resources/bin/cmux" app health --json) 2>&1)" || rc=$?
         [[ "$rc" != 3 && "$rc" != 142 ]] && break
         kill -0 "$launched" 2>/dev/null || break
-        /bin/sleep 1
+        # A quarter second: the copy's first answer ends a launch (and a rollback), so a whole-second poll added
+        # up to a second to each.
+        /bin/sleep 0.25
       done
       printf '%s\n' "$health" >"$dir/app-health.json"
       if [[ "$rc" == 3 || "$rc" == 142 ]]; then
@@ -1028,6 +1189,116 @@ print("; ".join(bad))
       done
     fi
     ;;
+  history)
+    json=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in --json) json=1; shift ;; *) usage 1 ;; esac
+    done
+    app_of >/dev/null
+    state=stopped; running && state=running
+    rows="$(
+      printf '0\t%s\t%s\t%s\t%s\t%s\n' "$(build_commit "$(app_of)")" "$(build_time "$(app_of)")" "in place ($state)" \
+        "$(sed -n 's/^bundle=//p' "$marker")" "$(app_of)"
+      i=0
+      while IFS= read -r e; do
+        i=$((i + 1))
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$i" "$(build_commit "$e/app")" "$(build_time "$e/app")" \
+          "replaced $(sed -n 's/^replaced=//p' "$e/side-instance")" "$(sed -n 's/^bundle=//p' "$e/side-instance")" "$e/app"
+      done < <(history_list)
+    )"
+    if [[ -n "$json" ]]; then
+      printf '%s\n' "$rows" | python3 -c '
+import json, sys
+keys = ("n", "commit", "built", "state", "bundle", "app")
+rows = [dict(zip(keys, l.rstrip("\n").split("\t"))) for l in sys.stdin if l.strip()]
+for r in rows: r["n"] = int(r["n"])
+print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
+    else
+      printf '%s\n' "$rows" | awk -F'\t' '{ c = $2 == "" ? "(no commit)" : substr($2, 1, 12); printf "%-3s %-12s  built %-20s  %s\n", $1, c, $3, $4 }'
+      if [[ -z "$(history_list)" ]]; then echo "(no earlier build yet: the next remake keeps this one)"; fi
+    fi
+    ;;
+  rollback)
+    pick="${1:-1}"
+    [[ -f "$marker" ]] || die "no side instance $name (side-instance.sh make $name)"
+    entries=()
+    while IFS= read -r e; do entries+=("$e"); done < <(history_list)
+    (( ${#entries[@]} )) || die "$name has no earlier build to roll back to: a remake keeps the build it replaces (side-instance.sh history $name)"
+    entry=""
+    if [[ "$pick" =~ ^[0-9]{1,3}$ ]]; then
+      (( pick >= 1 && pick <= ${#entries[@]} )) || die "$name keeps ${#entries[@]} earlier build(s): rollback takes 1 to ${#entries[@]} (side-instance.sh history $name)"
+      entry="${entries[pick - 1]}"
+    elif [[ "$pick" =~ ^[0-9a-fA-F]{4,40}$ ]]; then
+      want="$(printf %s "$pick" | tr A-F a-f)"
+      for e in "${entries[@]}"; do
+        c="$(build_commit "$e/app" | tr A-F a-f)"
+        if [[ -n "$c" && "$c" == "$want"* ]]; then entry="$e"; break; fi
+      done
+      [[ -n "$entry" ]] || die "no build of commit $pick in $name's history (side-instance.sh history $name)"
+    else
+      die "rollback takes N (1 is the build before) or a commit's hex prefix, not $pick"
+    fi
+    [[ -d "$entry/app" && -f "$entry/side-instance" ]] || die "$entry is not a whole history entry"
+    t0="$(now_s)"
+    was="" placement="$(cat "$dir/placement" 2>/dev/null || echo parked)"
+    if running || [[ -n "$(copy_pids)" ]]; then was=1; "$0" stop "$name" >/dev/null; fi
+    t_stop="$(now_s)"
+    cur="$(sed -n 's/^app=//p' "$marker")" prev_bundle="$(sed -n 's/^bundle=//p' "$marker")"
+    target="$(sed -n 's/^app=//p' "$entry/side-instance")"
+    [[ -n "$target" ]] || target="$cur"
+    # The build in place becomes the newest entry, so `rollback NAME` again returns to it. A half-made copy (a make
+    # that died) is not a build to return to.
+    if [[ -n "$cur" && -d "$cur" ]]; then
+      if half_made; then rm -rf "$cur"; else history_put "$cur" "$(cat "$marker")"; fi
+    fi
+    [[ ! -e "$target" ]] || die "$target is in the way of the rollback"
+    mv "$entry/app" "$target"
+    grep -v '^replaced=' "$entry/side-instance" >"$marker.tmp" && mv "$marker.tmp" "$marker"
+    rm -f "$entry/side-instance"; rmdir "$entry"
+    # Live-code patches belong to the build they were compiled against (remake_side does the same).
+    if [[ -d "$dir/live-code" ]]; then
+      mkdir -p "$dir/live-code/old"
+      for f in "$dir/live-code"/patch-*; do if [[ -e "$f" ]]; then mv "$f" "$dir/live-code/old/"; fi; done
+    fi
+    # Launch Services learns the swapped bundle in the background; `open` of a path needs no registration first.
+    (/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$target" >/dev/null 2>&1 &) || true
+    t_swap="$(now_s)"
+    commit="$(build_commit "$target")"
+    if [[ -n "$was" ]]; then "$0" launch "$name" "--$placement"; fi
+    t_end="$(now_s)"
+    history_prune
+    echo "$name: rolled back to ${commit:-a build with no commit} (built $(build_time "$target")) in $(python3 -c "import sys; a=[float(x) for x in sys.argv[1:]]; print('%.2f s: stop %.2f, swap %.2f, launch %.2f' % (a[3]-a[0], a[1]-a[0], a[2]-a[1], a[3]-a[2]))" "$t0" "$t_stop" "$t_swap" "$t_end")"
+    if [[ "$(sed -n 's/^bundle=//p' "$marker")" != "$prev_bundle" ]]; then
+      echo "$name: that build is another identity ($(sed -n 's/^bundle=//p' "$marker")), whose data the remake away from it cleared: it starts signed out with fresh settings" >&2
+    fi
+    echo "$name: side-instance.sh rollback $name goes back to the build it replaced"
+    ;;
+  clone)
+    new="${1:-}"
+    [[ "$new" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || die "clone NAME NEW: NEW is lower case letters, digits and dashes"
+    shift
+    [[ "$new" != "$name" ]] || die "clone NAME NEW: NEW is another name"
+    label="cmux $new" launch_new="" launch_args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --label) [[ $# -ge 2 ]] || usage 1; label="$2"; shift 2 ;;
+        --launch) launch_new=1; shift ;;
+        --parked|--shown|--front) launch_args+=("$1"); shift ;;
+        *) usage 1 ;;
+      esac
+    done
+    src="$(app_of)"
+    if grep -qx 'fresh=1' "$marker"; then die "$name is a --fresh copy (its own HOME); clone copies a copy that runs with the account's HOME"; fi
+    [[ ! -e "$root/$new/.side-instance" ]] || die "$new exists (side-instance.sh remove $new first, or clone to another name)"
+    t0="$(now_s)"
+    if running; then echo "$name runs: its data is cloned as it is on disk now (crash-consistent, like a power cut)"; fi
+    live=()
+    if grep -qx 'live=1' "$marker"; then live=(--live-code); fi
+    SIDE_INSTANCE_CLONE_DIR="$dir" "$0" make "$new" --from "$src" --label "$label" --with-data ${live[@]+"${live[@]}"}
+    t_made="$(now_s)"
+    if [[ -n "$launch_new" ]]; then "$0" launch "$new" ${launch_args[@]+"${launch_args[@]}"}; fi
+    echo "$new: cloned from $name in $(python3 -c "import sys; a, m, e = map(float, sys.argv[1:]); print('%.2f s (copy, identity, seal and data %.2f s; launch %.2f s)' % (e - a, m - a, e - m))" "$t0" "$t_made" "$(now_s)")"
+    ;;
   list)
     [[ -d "$root" ]] || exit 0
     for m in "$root"/*/.side-instance; do
@@ -1050,6 +1321,13 @@ print("; ".join(bad))
     "$0" stop "$name"
     if [[ -n "$keep" ]]; then keep_sign_in "$(sed -n 's/^bundle=//p' "$marker")"; else rm -rf "$kept"; fi
     clear_state "$(sed -n 's/^bundle=//p' "$marker")" "$(sed -n 's/^key=//p' "$marker")" "$(sed -n 's/^helper=//p' "$marker")"
+    # The identities only its history holds (a build of another identity rolled away from) go too.
+    while IFS= read -r e; do
+      b="$(sed -n 's/^bundle=//p' "$e/side-instance" 2>/dev/null)"
+      if [[ -n "$b" && "$b" != "$(sed -n 's/^bundle=//p' "$marker")" ]]; then
+        clear_state "$b" "$(sed -n 's/^key=//p' "$e/side-instance")" "$(sed -n 's/^helper=//p' "$e/side-instance")"
+      fi
+    done < <(history_list)
     rm -rf "$dir"
     echo "$name removed"
     ;;
