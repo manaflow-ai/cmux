@@ -289,9 +289,7 @@ extension TabStripView {
                 setHoveredChip(nil)
             }
         }
-        if let shown = groupEditor.shownGroupID {
-            if let group = groups.byID[shown] { groupEditor.update(group: group) } else { groupEditor.hide() }
-        }
+        groupEditor.sync(in: self)
     }
 
     func removeTab(_ id: TabID) {

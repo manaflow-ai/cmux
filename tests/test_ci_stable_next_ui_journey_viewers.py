@@ -24,9 +24,8 @@ import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("stable_next_ui_journey", ROOT / "scripts" / "ci" / "stable_next_ui_journey.py")
-ui = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ui)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import stable_next_ui_journey as ui  # noqa: E402
 
 
 class FakeJourney(ui.Journey):
@@ -139,7 +138,7 @@ PDF = {"type": "application/pdf", "images": [], "embeds": 1}
 
 
 class FileTabStepTests(unittest.TestCase):
-    """image and pdf: the WebKit tab's document, read as measured on cmux-lawrence-2 (1.0.0-nightly.4680110030101)."""
+    """image and pdf: the WebKit tab's document, read as measured on lead-mac-2 (1.0.0-nightly.4680110030101)."""
 
     def setUp(self):
         self._timeout = ui.VIEWER_TIMEOUT
