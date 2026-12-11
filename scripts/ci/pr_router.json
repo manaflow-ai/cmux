@@ -396,7 +396,10 @@
     "clients/ts/**",
     "config/vite-plus/**",
     "web/data/**",
-    "web/services/upstreamError.ts"
+    "web/services/upstreamError.ts",
+    "cmux-tui/crates/cmux-github-refs",
+    "cmux-tui/crates/cmux-github-refs/**",
+    "cmux-tui/rust-toolchain.toml"
    ],
    "draft": true,
    "paths-ignore": [
@@ -412,6 +415,7 @@
     "!scripts/ci/pr_router.py",
     "!tests/test_ci_compile_preflight.py",
     "!tests/test_webviews_no_duplicate_import_names.py",
+    "!cmux-tui/crates/cmux-github-refs/**",
     "docs/**.md",
     "plans/**.md",
     ".github/workflows/**",
