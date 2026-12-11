@@ -231,10 +231,18 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
+CLIENT_RESOLVER = "resolve-nightly-cmux-tui-client"
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = ("${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && "
+                                      "github.repository_owner == 'manaflow-ai' && 'mac-std' || "
+                                      "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                                      "github.run_attempt == 1 && (github.event_name == 'push' || "
+                                      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && "
+                                      "inputs.nightly_next_loop_retry == '') && (needs.decide.outputs.track == 'nightly-next' && "
+                                      "needs.decide.outputs.one_job == 'true' && 'cmux-need-secret-nightly' || 'cmux-need-xl') || "
+                                      "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then the owned Linux control pool. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -336,7 +344,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertEqual(workflow_jobs.single_runs_on(job), PARALLEL_DECIDE_ROUTE)
                 continue
             if (name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS
-                    or name in HOSTED_RESTORE_JOBS or job.get("uses")):
+                    or name in HOSTED_RESTORE_JOBS or name == CLIENT_RESOLVER or job.get("uses")):
                 continue
             if name in HOSTED_DISPATCH_JOBS:
                 if (workflow_jobs.runs_on_cells(job) != [HOSTED_DISPATCH_RUNS_ON]
@@ -391,6 +399,32 @@ class EveryJobOnOurMinis(unittest.TestCase):
                         failures[name] = (value, {k: v for k, v in context.items() if v})
                         break
         self.assertEqual(sorted(failures), [], "\n".join(f"{k}: {v}" for k, v in sorted(failures.items())))
+
+    def test_client_resolver_uses_the_secret_lane_for_fresh_one_job_next_runs(self) -> None:
+        route = JOBS[CLIENT_RESOLVER]["runs-on"].removeprefix("${{").removesuffix("}}")
+        expression = parse_expression(route)
+        context = {
+            "github.repository_owner": "manaflow-ai",
+            "github.run_attempt": 1,
+            "github.event_name": "push",
+            "inputs.nightly_next_loop_retry": "",
+            "needs.decide.outputs.track": "nightly-next",
+            "needs.decide.outputs.one_job": "true",
+            "vars.CI_NIGHTLY_ONLY_RUNNER": "glaeda-nightly-override",
+        }
+        for event in ("push", "schedule", "workflow_dispatch"):
+            with self.subTest(event=event):
+                self.assertEqual(evaluate(expression, context | {"github.event_name": event}), NIGHTLY_LINUX)
+        for changes, expected in (
+            ({"needs.decide.outputs.one_job": "false"}, JIT_LABEL),
+            ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
+            ({"github.run_attempt": 2}, "glaeda-nightly-override"),
+            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
+            ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
+        ):
+            with self.subTest(changes=changes):
+                self.assertEqual(evaluate(expression, context | changes), expected)
 
     def test_other_tracks_keep_the_hosted_route(self) -> None:
         for name in NIGHTLY_NEXT_ONLY_OWNED:
