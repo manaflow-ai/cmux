@@ -520,6 +520,12 @@ if ! awk '
   in_legacy && /^      - name:/ { in_legacy=0 }
   in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"/ { saw_arm64_dmg=1 }
   in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
+  # publish-assemble-legacy-names.sh checks the job'"'"'s one thin variant, arm64 unless NIGHTLY_VARIANT names another,
+  # and its feed (appcast-arm64.xml for arm64) after the RC branch exits.
+  in_legacy && /^ *variant="\$\{NIGHTLY_VARIANT:-arm64\}"$/ { arm64_variant=1 }
+  in_legacy && arm64_variant && /-f "\$\{CHANNEL_DMG_PREFIX\}-\$\{variant\}\.dmg"/ { saw_arm64_dmg=1 }
+  in_legacy && arm64_variant && /^ *feed=appcast-arm64\.xml$/ { arm64_feed=1 }
+  in_legacy && arm64_feed && /-f "\$feed"/ { saw_arm64_feed=1 }
   # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
   # rc builds a universal DMG and copies that one to the legacy name; only that universal copy is allowed.
   in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !/cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
