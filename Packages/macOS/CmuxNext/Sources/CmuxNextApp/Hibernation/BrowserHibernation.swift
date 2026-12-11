@@ -29,7 +29,7 @@ import os
 /// hibernate event is sent only while the page is still hidden with the
 /// same generation, so a page the user selects meanwhile is never touched.
 ///
-/// Long before that, a hidden Chromium page freezes after
+/// Long before that, a hidden Chromium or WebKit page freezes after
 /// `browser.freezeHiddenTabs` seconds (30 by default) to save power, and
 /// thaws when it shows, when an agent drives it, or before it hibernates.
 ///
@@ -122,11 +122,6 @@ final class BrowserHibernation {
     static let hoverGrace: Double = 30
     /// Pages woken early (neighbors and hovers): `debug.surfaces` and the bench read it.
     private(set) var prewarmedCount = 0
-    /// The longest a woken page's last frame stands in for it before it paints (Chrome has no
-    /// picture; a page that paints later than this shows itself loading rather than look frozen).
-    static let standInCap: Duration = .milliseconds(500)
-    /// The clock of the stand-in cap (a seam for tests).
-    var standInClock: any Clock<Duration> = ContinuousClock()
     /// The clock hidden, grace and backoff times are read from (tests set it, as for
     /// `AgentPageHibernation.now`). The probe's own deadlines stay on the wall clock.
     var now: () -> ContinuousClock.Instant = { .now }
@@ -134,11 +129,9 @@ final class BrowserHibernation {
     /// (a seam: tests that do not check a silent page set it longer, so a starved test machine is not
     /// a page that did not answer).
     var pageDeadline: Duration = .seconds(2)
-    /// Wakes with a picture whose page could show no stand-in (`debug.surfaces`).
-    var uncoveredWakes = 0
     private let lowPower: LowPowerMode
     private var lowPowerObservation: LowPowerModeObservation?
-    /// The page's freeze control (a seam for tests; Chromium pages only in the app).
+    /// The page's freeze control (a seam for tests; Chromium and WebKit pages in the app).
     var freezer: (any BrowserTab) -> (any BrowserFreezing)? = { $0 as? any BrowserFreezing }
 
     /// When the person showed each tab lately (the ranking's `recentFocusCount`).
@@ -309,7 +302,7 @@ final class BrowserHibernation {
     }
 
     func forget(_ key: String) {
-        agentPages?.forget(key)
+        agentPages?.pages.forget(key)
         cache?.dormantTabs.set(key, false)
         hiddenAt[key] = nil
         agentUsedAt[key] = nil
@@ -536,7 +529,7 @@ final class BrowserHibernation {
         var recheck: Double?
         let candidates = hidden.filter { candidate in
             guard !frozen.contains(candidate.key), !freezeProbing.contains(candidate.key),
-                  let tab = cache.browsers[candidate.key]?.tab, freezer(tab) != nil else { return false }
+                  let tab = cache.browsers[candidate.key]?.tab, let page = freezer(tab), !page.freezeDropsExtensionEvents else { return false }
             if let kept = freezeKeptAt[candidate.key], let threshold {
                 let left = threshold - (now - kept).seconds
                 if left > 0 { recheck = min(recheck ?? left, left); return false }
@@ -603,7 +596,18 @@ final class BrowserHibernation {
             return
         }
         frozen.insert(key)
+        (page as? any BrowserFreezeReporting)?.onFrozenPageChange = { [weak self] change in self?.frozenPageChanged(key, change) }
         cache?.trace(key, "frozen")
+    }
+
+    /// Woken by a command (issue 51079): asked again after `freezeSeconds`. Lost (#44019): discarded, restored when shown.
+    private func frozenPageChanged(_ key: String, _ change: BrowserFrozenPageChange) {
+        guard change == .lost else { if frozen.remove(key) != nil { freezeKeptAt[key] = now(); replan() }; return }
+        guard frozen.remove(key) != nil, let cache, cache.lifecycle.phase(key) == .mountedHidden, !probing.contains(key),
+              let state = (cache.browsers[key]?.tab as? any BrowserHibernationSource)?.hibernationState() else { return }
+        prepared[key] = (state, nil, "frozen-page-lost")
+        discardedByUser.remove(key)
+        cache.applyLifecycle(cache.lifecycle.send(.hibernate(key)))
     }
 
     /// Thaws a frozen page (shown, driven by an agent, about to hibernate, or
@@ -779,9 +783,8 @@ final class BrowserHibernation {
     }
 
     /// The `release` effect: swaps the page for a `HibernatedBrowserTab`
-    /// holding its history, and closes the engine page. Its snapshot lives in a bounded store
-    /// only (`keep`): each placeholder used to keep its own full-size picture (about 7 MB of
-    /// app memory per hibernated tab in the 2026-10-14 audit).
+    /// holding its history, and closes the engine page. Its snapshot lives in `snapshots` only (a
+    /// file on disk); the placeholder asks the store for it when a pane shows it.
     func release(_ key: String, token: ContentLifecycle<String>.Token) {
         guard let cache, let entry = cache.browsers[key], let saved = prepared.removeValue(forKey: key) else {
             logger.error("hibernate \(key, privacy: .public): nothing prepared")
@@ -790,15 +793,17 @@ final class BrowserHibernation {
         let page = entry.tab
         let placeholder = HibernatedBrowserTab(
             id: page.id, engine: page.engineKind, profile: page.profileID, state: page.state,
-            favicon: page.favicon, restoreState: saved.state, snapshot: { [weak self] in self?.snapshotImage(key) }
+            favicon: page.favicon, restoreState: saved.state, snapshotPointSize: page.contentView.bounds.size,
+            pageChromeARGB: page.pageChromeARGB ?? entry.state.lastSiteChromeARGB,
+            siteChrome: cache.cef.stores.siteChrome,
+            snapshot: { [weak self] in self?.snapshots.image(for: key) }
         )
         placeholder.onWake = { [weak self] wake in self?.wakeForNavigation(key, wake) }
-        if let snapshot = saved.snapshot { keep(snapshot, for: key) }
+        if let snapshot = saved.snapshot { snapshots.insert(snapshot, for: key); cache.keepFrameOnDisk(snapshot.image, for: key) } // also the phones' picture (a page never shown sent none), and on disk for the next run's card
         cache.swapPage(key, with: placeholder)
         cache.dormantTabs.set(key, true)
         hiddenAt[key] = nil
-        // A probe that kept the page before no longer applies (`debug.surfaces`).
-        exemptions[key] = nil
+        exemptions[key] = nil // a probe that kept the page before no longer applies (`debug.surfaces`)
         hoverRestores.drop(key)
         hibernatedCount += 1
         // Notice, not info: the field log keeps it, so a page that reloads on its next show can be traced.
@@ -855,13 +860,9 @@ final class BrowserHibernation {
             }
             guard case .string(let json) = value, let data = json.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Bool] else { return unanswered(tab) }
-            // The tab's speaker (sound outside the document too, issue 38062), or media its mute silences (cx-d0d.24).
-            let sounding = tab.state.media.map { $0.isSounding || ($0.isPlaying && tab.state.isAudioMuted) } ?? false
-            // A video in Picture in Picture plays on in its floating window, paused or muted alike.
-            let floating = tab.state.media?.isPictureInPicture == true
             // The recorder knows the person's edits (`BrowserPageBusy`); a page loaded before it compares every field.
-            return PageProbe(playingMedia: sounding || floating || (object["media"] ?? true), editedForm: busy.editedForm ?? object["form"] ?? true,
-                             capturing: busy.capturing, webAudio: busy.audio, beforeUnload: busy.beforeUnload,
+            return PageProbe(playingMedia: PageProbe.tabPlays(tab.state.media, muted: tab.state.isAudioMuted) || (object["media"] ?? true), mediaSession: PageProbe.resumable(tab.state.media), editedForm: busy.editedForm ?? object["form"] ?? true,
+                             mediaPlays: PageProbe.plays(tab.state.media) || (object["plays"] ?? false), capturing: busy.capturing, webAudio: busy.audio, beforeUnload: busy.beforeUnload,
                              unloadHandler: busy.unloadHandler, webRTC: busy.webRTC,
                              connectedDevice: busy.connectedDevice, unreadableFrame: busy.unreadableFrame)
         } catch {
@@ -869,18 +870,6 @@ final class BrowserHibernation {
         }
     }
 
-    /// A page that did not answer. It used to count as playing, so a page too busy to answer
-    /// never froze and was asked again every `freezeSeconds` (the hottest renderer in the
-    /// 2026-10-21 audit: 25 % CPU, 586 MB). The media the tab last reported still keeps it: the
-    /// page's media script pushes that state (`BrowserMediaState+Scripts`), with no round trip.
-    /// WebKit's own camera and microphone state is the planner's `isCapturing`; Chromium reports none to the app.
-    static func unanswered(_ tab: any BrowserTab) -> PageProbe {
-        let media = tab.state.media
-        let playing = media.map { $0.isSounding || ($0.isPlaying && tab.state.isAudioMuted) || $0.isPictureInPicture } ?? false
-        return PageProbe(playingMedia: playing, answered: false)
-    }
-}
-
-private extension Duration {
-    var seconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
+    /// A page that did not answer (`PageProbe.unanswered`).
+    static func unanswered(_ tab: any BrowserTab) -> PageProbe { .unanswered(media: tab.state.media, muted: tab.state.isAudioMuted) }
 }

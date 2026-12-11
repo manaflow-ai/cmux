@@ -1,11 +1,12 @@
 // l10n-allow-file: test fixture addresses, not shipped UI.
-// Leo 2026-10-20, "did we fix this bullshit yet": an agent's bare http://127.0.0.1:47811?token=… drew a
+// Leo 2026-10-20, "did we fix this nonsense yet": an agent's bare http://127.0.0.1:47811?token=… drew a
 // full-width card (globe, the raw address with its token, Open in tab, Open in, then a ~300px empty
 // see-through box around Load preview). A link in a reply now reads as text: no globe, a secret
 // query value as •••, the real href kept; a site's title and favicon only in the hover card; a local
 // or private address never dressed as a site; no preview card under the turn.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
+import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/", pretendToBeVisual: true });
 const scope = globalThis as Record<string, unknown>;
@@ -44,7 +45,8 @@ beforeAll(() => {
     IS_REACT_ACT_ENVIRONMENT: true,
   });
 });
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
     else delete scope[key];

@@ -60,8 +60,10 @@ from pathlib import Path
 from typing import Iterable, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glaeda_log  # noqa: E402
 from guard_attribution import (  # noqa: E402
     GitHub,
+    RateLimited,
     Writer,
     code,
     fence,
@@ -204,7 +206,9 @@ class Source:
         return self.gh.get(f"repos/{self.gh.repo}/actions/jobs/{job_id}")  # type: ignore[return-value]
 
     def log(self, job_id: int) -> str:
-        return str(self.gh.request("GET", f"repos/{self.gh.repo}/actions/jobs/{job_id}/logs", text=True))
+        kept = glaeda_log.cached_job_log(self.gh.repo, job_id)  # this host's glaeda-gh kept it: no API call
+        return kept if kept is not None else str(
+            self.gh.request("GET", f"repos/{self.gh.repo}/actions/jobs/{job_id}/logs", text=True))
 
 
 def wait_for_log(source: Source, job: Mapping, wait_seconds: float) -> str:
@@ -537,6 +541,8 @@ def render_culprit_comment(report: Mapping, brk: Mapping, culprit: Mapping, link
 
 def summary(report: Mapping) -> str:
     out = [f"## Main compile attribution: {report['state']} at `{short(report.get('newest_known'))}`", ""]
+    if report.get("deferred"):
+        out.append(f"Deferred: GitHub's quota is spent; the next run re-reads main. {report['deferred']}")
     if report.get("newest_run"):
         out.append(f"Newest known compile: {report['newest_run']}")
     for brk in report.get("breaks") or []:
@@ -593,8 +599,16 @@ def command_analyze(args: argparse.Namespace) -> int:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     gh = GitHub(os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"), token)
     head = args.head or git("rev-parse", "HEAD")
-    report = analyze(Source(gh), gh, head, args.log_wait)
-    target = fix_target(report)
+    try:
+        report = analyze(Source(gh), gh, head, args.log_wait)
+    except RateLimited as error:
+        # The App's hour is spent (2026-11-30 23:43Z: 12500 of 12500). This job only reads, and the
+        # next Seed or probe completion re-derives main's state, so defer instead of turning main red.
+        report = {"state": "deferred", "headline": "report", "probes": [], "breaks": [],
+                  "newest_known": head, "deferred": str(error)[:300]}
+        print(f"::notice title=Compile attribution deferred::GitHub quota spent; the next run re-reads "
+              f"main. {str(error)[:200]}")
+    target = fix_target(report) if report["state"] != "deferred" else None
     if target:
         pull = gh.pull(int(target["culprit"]["pr"]))
         target["culprit"]["merged_at"] = pull.get("merged_at")

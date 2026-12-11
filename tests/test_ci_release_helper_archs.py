@@ -9,6 +9,9 @@ import tempfile
 import unittest
 
 import yaml
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / '.github/workflows/ci-macos.yml').read_text())
@@ -41,7 +44,7 @@ def expression(text, context):
 
 
 def render(value, context):
-    return re.sub(r'\$\{\{\s*(.*?)\s*\}\}', lambda m: str(expression(m[1], context)), str(value))
+    return gh_expressions.STRIPPED.sub(lambda m: str(expression(m[1], context)), str(value))
 
 
 class ReleaseHelperArchitectures(unittest.TestCase):
@@ -102,8 +105,8 @@ archs=""
 for arg in "$@"; do case "$arg" in ARCHS=*) archs="${arg#ARCHS=}" ;; esac; done
 [[ -n "$archs" ]] || exit 1
 app=build-universal/Build/Products/Release/cmux.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin" "$app/Contents/Library/cmux Computer Use.app/Contents/MacOS"
-for file in Contents/MacOS/cmux Contents/Resources/bin/cmux "Contents/Library/cmux Computer Use.app/Contents/MacOS/cmux-cua" Contents/Resources/bin/cmux-diff-sidecar; do
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/bin"
+for file in Contents/MacOS/cmux Contents/Resources/bin/cmux Contents/Resources/bin/cmux-diff-sidecar; do
   printf '%s\\n' "$archs" > "$app/$file"; chmod +x "$app/$file"
 done
 ''')
@@ -129,7 +132,8 @@ for alias in cmux-tui acpmux; do
   ln -s cmux "$app/Contents/Resources/bin/$alias"
 done
 ''')
-        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'], RUNNER_TEMP=str(self.root))
+        self.env = dict(os.environ, PATH=str(self.bin) + ':' + os.environ['PATH'],
+                        RUNNER_TEMP=str(self.root), CMUX_CI_REQUIRED_MACOS_SDK_MAJOR='26')
         self.context = {'inputs': {'release_archs': 'default'}, 'vars': {'CI_RELEASE_BUILD_ARCHS': ''},
                         'steps': {}, 'needs': {}, 'github': {'token': 'fixture-no-token'}}
 
@@ -151,7 +155,7 @@ done
         env = dict(self.env, GITHUB_OUTPUT=str(output))
         env.update({k: render(v, self.context) for k, v in step.get('env', {}).items()})
         result = subprocess.run(['/bin/bash', '-e', '-c', step['run']], cwd=self.root,
-                                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stdout)
         if step.get('id'):
             self.context['steps'][step['id']] = {'outputs': dict(line.split('=', 1)
@@ -211,7 +215,7 @@ done
         for archs, success in [('arm64 x86_64', True), ('arm64', False)]:
             helper.write_text(archs + '\n')
             result = subprocess.run(['/bin/bash', str(self.root / 'scripts/install-prebuilt-ghostty-cli-helper.sh'),
-                str(helper), str(self.app)], env=self.env, capture_output=True)
+                str(helper), str(self.app)], env=self.env, capture_output=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode == 0, success)
 
 

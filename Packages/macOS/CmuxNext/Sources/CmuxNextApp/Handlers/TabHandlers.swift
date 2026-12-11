@@ -8,6 +8,7 @@ import CmuxNextDaemonService
 import CmuxNextFiles
 import CmuxNextLayout
 import CmuxNextTabs
+import CmuxNextTerminalSharing
 import CmuxNextWindowRules
 
 /// Tab actions (category `.tab` except `tabGroup.*`): create, close,
@@ -23,6 +24,7 @@ enum TabHandlers {
         TabHandlers.bindMoreActions(into: registry, context: ctx)
         PaneTabBarHandlers.bind(into: registry, context: ctx)
         TabRestart.bind(into: registry, context: ctx)
+        ConnectedDevicesAction.bind(into: registry, settings: ctx.services.settings, refuse: { ctx.refuse($0) }, notATerminal: RefusalStrings.notATerminal) { ctx.daemonTab($0).flatMap { ctx.services.cache.existingTerminal($0.tab.id)?.session } }
         registry.bindEffect("debug.tabBarPlayground", effect: { [playground = TabBarPlaygroundWindow()] _ in playground.show(); return .done })
     }
 
@@ -79,12 +81,16 @@ enum TabHandlers {
                 case "terminal":
                     // Right after the original, in its group, as a browser tab's duplicate goes (BrowserTabDuplicate).
                     pane.newTerminalTab(cwd: pane.tab(id)?.cwd, then: NewTabSlot.placing(after: pane.tab(id), joins: true, services: ctx.services, then: nil))
+                case "settings": // Settings opens more than once; the copy goes beside the clicked tab (openNew uses the focused pane)
+                    if invocation.allowsViewChange { pane.focusContent() }
+                    ctx.services.pages.openNew(.settings, in: pane.view.window?.delegate as? WindowController, focus: invocation.allowsViewChange)
                 default: continue // one tab per page per window: the page is already there; another Mac's chat stays there
                 }
             }
         })
-        // A page tab or another Mac's chat alone (or a selection of only those) has nothing to duplicate.
-        ctx.setTargetReason("duplicateTab") { invocation in
+        // A page tab or another Mac's chat alone (or a selection of only those) has nothing to duplicate:
+        // omit Duplicate Tab from right-click menus while keeping the CLI/MCP/palette refusal reason.
+        ActionTargetVisibility.gate("duplicateTab", in: registry) { invocation in
             ctx.tab(invocation).flatMap { pane, clicked in duplicates(ctx.actingTabs(invocation, pane, clicked), in: pane, ctx).refusal }
         }
         ctx.services.closedTabs = ClosedTabsFeed(services: ctx.services)
@@ -93,25 +99,29 @@ enum TabHandlers {
         // `window` group there (`window-records-v1`). With no group to reopen (an older daemon, a
         // record write that failed) the app's registry reopens the last closed window.
         registry.bind("reopenClosedBrowserPanel", invoke: { _ in
-            if let entry = DaemonClosedHistory.newest(for: ctx.services.windows.active?.state.id, in: ctx.services) {
-                return DaemonClosedHistory.reopen(entry, services: ctx.services)
-            }
-            if ctx.services.windows.reopenClosedWindow() { return }
-            guard DaemonClosedHistory.isServed(in: ctx.services) else {
-                return ctx.refuse(RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue))
-            }
-            ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab)
+            let windowID = ctx.services.windows.active?.state.id
+            DaemonClosedHistory.reopenNext(in: ctx.services, pick: { DaemonClosedHistory.newest(for: windowID, in: ctx.services) }, onEmpty: {
+                if ctx.services.windows.reopenClosedWindow() { return nil }
+                if !DaemonClosedHistory.isServed(in: ctx.services) {
+                    let reason = RefusalStrings.needsDaemonCapability(DaemonCapability.stateResources.rawValue)
+                    ctx.refuse(reason); return ActionWorkFailure(refusal: .unavailable, reason: reason)
+                }
+                ctx.refuseQuietly(RefusalStrings.noRecentlyClosedTab); return nil
+            })
         })
     }
 
     /// What Duplicate Tab does with each of `ids` (Rust's `tabs::duplicate`), else why it copies none. Another Mac's chat is skipped as a page is (its session never leaves that Mac).
     private static func duplicates(_ ids: [StripTabID], in pane: PaneController, _ ctx: AppActionContext) -> (actions: [String], refusal: String?) {
-        let chats = ctx.services.agentTabs, actions = WindowRules().duplicate(ids.map { id in
+        let chats = ctx.services.agentTabs, ruled = WindowRules().duplicate(ids.map { id in
             let tab = pane.tab(id)
             return WindowRules.DuplicateFacts(browser: tab?.kind == .browser, localBrowser: id.rawValue.hasPrefix(LocalBrowserTab.prefix),
                                               agent: ctx.services.agentTabs.isAgentTab(id.rawValue),
                                               localPage: id.rawValue.hasPrefix(LocalPageTab.prefix), page: tab?.page != nil)
         })?.enumerated().map { $1 == "agent" && chats.lookup(ids[$0].rawValue)?.record.host != chats.localHost ? "elsewhere" : $1 } ?? []
+        // Settings is the one page that opens in more than one tab (Rust's rule skips every page).
+        let settings = ids.map { ctx.services.pages.page(ofTab: $0.rawValue) == .settings || pane.tab($0)?.page == InternalPageID.settings.rawValue }
+        let actions = ids.indices.map { settings[$0] ? "settings" : ruled.indices.contains($0) ? ruled[$0] : "skip" }
         return actions.contains { !["skip", "elsewhere"].contains($0) } ? (actions, nil) : ([], actions.contains("elsewhere") ? RefusalStrings.agentTabOtherHost : RefusalStrings.pageTabOpensOnce)
     }
 
@@ -156,10 +166,13 @@ enum TabHandlers {
     static func reveal(tabID: String, ctx: AppActionContext) {
         // tab.focus and Go to Tab focus by purpose (`focuses`); any other
         // caller only with the run's view-change permission.
-        guard ActionRunScope.viewChangeAllowed() else { return }
-        guard let (tab, paneModel) = ctx.services.locateTab(tabID) ?? ctx.notFound(RefusalStrings.noTab(tabID)) else { return }
-        guard let (workspace, screen) = owner(of: paneModel, ctx) ?? ctx.notFound(RefusalStrings.noTab(tabID)) else { return }
-        reveal(workspace: workspace, screen: screen, pane: paneModel, tab: tab, ctx: ctx)
+        guard ActionRunScope.viewChangeAllowed() else { return }; let located = ctx.services.locateTab(tabID)
+        guard let paneModel = located?.1 ?? ctx.services.windows.controllers.lazy.compactMap({ $0.content?.panes.values.first { $0.stripModel.tab(StripTabID(tabID)) != nil }?.pane }).first ?? ctx.notFound(RefusalStrings.noTab(tabID)),
+              let (workspace, screen) = owner(of: paneModel, ctx) ?? ctx.notFound(RefusalStrings.noTab(tabID)) else { return }  // a strip-only tab: local-page:mac-screen:… (run 46125220823)
+        let chat = located?.0, tabs = ctx.services.madeAgentTabs, key = chat.flatMap { tabs?.tabKey(of: $0) } // an agent chat's page is made at focus, not a turn later (show-tab --wait)
+        if chat?.agentSession != nil, let tabs, let key { tabs.pageStampBook.mark("focus_requested", "\(key)", page: tabs.views[key]?.model) }
+        reveal(workspace: workspace, screen: screen, pane: paneModel, tab: located?.0.id ?? tabID, ctx: ctx)
+        if chat?.agentSession != nil, let tabs, let key, tabs.views[key] == nil, ctx.services.launchReveal.isReady(.pane), !tabs.isNewTabPage(key.key, machine: key.machine) { _ = tabs.view(for: key.key, machine: key.machine) }
     }
 
     /// pane.focus: the pane's workspace and screen shown, the pane focused.
@@ -192,22 +205,9 @@ enum TabHandlers {
     /// that lists `workspace` shows it, `screen` is selected there, then
     /// `tab` (selected and focused) or `pane` (focused); the window's record
     /// is saved and the window raised.
-    private static func reveal(workspace: WorkspaceModel, screen: ScreenModel, pane: PaneModel?, tab: TabModel?, ctx: AppActionContext) {
+    private static func reveal(workspace: WorkspaceModel, screen: ScreenModel, pane: PaneModel?, tab: String?, ctx: AppActionContext) {
         guard let controller = ctx.window(showing: workspace.id) ?? ctx.refuse(RefusalStrings.noWindowOpen) else { return }
-        // The window's observer swaps the content on a later turn; swap it
-        // now (idempotent), so the screen is selected in this workspace's
-        // content and not dropped (screen.focus from Home, chwsr4 E2E).
-        if controller.content?.workspace !== workspace { controller.showWorkspace(requested: workspace.id) }
-        if let content = controller.content, content.workspace === workspace {
-            ScreenCommands.select(LayoutScreenID(screen.id), in: content)
-        }
-        if let tab, let pane {
-            controller.state.selection.select(tab.id, in: pane.id)
-            controller.focus.send(.selectTab(pane: pane.id, tab: tab.id, workspace: workspace.id, source: .intent))
-            ctx.services.paneController(for: pane)?.select(StripTabID(tab.id))
-        } else if let pane {
-            controller.focus.send(.focusPane(pane.id, workspace: workspace.id, source: .intent))
-        }
+        ctx.services.show(in: controller, workspace: workspace, screen: screen, pane: pane, tab: tab)
         ctx.services.windows.recordSaver.stateDidChange(controller.state)
         if let window = controller.window { WindowActivation.show(window, .raise) }
     }
@@ -227,13 +227,26 @@ enum TabHandlers {
             ("moveSurfaceToPaneLeft", toward(.left)), ("moveSurfaceToPaneRight", toward(.right)),
             ("moveSurfaceToPaneUp", toward(.up)), ("moveSurfaceToPaneDown", toward(.down)),
         ]
+        // Move Tab to Pane Left/Right/Above/Below at the screen's edge makes that split (Move Tab to New Split), as a
+        // person who asks to "move to right split" means: only a tab alone in its pane, with no pane that way, stays.
+        let splits: [ActionID: String] = ["moveSurfaceToPaneLeft": "left", "moveSurfaceToPaneRight": "right", "moveSurfaceToPaneUp": "up", "moveSurfaceToPaneDown": "down"]
         for (id, (none, destination)) in moves {
+            let split = splits[id]
             registry.bind(id, invoke: { invocation in
                 guard let (pane, tab) = ctx.tab(invocation) else { return }
-                guard let (target, index) = destination(pane, tab) else { return ctx.refuseQuietly(none) }
+                guard let (target, index) = destination(pane, tab) else {
+                    guard let split, pane.pane.tabs.count > 1 else { return ctx.refuseQuietly(none) }
+                    var forwarded = invocation.onMachine(pane.daemon.machineID)
+                    forwarded.target = ActionTargetRef(kind: .tab, id: pane.tab(tab)?.id ?? tab.rawValue)
+                    forwarded.arguments["direction"] = .string(split)
+                    _ = ctx.registry.perform("tab.moveToNewSplit", invocation: forwarded)
+                    return
+                }
                 pane.move(tab, toPane: target, index: index)
             })
-            ctx.setTargetReason(id) { invocation in ctx.tab(invocation).flatMap { pane, tab in destination(pane, tab) == nil ? none : nil } }
+            ctx.setTargetReason(id) { invocation in
+                ctx.tab(invocation).flatMap { pane, tab in destination(pane, tab) == nil && (split == nil || pane.pane.tabs.count < 2) ? none : nil }
+            }
         }
     }
 
@@ -242,7 +255,7 @@ enum TabHandlers {
 
     /// The previous or next pane of `pane`'s screen in visual order, wrapping; nil when it is the only one.
     private static func siblingPane(of pane: PaneController, offset: Int) -> PaneController? {
-        guard let content = pane.workspace, let order = content.layoutModel.screen(containing: pane.layoutPaneID)?.layout.visualPanes,
+        guard let content = pane.workspace, let order = content.layoutModel.screen(containing: pane.layoutPaneID)?.visualPanes,
               order.count > 1, let index = order.firstIndex(of: pane.layoutPaneID) else { return nil }
         return content.panes[order[(index + offset + order.count) % order.count]]
     }

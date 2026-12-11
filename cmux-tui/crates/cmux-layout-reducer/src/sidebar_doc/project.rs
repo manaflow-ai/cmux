@@ -13,7 +13,8 @@
 //!   and the workspace member each follows), or a link (any other item).
 //!   Nested groups list flat, each after its parent.
 //! - A group of a band section is a band group (in document order), with its
-//!   open workspace members (rows that are not dimmed).
+//!   open workspace members (rows that are not dimmed). The section's `order`
+//!   names its top-level items and groups together, as they sit.
 //! - A live workspace the document does not place yet is unplaced.
 //!
 //! The records come from the document the rows were drawn from (the mirror's
@@ -56,6 +57,14 @@ pub struct Projection {
     pub group_sorts: BTreeMap<ItemId, String>,
     /// The group members pinned inside their group.
     pub pinned_in_group: Vec<ItemId>,
+    /// Each group's own chats-per-project cap (0 is All), by group item;
+    /// absent: the setting ([`GROUP_ROW_LIMIT_KEY`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_row_limits: BTreeMap<ItemId, u32>,
+    /// The rows each group's "Show N more" revealed past its cap
+    /// ([`GROUP_REVEALED_KEY`]), by group item; absent: none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub group_revealed: BTreeMap<ItemId, u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,7 +77,15 @@ pub enum ProjectedSection {
         like: Option<Section>,
     },
     /// A band section (Pinned, custom, app) and its top-level items.
-    Band { section: Section, items: Vec<BandItem> },
+    Band {
+        section: Section,
+        items: Vec<BandItem>,
+        /// Its top-level items and groups together, in document order: the ids of `items` and of the section's
+        /// groups in [`Projection::band_groups`], as they sit. Those two lists alone share no order, so a list
+        /// that draws from them could not put a pinned group between two pinned workspaces.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        order: Vec<ItemId>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -321,8 +338,11 @@ pub fn project(doc: &Doc, rows: &[Row]) -> Projection {
         }
         let index = *band_index.entry(section.id.clone()).or_insert_with(|| {
             let index = out.sections.len();
-            out.sections
-                .push(ProjectedSection::Band { section: section.clone(), items: Vec::new() });
+            out.sections.push(ProjectedSection::Band {
+                section: section.clone(),
+                items: Vec::new(),
+                order: Vec::new(),
+            });
             index
         });
         let Some(item) = item else { continue };
@@ -332,6 +352,11 @@ pub fn project(doc: &Doc, rows: &[Row]) -> Projection {
         }
         if item.body.is_group() {
             out.band_groups.extend(Group::new(item, row, section));
+            if row.depth == 0
+                && let Some(ProjectedSection::Band { order, .. }) = out.sections.get_mut(index)
+            {
+                order.push(item.id.clone());
+            }
         } else if row.depth > 0 {
             let parent = row.parent.as_ref().or(item.parent.as_ref());
             if let Some(group) =
@@ -344,7 +369,9 @@ pub fn project(doc: &Doc, rows: &[Row]) -> Projection {
                     group.open_members.push(reference.clone());
                 }
             }
-        } else if let Some(ProjectedSection::Band { items, .. }) = out.sections.get_mut(index) {
+        } else if let Some(ProjectedSection::Band { items, order, .. }) =
+            out.sections.get_mut(index)
+        {
             let room = (section.kind == SectionKind::Pinned && belongs_to_a_space(&item.body))
                 .then(|| {
                     item.extra
@@ -354,6 +381,7 @@ pub fn project(doc: &Doc, rows: &[Row]) -> Projection {
                         .to_string()
                 });
             items.push(BandItem { item: item.clone(), room });
+            order.push(item.id.clone());
         }
     }
     if !placed_list {
@@ -371,6 +399,15 @@ pub fn project(doc: &Doc, rows: &[Row]) -> Projection {
             && let Some(sort) = item.group_sort().value()
         {
             out.group_sorts.insert(item.id.clone(), sort.to_string());
+        }
+        if item.body.is_group() {
+            if let Some(cap) = item.group_row_limit() {
+                out.group_row_limits.insert(item.id.clone(), cap);
+            }
+            let revealed = item.group_revealed();
+            if revealed > 0 {
+                out.group_revealed.insert(item.id.clone(), revealed);
+            }
         }
         if item.pinned_in_group() {
             out.pinned_in_group.push(item.id.clone());

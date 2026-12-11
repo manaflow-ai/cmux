@@ -8,7 +8,7 @@ import { TenantId } from "../lib/ids.ts";
 import type { OverlayServerRow } from "./overlay-servers.ts";
 import type { OverlayServerCodeRow } from "./overlay-server-codes.ts";
 import { memoryDeviceIntents } from "./mesh-intents.ts";
-import { MeshStore, type MeshAclVersion, type MeshDeviceRow, type MeshEnrollmentCodeRow, type MeshMemberRow, type MeshRuleRow } from "./mesh.ts";
+import { inventoryOf, MeshStore, type MeshStoreService, type MeshAclVersion, type MeshDeviceRow, type MeshEnrollmentCodeRow, type MeshMemberRow, type MeshRuleRow } from "./mesh.ts";
 
 /** A code row as tests may age it (expiresAt is writable here only). */
 export type MemoryEnrollmentCode = Omit<MeshEnrollmentCodeRow, "expiresAt" | "usedAt"> & { expiresAt: Date; usedAt: Date | null; deviceId: string | null };
@@ -20,7 +20,7 @@ export function makeMemoryMeshStore() {
   /** Published public IPv6 addresses (migration 0009), by device id. */
   const addresses = new Map<string, string>();
   const addressTimes = new Map<string, Date>();
-  const members: Array<MeshMemberRow & { readonly tenantId: string; detachedAt: Date | null }> = [];
+  const members: Array<MeshMemberRow & { readonly tenantId: string; detachedAt: Date | null; networkHeld?: boolean }> = [];
   const acls: Array<MeshAclVersion & { readonly tenantId: string; readonly meshId: string }> = [];
   const rules: Array<MeshRuleRow & { readonly tenantId: string; deletedAt: Date | null }> = [];
   const signed = new Map<string, Date>();
@@ -30,7 +30,7 @@ export function makeMemoryMeshStore() {
   const serverCodes: Array<OverlayServerCodeRow> = [];
   const intents = memoryDeviceIntents((tenantId, device) => void devices.push({ ...device, tenantId, deletedAt: null }));
 
-  const layer = Layer.succeed(MeshStore, {
+  const service: Omit<MeshStoreService, "meshInventory"> = {
     findDeviceIntent: intents.findDeviceIntent,
     listOpenAttempts: intents.listOpenAttempts,
     findAttempt: intents.findAttempt,
@@ -221,6 +221,16 @@ export function makeMemoryMeshStore() {
       }),
     memberOf: (tenantId, vmId) =>
       Effect.sync(() => Option.fromNullable(members.find((row) => row.tenantId === tenantId && row.vmId === vmId && row.detachedAt === null))),
+    memberForStart: (tenantId, vmId) =>
+      Effect.sync(() => Option.map(
+        Option.fromNullable(members.find((row) => row.tenantId === tenantId && row.vmId === vmId && row.detachedAt === null)),
+        (row) => ({ ...row, networkHeld: row.networkHeld === true }),
+      )),
+    markNetworkHeld: (tenantId, member) => Effect.sync(() => {
+      const index = members.findIndex((row) => row.tenantId === tenantId && row.meshId === member.meshId && row.vmId === member.vmId
+        && row.detachedAt === null && row.attachedAt.getTime() === member.attachedAt.getTime());
+      if (index >= 0) members[index] = { ...members[index]!, networkHeld: true };
+    }),
     listMembers: (tenantId, meshId) =>
       Effect.sync(() => members.filter((row) => row.tenantId === tenantId && row.meshId === meshId && row.detachedAt === null)),
     updateMemberAddress: (tenantId, member, ipv4) => Effect.sync(() => {
@@ -269,7 +279,8 @@ export function makeMemoryMeshStore() {
         const wanted = new Set(keys);
         for (const row of rules) if (row.tenantId === tenantId && row.meshId === meshId && wanted.has(row.key) && row.deletedAt === null) row.deletedAt = at;
       }),
-  });
+  };
+  const layer = Layer.succeed(MeshStore, { ...service, meshInventory: inventoryOf(service) });
 
   return {
     layer,

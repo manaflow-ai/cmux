@@ -6,7 +6,30 @@
 // a run's change re-renders only its own row.
 import { createContext, useSyncExternalStore } from "react";
 
-/** How long a command runs before the chip offers to move it. */
+let offerOn = false;
+const offerListeners = new Set<() => void>();
+
+/** The host pushed the theme (`runElsewhere`): only `true` turns the "Run on a bigger machine" offer
+ * on. Off by default: Leo, 2026-11-30, said to stop showing that line, so no chip, no timer and no
+ * plan request until the host sends `true`. */
+export function configureRunElsewhere(value: unknown): void {
+  const next = value === true;
+  if (next === offerOn) return;
+  offerOn = next;
+  for (const listener of offerListeners) listener();
+}
+
+const subscribeOffer = (listener: () => void) => {
+  offerListeners.add(listener);
+  return () => void offerListeners.delete(listener);
+};
+const offerSnapshot = () => offerOn;
+
+/** Whether the "Run on a bigger machine" offer is on (it is off by default). */
+export const useRunElsewhereOn = (): boolean => useSyncExternalStore(subscribeOffer, offerSnapshot, offerSnapshot);
+
+/** How long a command runs before the chip offers to move it; a big fetch acpmux says to offer at
+ * once (`offerNow`, acpmux `run_elsewhere::offer_now`) gets it from its start. */
 export const RUN_ELSEWHERE_AFTER_MS = 20_000;
 
 /** One machine acpmux knows: connected and reached by ssh (`ok`), or why not. */
@@ -28,6 +51,10 @@ export interface RunPlan {
   eligible: boolean;
   why?: string;
   machines: RunMachine[];
+  /** What the command downloads, when it is a big fetch (acpmux `run_elsewhere::fetch_kind`). */
+  fetch?: "npm" | "pip" | "cargo" | "docker" | "model";
+  /** Offer the run from the command's start: a big fetch and a machine that can take it now. */
+  offerNow?: boolean;
   tree?: {
     /** The repository the other machine fetches, without a login. */
     origin: string;
@@ -54,14 +81,20 @@ export interface RunOutput {
 /** The daemon calls a run makes; App.tsx binds them to the pane's client and chat. */
 export interface RunElsewhereClient {
   plan(command: string): Promise<RunPlan>;
+  /** Whether to offer `command` at once (`_acpmux/run_elsewhere/plan` with `offerOnly`, which reads no
+   * tree). Absent: every command waits {@link RUN_ELSEWHERE_AFTER_MS}. */
+  offerNow?(command: string): Promise<boolean>;
   start(command: string, machine: string, digest: string, sendSecrets: string[]): Promise<{ id: string }>;
   output(taskId: string, fromByte: number): Promise<RunOutput>;
   stop(taskId: string): Promise<unknown>;
 }
 
-/** One row's run: choosing (the panel is open), then running and ended. */
+/** One row's run: loading, then a one-line note (the command stays here, or nothing can take it),
+ * or choosing (the panel is open), then running and ended. */
 export type RunState =
   | { phase: "loading" }
+  /** `retry`: the answer may change (no machine yet, a lost connection), so the chip stays. */
+  | { phase: "note"; text: string; retry?: boolean }
   | { phase: "choosing"; plan: RunPlan; machine?: string; send: string[]; error?: string; starting?: boolean }
   | {
       phase: "running" | "ended";
@@ -76,10 +109,46 @@ export type RunState =
       state?: string;
     };
 
-/** The rows' store: each tool call's run, and a listener set per tool call. */
+/** Whether this app's host relays the run's requests. It answers for the whole page (every chat
+ * of this pane goes through one host), so once it refused, no row offers the run again. */
+let hostRelays = true;
+
+/** The rows' store: each tool call's run, a listener set per tool call, and whether the host
+ * relays the run's requests at all. */
 export class RunElsewhereStore {
   private runs = new Map<string, RunState>();
   private listeners = new Map<string, Set<() => void>>();
+  private relayListeners = new Set<() => void>();
+  /** A chat opened after the host refused starts knowing it. */
+  private relaying = hostRelays;
+  /** Each tool call's `offerNow` answer, asked once per row. */
+  private offers = new Map<string, boolean>();
+
+  offerNow(toolCallId: string): boolean | undefined {
+    return this.offers.get(toolCallId);
+  }
+
+  setOfferNow(toolCallId: string, offer: boolean) {
+    this.offers.set(toolCallId, offer);
+  }
+
+  /** False once the pane's host refused to relay a plan: the chip shows on no row after that. */
+  relays(): boolean {
+    return this.relaying;
+  }
+
+  /** The host refused the run's requests: every chip goes, the asking row keeps its note. */
+  hostRefused() {
+    hostRelays = false;
+    if (!this.relaying) return;
+    this.relaying = false;
+    for (const listener of this.relayListeners) listener();
+  }
+
+  subscribeRelays(listener: () => void): () => void {
+    this.relayListeners.add(listener);
+    return () => this.relayListeners.delete(listener);
+  }
 
   get(toolCallId: string): RunState | undefined {
     return this.runs.get(toolCallId);
@@ -119,17 +188,45 @@ export function useRun(runs: RunElsewhere | undefined, toolCallId: string): RunS
   return useSyncExternalStore(runs ? (listener) => runs.store.subscribe(toolCallId, listener) : NONE, read, read);
 }
 
-/** When the chip shows: a shell call with a command line, still running, from `startedAt` +
- * {@link RUN_ELSEWHERE_AFTER_MS}. Undefined when it never does (not a shell, ended, no start). */
+/** Whether the pane's host relays the run's requests, re-read when it refuses one. */
+export function useHostRelays(runs: RunElsewhere | undefined): boolean {
+  const read = () => runs?.store.relays() ?? false;
+  return useSyncExternalStore(runs ? (listener) => runs.store.subscribeRelays(listener) : NONE, read, read);
+}
+
+/** Back to a fresh page: stores made from now on take the host as relaying (tests, the gallery). */
+export function resetHostRelays() {
+  hostRelays = true;
+}
+
+/** Whether a shell call went to the background: acpmux tracks it as a background task, or the
+ * harness started it there (Claude's Bash `run_in_background`, in its raw input). A background
+ * command already leaves the chat free, so it is never offered another machine. */
+export function inBackground(tool: { background?: unknown; inputSummary?: string }): boolean {
+  if (tool.background) return true;
+  return /"run_in_background"\s*:\s*true/.test(tool.inputSummary ?? "");
+}
+
+/** When the chip shows: a shell call with a command line, still running in the foreground, from
+ * `startedAt` + {@link RUN_ELSEWHERE_AFTER_MS}, or from `startedAt` when acpmux said to offer it at
+ * once (`offerNow`). Undefined when it never does (not a shell, ended, in the background, no start). */
 export function chipDueAt(tool: {
   kind?: string;
   command?: string;
   startedAt?: number;
   running: boolean;
+  background?: boolean;
+  offerNow?: boolean;
 }): number | undefined {
-  if (tool.kind !== "execute" || !tool.command?.trim() || !tool.running || tool.startedAt === undefined)
+  if (
+    tool.kind !== "execute" ||
+    !tool.command?.trim() ||
+    !tool.running ||
+    tool.background ||
+    tool.startedAt === undefined
+  )
     return undefined;
-  return tool.startedAt + RUN_ELSEWHERE_AFTER_MS;
+  return tool.offerNow ? tool.startedAt : tool.startedAt + RUN_ELSEWHERE_AFTER_MS;
 }
 
 /** The machine a panel picks first: the one chosen last time if it can still take the run, else

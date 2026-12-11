@@ -36,8 +36,8 @@ upstream Ghostty.app built from the SAME upstream commit the ghostty-next pin is
 `c7f68a7f48c6`), in every metric below. "Worse" means: past the upstream arm's own run spread AND past the
 metric's floor. A pin change that makes any metric worse does not land.
 
-**No CI.** This is not a CI gate, job, step or perf-gate row (CLAUDE.md, Lawrence 2026-10-23). The pin
-author runs the bench on the fleet before the pin PR and pastes the parity table into the pin PR
+**No CI.** This is not a CI gate, job, step or perf-gate row (kept off CI under Lawrence's 2026-10-23 rule, since
+lifted). The pin author runs the bench on the fleet before the pin PR and pastes the parity table into the pin PR
 description, with job IDs, host, macOS version and refresh rate. A pin PR without the table is not done.
 Reviewers check the table, not a CI status.
 
@@ -176,13 +176,13 @@ hide a present that does not follow a grid or size change (a scroll, output). Pa
 | P1 | T/TerminalFramePresenter.swift:43-382 | One presenter per window: a terminal's bounds change only in the commit that presents a frame drawn at them | e5ccc759105 #33956 (FRAME OWNER S4); switch deleted 76865dd55e5 #36478 | no (no host-frame API; display pass + wrong-size drop) | yes | via P2, P3, P5 | **move into Ghostty** (sec. 4) |
 | P2 | T/TerminalFramePresenter.swift:258-334 (`armPass`, order 1,999,999 at :50; `pass`) | Run-loop observer before CA's commit: asks `ghostty_surface_host_frame`, presents under `CATransaction.lock()` (:306-312), groups the requests of one refresh | #33956 | no | yes | yes, small: a reveal or scale request (no size change) waits up to `groupTicks` = 2 refreshes if another request of its refresh is not ready (:45, :278-300) | move into Ghostty |
 | P3 | T/TerminalFramePresenter.swift:220-256 (`tick`) | Each display tick: `ghostty_surface_host_frame_committed` for the last pass's commits (:222-225); presents READY / READY_PROGRAM of watched views under the lock (:242-248) | #33956; READY_PROGRAM case 67479c6b6cb #38206 | no | yes | **yes**: in EMBEDDER mode every frame, echo and scroll included, goes through main from the mode's start and after each main-thread size change until `committed` (`gn:include/ghostty.h` `GHOSTTY_HOST_PRESENT_EMBEDDER`). A watch that sees no SHOWN for more than `watchLimit` = 240 ticks is dropped (:52, :249-252), and then `committed` may not come until the next size change: that surface's frames can stay main-routed. Read only, not run: step 1 tests it | move into Ghostty; until then fix forward (step 1) |
-| P4 | T/TerminalFramePresenter.swift:60, :103-108, :293-296 | #38206 READY_PROGRAM hold: old bounds and frame kept while the frame is READY (size only), at most `resizeHoldTicks` = 3 refreshes from the grid's send | 67479c6b6cb #38206 (RESIZE P0 12) | no | yes | **no**: needs `holdTicks > 0` (:104), set only by `place` / `requestWantedFrame` through `programHoldTicks` (T/TerminalSurfaceView+FrameOwner.swift:132-136: key resize or drag, alternate screen only); `requestPresentIfNeeded` passes 0 (FrameOwner:299). Output during a hold shows at the new size only when the hold ends | move into Ghostty's renderer (sec. 4) |
+| P4 | T/TerminalFramePresenter.swift:60, :103-108, :293-296 | **Removed 2026-12-07** (no size waits for its program's redraw; see the note under section 4). As audited: #38206 READY_PROGRAM hold: old bounds and frame kept while the frame is READY (size only), at most `resizeHoldTicks` = 3 refreshes from the grid's send | 67479c6b6cb #38206 (RESIZE P0 12) | no | yes | **no**: needs `holdTicks > 0` (:104), set only by `place` / `requestWantedFrame` through `programHoldTicks` (T/TerminalSurfaceView+FrameOwner.swift:132-136: key resize or drag, alternate screen only); `requestPresentIfNeeded` passes 0 (FrameOwner:299). Output during a hold shows at the new size only when the hold ends | move into Ghostty's renderer (sec. 4) |
 | P5 | T/TerminalSurfaceView+FrameOwner.swift:293-303 | `requestPresentIfNeeded`: on a show (TerminalSurfaceView.swift:323) or a backing change (:386), a presenter request when READY, READY_PROGRAM, PENDING or HELD | #33956 | no | yes | yes: a reveal with no size change waits for the next pass, up to 2 refreshes with a group wait (P2); HELD (mode 2026) keeps it pending | move into Ghostty |
 | P6 | T/TerminalSurfaceView+FrameOwner.swift:325-330, called at TerminalSurfaceView.swift:232 | `ghostty_surface_set_host_present(EMBEDDER)` for the surface's whole life | #33956; no switch since #36478 | no (API absent) | set-up | yes: the mode is the cause of P3's main routing | replace by the synced renderer mode (sec. 4) |
 | P7 | FrameOwner:248-254 | wrappers `ghostty_surface_host_frame`, `..._host_frame_committed` | #33956 | no | yes | see P3 | delete with P1 |
 | P8 | FrameOwner:50-114, :233-244 (`layer.frame` under the lock :242), :341-345 | Old bounds kept on the anchor edge while a size is in flight; frame and layer frame set in the present commit | #33956 | no (bounds follow the view, gravity top-left) | yes | no | move into Ghostty (it owns its layer's bounds; cmux keeps the anchor) |
 | P9 | FrameOwner:176-201; TerminalFramePresenter.swift:179-183, :343-358; T/TerminalHostView+PaneMotion.swift:60-75; CmuxNextDesign/PaneContentAreaView.swift:111-128 | Draw-ahead: the spring's next size (and grid) goes to Ghostty after this turn's pass | 76865dd55e5 #36478 (m26); `drawAheadOfFollow` f801ff735f5 #37108 | no (no springs) | yes | no | **keep** as a size input (a size is embedding); its presenter part goes with P1 |
-| P10 | FrameOwner:153-164; T/TerminalHostView+PaneMotion.swift:90-101; CmuxNextLayout/Views/ScreenContentView+SnapFrame.swift:52-76; CmuxNextLayout/Views/LayoutFrameInput.swift:53 | Reduce Motion key snap waits up to 4 refreshes for the program, chrome and divider included | 67479c6b6cb #38206; SnapFrame 7216215175a1 #37330 | no | yes | no (key snaps only), but it delays chrome too, against the presenter's own rule (:40) | delete when P4 is in Ghostty |
+| P10 | FrameOwner:153-164; T/TerminalHostView+PaneMotion.swift:90-101; CmuxNextLayout/Views/ScreenContentView+SnapFrame.swift:52-76; CmuxNextLayout/Views/LayoutFrameInput.swift:53 | Reduce Motion key snap waited up to 4 refreshes for the program, chrome and divider included | 67479c6b6cb #38206; SnapFrame 7216215175a1 #37330 | no | yes | no (key snaps only), but it delayed chrome too, against the presenter's own rule (:40) | **deleted** (#66131, the user's rule of 2026-11-28: a snap waits for no program; its terminal holds at its placement, as in a drag) |
 | P11 | T/TerminalScreenSwitchWatch.swift:8-67; T/TerminalOutputLane.swift:37-44, :218-229 | Scans each output chunk for a DEC private mode introducer (ESC [ ?) or RIS (ESC c); only then the lane reads Ghostty's `alternate_screen` (`grid_metrics`) into an atomic flag that main reads without a lock | #38206 | no | no (lane) | no | delete: Ghostty knows its screen |
 | P12 | FrameOwner:276-288, :334-338 | Display-scale hold: old `contentsScale` until the frame at the new scale | #33956 | partly (sets the scale at once) | yes | no | move into Ghostty |
 | P13 | T/TerminalSurfaceView.swift:418-426 | `CATransaction` with disabled actions for `contentsScale` | cd5947da1572 #15511 | **yes** (`SurfaceView_AppKit.swift:900-906`) | yes | no | keep |
@@ -323,6 +323,15 @@ picks. Sending a patch to upstream Ghostty is Lawrence's call, patch by patch.
 
 ## 4. Resize sync inside Ghostty's renderer
 
+> **2026-12-07: the hold for the program's redraw is gone from cmux.** Aziz: "in full screen mode where we don't
+> control the way the terminal responds to the frame and scroll we let them size themselves, since waiting depends
+> on the program". P4 is deleted (`resizeHoldTicks`, `programHoldTicks`): a frame of a new size shows with its
+> bounds as soon as Ghostty drew it, for a key resize and a divider drag as for a split, a close and a zoom, and an
+> alternate-screen program's last picture shows clipped or padded until the program draws. `READY_PROGRAM` is a
+> ready state like `READY`. `TerminalResizeProgramHoldTests` is replaced by `TerminalResizeFullScreenProgramTests`.
+> Rule 3 of 4.1 and the `bound` below describe the earlier contract: a step that moves a hold into the renderer
+> needs a new decision first.
+
 Today the resize hold lives in cmux (P1-P8, P10-P12) and works against Ghostty: Ghostty draws a frame, cmux decides
 in a run-loop pass on main whether to show it, and until it says `committed`, Ghostty sends every frame through main
 (P3). That is why a resize policy can touch scroll and output frames. The fix: Ghostty's renderer owns the rule, on
@@ -388,8 +397,9 @@ move (step 4).
 
 Each step is one PR (a pin PR where the fork changes). Each step has, in its PR body: the parity table of sec. 1.2
 for the rows it touches, before (the feat tip) and after (the PR head), both against the same upstream Ghostty.app
-arm; and a red-first regression test, committed failing before the fix, red and green results named. No step adds a
-CI gate, job, step or perf-gate row. A step that makes any row worse than before beyond the spread does not land.
+arm; and a red-first regression test, committed failing before the fix, red and green results named. The plan
+was written under the 2026-10-23 no-new-CI rule, since lifted: a step may add a CI gate, job, step or perf-gate row,
+in addition to its own fleet runs. A step that makes any row worse than before beyond the spread does not land.
 
 | step | change | rows that must not get worse / must pass | red-first test |
 |---|---|---|---|
@@ -416,17 +426,17 @@ rows measured before it lands, or the lead must write why not in the PR.
 | 0 | none | not started | - |
 | 1 | #40055 (S-P3) | open | App side only: a watch that runs out keeps the commit owed. Step 4 deletes the presenter it changes. |
 | 2 | #40153 (GI PIN SYNC) | open | NOT the full sync: fork branch `release/cmux-gi-pin-sync-2`, pin `a0975fd8c` = the current pin + red-test commit `9ae6954e2` + `cherry-pick -x` of 5ce2325ec, 1b8b3f55b, 321a32a42, 96d379822, 15a443234. F13, F31, F48 and F50 stay until the full merge (sec. 3, sync strategy). The `endUpdate` cost test of the table is not written. |
-| 3 | #40169 (GI PRESENT CB) | open | Fork branch `release/cmux-gi-present-cb-1` at `a0e665d4f`; pin `c370b103a` on `release/cmux-gi-land-1` (it also has `a0975fd8c` of step 2). The API is `ghostty_surface_set_present_callback(surface, cb, userdata)` with `ghostty_surface_present_s { width_px, height_px, reason, seq, host_time }`: no `cols` / `rows`, and two reasons (`GHOSTTY_PRESENT_CONTENT`: same pixel size as the frame before; `GHOSTTY_PRESENT_RESIZE`: another size, or the first frame), not the four of 4.2. On the main thread the callback runs inside main's open transaction, before its commit; off main it runs after the commit (4.2 says "after the commit"). It deletes `TypingFrameProbe.swift` (P23). |
-| 4 | #40174 (GI RENDERER SYNC) | draft, stacked on #40169; held by the perf lead until its ported tests run green | Fork branch `release/cmux-gi-renderer-sync-1` at `c31377f1a` (on `a0e665d4f`); pin `0efdef967` on `release/cmux-gi-land-2` (it also has `c370b103a` of step 3, and P12: a new content scale goes to the layer with the first frame drawn at it, fork red `74b8bb04f`, fix `0efdef967`; cmux no longer sets `contentsScale`). `GHOSTTY_HOST_PRESENT_RENDERER_SYNCED = 2`; the bound is fixed in the fork (3 refreshes of 120 Hz): no `ghostty_surface_set_resize_hold` and no `resize-sync` config key. The bound counts from the size change and a `ghostty_surface_set_grid` restarts it (4.1 rule 3 starts it at the grid). The grid-report refresh tick moves from the presenter to a new per-window `TerminalGridReportRefreshes`. A frame of a NEW size still shows through the main thread, in main's Core Animation transaction with the view's bounds (4.1 rule 5 says "the thread that presents"); a frame at the shown size goes off main, except for one run loop pass after main changed the shown size. The presenter's draw-ahead (P9's presenter part) is deleted: the final size goes to Ghostty at the motion's start (4.3). It ports or maps the old presenter tests (`TerminalResizeProgramHoldTests`, `TerminalKeyResizeFrameTests`, `TerminalWindowFrameSyncTests`, `TerminalFrameOwnerMainThreadTests`) and deletes `TerminalScreenSwitchWatch` (P11). |
+| 3 | #40169 (GI PRESENT CB) | open | Fork branch `release/cmux-gi-present-cb-1`, pin `a0e665d4f`. The API is `ghostty_surface_set_present_callback(surface, cb, userdata)` with `ghostty_surface_present_s { width_px, height_px, reason, seq, host_time }`: no `cols` / `rows`, and two reasons (`GHOSTTY_PRESENT_CONTENT`: same pixel size as the frame before; `GHOSTTY_PRESENT_RESIZE`: another size, or the first frame), not the four of 4.2. On the main thread the callback runs inside main's open transaction, before its commit; off main it runs after the commit (4.2 says "after the commit"). It deletes `TypingFrameProbe.swift` (P23). |
+| 4 | #40174 (GI RENDERER SYNC) | draft, stacked on #40169; held by the perf lead until its ported tests run green | Fork branch `release/cmux-gi-renderer-sync-1`, pin `c31377f1a` (on `a0e665d4f`). `GHOSTTY_HOST_PRESENT_RENDERER_SYNCED = 2`; the bound is fixed in the fork (3 refreshes of 120 Hz): no `ghostty_surface_set_resize_hold` and no `resize-sync` config key. The bound counts from the size change and a `ghostty_surface_set_grid` restarts it (4.1 rule 3 starts it at the grid). The grid-report refresh tick moves from the presenter to a new per-window `TerminalGridReportRefreshes`. A frame of a NEW size still shows through the main thread, in main's Core Animation transaction with the view's bounds (4.1 rule 5 says "the thread that presents"); a frame at the shown size goes off main, except for one run loop pass after main changed the shown size. The presenter's draw-ahead (P9's presenter part) is deleted: the final size goes to Ghostty at the motion's start (4.3). It ports or maps the old presenter tests (`TerminalResizeProgramHoldTests`, `TerminalKeyResizeFrameTests`, `TerminalWindowFrameSyncTests`, `TerminalFrameOwnerMainThreadTests`) and deletes `TerminalScreenSwitchWatch` (P11). |
 | 5 | none | not started | - |
 | 6 | none | not started | The sync strategy of sec. 3 comes first. |
 | 7 | none | not started | - |
 
 Pins: the fork branches of #40153 (`a0975fd8c`) and of #40169 (`a0e665d4f`) both start at `b3a5ebfdf` and neither
-has the other's commits; `c31377f1a` (#40174) has #40169's commits and not #40153's. A pin PR must not drop what an
-earlier pin PR landed, so each later pin is a merge on a new fork branch: `c370b103a` (`release/cmux-gi-land-1`) =
-`a0975fd8c` + `a0e665d4f` for #40169, and `0efdef967` (`release/cmux-gi-land-2`) = `c370b103a` + `c31377f1a` + the
-P12 content-scale change for #40174. Both merges had no conflict.
+has the other's commits; `c31377f1a` (#40174) has #40169's commits and not #40153's. The second of them to land needs
+a fork branch that has both, and a new pin: a pin PR must not drop what an earlier pin PR landed. `b37a94dfe`
+(`release/cmux-gi-land-1-cell-guard`) = `c370b103a` + the two commits of fork PR #91 (a frame with no built cells runs
+no cell pass; cmux f14); it has no commit of #40174.
 
 ## 6. Baseline
 

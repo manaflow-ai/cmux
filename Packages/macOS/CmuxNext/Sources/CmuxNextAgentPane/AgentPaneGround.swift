@@ -1,5 +1,5 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The chat's own ground under its page (SPLIT NEW PANE GROUND, m81): what the page paints under its content
 /// (``AgentPaneTheme/pageBackground(_:surface:backgrounds:)``, the user's `appearance.surfaces` background), drawn by the
@@ -10,6 +10,19 @@ import CmuxNextDesign
 /// where the page draws less the row the chat shares with its pane's tabs (no backing behind the tabs, Leo 2026-11-03),
 /// takes no clicks, and is the bottom view of the pane.
 final class AgentPaneGround: NSView {
+    /// A picture of the chat stands in under the pane (``AgentPaneView/standOverPicture()``) until
+    /// ``AgentPaneView/pictureBelowWent()``: the ground stays out over it, past the page's paint too.
+    var standsOverPicture = false
+    /// What runs as the page shows over that picture (``AgentPaneView/whenPageShowsOverPicture(_:)``).
+    var pageShowsOverPicture: [@MainActor () -> Void] = []
+
+    /// The page shows over the picture below: what waited on that runs, once.
+    func pageShowsNow() {
+        let waiters = pageShowsOverPicture
+        pageShowsOverPicture = []
+        for waiter in waiters { waiter() }
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -51,16 +64,43 @@ final class AgentPaneGround: NSView {
 extension AgentPaneView {
     /// A picture of this chat stands in under this view (its pane's launch image, the chat's last frame): the pane stays
     /// clear above it. The loading state is off, and the ground, which lies over that picture, stays out until the
-    /// picture goes (``pictureBelowWent()``) or the page paints.
+    /// picture goes (``pictureBelowWent()``). The page's paint does not bring it back: the picture can stay past it
+    /// (until the window shows the page), and an opaque ground over it showed an empty pane meanwhile (2026-11-30).
+    /// A New Tab page's boot frame, an empty composer box, does not show over the picture either
+    /// (``AgentPaneModel/pictureCovers(_:)``): the page's own paint does, or the picture going first.
     public func standOverPicture() {
+        ground.standsOverPicture = true
         showsLoadingState = false
         ground.isHidden = true
+        model.pictureCovers(true)
     }
 
     /// The picture under this view went: the ground paints again, and a chat that has not painted shows its loading
-    /// state (a New Tab page has none).
+    /// state (a New Tab page has none). A New Tab page whose boot frame painted under the picture shows it now, as
+    /// it does with no picture.
     public func pictureBelowWent() {
+        ground.standsOverPicture = false
+        ground.pageShowsOverPicture = []
         ground.isHidden = false
         if model.newTab == nil { showsLoadingState = true }
+        model.pictureCovers(false)
     }
+
+    /// Runs `body` as the page shows over the picture that stands in below (``standOverPicture()``): as its loading
+    /// state leaves, before the page's frame, or now when it shows already. The picture goes up over the page then,
+    /// until the window shows the page in place (``clearPictureWhenShown(limit:_:)``): a WebKit page that shows before
+    /// its first frame there draws its empty document, white over the whole pane, above a picture below it (5 frames
+    /// of a relaunch, 2026-11-30, cmux#68720's frames). Never once the picture went.
+    public func whenPageShowsOverPicture(_ body: @escaping @MainActor () -> Void) {
+        guard ground.standsOverPicture else { return }
+        if loadingView.superview == nil, pageContent.alphaValue > 0 { return body() }
+        ground.pageShowsOverPicture.append(body)
+    }
+}
+
+/// SPLIT OPEN CHAT: the chat's ground is this pane's ground. Its pane shows it where the chat, held at its rest size
+/// on a split's spring, does not reach yet (`PaneClipView.showHeldGround`), and when the pane closes. Nil under a
+/// picture of the chat and for a translucent ground: the pane then shows what it showed before.
+extension AgentPaneView: PaneGroundReporting {
+    public var paneGround: CGColor? { ground.isHidden ? nil : ground.layer?.backgroundColor }
 }

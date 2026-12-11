@@ -2,7 +2,7 @@
 // The app, whole: the real agent pane (acpmux/mount.tsx, AcpmuxApp) at the size it has in a real
 // cmux window (the default window frame, window.ts), in the states a person reaches by using it.
 // Leo, 2026-10-30: "we should have a faithful all-levle representation of the app through that
-// stuff" and "WE DONT NEED FUCKIGN SCREENSHOTS JUST LET ME TRY THE SHIT OUT". Each variant is a
+// stuff" and "We dont need screenshots just let me try the stuff out". Each variant is a
 // live pane: every menu and panel is opened by the play steps a person's clicks would make, and
 // stays usable after. Nothing native (sidebar, tab strip, title bar) is drawn; window mode sizes
 // the pane from the app's own metrics.
@@ -22,6 +22,7 @@ import {
   tool,
   user,
 } from "../fixtures/acpmux";
+import { MODEL_PICKER } from "../../agent-session/acpmux/composerSelectors";
 
 /// The New Tab page as the app opens it: the host's `ready` answer names the tab a New Tab page,
 /// with no template stored yet (the app's unset key, Minimal), and the person's recent chats.
@@ -130,7 +131,7 @@ const transcriptWithContext = {
 /// The app offers Session Info (Debug Settings `agent.sessionInfo`, on by default).
 const native = { "pane.tabState": { inspector: true } };
 
-const MODEL_BUTTON = { selector: ".acpmux-model .acpmux-picker-button" };
+const MODEL_BUTTON = { selector: MODEL_PICKER };
 
 /// Clicks the composer's one model button (model and effort) and waits for its menu's models.
 async function openModelMenu(ctx: PlayContext) {

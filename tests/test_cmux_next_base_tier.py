@@ -15,19 +15,36 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import cmux_next_base_tier as tier  # noqa: E402
+import cmux_next_tree_notify as notify  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 import github_quota_client as quota  # noqa: E402
+import deadline_http  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 KICK = ROOT / ".github/workflows/cmux-next-base-tier-kick.yml"
@@ -124,7 +141,158 @@ def job(name: str, status: str, conclusion: str | None = None) -> dict:
 
 
 QUEUED_MAC = [job("cmux-next path routing", "completed", "success"), job("cmux-next daemon tests", "queued"),
-              job("cmux-next generated files", "queued"), job("cmux app scheme compile (Debug)", "queued")]
+              job("cmux-next generated files (Mac fallback)", "queued"), job("cmux app scheme compile (Debug)", "queued")]
+
+
+_KEEP_QUEUED = tier.KEEP_QUEUED
+
+
+def setUpModule():
+    # The suites below (but KeepQueued) pin the off switch, CMUX_NEXT_BASE_TIER_KEEP_QUEUED=0: a run whose
+    # Mac jobs only wait for a runner is superseded and cancelled. KeepQueued tests the default.
+    tier.KEEP_QUEUED = False
+
+
+def tearDownModule():
+    tier.KEEP_QUEUED = _KEEP_QUEUED
+
+
+class KeepQueued(unittest.TestCase):
+    """2026-11-22: run 45053417691's generated-files job waited 12 minutes for a Mac runner and the next
+    kick cancelled it as superseded at 18:25:18Z; its replacement went to the back of the Mac queue. By
+    default a run waiting in the Mac queue keeps its place, and no run is dispatched to replace it."""
+
+    def setUp(self):
+        tier.KEEP_QUEUED = True
+
+    def tearDown(self):
+        tier.KEEP_QUEUED = False
+
+    def test_the_default_is_on_and_zero_turns_it_off(self):
+        code = "import cmux_next_base_tier as t; print(t.KEEP_QUEUED)"
+        env = {k: v for k, v in os.environ.items() if k != "CMUX_NEXT_BASE_TIER_KEEP_QUEUED"}
+        for value, expected in ((None, "True"), ("", "True"), ("1", "True"), ("0", "False")):
+            run_env = dict(env) if value is None else {**env, "CMUX_NEXT_BASE_TIER_KEEP_QUEUED": value}
+            out = subprocess.run([sys.executable, "-c", code], cwd=ROOT / "scripts" / "ci", env=run_env,
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out, expected, value)
+
+    def test_a_run_waiting_for_a_mac_is_neither_cancelled_nor_replaced(self):
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "in_progress", QUEUED_MAC)
+        self.assertIsNone(kick(api, clock))
+        self.assertEqual(api.dispatched, [])
+        self.assertEqual(api.cancelled, [])
+
+    def test_once_its_mac_job_started_the_tip_is_dispatched_and_the_started_run_is_kept(self):
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "in_progress", [job("cmux-next generated files (Mac fallback)", "in_progress")] + QUEUED_MAC[1:2])
+        self.assertEqual(kick(api, clock), TIP)
+        self.assertEqual(len(api.dispatched), 1)
+        self.assertEqual(api.cancelled, [])
+
+    def test_a_superseded_run_with_no_mac_job_yet_is_still_cancelled(self):
+        # A run still in its Linux jobs holds no place in the Mac queue: the tip's run replaces it.
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "in_progress", [job("cmux-next path routing", "in_progress")])
+        self.assertEqual(kick(api, clock), TIP)
+        self.assertEqual(api.cancelled, [11])
+
+    def test_a_queued_run_is_left_alone_when_the_tip_already_has_a_run(self):
+        lines = []
+        api, clock = FakeApi([(TIP, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0 - 60, "queued", QUEUED_MAC)
+        self.assertIsNone(tier.kick(api, REPO, tier.push_paths(WORKFLOW.read_text()), now=clock.now,
+                                    sleep=clock.sleep, log=lines.append))
+        self.assertEqual(api.cancelled, [])
+        self.assertTrue(any("keeps its place in the Mac queue" in line for line in lines), lines)
+
+    def test_an_unreadable_job_list_holds_nothing_back(self):
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "queued", None)
+        self.assertEqual(kick(api, clock), TIP)
+        self.assertEqual(api.cancelled, [])
+
+    def test_the_kick_passes_the_repository_variable(self):
+        steps = yaml.safe_load(KICK.read_text())["jobs"]["kick"]["steps"]
+        [step] = [step for step in steps if "cmux_next_base_tier.py kick" in (step.get("run") or "")]
+        self.assertEqual(step["env"]["CMUX_NEXT_BASE_TIER_KEEP_QUEUED"], "${{ vars.CMUX_NEXT_BASE_TIER_KEEP_QUEUED }}")
+
+
+class Previous(unittest.TestCase):
+    """A base tier run's checks job compares against the tip the run before it tested (workflow note-26)."""
+
+    def firsts(self, runs):
+        return tier.base_tier_runs(FakeApi(runs, TIP), tier.REPO)
+
+    def test_the_run_before_tips(self):
+        firsts = self.firsts([(OLD, T0), (MID, T0 + 900), (TIP, T0 + 1800)])
+        self.assertEqual(tier.previous(firsts, TIP), MID)
+
+    def test_tip_not_listed_yet_is_the_newest(self):
+        self.assertEqual(tier.previous(self.firsts([(OLD, T0), (MID, T0 + 900)]), TIP), MID)
+
+    def test_a_rerun_of_an_older_tip_after_tip_does_not_count(self):
+        firsts = self.firsts([(OLD, T0), (TIP, T0 + 900), (MID, T0 + 1800)])
+        self.assertEqual(tier.previous(firsts, TIP), OLD)
+
+    def test_no_earlier_run_is_none(self):
+        self.assertIsNone(tier.previous(self.firsts([(TIP, T0)]), TIP))
+        self.assertIsNone(tier.previous(self.firsts([]), TIP))
+
+
+class PreviousGreen(unittest.TestCase):
+    """A base tier run's slow pool diffs from the newest earlier tip whose checks job passed (previous --green)."""
+
+    @staticmethod
+    def checks(conclusion: str) -> list[dict]:
+        return [{"name": tier.CHECKS_JOB, "conclusion": conclusion}, {"name": "cmux-next path routing", "conclusion": "success"}]
+
+    def api(self) -> FakeApi:
+        api = FakeApi([], TIP)
+        api.runs = []
+        return api
+
+    def test_the_newest_earlier_green_run(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("success"))
+        api.open_run(3, TIP, T0 + 1800, "in_progress", self.checks("success"))
+        self.assertEqual(tier.previous_green(api, REPO, TIP), MID)
+
+    def test_a_red_or_unreadable_run_is_passed_over(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("failure"))
+        api.open_run(4, "d" * 40, T0 + 1000, "completed", None)  # its jobs cannot be read
+        self.assertEqual(tier.previous_green(api, REPO, TIP), OLD)
+
+    def test_a_same_tree_run_with_checks_skipped_does_not_count(self):
+        api = self.api()
+        api.open_run(1, MID, T0, "completed", self.checks("skipped"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+
+    def test_a_long_red_reads_only_the_lookback(self):
+        api = self.api()
+        api.open_run(1, OLD, T0, "completed", self.checks("success"))
+        for n in range(tier.GREEN_LOOKBACK):
+            api.open_run(10 + n, f"{n:x}" * 40, T0 + 100 * (n + 1), "completed", self.checks("failure"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+        self.assertEqual(sum("/jobs?" in path for path in api.gets), tier.GREEN_LOOKBACK)
+
+    def test_a_run_of_a_later_tip_does_not_count(self):
+        api = self.api()
+        api.open_run(1, TIP, T0, "completed", self.checks("success"))
+        api.open_run(2, MID, T0 + 900, "completed", self.checks("success"))
+        self.assertIsNone(tier.previous_green(api, REPO, TIP))
+
+    def test_the_checks_step_hands_the_green_tip_to_the_slow_pool(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["checks"]["steps"]
+        [start] = [step for step in steps if step.get("name") == "Start the slow checks in the background"]
+        self.assertIn("steps.prev.outputs.affected_base", start["env"]["AFFECTED_BASE"])
+        script = (ROOT / "scripts/ci/cmux-next-steps/checks-previous-checked-tip.sh").read_text()
+        self.assertIn("previous --green", script)
+        self.assertIn("merge-base --is-ancestor", script)
 
 
 class CancelSuperseded(unittest.TestCase):
@@ -166,17 +334,40 @@ class CancelSuperseded(unittest.TestCase):
     def test_a_run_whose_mac_job_started_or_finished_is_left_alone(self):
         api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
         running = [job("cmux-next daemon tests", "in_progress")] + QUEUED_MAC[2:]
-        finished = [job("cmux-next generated files", "completed", "failure"), job("cmux-next daemon tests", "queued")]
+        finished = [job("cmux-next generated files (Mac fallback)", "completed", "failure"), job("cmux-next daemon tests", "queued")]
         api.open_run(11, OLD, T0, "in_progress", running)
         api.open_run(12, MID, T0 + 60, "in_progress", finished)
         kick(api, clock)
         self.assertEqual(api.cancelled, [])
 
+    def test_a_run_whose_checks_or_generated_verdict_is_running_is_left_alone(self):
+        # 2026-11-29: the ~16-minute checks job was cancelled by every 15-minute kick on a busy branch.
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        checks = [job(tier.VERDICT_JOBS[0], "in_progress"),
+                  job("cmux-next generated files", "completed", "success"),
+                  job("cmux-next generated files (Mac fallback)", "completed", "skipped")]
+        generated = [job("cmux-next generated files", "in_progress")] + QUEUED_MAC
+        api.open_run(11, OLD, T0, "in_progress", checks)
+        api.open_run(12, MID, T0 + 60, "in_progress", generated)
+        kick(api, clock)
+        self.assertEqual(api.cancelled, [])
+
+    def test_a_finished_or_queued_verdict_job_holds_nothing_back(self):
+        api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
+        api.open_run(11, OLD, T0, "in_progress", [job(tier.VERDICT_JOBS[0], "completed", "failure"),
+                                                   job("cmux-next generated files", "queued")])
+        kick(api, clock)
+        self.assertEqual(api.cancelled, [11])
+
+    def test_verdict_jobs_are_the_base_tier_linux_jobs_of_cmux_next(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        self.assertEqual({jobs["checks"]["name"], jobs["generated-files-linux"]["name"]}, set(tier.VERDICT_JOBS))
+
     def test_skipped_or_cancelled_mac_jobs_never_started(self):
         api, clock = FakeApi([(OLD, T0)], TIP), Clock(T0 + 20 * 60)
         api.open_run(11, OLD, T0, "in_progress", [job("cmux app scheme compile (Debug)", "completed", "skipped"),
                                                    job("cmux-next daemon tests", "completed", "cancelled"),
-                                                   job("cmux-next generated files", "queued")])
+                                                   job("cmux-next generated files (Mac fallback)", "queued")])
         kick(api, clock)
         self.assertEqual(api.cancelled, [11])
 
@@ -197,7 +388,7 @@ class CancelSuperseded(unittest.TestCase):
 
     def test_no_dispatch_cancels_nothing(self):
         # Not due (no cmux-next push path changed): the last run is the newest verdict and stays.
-        api = FakeApi([(OLD, T0)], TIP, files=["README.md"])
+        api = FakeApi([(OLD, T0)], TIP, files=["docs/blog/notes.md"])
         api.open_run(11, OLD, T0, "queued", QUEUED_MAC)
         self.assertIsNone(kick(api, Clock(T0 + 20 * 60)))
         self.assertEqual(api.cancelled, [])
@@ -270,7 +461,7 @@ class Kick(unittest.TestCase):
 
     def test_a_tip_whose_landings_change_no_cmux_next_push_path_is_left_alone(self):
         # The same paths that start a cmux-next push run: a docs-only burst runs no base tier.
-        api = FakeApi([(OLD, T0)], TIP, files=["README.md", "docs/blog/post.md"])
+        api = FakeApi([(OLD, T0)], TIP, files=["docs/blog/notes.md", "docs/blog/post.md"])
         self.assertIsNone(kick(api, Clock(T0 + 20 * 60)))
         self.assertEqual(api.dispatched, [])
 
@@ -399,28 +590,36 @@ class CancelAfterAWait(unittest.TestCase):
 
 
 class QuotaLine(unittest.TestCase):
-    def run_main(self, error: Exception | None):
+    def run_main(self, error: Exception | None, remote: str | None = None):
+        """REMOTE is what the git read of the branch tip (remote_tip) answers; by default the push's own
+        sha, so no later push came and an ending on the quota or the deadline stays red."""
         import contextlib
         import io
 
         calls = []
+        tips = []
 
         def fake_kick(api, repo, patterns, **kwargs):
             calls.append((api, kwargs))
             if error:
                 raise error
 
-        original, env = tier.kick, dict(os.environ)
-        tier.kick = fake_kick
+        def fake_remote_tip(repo):
+            tips.append(repo)
+            return TIP if remote is None else remote
+
+        original, original_tip, env = tier.kick, tier.remote_tip, dict(os.environ)
+        tier.kick, tier.remote_tip = fake_kick, fake_remote_tip
         os.environ.update({"GH_TOKEN": "t", **PushEventTip.PUSH})
-        err = io.StringIO()
+        err, out = io.StringIO(), io.StringIO()
         try:
-            with contextlib.redirect_stderr(err):
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
                 code = tier.main(["kick", "--repo", REPO, "--workflow-file", "/nonexistent"])
         finally:
-            tier.kick = original
+            tier.kick, tier.remote_tip = original, original_tip
             os.environ.clear()
             os.environ.update(env)
+        self.out, self.tips = out.getvalue(), tips
         return code, err.getvalue(), calls
 
     def test_a_spent_quota_fails_with_one_line_and_no_traceback(self):
@@ -445,6 +644,61 @@ class QuotaLine(unittest.TestCase):
         # It is derived from the job's real timeout, not a constant that can drift from it.
         timeout = yaml.safe_load(KICK.read_text())["jobs"]["kick"]["timeout-minutes"]
         self.assertEqual(tier.JOB_TIMEOUT_S, timeout * 60)
+
+    def test_a_spent_quota_behind_a_newer_push_is_not_red(self):
+        """2026-11-29 (runs 46257005448, 46272748447, 46278134114): the cmux-bot budget ran dry after the
+        window wait while the next push's kick was queued behind this one; that kick judges a tip that
+        contains this push, so nothing is lost and the base shows no red for it."""
+        newer = "b" * 40
+        code, err, _ = self.run_main(tier.QuotaExhausted("HTTP 403: the token's core REST quota is spent"), newer)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertEqual(len(self.out.splitlines()), 1, self.out)
+        self.assertIn("::notice", self.out)
+        self.assertIn(newer[:12], self.out)
+        self.assertIn("core REST quota", self.out)
+        self.assertEqual(self.tips, [REPO])
+
+    def test_a_deadline_behind_a_newer_push_is_not_red(self):
+        code, err, _ = self.run_main(tier.PastDeadline("the window opens in 899 s but this job has 479 s left"),
+                                     "d" * 40)
+        self.assertEqual(code, 0, err)
+        self.assertIn("ran out of job time", self.out)
+
+    def test_an_unknown_tip_stays_red(self):
+        # git could not say (remote_tip None): no proof a newer kick covers this push.
+        original = tier.remote_tip
+        try:
+            code, err, _ = self.run_main(tier.QuotaExhausted("HTTP 403: spent"), "")
+        finally:
+            tier.remote_tip = original
+        self.assertEqual(code, 1)
+        self.assertIn("could not reach GitHub", err)
+
+    def test_handed_on_reads_only_a_moved_full_sha(self):
+        original = tier.remote_tip
+        try:
+            for answer, want in ((None, None), (TIP, None), ("d" * 40, "d" * 40)):
+                tier.remote_tip = lambda repo, answer=answer: answer
+                self.assertEqual(tier.handed_on(REPO, TIP), want)
+            self.assertIsNone(tier.handed_on(REPO, None))
+        finally:
+            tier.remote_tip = original
+
+    def test_remote_tip_parses_ls_remote(self):
+        import subprocess as sp
+        original = tier.subprocess.run
+        try:
+            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 0, f"{'e' * 40}\trefs/heads/feat-cmux-next\n", "")
+            self.assertEqual(tier.remote_tip(REPO), "e" * 40)
+            tier.subprocess.run = lambda *a, **k: sp.CompletedProcess(a, 128, "", "fatal")
+            self.assertIsNone(tier.remote_tip(REPO))
+            def slow(*a, **k):
+                raise sp.TimeoutExpired("git", 20)
+            tier.subprocess.run = slow
+            self.assertIsNone(tier.remote_tip(REPO))
+        finally:
+            tier.subprocess.run = original
 
     def test_a_window_past_the_deadline_fails_with_one_line(self):
         code, err, _ = self.run_main(tier.PastDeadline("the window opens in 899 s but this job has 479 s left"))
@@ -757,31 +1011,297 @@ class QuotaRetry(unittest.TestCase):
 
     def test_no_deadline_never_retries(self):
         api, slept, _ = self.client([self.spent(60), self.spent(60)], None)
-        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403$"):
+        with self.assertRaisesRegex(RuntimeError, r"^GET repos/o/r/pulls/1: HTTP 403( \(message=.*\))?$"):
             api.get("repos/o/r/pulls/1")
         self.assertEqual(api.post("repos/o/r/actions/runs/1/cancel", {}), 403)
         self.assertEqual(slept, [])
 
     def test_it_reads_the_rate_limit_headers_off_the_http_error(self):
-        import email.message
+        body = b'{"message": "API rate limit exceeded"}'
+        answer = (f"HTTP/1.1 403 rate limit exceeded\r\nX-RateLimit-Remaining: 0\r\n"
+                  f"X-RateLimit-Reset: {int(self.NOW + 9999)}\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body
+        server = TricklingServer(answer, 0)
+        self.addCleanup(server.stop)
+        api = quota.QuotaGitHub("t", server.url, deadline=quota.Deadline(60, clock=lambda: self.NOW),
+                                now=lambda: self.NOW, sleep=lambda _: None)
+        with self.assertRaisesRegex(tier.QuotaExhausted, "core REST quota"):
+            api.get("repos/o/r/git/ref/heads/x")
 
-        headers = email.message.Message()
-        headers["X-RateLimit-Remaining"] = "0"
-        headers["X-RateLimit-Reset"] = str(int(self.NOW + 9999))
+class TricklingServer:
+    """One HTTP server on 127.0.0.1 that answers every connection with ANSWER, a byte every GAP seconds
+    (0: all at once). It stops trickling when stop() is called or the client hangs up."""
 
-        def urlopen(request, timeout):
-            raise quota.urllib.error.HTTPError(request.full_url, 403, "rate limit exceeded", headers,
-                                                io.BytesIO(b'{"message": "API rate limit exceeded"}'))
+    def __init__(self, answer: bytes, gap: float):
+        self.answer, self.gap = answer, gap
+        self.done = threading.Event()
+        # When each request reached the server (time.monotonic()), in order.
+        self.arrivals: list[float] = []
+        self.listener = socket.socket()
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen()
+        self.listener.settimeout(0.05)
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
 
-        original = quota.urllib.request.urlopen
-        quota.urllib.request.urlopen = urlopen
+    def serve(self) -> None:
+        while not self.done.is_set():
+            try:
+                conn, _ = self.listener.accept()
+            except OSError:
+                continue
+            # One thread a connection: a call abandoned at its bound must not hold up the next one.
+            threading.Thread(target=self.answer_one, args=(conn,), daemon=True).start()
+
+    def answer_one(self, conn: socket.socket) -> None:
+        with conn:
+            try:
+                conn.settimeout(1)
+                if conn.recv(65536):  # the request (small enough for one read here)
+                    self.arrivals.append(time.monotonic())
+                if not self.gap:
+                    conn.sendall(self.answer)
+                    return
+                for byte in self.answer:
+                    if self.done.wait(self.gap):
+                        return
+                    conn.sendall(bytes([byte]))
+            except OSError:
+                return
+
+    def stop(self) -> None:
+        self.done.set()
+        self.thread.join(2)
+        self.listener.close()
+
+
+class WholeRequestBound(unittest.TestCase):
+    """Codex review of #40530 (F1): urlopen(timeout=30) bounds each socket wait, not the call, so a POST
+    whose answer trickles in could run past REQUEST_TIMEOUT_S, and DISPATCH_RESERVE_S could still overrun
+    the settle (a 204 after 0.293 s with a 0.1 s timeout). Every call of tree notify's client, and so of
+    QuotaGitHub and the takeover's client, now ends within its bound on one monotonic clock."""
+
+    BOUND = 0.3
+    SLACK = 0.4
+    # Each header byte comes 0.03 s after the last (well under the 0.3 s socket timeout); all of them take
+    # about 2 s, far past the bound.
+    SLOW = b"HTTP/1.1 204 No Content\r\nX-Trickle: " + b"a" * 30 + b"\r\nContent-Length: 0\r\n\r\n"
+    FAST = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 12\r\n\r\n{"ok": true}'
+
+    def serve(self, answer: bytes, gap: float) -> TricklingServer:
+        server = TricklingServer(answer, gap)
+        self.addCleanup(server.stop)
+        return server
+
+    def clients(self, url: str):
+        tree = notify.GitHub("t", url)
+        kick = quota.QuotaGitHub("t", url, deadline=quota.Deadline(60), sleep=lambda _: self.fail("slept"))
+        for api in (tree, kick):
+            api.timeout = self.BOUND
+        return {"tree notify": tree, "QuotaGitHub": kick}
+
+    def test_trickled_headers_end_the_call_at_its_bound(self):
+        self.assertGreater(len(self.SLOW) * 0.03, 4 * self.BOUND)
+        server = self.serve(self.SLOW, 0.03)
+        for name, api in self.clients(server.url).items():
+            for method, call in (("POST", lambda: api.post("repos/o/r/actions/workflows/w/dispatches", {})),
+                                 ("GET", lambda: api.get("repos/o/r"))):
+                with self.subTest(client=name, method=method):
+                    started = time.monotonic()
+                    try:
+                        outcome = call()
+                    except Exception as error:  # noqa: BLE001
+                        outcome = error
+                    elapsed = time.monotonic() - started
+                    self.assertLess(elapsed, self.BOUND + self.SLACK, f"{name} {method} returned {outcome!r}")
+                    # Never a success: a timed-out write may have been taken, so it is reported as unknown.
+                    self.assertIsInstance(outcome, TimeoutError)
+                    self.assertIsInstance(outcome, notify.RequestTimeout)
+                    self.assertGreaterEqual(elapsed, self.BOUND * 0.9)
+
+    def test_a_fast_answer_still_returns_its_body(self):
+        server = self.serve(self.FAST, 0)
+        for name, api in self.clients(server.url).items():
+            with self.subTest(client=name):
+                self.assertEqual(api.get("repos/o/r"), {"ok": True})
+
+    def test_the_dispatch_reserve_is_the_bound_plus_the_settle(self):
+        self.assertEqual(quota.REQUEST_TIMEOUT_S, notify.GitHub.timeout)
+        self.assertEqual(tier.DISPATCH_RESERVE_S, notify.REQUEST_TIMEOUT_S + tier.SETTLE_S)
+
+
+class NothingAfterTheBound(unittest.TestCase):
+    """Codex review of #40574: running the call on a thread joined with its bound let it outlive the bound.
+    F1: a call that timed out could still finish its name lookup and send its POST during the settle, so
+    the next kick dispatched the Mac work twice (a localhost repro got two POSTs). F2: join(bound) started
+    its clock after the thread started, and a finished thread counted as success whatever the time, so a
+    100 ms start delay returned 204 against a 50 ms bound. The call now runs on the caller's thread against
+    one deadline taken before the name lookup: nothing is sent after it, and no answer past it succeeds."""
+
+    BOUND = 0.1
+    ANSWER = b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n"
+
+    def serve(self) -> TricklingServer:
+        server = TricklingServer(self.ANSWER, 0)
+        self.addCleanup(server.stop)
+        return server
+
+    def clients(self, url: str):
+        tree = notify.GitHub("t", url)
+        kick = quota.QuotaGitHub("t", url, deadline=quota.Deadline(60), sleep=lambda _: self.fail("slept"))
+        for api in (tree, kick):
+            api.timeout = self.BOUND
+        return {"tree notify": tree, "QuotaGitHub": kick}
+
+    def slow_lookup(self, seconds: float) -> None:
+        """Every name lookup takes SECONDS more (urllib and the transport both call socket.getaddrinfo)."""
+        real = socket.getaddrinfo
+
+        def lookup(*args, **kwargs):
+            time.sleep(seconds)  # sleep-ok: a simulated slow name lookup, what the bound is tested against
+            return real(*args, **kwargs)
+
+        socket.getaddrinfo = lookup
+        self.addCleanup(setattr, socket, "getaddrinfo", real)
+
+    def slow_start(self, seconds: float) -> None:
+        """The caller is held SECONDS right after it starts a request thread (a loaded runner)."""
+        real = threading.Thread.start
+
+        def start(thread):
+            real(thread)
+            if thread.name == "github-request":
+                time.sleep(seconds)  # sleep-ok: a simulated loaded caller, held after it starts the request
+
+        threading.Thread.start = start
+        self.addCleanup(setattr, threading.Thread, "start", real)
+
+    def dispatch(self, api) -> tuple[object, float, float]:
+        started = time.monotonic()
         try:
-            api = quota.QuotaGitHub("t", deadline=quota.Deadline(60, clock=lambda: self.NOW), now=lambda: self.NOW,
-                                    sleep=lambda _: None)
-            with self.assertRaisesRegex(tier.QuotaExhausted, "core REST quota"):
-                api.get("repos/o/r/git/ref/heads/x")
-        finally:
-            quota.urllib.request.urlopen = original
+            outcome = api.post("repos/o/r/actions/workflows/w/dispatches", {})
+        except Exception as error:  # noqa: BLE001
+            outcome = error
+        return outcome, started, time.monotonic()
+
+    def test_a_timed_out_post_is_never_sent_after_its_bound(self):
+        """F1: the name lookup outlasts the bound. The call times out, and no POST reaches the server
+        after that, however long the lookup takes."""
+        server = self.serve()
+        self.slow_lookup(2.5 * self.BOUND)
+        for name, api in self.clients(server.url).items():
+            with self.subTest(client=name):
+                server.arrivals.clear()
+                outcome, _, ended = self.dispatch(api)
+                self.assertIsInstance(outcome, notify.RequestTimeout, f"{name} returned {outcome!r}")
+                # Long enough for an abandoned lookup to finish and its POST to land.
+                time.sleep(5 * self.BOUND)
+                late = [round(at - ended, 3) for at in server.arrivals if at > ended]
+                self.assertEqual(late, [], f"{name}: a POST reached the server after the call timed out")
+                self.assertLessEqual(len(server.arrivals), 1)
+
+    def test_a_late_start_gets_no_fresh_bound(self):
+        """F2: the bound runs from the call, not from when its work got going. With a lookup past the
+        bound and the caller held after it starts its work, the call never succeeds."""
+        server = self.serve()
+        self.slow_lookup(1.5 * self.BOUND)
+        self.slow_start(4 * self.BOUND)
+        for name, api in self.clients(server.url).items():
+            with self.subTest(client=name):
+                outcome, started, ended = self.dispatch(api)
+                self.assertNotEqual(outcome, 204, f"{name}: a 204 after {ended - started:.3f} s "
+                                                  f"against a {self.BOUND} s bound")
+                self.assertIsInstance(outcome, notify.RequestTimeout)
+
+    def test_a_slow_lookup_ends_the_call_at_its_bound(self):
+        """Codex review of #40631, F2: getaddrinfo takes no timeout, so a 663 ms lookup ran 663 ms against a
+        100 ms bound. The lookup is now waited on for the time left, and nothing is sent after it."""
+        server = self.serve()
+        self.slow_lookup(8 * self.BOUND)
+        for name, api in self.clients(server.url).items():
+            with self.subTest(client=name):
+                server.arrivals.clear()
+                outcome, started, ended = self.dispatch(api)
+                self.assertIsInstance(outcome, notify.RequestTimeout, f"{name} returned {outcome!r}")
+                self.assertLess(ended - started, self.BOUND + 0.3, f"{name} waited out the lookup")
+                time.sleep(9 * self.BOUND)
+                self.assertEqual(server.arrivals, [], f"{name}: the abandoned lookup led to a request")
+
+    def test_an_answer_buffered_in_time_but_finished_after_the_bound_is_a_timeout(self):
+        """Codex review of #40631, F1: the whole answer arrives in one receive, then the caller pauses past
+        the deadline. No receive is left to check the time, so the answer used to succeed late."""
+        server = self.serve()
+        late = [0.0]
+        deadline = deadline_http.Deadline(self.BOUND, clock=lambda: time.monotonic() + late[0])
+        real = deadline_http._DeadlineReader.readinto
+
+        def readinto(reader, buffer):
+            read = real(reader, buffer)
+            late[0] += 2 * self.BOUND  # a pause once these bytes sit in the buffer
+            return read
+
+        deadline_http._DeadlineReader.readinto = readinto
+        self.addCleanup(setattr, deadline_http._DeadlineReader, "readinto", real)
+        with self.assertRaises(deadline_http.RequestTimeout):
+            deadline_http.request(urllib.request.Request(server.url + "/x", method="POST", data=b"{}"),
+                                  deadline=deadline)
+        self.assertEqual(len(server.arrivals), 1)
+
+    def test_an_answer_within_the_bound_still_succeeds(self):
+        server = self.serve()
+        for name, api in self.clients(server.url).items():
+            with self.subTest(client=name):
+                server.arrivals.clear()
+                outcome, started, ended = self.dispatch(api)
+                self.assertEqual(outcome, 204)
+                self.assertEqual(len(server.arrivals), 1)
+                self.assertLess(ended - started, self.BOUND + 0.4)
+
+
+class DispatchWithNoAnswer(unittest.TestCase):
+    """A dispatch POST that times out may have been taken by GitHub. The kick counts it as dispatched,
+    unknown: it settles and cancels as after a 204, never posts it again, then fails with one line."""
+
+    def test_a_timed_out_dispatch_still_settles_and_cancels_then_fails(self):
+        clock = Clock(T0 + 20 * 60)
+        api = FakeApi([(OLD, T0)], TIP)
+        api.open_run(11, OLD, T0, "queued", QUEUED_MAC)
+
+        def taken_but_unanswered():
+            # GitHub took it (the run is listed later); the answer never came back within the bound.
+            api.runs.insert(0, {"id": 99, "status": "queued", "display_title": f"{tier.TITLE}{TIP}",
+                                "created_at": stamp(T0 + 10**6)})
+            clock.at += 30
+            raise TimeoutError("no full answer within 30 s")
+
+        api.during_dispatch = taken_but_unanswered
+        lines: list[str] = []
+        with self.assertRaises(RuntimeError) as raised:
+            tier.kick(api, REPO, ["Packages/**"], now=clock.now, sleep=clock.sleep, log=lines.append,
+                      pushed=TIP, deadline=quota.Deadline(600, clock=clock.now))
+        self.assertEqual(len(str(raised.exception).splitlines()), 1)
+        self.assertIn("may or may not", str(raised.exception))
+        self.assertEqual(len(api.dispatched), 1)
+        self.assertIn(tier.SETTLE_S, clock.slept)
+        self.assertEqual(api.cancelled, [11])
+        self.assertFalse(any(line.startswith("dispatched") for line in lines))
+
+    def test_a_timed_out_cancel_is_logged_and_not_counted(self):
+        api = FakeApi([(OLD, T0)], TIP)
+        api.open_run(11, OLD, T0, "queued", QUEUED_MAC)
+        api.open_run(12, TIP, T0 + 60, "queued", QUEUED_MAC)
+        original = api.post
+
+        def post(path, body):
+            if path.endswith("/cancel"):
+                raise TimeoutError("no full answer within 30 s")
+            return original(path, body)
+
+        api.post = post
+        lines: list[str] = []
+        self.assertEqual(tier.cancel_superseded(api, REPO, TIP, lines.append), [])
+        self.assertTrue(any("may or may not be cancelled" in line for line in lines), lines)
+
 
 class PushPaths(unittest.TestCase):
     def test_it_reads_cmux_next_push_paths(self):
@@ -801,7 +1321,7 @@ class PushPaths(unittest.TestCase):
 
 class Defer(unittest.TestCase):
     ROUTED = ["native=true", "macos=true", "scheme=true", "generated=true", "swift=false", "daemon=true",
-              "fast_tier=true", "swift_targets="]
+              "fast_tier=true", "swift_targets=", "swift_canary=true", "swift_canary_targets=CmuxNextTests"]
 
     def test_a_push_leaves_only_the_base_tier_to_the_kick(self):
         out = dict(line.split("=", 1) for line in tier.defer(self.ROUTED))
@@ -810,6 +1330,10 @@ class Defer(unittest.TestCase):
         self.assertEqual((out["native"], out["macos"], out["fast_tier"]), ("true", "true", "true"))
         self.assertEqual(out["base_tier"], "deferred")
         self.assertEqual(out["base_tier_deferred"], "scheme,generated,daemon")
+
+    def test_a_push_leaves_the_swift_canary_to_the_tip_suite(self):
+        out = dict(line.split("=", 1) for line in tier.defer(self.ROUTED))
+        self.assertEqual((out["swift_canary"], out["swift_canary_targets"]), ("false", ""))
 
     def test_the_scheme_compile_stays_when_it_is_the_dev_landing_build(self):
         out = dict(line.split("=", 1) for line in tier.defer(self.ROUTED, ("scheme",)))
@@ -831,6 +1355,9 @@ class RouteStep(unittest.TestCase):
             shutil.copy(ROOT / "scripts/ci/cmux_next_base_tier.py", root / "scripts/ci/")
             shutil.copy(ROOT / "scripts/ci/cmux_next_tree_notify.py", root / "scripts/ci/")
             shutil.copy(ROOT / "scripts/ci/github_quota_client.py", root / "scripts/ci/")
+            shutil.copy(ROOT / "scripts/ci/deadline_http.py", root / "scripts/ci/")
+            # The step's commands, moved to scripts/ci/cmux-next-steps/ for cmux-next.yml's size budget.
+            shutil.copytree(ROOT / "scripts/ci/cmux-next-steps", root / "scripts/ci/cmux-next-steps")
             (root / "scripts/ci/cmux_next_route.py").write_text(
                 "import sys\nout = sys.argv[sys.argv.index('--github-output') + 1]\n"
                 "open(out, 'a').write('native=true\\nmacos=true\\nscheme=true\\ngenerated=true\\n"
@@ -888,11 +1415,15 @@ class Workflows(unittest.TestCase):
         route = yaml.safe_load(WORKFLOW.read_text())["jobs"]["path_route"]
         marker = next(step for step in route["steps"] if step.get("id") == "marker")
         self.assertEqual(marker["env"]["BASE_TIER"], "${{ inputs.base_tier || false }}")
-        self.assertIn('marker.update(tip_suite="base")', marker["run"])
+        self.assertIn('marker.update(tip_suite="base")', step_run(marker))
 
     def test_push_attribution_runs_for_a_red_base_tier(self):
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("inputs.base_tier == true", jobs["push-attribution"]["if"])
+        # The tip suite dispatches (swift test, the daemon tests) are the after-merge runs of jobs a pull request
+        # into feat-cmux-next no longer runs (2026-11-26): their red names the merges in range and pages the culprit.
+        self.assertIn("inputs.tip_swift_suite == true", jobs["push-attribution"]["if"])
+        self.assertIn("inputs.tip_daemon_suite == true", jobs["push-attribution"]["if"])
 
     def test_a_red_crash_gate_alone_starts_push_attribution(self):
         # failure() reads only the needed jobs: the crash gate is one of the base tier's jobs.
@@ -936,18 +1467,22 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("if", mint)
         kick_step = steps[-1]
         self.assertLess(steps.index(mint), steps.index(kick_step))
-        self.assertEqual(kick_step["env"], {"GH_TOKEN": "${{ steps.cmux-bot-token.outputs.token }}"})
+        self.assertEqual(kick_step["env"], {"GH_TOKEN": "${{ steps.cmux-bot-token.outputs.token }}",
+                                            "CMUX_NEXT_BASE_TIER_KEEP_QUEUED": "${{ vars.CMUX_NEXT_BASE_TIER_KEEP_QUEUED }}"})
         checkout = next(step for step in steps if "actions/checkout@" in step.get("uses", ""))
         self.assertIn("scripts/ci/github_quota_client.py", checkout["with"]["sparse-checkout"])
 
-    def test_sleeping_dispatcher_reads_the_linux_pool(self):
-        # A pure Python timer/API call reads the reconciled Linux pool, never a fixed
+    def test_sleeping_dispatcher_takes_the_one_linux_label(self):
+        # A pure Python timer/API call takes the one Linux label, cmux-linux, never a fixed
         # Blacksmith size that can stall (tests/test_ci_linux_single_size.py).
-        expression = yaml.safe_load(KICK.read_text())["jobs"]["kick"]["runs-on"]
+        cells = workflow_jobs.runs_on_cells(workflow_jobs.jobs(KICK)["kick"])
+        self.assertIsNotNone(cells, "kick runs-on reads a matrix value nothing resolves")
+        self.assertEqual(len(cells), 1, cells)
+        expression = cells[0]
         self.assertIn("'ubuntu-24.04'", expression)
         self.assertNotIn("32vcpu", expression)
-        self.assertNotIn("vars.LINUX_RUNNER", expression)
-        self.assertTrue(expression.rstrip().endswith("|| fromJSON(vars.RUNNER_POOLS).linux }}"), expression)
+        self.assertIsNone(re.search(r"vars\.LINUX_RUNNER(?![A-Z_])|RUNNER_POOLS\)\.linux", expression), expression)
+        self.assertTrue(expression.rstrip().endswith("|| 'cmux-linux' }}"), expression)
 
     def test_the_push_and_the_kick_read_the_same_switch(self):
         env = route_step()["env"]
@@ -958,7 +1493,7 @@ class Workflows(unittest.TestCase):
         # Only the three base tier outputs are rewritten; nightly-next's Release compile (native), the DEV
         # landing compile (its own job) and the fast tier keep their push routing.
         self.assertEqual(tier.TIERS, ("daemon", "scheme", "generated"))
-        text = route_step()["run"]
+        text = step_run(route_step())
         self.assertTrue(re.search(r'"\$EVENT_NAME" == push && "\$GITHUB_REF" == refs/heads/feat-cmux-next && '
                                   r'"\$BASE_TIER_COALESCE" == true', text))
 

@@ -70,8 +70,7 @@ pub(super) fn hold(home: &Path) -> Result<(), &'static str> {
     crate::config::private_state_dir(home).map_err(|_| "vault.state_write_failed")?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        std::fs::OpenOptions::new()
+        crate::home_fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
@@ -82,11 +81,11 @@ pub(super) fn hold(home: &Path) -> Result<(), &'static str> {
             .map_err(|_| "vault.state_write_failed")
     }
     #[cfg(not(unix))]
-    std::fs::write(hold_path(home), b"").map_err(|_| "vault.state_write_failed")
+    crate::home_fs::write(hold_path(home), b"").map_err(|_| "vault.state_write_failed")
 }
 
 pub(super) fn release(home: &Path) {
-    let _ = std::fs::remove_file(hold_path(home));
+    let _ = crate::home_fs::remove_file(hold_path(home));
 }
 
 /// Save `state`. The one rule for the hold: it is lifted only by a durable
@@ -196,7 +195,7 @@ pub fn lock(_home: &Path, _wait: bool) -> Result<Lock, &'static str> {
 
 /// Ask the hub. Network errors are a retry code.
 pub async fn fetch(hub: &str, credential: &str) -> Answer {
-    let Ok(client) = crate::cli::cloud_join::http_client() else {
+    let Ok(client) = crate::hub_origin::http_client() else {
         return Answer::Retry("vault.client".to_owned());
     };
     let response = match client
@@ -308,7 +307,7 @@ pub type CurrentCredential<'a> = &'a (dyn Fn() -> Option<(String, bool)> + Sync)
 
 /// The machine's credential as the join store has it now.
 pub fn current_credential() -> Option<(String, bool)> {
-    crate::cli::cloud_join::machine_credential()
+    crate::machine_record::machine_credential()
         .ok()
         .flatten()
         .map(|record| (record.credential, record.revoked))
@@ -461,17 +460,17 @@ pub async fn pull(
         .await
         .map_err(|_| Failure::code("vault.internal"))?
         .map_err(Failure::code)?;
-    let record = crate::cli::cloud_join::machine_credential()
+    let record = crate::machine_record::machine_credential()
         .map_err(|_| Failure::code("vault.credential_unreadable"))?
         .ok_or_else(|| Failure::code("vault.not_joined"))?;
-    let hub = crate::cli::cloud_join::hub_origin(&record.hub_origin)
+    let hub = crate::hub_origin::checked(&record.hub_origin)
         .map_err(|_| Failure::code("vault.hub_malformed"))?;
     let answer = if record.revoked {
         Answer::Revoked
     } else {
         let answer = fetch(&hub, &record.credential).await;
         if matches!(answer, Answer::Revoked) {
-            let _ = crate::cli::cloud_join::record_auth_result(&record.credential, true, false);
+            let _ = crate::cloud_join::record_auth_result(&record.credential, true, false);
         }
         answer
     };
@@ -517,7 +516,7 @@ pub fn forget(home: &Path, store: &dyn SecretStore) -> Result<Outcome, Failure> 
     };
     // The state file goes only once no item is left in any store.
     if outcome.failed.is_empty() && state.os_pending.is_empty() {
-        match std::fs::remove_file(state_path(home)) {
+        match crate::home_fs::remove_file(state_path(home)) {
             Ok(()) => {
                 release(home);
                 Ok(outcome)

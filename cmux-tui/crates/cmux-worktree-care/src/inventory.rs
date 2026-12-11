@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::finished_memo::FinishedMemo;
 use crate::git::{self, is_object_id, records};
+pub use crate::owner::{OWNER_FILE, Owner, owner};
 
 /// Ignored folders that only hold what a build or an install made, by name
 /// at any depth, with the files one of which must sit beside it (none: the
@@ -84,8 +85,8 @@ pub struct Worktree {
 }
 
 /// What a worktree holds and when it was last used.
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Facts {
     /// Its private git folder (`<common>/worktrees/<name>`).
     pub git_dir: PathBuf,
@@ -102,8 +103,14 @@ pub struct Facts {
     /// Why HEAD's work is already on a base branch, if it is.
     pub finished: Option<String>,
     /// Milliseconds since the epoch of the last sign of use: HEAD's newest
-    /// reflog entry, the index, the top folder, a changed file.
+    /// reflog entry, the index, the top folder, a changed file, anything in
+    /// its private git folder, and the branch's refs (local and
+    /// remote-tracking) in the common folder. An owner that works through
+    /// `git -C` from elsewhere changes only the last two.
     pub last_activity_ms: u64,
+    /// The session that made it, as `wt new` recorded it (`wt-owner.json`
+    /// in its private git folder).
+    pub owner: Option<Owner>,
     /// Ignored folders and files that are build output (relative).
     pub build_output: Vec<String>,
     /// Ignored entries that are not build output (relative): archived.
@@ -139,9 +146,19 @@ impl Facts {
     }
 }
 
+/// Whether a folder is one no git may run in unasked: on macOS a read inside
+/// a privacy-protected folder (Desktop, Documents, iCloud Drive, another
+/// volume, ...) raises a prompt naming the app, on a screen that may have
+/// nobody at it (LAUNCH-NO-TCC-PROMPTS). acpmux passes
+/// `protected_folders::in_protected_location`; the crate keeps no list of its own.
+pub type Guarded = dyn Fn(&Path) -> bool + Send + Sync;
+
 /// The repositories at or one level under each of `roots`, plus those of
-/// `extra` folders (session folders), each once.
-pub fn repositories(roots: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
+/// `extra` folders (session folders), each once. A folder `guarded` names,
+/// and a repository whose git folder or main checkout it names, is skipped
+/// before any git runs there: a session someone once ran on the Desktop is
+/// no reason to read the Desktop at every daemon start.
+pub fn repositories(roots: &[PathBuf], extra: &[PathBuf], guarded: &Guarded) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     for root in roots {
         candidates.push(root.clone());
@@ -155,10 +172,22 @@ pub fn repositories(roots: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
     for folder in candidates {
+        // A stat raises no prompt; a git run in the folder reads inside it.
+        if guarded(&folder) {
+            continue;
+        }
         if !folder.join(".git").exists() && !extra.contains(&folder) {
             continue;
         }
+        // A linked worktree's `.git` file names its repository's git folder,
+        // which git reads first: one in a guarded folder is skipped unread.
+        if linked_git_dir(&folder).is_some_and(|dir| guarded(&dir)) {
+            continue;
+        }
         let Some(common) = common_dir(&folder) else { continue };
+        if guarded(&common) || cmux_git::main_root(&common).is_some_and(guarded) {
+            continue;
+        }
         if seen.insert(common.clone()) {
             found.push(common);
         }
@@ -166,10 +195,63 @@ pub fn repositories(roots: &[PathBuf], extra: &[PathBuf]) -> Vec<PathBuf> {
     found
 }
 
+/// The git folder a linked worktree's `.git` file names (`gitdir: <path>`),
+/// read in the process: no git run.
+fn linked_git_dir(folder: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let path = folder.join(".git");
+    if !std::fs::symlink_metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(&path).ok()?.take(4096).read_to_string(&mut text).ok()?;
+    let named = PathBuf::from(text.lines().next()?.strip_prefix("gitdir:")?.trim());
+    Some(if named.is_absolute() { named } else { folder.join(named) })
+}
+
+/// The common git folder of a checkout whose `.git` is a folder or a linked worktree's `.git`
+/// file, read from the files git itself reads (`.git`, a `gitdir:` line, the git folder's
+/// `commondir`): no process. `None` when the layout is anything else (a bare repository, a
+/// `.git` that is neither), which [`common_dir`] hands to git. A fork of the daemon takes every
+/// allocator lock in it, so one run of git per candidate folder of a scan stalled every thread
+/// that allocated meanwhile.
+pub(crate) fn common_dir_from_files(folder: &Path) -> Option<PathBuf> {
+    use std::io::Read as _;
+    let dot_git = folder.join(".git");
+    let meta = std::fs::symlink_metadata(&dot_git).ok()?;
+    let git_dir = if meta.is_dir() {
+        dot_git
+    } else if meta.is_file() {
+        linked_git_dir(folder)?
+    } else {
+        return None;
+    };
+    let git_dir = std::fs::canonicalize(git_dir).ok()?;
+    // A linked worktree's git folder names the common one (relative to itself); the main one has
+    // no such file.
+    let mut text = String::new();
+    match std::fs::File::open(git_dir.join("commondir")) {
+        Ok(file) => {
+            file.take(4096).read_to_string(&mut text).ok()?;
+            let named = PathBuf::from(text.lines().next()?.trim());
+            let common = if named.is_absolute() { named } else { git_dir.join(named) };
+            std::fs::canonicalize(common).ok()
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // The common folder holds the object store; anything else is not one to guess at.
+            git_dir.join("objects").is_dir().then_some(git_dir)
+        }
+        Err(_) => None,
+    }
+}
+
 /// The common git folder of the repository `folder` is in.
-fn common_dir(folder: &Path) -> Option<PathBuf> {
+pub(crate) fn common_dir(folder: &Path) -> Option<PathBuf> {
     if !folder.is_dir() {
         return None;
+    }
+    if let Some(common) = common_dir_from_files(folder) {
+        return Some(common);
     }
     let out =
         git::try_line(folder, &[], &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -188,6 +270,18 @@ pub fn scan_with_memo(
     bases: &[String],
     finished: Arc<FinishedMemo>,
 ) -> Result<Repo, String> {
+    scan_guarded(common_dir, bases, finished, &|_| false)
+}
+
+/// `scan_with_memo` without the linked worktrees `guarded` names: no git
+/// runs in them and the pass never acts on them (a worktree someone put on
+/// the Desktop stays as it is).
+pub fn scan_guarded(
+    common_dir: &Path,
+    bases: &[String],
+    finished: Arc<FinishedMemo>,
+    guarded: &Guarded,
+) -> Result<Repo, String> {
     let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
     let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
     let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
@@ -205,10 +299,11 @@ pub fn scan_with_memo(
             || main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
             || entry.bare
             || same_path(common_dir, &entry.path)
+            || guarded(&entry.path)
         {
             continue;
         }
-        worktrees.push(worktree(entry, common_dir, &overrides, &bases, &finished));
+        worktrees.push(worktree(entry, common_dir, &overrides, &bases, &finished, true));
     }
     Ok(Repo {
         common_dir: common_dir.to_path_buf(),
@@ -220,16 +315,125 @@ pub fn scan_with_memo(
     })
 }
 
-/// One worktree of `repo` read again now, for a decision about to act.
-pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
-    let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
-    let listing = git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
-    let entry = parse_worktree_list(&listing)
+/// [`scan_guarded`] for only the linked worktrees `paths` names, all of
+/// `common_dir`: each read from its own files ([`entry_of`]), the rest of
+/// the repository's worktrees neither listed nor read, so cleaning up one
+/// folder costs the same with 10 linked worktrees or 1,300. Paths whose
+/// files say anything unusual come from one listing; a path that is no
+/// linked worktree is left out.
+pub fn scan_paths(
+    common_dir: &Path,
+    bases: &[String],
+    finished: Arc<FinishedMemo>,
+    guarded: &Guarded,
+    paths: &[PathBuf],
+) -> Result<Repo, String> {
+    let main_root = cmux_git::main_root(common_dir).map(Path::to_path_buf);
+    let anchor = main_root.clone().unwrap_or_else(|| common_dir.to_path_buf());
+    let overrides = cmux_git::filter_overrides(&anchor).map_err(|f| f.reason())?;
+    let mut bases = bases.to_vec();
+    if let Ok(out) = git::read(&anchor, &overrides, &["config", "--get-all", "worktreeCare.base"]) {
+        bases.extend(String::from_utf8_lossy(&out).lines().map(str::to_string));
+    }
+    let mut entries = Vec::new();
+    let mut unusual = Vec::new();
+    for path in paths.iter().filter(|path| !guarded(path)) {
+        match entry_of(common_dir, &overrides, path) {
+            Some(entry) => entries.push(entry),
+            None => unusual.push(path),
+        }
+    }
+    if !unusual.is_empty() {
+        let listing = git::read(&anchor, &overrides, &["worktree", "list", "--porcelain", "-z"])?;
+        entries.extend(parse_worktree_list(&listing).into_iter().skip(1).filter(|entry| {
+            !entry.bare
+                && !main_root.as_deref().is_some_and(|main| same_path(main, &entry.path))
+                && !guarded(&entry.path)
+                && unusual.iter().any(|path| same_path(path, &entry.path))
+        }));
+    }
+    let worktrees = entries
         .into_iter()
-        .skip(1)
-        .find(|entry| same_path(&entry.path, path))
-        .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?;
-    Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished))
+        .map(|entry| worktree(entry, common_dir, &overrides, &bases, &finished, true))
+        .collect();
+    Ok(Repo {
+        common_dir: common_dir.to_path_buf(),
+        main_root,
+        worktrees,
+        overrides,
+        bases,
+        finished,
+    })
+}
+
+/// One worktree of `repo` read again now, for a decision about to act.
+///
+/// Its entry comes from its own files ([`entry_of`]), so the cost is the
+/// same with 10 linked worktrees or 1,300: listing them all (`git worktree
+/// list`) for each one acted on made a pass quadratic in their count, and
+/// a pass acts on each worktree it reclaims twice (the act, the archive's
+/// check). The listing is the fallback when its files say anything unusual.
+pub fn rescan(repo: &Repo, path: &Path) -> Result<Worktree, String> {
+    let entry = match entry_of(&repo.common_dir, &repo.overrides, path) {
+        Some(entry) => entry,
+        None => {
+            let anchor = repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone());
+            let listing =
+                git::read(&anchor, &repo.overrides, &["worktree", "list", "--porcelain", "-z"])?;
+            parse_worktree_list(&listing)
+                .into_iter()
+                .skip(1)
+                .find(|entry| same_path(&entry.path, path))
+                .ok_or_else(|| format!("{} is no longer a worktree", path.display()))?
+        }
+    };
+    // Afresh: what a pass acts on is never what a memo remembers.
+    Ok(worktree(entry, &repo.common_dir, &repo.overrides, &repo.bases, &repo.finished, false))
+}
+
+/// A linked worktree's listing entry as `git worktree list` gives it, read
+/// from the worktree's own files: its `.git` file, the folder that names
+/// under `<common>/worktrees/`, that folder's pointer back, its HEAD and its
+/// lock. One git run (the commit a branch names), whatever the count of
+/// worktrees. `None` when anything differs from an ordinary, present linked
+/// worktree of `common_dir` (gone, moved, another repository's, a HEAD that
+/// is no branch and no commit, a branch with no commit yet): the caller
+/// lists them all and reads git's own answer.
+fn entry_of(common_dir: &Path, overrides: &[Override], path: &Path) -> Option<ListEntry> {
+    let admin = std::fs::canonicalize(linked_git_dir(path)?).ok()?;
+    let worktrees = std::fs::canonicalize(common_dir).ok()?.join("worktrees");
+    if admin.parent()? != worktrees {
+        return None;
+    }
+    let read = |name: &str| -> Option<String> {
+        use std::io::Read as _;
+        let mut text = String::new();
+        std::fs::File::open(admin.join(name)).ok()?.take(4096).read_to_string(&mut text).ok()?;
+        Some(text.trim_end_matches(['\n', '\r']).to_string())
+    };
+    // The listing names the folder its pointer back names, `.git` taken off.
+    let back = PathBuf::from(read("gitdir")?);
+    let back = if back.is_absolute() { back } else { admin.join(back) };
+    if back.file_name()? != ".git" || !same_path(&back, &path.join(".git")) {
+        return None;
+    }
+    let listed = back.parent()?.to_path_buf();
+    let head = read("HEAD")?;
+    let mut entry =
+        ListEntry { path: listed, locked: admin.join("locked").exists(), ..ListEntry::default() };
+    if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+        let commit = git::try_line(path, overrides, &["rev-parse", "--verify", "--quiet", "HEAD"])?;
+        if !is_object_id(&commit) {
+            return None;
+        }
+        entry.branch = Some(branch.to_string());
+        entry.head = Some(commit);
+    } else if is_object_id(&head) {
+        entry.head = Some(head);
+    } else {
+        return None;
+    }
+    Some(entry)
 }
 
 fn worktree(
@@ -238,9 +442,30 @@ fn worktree(
     overrides: &[Override],
     bases: &[String],
     finished_memo: &FinishedMemo,
+    memo: bool,
 ) -> Worktree {
     let facts = if entry.prunable || !entry.path.is_dir() {
         Err("its folder is gone".to_string())
+    } else if memo && crate::walk_memo::is_open() {
+        let now = now_ms();
+        match crate::walk_memo::facts(&entry.path, now, |f| {
+            signature(&entry, common_dir, &f.git_dir)
+        }) {
+            // Whether its owner still runs, and what a fetch moved, are asked every time.
+            Some(facts) => {
+                let mut facts = Facts { owner: owner(&facts.git_dir), ..facts };
+                remote_facts(&entry, common_dir, overrides, bases, finished_memo, &mut facts)
+                    .map(|()| facts)
+            }
+            None => {
+                let facts = facts(&entry, common_dir, overrides, bases, finished_memo);
+                if let Ok(read) = &facts {
+                    let sig = signature(&entry, common_dir, &read.git_dir);
+                    crate::walk_memo::keep_facts(&entry.path, now, sig, read);
+                }
+                facts
+            }
+        }
     } else {
         facts(&entry, common_dir, overrides, bases, finished_memo)
     };
@@ -254,7 +479,53 @@ fn worktree(
     }
 }
 
-fn same_path(a: &Path, b: &Path) -> bool {
+/// What a worktree's facts were read under, from stats alone: HEAD and the
+/// branch the listing names, and the times of its folder, its `.git` file,
+/// its private git folder's HEAD, index and reflog, and the branch's local
+/// ref and reflog. A commit, checkout, stage or new top-level file moves one.
+/// A fetch or push does not: the common folder is shared by every lane's
+/// worktree and fetched all day, so naming it here kept any facts from being
+/// reused; what a fetch moves is read afresh ([`remote_facts`]).
+fn signature(entry: &ListEntry, common_dir: &Path, git_dir: &Path) -> crate::walk_memo::Signature {
+    let mut paths = vec![
+        entry.path.clone(),
+        entry.path.join(".git"),
+        git_dir.to_path_buf(),
+        git_dir.join("HEAD"),
+        git_dir.join("index"),
+        git_dir.join("logs/HEAD"),
+    ];
+    if let Some(branch) = entry.branch.as_deref().filter(|b| !b.split('/').any(|p| p == "..")) {
+        paths.push(common_dir.join("refs/heads").join(branch));
+        paths.push(common_dir.join("logs/refs/heads").join(branch));
+    }
+    crate::walk_memo::Signature {
+        head: entry.head.clone(),
+        branch: entry.branch.clone(),
+        times: paths.iter().map(|p| change_time_ns(p)).collect(),
+    }
+}
+
+/// A path's last change (the later of its modification and status change),
+/// in nanoseconds; 0 when it is not there.
+fn change_time_ns(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ns = |s: i64, n: i64| (s.max(0) as u64).saturating_mul(1_000_000_000) + n.max(0) as u64;
+        ns(meta.mtime(), meta.mtime_nsec()).max(ns(meta.ctime(), meta.ctime_nsec()))
+    }
+    #[cfg(not(unix))]
+    {
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64)
+    }
+}
+
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     a == b
         || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
             (Ok(a), Ok(b)) => a == b,
@@ -371,16 +642,7 @@ fn facts(
         }
     }
 
-    // Commits only here, and whether the work is on a base already.
-    let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
-    facts.has_remotes = !remotes.is_empty();
-    if let Some(head) = &entry.head {
-        let count =
-            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
-        facts.unpushed = count.parse().unwrap_or(u32::MAX);
-        facts.finished =
-            finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
-    }
+    remote_facts(entry, common_dir, overrides, bases, finished_memo, &mut facts)?;
 
     facts.sparse = sparse(root, overrides, &git_dir);
     facts.submodules = match populated_submodules(root, overrides) {
@@ -413,8 +675,37 @@ fn facts(
     }
 
     facts.last_activity_ms =
-        last_activity(root, &git_dir, changed_paths.iter().chain(&facts.untracked));
+        last_activity(root, &git_dir, changed_paths.iter().chain(&facts.untracked))
+            .max(branch_activity(common_dir, entry.branch.as_deref()));
+    facts.owner = owner(&git_dir);
     Ok(facts)
+}
+
+/// Commits only here, and whether the work is on a base already: the facts
+/// that move with a fetch into the shared common folder. They are read on
+/// every pass, memo or not, so the memo's signature need not name the
+/// common folder's remote refs (which any lane's fetch touches).
+fn remote_facts(
+    entry: &ListEntry,
+    common_dir: &Path,
+    overrides: &[Override],
+    bases: &[String],
+    finished_memo: &FinishedMemo,
+    facts: &mut Facts,
+) -> Result<(), String> {
+    let root = &entry.path;
+    let remotes = git::read(root, overrides, &["for-each-ref", "--count=1", "refs/remotes/"])?;
+    facts.has_remotes = !remotes.is_empty();
+    facts.unpushed = 0;
+    facts.finished = Default::default();
+    if let Some(head) = &entry.head {
+        let count =
+            git::line(root, overrides, &["rev-list", "--count", "HEAD", "--not", "--remotes"])?;
+        facts.unpushed = count.parse().unwrap_or(u32::MAX);
+        facts.finished =
+            finished(root, head, &common_dir.join("objects"), overrides, bases, finished_memo);
+    }
+    Ok(())
 }
 
 /// Whether an ignored path (relative to `root`) is build output: it, or a
@@ -539,7 +830,8 @@ pub const MERGE_TREE_MEMORY: u64 = 768 << 20;
 /// Nonblocking host-wide lock shared by daemon and standalone scans. Busy or
 /// unreadable means unknown, never a remembered negative answer. The lock is
 /// independent of the pass lock, which daemon callers already hold.
-fn merge_tree_claim(dir: Option<&Path>) -> Option<std::fs::File> {
+/// Its drop unlocks before it closes, so a child the daemon forked meanwhile keeps no lock.
+fn merge_tree_claim(dir: Option<&Path>) -> Option<cmux_file_lock::FileLock> {
     let dir = dir.map(Path::to_path_buf).or_else(crate::Store::default_dir)?;
     std::fs::create_dir_all(&dir).ok()?;
     let mut options = std::fs::OpenOptions::new();
@@ -550,8 +842,7 @@ fn merge_tree_claim(dir: Option<&Path>) -> Option<std::fs::File> {
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let file = options.open(dir.join(".merge-tree.lock")).ok()?;
-    file.try_lock().ok()?;
-    Some(file)
+    cmux_file_lock::FileLock::try_take(file, cmux_file_lock::Kind::Exclusive).ok()
 }
 
 /// Whether history in this repository can differ from what its ids say:
@@ -743,9 +1034,9 @@ fn data_bytes<'a>(
     (total, nested)
 }
 
-/// The newest of HEAD's last reflog entry, the index, the top folder and
-/// the changed files (`git gc` rewrites `logs/HEAD`, so its entry's own
-/// time counts, not the file's).
+/// The newest of HEAD's last reflog entry, the index, the top folder,
+/// anything in the private git folder and the changed files (`git gc`
+/// rewrites `logs/HEAD`, so its entry's own time counts, not the file's).
 fn last_activity<'a>(
     root: &Path,
     git_dir: &Path,
@@ -753,6 +1044,7 @@ fn last_activity<'a>(
 ) -> u64 {
     let mut newest = reflog_time(&git_dir.join("logs/HEAD")).unwrap_or(0);
     newest = newest.max(mtime_ms(&git_dir.join("index"))).max(mtime_ms(root));
+    newest = newest.max(newest_file_under(git_dir));
     let mut seen = BTreeSet::new();
     for path in changed.take(MAX_STATS) {
         let path = root.join(path);
@@ -764,6 +1056,66 @@ fn last_activity<'a>(
         }
     }
     newest
+}
+
+/// The most entries of a private git folder whose times are read.
+const MAX_GIT_DIR_ENTRIES: usize = 2000;
+
+/// The newest file anywhere in a worktree's private git folder (`HEAD`,
+/// `index`, `ORIG_HEAD`, its own refs, the owner record). Files only:
+/// folder times move with lock files any git run makes and removes, gc's
+/// included. `logs/` is left out for the same reason (gc rewrites reflogs);
+/// `logs/HEAD`'s last entry counts by its own time.
+fn newest_file_under(git_dir: &Path) -> u64 {
+    let mut newest = 0;
+    let mut stack = vec![git_dir.to_path_buf()];
+    let mut read = 0;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            read += 1;
+            if read > MAX_GIT_DIR_ENTRIES {
+                return newest;
+            }
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                if path != git_dir.join("logs") {
+                    stack.push(path);
+                }
+            } else if kind.is_file() {
+                newest = newest.max(mtime_ms(&path));
+            }
+        }
+    }
+    newest
+}
+
+/// The newest change to `branch`'s refs in the common folder: the local
+/// branch and its remote-tracking refs of the same name, each by its loose
+/// file's time and its reflog's last entry. A push from the worktree, or a
+/// commit in it, moves them even when nothing in the worktree's folder
+/// changes (a bare mirror keeps no reflogs by default). A packed ref has no
+/// time of its own and counts for nothing.
+fn branch_activity(common_dir: &Path, branch: Option<&str>) -> u64 {
+    let Some(branch) = branch.filter(|b| !b.is_empty() && !b.split('/').any(|p| p == "..")) else {
+        return 0;
+    };
+    let mut refs = vec![format!("refs/heads/{branch}")];
+    if let Ok(remotes) = std::fs::read_dir(common_dir.join("refs/remotes")) {
+        for remote in remotes.flatten() {
+            let name = remote.file_name();
+            refs.push(format!("refs/remotes/{}/{branch}", name.to_string_lossy()));
+        }
+    }
+    refs.iter()
+        .map(|name| {
+            let loose = mtime_ms(&common_dir.join(name));
+            let logged = reflog_time(&common_dir.join("logs").join(name)).unwrap_or(0);
+            loose.max(logged)
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// The time, in milliseconds, of the last entry of a reflog.
@@ -793,78 +1145,5 @@ pub fn now_ms() -> u64 {
 }
 
 #[cfg(test)]
-mod care_tests {
-    use super::*;
-
-    #[test]
-    fn the_worktree_list_names_each_worktree_with_its_state() {
-        let listing = b"worktree /r\0HEAD 1111111111111111111111111111111111111111\0branch refs/heads/main\0\0worktree /w/a\0HEAD 2222222222222222222222222222222222222222\0detached\0locked\0\0worktree /w/b\0HEAD 3333333333333333333333333333333333333333\0branch refs/heads/feat/x\0prunable gitdir file points to non-existent location\0\0";
-        let entries = parse_worktree_list(listing);
-        assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0].branch.as_deref(), Some("main"));
-        assert!(entries[1].locked && entries[1].branch.is_none());
-        assert!(entries[2].prunable);
-        assert_eq!(entries[2].branch.as_deref(), Some("feat/x"));
-    }
-
-    #[test]
-    fn build_output_needs_its_name_and_its_marker() {
-        let root = crate::store::care_tests::scratch("markers");
-        std::fs::create_dir_all(root.join("webviews")).unwrap();
-        std::fs::write(root.join("webviews/package.json"), "{}").unwrap();
-        std::fs::create_dir_all(root.join("cmux-tui")).unwrap();
-        std::fs::write(root.join("cmux-tui/Cargo.toml"), "").unwrap();
-        assert!(is_build_output_at(&root, "webviews/node_modules/"));
-        assert!(is_build_output_at(&root, "cmux-tui/target/"));
-        assert!(is_build_output_at(&root, "cmux-tui/target/debug/x"));
-        assert!(is_build_output_at(&root, "a/b/__pycache__/"));
-        assert!(!is_build_output_at(&root, "node_modules/"), "no package.json beside it");
-        assert!(!is_build_output_at(&root, "docs/target/"), "a target/ that is not cargo's");
-        assert!(!is_build_output_at(&root, ".env"));
-        assert!(!is_build_output_at(&root, "webviews/src/generated/"));
-        assert!(!is_build_output_at(&root, "targets.txt"));
-    }
-
-    #[test]
-    fn the_reflog_time_is_the_last_entry_s() {
-        let dir = crate::store::care_tests::scratch("reflog");
-        let log = dir.join("HEAD");
-        std::fs::write(
-            &log,
-            "0000 1111 A <a@b> 1700000000 +0000\tclone\n1111 2222 A <a@b> 1700000500 -0700\tcommit: x\n",
-        )
-        .unwrap();
-        assert_eq!(reflog_time(&log), Some(1_700_000_500_000));
-    }
-
-    #[test]
-    fn persisted_finished_answers_survive_a_restart() {
-        let path = crate::store::care_tests::scratch("finished-memo").join("answers.json");
-        let memo = FinishedMemo::load(path.clone());
-        let root = Path::new("/worktrees/a");
-        memo.remember(
-            root,
-            "1111111111111111111111111111111111111111",
-            "2222222222222222222222222222222222222222",
-            Some(Finish::Squashed),
-        );
-        memo.flush();
-        drop(memo);
-        let restarted = FinishedMemo::load(path);
-        assert_eq!(
-            restarted.remembered(
-                root,
-                "1111111111111111111111111111111111111111",
-                "2222222222222222222222222222222222222222"
-            ),
-            Some(Some(Finish::Squashed))
-        );
-    }
-
-    #[test]
-    fn an_oversized_pair_skips_merge_tree() {
-        assert!(within_squash_limit("128"));
-        assert!(!within_squash_limit("129"));
-        assert!(!within_squash_limit("not-a-count"));
-    }
-}
+#[path = "inventory_care_tests.rs"]
+mod care_tests;

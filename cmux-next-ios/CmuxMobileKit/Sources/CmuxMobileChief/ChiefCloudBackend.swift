@@ -1,4 +1,6 @@
+import CmuxEgress
 import CmuxConversationCore
+import CmuxMobileTransport
 import CryptoKit
 import Foundation
 
@@ -108,6 +110,8 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
         private var wire: ChiefWire
         let preferences: ChiefPreferences
         let clock: any Clock<Duration>
+        /// Settings → Transport → Align Keepalives: the socket ping's beat.
+        let beat: KeepaliveBeat
         nonisolated let liveFeed: ChiefLiveFeed
         let refused: @Sendable (String) -> Void
         private var live: ChiefLiveState
@@ -143,6 +147,9 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
         private var known: [String: ConversationMessage] = [:]
         /// Each uploaded photo's `attachment` part, by the attachment id the composer holds.
         private var uploadedParts: [String: [String: Any]] = [:]
+        /// Photo bytes by hash: uploaded here or downloaded once (``hydrate(_:)``). A message
+        /// names its photos by hash only, so without these a photo row is an empty balloon.
+        private var photoBytes = ChiefPhotoBytes()
 
         /// `/v1/home/attachments/intent`, the PUT it answers with (and `commit` after a
         /// presigned one), then the part a message sends.
@@ -176,7 +183,8 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                                                 toWorker: !presigned)
                 // 412: a retried presigned PUT whose first attempt landed (`if-none-match: *`).
                 guard (200..<300).contains(put.status) || (presigned && put.status == 412) else {
-                    throw ConversationBackendError(code: -32000, message: "attachment.upload_refused (HTTP \(put.status))")
+                    // The status stays out of the person's text (the upload's own log has it).
+                    throw ConversationBackendError(code: -32000, message: String(localized: "The attachment couldn't upload. Try again."))
                 }
                 if presigned {
                     guard let slot = answer["slot"] as? String else { throw ConversationBackendError(code: -4, message: "attachment.bad_answer") }
@@ -198,17 +206,20 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             let attachment = wire.attachment(part, bytes: data)
                 ?? ConversationAttachment(id: "att:\(hash)", kind: .image, width: width, height: height, url: nil, localData: data)
             uploadedParts[attachment.id] = part
+            photoBytes.keep(data, hash: hash)
             return attachment
         }
 
         init(http: ChiefCloudHTTP, conversationID: String, identity: ChiefIdentity, preferences: ChiefPreferences,
-             clock: any Clock<Duration>, liveFeed: ChiefLiveFeed, refused: @escaping @Sendable (String) -> Void) {
+             clock: any Clock<Duration>, beat: KeepaliveBeat = .live, liveFeed: ChiefLiveFeed,
+             refused: @escaping @Sendable (String) -> Void) {
             self.refused = refused
             self.http = http
             self.conversationID = conversationID
             self.identity = identity
             self.preferences = preferences
             self.clock = clock
+            self.beat = beat
             self.liveFeed = liveFeed
             wire = ChiefWire(identity: identity)
             live = ChiefLiveState(conversation: conversationID)
@@ -243,11 +254,70 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             }
         }
 
+        /// A wire message, its photos' bytes downloaded first: the Cloud stores a photo by
+        /// hash and serves it only through a signed URL, never inline in the message.
+        func decode(_ object: [String: Any]) async -> ConversationMessage? {
+            await hydrate([object])
+            return wire.message(object, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes)
+        }
+
+        /// Downloads the bytes of every photo part in `objects` not held yet, at once.
+        /// A photo that fails stays without bytes (the row shows its placeholder) and is
+        /// asked again only after ``ChiefPhotoBytes/retryAfter``.
+        func hydrate(_ objects: [[String: Any]]) async {
+            var wanted: [ChiefPhotoBytes.Want] = []
+            for object in objects where object["retracted_at"] == nil || object["retracted_at"] is NSNull {
+                guard let messageID = object["id"] as? String else { continue }
+                for (index, part) in (object["parts"] as? [[String: Any]] ?? []).enumerated() {
+                    guard part["type"] as? String == "attachment", let hash = part["hash"] as? String,
+                          (part["mime_type"] as? String ?? "").hasPrefix("image/"),
+                          (Self.int(part["byte_count"]) ?? 0) <= ChiefPhotoBytes.maxBytes,
+                          photoBytes.wants(hash, now: Date()), !wanted.contains(where: { $0.hash == hash }) else { continue }
+                    wanted.append(.init(hash: hash, messageID: messageID, partIndex: index))
+                }
+            }
+            guard !wanted.isEmpty else { return }
+            let http = http
+            let conversation = conversationID
+            let fetched = await withTaskGroup(of: (String, Data?).self) { group in
+                for want in wanted {
+                    group.addTask { (want.hash, await Self.download(want, conversation: conversation, http: http)) }
+                }
+                var results: [(String, Data?)] = []
+                for await result in group { results.append(result) }
+                return results
+            }
+            let now = Date()
+            for (hash, data) in fetched {
+                if let data { photoBytes.keep(data, hash: hash) } else { photoBytes.failed(hash, at: now) }
+            }
+        }
+
+        /// One photo's bytes: `POST /v1/home/attachments/url` signs a short-lived GET on the
+        /// Worker, which needs no bearer (the signature names this caller).
+        static func download(_ want: ChiefPhotoBytes.Want, conversation: String, http: ChiefCloudHTTP) async -> Data? {
+            let body: [String: Any] = [
+                "conversation": conversation, "hash": want.hash, "message_id": want.messageID, "part_index": want.partIndex,
+            ]
+            guard let request = try? ChiefCloudHTTP.json(body),
+                  let reply = try? await http.send("POST", "/v1/home/attachments/url", body: request),
+                  let value = (try? ChiefCloudHTTP.value(reply)) as? [String: Any],
+                  let url = (value["url"] as? String).flatMap({ URL(string: $0, relativeTo: http.base)?.absoluteURL }) else { return nil }
+            var get = URLRequest(url: url)
+            get.timeoutInterval = 30
+            // Same Worker: the same data space (a presigned bucket URL would get nothing).
+            if url.host == http.base.host { try? http.buildSpace.apply(to: &get) }
+            guard let (data, response) = try? await http.session.data(for: get),
+                  let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
+                  !data.isEmpty else { return nil }
+            return data
+        }
+
         /// An op that makes or changes a message, and that message.
         func messageOp(_ kind: String, _ fields: sending [String: Any], key: String = UUID().uuidString) async throws -> ConversationMessage {
             let value = try await op(kind, fields, key: key)
             let object = (value["change"] as? [String: Any])?["message"] as? [String: Any] ?? value["message"] as? [String: Any]
-            guard let object, let message = wire.message(object, peerReadSeq: peerReadSeq) else {
+            guard let object, let message = await decode(object) else {
                 throw ConversationBackendError(code: -4, message: "\(kind) returned no message")
             }
             remember(message)
@@ -340,7 +410,8 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                     ? (rows?["rows"] as? [[String: Any]] ?? []).compactMap { $0["row"] as? [String: Any] } : []
             }
             objects.sort { (Self.int($0["seq"]) ?? 0) < (Self.int($1["seq"]) ?? 0) }
-            let messages = objects.compactMap { wire.message($0, peerReadSeq: peerReadSeq) }
+            await hydrate(objects)
+            let messages = objects.compactMap { wire.message($0, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes) }
             messages.forEach(remember)
             return ConversationHistoryPage(messages: messages, hasMore: hasMore ?? ((messages.first?.seq ?? 1) > 1))
         }
@@ -470,10 +541,10 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             }
             // Closed while the token came: open nothing.
             guard !closed, !Task.isCancelled else { return .ended(welcomed: false, unauthorized: false, reason: "closed") }
-            var request = URLRequest(url: url)
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
-            request.setValue("cmux.wire.v1", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-            let task = http.session.webSocketTask(with: request)
+            // A misconfigured dev build's refusal (CMUXBuildSpaceError) does not pass by itself: no retry.
+            let request: URLRequest
+            do { request = try http.socketRequest(url, token: token) } catch { return .refused(error.localizedDescription) }
+            let task = CmuxEgress.websocket(http.session, with: request, site: "CmuxMobileChief.ChiefCloudBackend")
             socket = task
             awaitingSnapshot = false
             subscribeOutstanding = false
@@ -506,10 +577,12 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             }
         }
 
-        /// Pings every 25 s; a socket that stops answering is closed, so the loop dials again.
+        /// Pings every 25 s (with Align Keepalives on, on every 20 s keepalive
+        /// beat); a socket that stops answering is closed, so the loop dials again.
         private func keepAlive(_ task: URLSessionWebSocketTask) async {
             while !Task.isCancelled {
-                do { try await clock.sleep(for: .seconds(25)) } catch { return }
+                let wait = beat.delay(toNextBeatOf: KeepaliveBeat.chiefPeriod) ?? .seconds(25)
+                do { try await clock.sleep(for: wait) } catch { return }
                 guard await Self.ping(task) else {
                     task.cancel(with: .goingAway, reason: nil)
                     return
@@ -669,7 +742,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             if let named = object["stream"] as? String, named != stream { return }
             guard !awaitingSnapshot, let seq = Self.int(object["seq"]), let last = streamSeq, seq > last else { return }
             subscribeOutstanding = false
-            guard seq == last + 1, apply(object) else {
+            guard seq == last + 1, await apply(object) else {
                 try await requestSnapshot(on: task)
                 return
             }
@@ -678,7 +751,7 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
 
         /// One committed op as store events (the Mac daemon's `conversation_change`);
         /// false when the frame carries nothing to map (the caller resyncs).
-        private func apply(_ object: [String: Any]) -> Bool {
+        private func apply(_ object: [String: Any]) async -> Bool {
             guard let op = object["op"] as? String, !op.hasPrefix("conversation.import"),
                   let effects = object["effects"] as? [String: Any], let head = effects["state"] as? [String: Any] else { return false }
             absorb(head, peer: false)
@@ -688,8 +761,9 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
                 .filter { $0["table"] as? String == "msg" && $0["op"] as? String == "upsert" }
                 .compactMap { $0["row"] as? [String: Any] }
             if !rows.isEmpty {
+                await hydrate(rows)
                 for row in rows {
-                    if let message = wire.message(row, peerReadSeq: peerReadSeq) { yieldMessage(message) }
+                    if let message = wire.message(row, peerReadSeq: peerReadSeq, bytes: photoBytes.bytes) { yieldMessage(message) }
                 }
             } else if op == "read_cursor.set" {
                 guard let who = Self.participant(object["actor"]) else { return false }
@@ -781,5 +855,50 @@ public final class ChiefCloudBackend: ConversationBackend, ChiefLiveSource, @unc
             eventSeq += 1
             continuation?.yield(.message(message, eventSeq: eventSeq))
         }
+    }
+}
+
+/// The Cloud Chief's photo bytes by hash, bounded: the newest kept first, so a long
+/// scroll back never holds every photo of the conversation. Failures wait before a retry.
+struct ChiefPhotoBytes {
+    struct Want: Sendable {
+        var hash: String
+        var messageID: String
+        var partIndex: Int
+    }
+
+    /// The largest photo downloaded for a row (the service caps uploads below this).
+    static let maxBytes = 25 * 1024 * 1024
+    static let budget = 64 * 1024 * 1024
+    static let retryAfter: TimeInterval = 60
+
+    private(set) var bytes: [String: Data] = [:]
+    private var order: [String] = []
+    private var total = 0
+    private var failedAt: [String: Date] = [:]
+
+    func wants(_ hash: String, now: Date) -> Bool {
+        guard bytes[hash] == nil else { return false }
+        guard let failed = failedAt[hash] else { return true }
+        return now.timeIntervalSince(failed) >= Self.retryAfter
+    }
+
+    mutating func keep(_ data: Data, hash: String) {
+        failedAt[hash] = nil
+        if let old = bytes[hash] {
+            total -= old.count
+            order.removeAll { $0 == hash }
+        }
+        bytes[hash] = data
+        order.append(hash)
+        total += data.count
+        while total > Self.budget, order.count > 1 {
+            let oldest = order.removeFirst()
+            total -= bytes.removeValue(forKey: oldest)?.count ?? 0
+        }
+    }
+
+    mutating func failed(_ hash: String, at date: Date) {
+        failedAt[hash] = date
     }
 }

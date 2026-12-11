@@ -6,6 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { NewTabFolderAsk } from "./NewTabFolderAsk";
+import { settleReact } from "../../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -14,25 +15,41 @@ const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
 
 beforeEach(() => {
-  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "Node", "HTMLElement", "Element", "IS_REACT_ACT_ENVIRONMENT"])
-    saved.set(key, scope[key]);
-  Object.assign(scope, {
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const replacements: Record<string, unknown> = {
     window: dom.window,
     document: dom.window.document,
     navigator: dom.window.navigator,
     Node: dom.window.Node,
     HTMLElement: dom.window.HTMLElement,
     Element: dom.window.Element,
+    MutationObserver: dom.window.MutationObserver,
+    ResizeObserver: class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+    cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
     IS_REACT_ACT_ENVIRONMENT: true,
-  });
+  };
+  for (const key of Object.getOwnPropertyNames(dom.window))
+    if (/^(HTML|SVG|CSS|Shadow|Document|Mutation|KeyboardEvent|PointerEvent|MouseEvent|FocusEvent)/.test(key) && !(key in scope))
+      replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
+  for (const key of Object.keys(replacements)) saved.set(key, scope[key]);
+  Object.assign(scope, replacements);
   container = dom.window.document.getElementById("root")!;
   root = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
   act(() => root?.unmount());
   root = undefined;
+  await settleReact();
   for (const [key, value] of saved) {
     if (value === undefined) delete scope[key];
     else scope[key] = value;
@@ -48,11 +65,11 @@ test("keeps Use and Cancel mounted after a failed home-folder confirmation", () 
   const cancel = () => {};
   act(() => root!.render(<NewTabFolderAsk ask={ask} onUse={use} onCancel={cancel} />));
   expect(container.querySelector(".acpmux-newtab-folder-ask")).toBeTruthy();
-  expect(container.querySelectorAll(".acpmux-folder-choice-button")).toHaveLength(2);
+  expect(container.querySelectorAll(".acpmux-trust-ask-action")).toHaveLength(2);
 
   act(() => root!.render(<NewTabFolderAsk ask={ask} error="Folder is unavailable" onUse={use} onCancel={cancel} />));
   expect(container.textContent).toContain("Folder is unavailable");
-  expect(container.querySelectorAll(".acpmux-folder-choice-button")).toHaveLength(2);
+  expect(container.querySelectorAll(".acpmux-trust-ask-action")).toHaveLength(2);
 });
 
 test("disables Use while home-folder confirmation is in flight", () => {
@@ -60,8 +77,10 @@ test("disables Use while home-folder confirmation is in flight", () => {
   const use = () => {};
   const cancel = () => {};
   act(() => root!.render(<NewTabFolderAsk ask={ask} confirming onUse={use} onCancel={cancel} />));
-  const buttons = container.querySelectorAll<HTMLButtonElement>(".acpmux-folder-choice-button");
+  const buttons = container.querySelectorAll<HTMLButtonElement>(".acpmux-trust-ask-action");
   expect(buttons).toHaveLength(2);
-  expect(buttons[0]?.disabled).toBe(true);
-  expect(buttons[1]?.disabled).toBe(false);
+  const confirmButton = container.querySelector<HTMLButtonElement>(".acpmux-trust-ask-primary");
+  const cancelButton = [...buttons].find((button) => button !== confirmButton);
+  expect(confirmButton?.disabled).toBe(true);
+  expect(cancelButton?.disabled).toBe(false);
 });

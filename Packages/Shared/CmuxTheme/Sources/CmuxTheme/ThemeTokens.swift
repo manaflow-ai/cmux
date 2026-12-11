@@ -112,14 +112,22 @@ public struct ThemeTokens: Hashable, Sendable {
 
     /// Theme-derived tint opacity used when a wallpaper is selected.
     ///
-    /// Dark themes keep a denser tint for readable text; lighter and higher
-    /// contrast themes can reveal more of the wallpaper without losing legibility.
+    /// Dark themes keep a denser tint for readable text; higher contrast themes can reveal more
+    /// of the wallpaper without losing legibility. A light theme lays a denser veil
+    /// (``lightWallpaperTintFloor``): a light tint over a picture lets its colors through as mid
+    /// tones, so at the old share the picture's colors took over the window and the cards on it
+    /// (Leo, 2026-12-11: "the lighter mode tint causes the colouring to dominate the background
+    /// to much"). Claude Light rests at 0.76, the picture a soft watermark.
     public var wallpaperTintOpacity: Double {
         let contrastHeadroom = min(max((textPrimary.contrast(with: windowBackground) - Self.minimumTextContrast) / 8, 0), 1)
         let luminanceBias = min(max((windowBackground.relativeLuminance - 0.18) * 0.12, -0.03), 0.08)
-        let themeFloor = isDark ? 0.62 : 0.56
+        let themeFloor = isDark ? 0.62 : Self.lightWallpaperTintFloor
         return min(max(themeFloor + (1 - contrastHeadroom) * 0.10 + luminanceBias, 0.52), 0.76)
     }
+
+    /// The floor of a light theme's tint over a picture (``wallpaperTintOpacity``); 0.56 before
+    /// 2026-12-11, when Claude Light let 36% of the picture through its tint.
+    public static let lightWallpaperTintFloor = 0.68
 
     /// Minimum contrast for primary and secondary chrome text.
     public static let minimumTextContrast = 4.5
@@ -132,7 +140,7 @@ public struct ThemeTokens: Hashable, Sendable {
     /// Every chrome color for a terminal theme.
     ///
     /// ```swift
-    /// let tokens = ThemeTokens.derive(from: ThemeInput(terminalTheme: .monokai))
+    /// let tokens = ThemeTokens.derive(from: .ghosttyDefault)
     /// ```
     ///
     /// - Parameter input: The terminal theme.
@@ -145,13 +153,18 @@ public struct ThemeTokens: Hashable, Sendable {
         // The app accent when the setting or the theme names one; nil keeps the neutral fills.
         let accent = input.accent == .neutral && input.accentColor == nil ? nil : app[.accent]
 
-        let hover = fg.withAlpha(isDark ? 0.06 : 0.05)
-        // An accent selection is the app theme's (`AppTheme` .selection: the accent over the background).
-        let selection = accent?.withAlpha(isDark ? 0.26 : 0.16) ?? fg.withAlpha(isDark ? 0.10 : 0.08)
+        // The neutral fills are the Codex desktop sidebar's (https://github.com/manaflow-ai/cmux/issues/39956): its
+        // selected and hovered row is the foreground at 8% dark and 5% light (`--app-color-background-button-
+        // secondary-hover`), its press 12% dark. The 10% selection and 6% hover read as a bright gray pill.
+        let hover = fg.withAlpha(isDark ? 0.05 : 0.04)
+        // An accent selection is the app theme's (`AppTheme` .selection: the accent over the background);
+        // `appearance.selection: neutral` keeps the neutral card whatever the accent.
+        let selectionAccent = input.selection == .accent ? accent : nil
+        let selection = selectionAccent?.withAlpha(isDark ? 0.26 : 0.16) ?? fg.withAlpha(isDark ? 0.08 : 0.06)
         // The other rows of a multi-selection: the selection's own color at 0.7 of its weight, so an accent
         // theme's drag-selected rows read as one selection, as the neutral fills always did.
-        let secondarySelection = accent?.withAlpha(isDark ? 0.18 : 0.11) ?? fg.withAlpha(isDark ? 0.07 : 0.055)
-        let pressed = fg.withAlpha(isDark ? 0.14 : 0.11)
+        let secondarySelection = selectionAccent?.withAlpha(isDark ? 0.18 : 0.11) ?? fg.withAlpha(isDark ? 0.056 : 0.042)
+        let pressed = fg.withAlpha(isDark ? 0.12 : 0.10)
         // Text must hold its contrast on the strongest fill it can sit on.
         let worstSurface = [pressed, selection].map { $0.composited(over: bg) }
             .min { fg.contrast(with: $0) < fg.contrast(with: $1) }!

@@ -111,21 +111,21 @@ struct PollCellLayout {
 }
 
 extension MessageCellLayout {
-    static func computePoll(model: MessageRowModel, width: CGFloat, margin: CGFloat) -> MessageCellLayout {
+    static func computePoll(model: MessageRowModel, width: CGFloat, margins: ConversationSideInsets) -> MessageCellLayout {
         let t = ConversationTheme.self
         let pollModel = model.poll!
         let avatarColumn = model.reservesAvatarColumn ? t.avatarSize + t.avatarGap : 0
-        let cardWidth = PollCardGeometry.cardWidth(available: width - 2 * margin - avatarColumn - 24, .iOS)
+        let cardWidth = PollCardGeometry.cardWidth(available: width - margins.left - margins.right - avatarColumn - 24, .iOS)
         var y: CGFloat = 0
         var senderNameFrame: CGRect?
         if model.showsSenderName, model.senderName != nil {
             let name = t.senderNameLine
-            senderNameFrame = CGRect(x: margin + avatarColumn + 15, y: y, width: cardWidth, height: name.height)
+            senderNameFrame = CGRect(x: margins.left + avatarColumn + 15, y: y, width: cardWidth, height: name.height)
             y += name.bubbleOffset
         }
         if !model.reactionKinds.isEmpty { y += 18 }
         let card = PollStyle.cardLayout(pollModel, width: cardWidth)
-        let cardX = model.isOutgoing ? width - margin - cardWidth : margin + avatarColumn
+        let cardX = model.isOutgoing ? width - margins.right - cardWidth : margins.left + avatarColumn
         let cardFrame = CGRect(x: cardX, y: y, width: cardWidth, height: card.size.height)
         y = cardFrame.maxY
         var content = model.isOutgoing
@@ -138,8 +138,8 @@ extension MessageCellLayout {
 
         func sideRect(_ y: CGFloat, height: CGFloat) -> CGRect {
             model.isOutgoing
-                ? CGRect(x: margin, y: y, width: cardFrame.maxX - 9 - margin, height: height)
-                : CGRect(x: cardFrame.minX + 9, y: y, width: width - cardFrame.minX - 9 - margin, height: height)
+                ? CGRect(x: margins.left, y: y, width: cardFrame.maxX - 9 - margins.left, height: height)
+                : CGRect(x: cardFrame.minX + 9, y: y, width: width - cardFrame.minX - 9 - margins.right, height: height)
         }
         var addChoiceFrame: CGRect?
         if pollModel.canAddChoice {
@@ -157,7 +157,7 @@ extension MessageCellLayout {
             y += 5 + 15
         }
         let avatarFrame = model.showsAvatar
-            ? CGRect(x: margin, y: cardFrame.maxY - t.avatarSize, width: t.avatarSize, height: t.avatarSize)
+            ? CGRect(x: margins.left, y: cardFrame.maxY - t.avatarSize, width: t.avatarSize, height: t.avatarSize)
             : nil
         let anchor = model.reactionKinds.isEmpty ? nil : (model.isOutgoing
             ? CGPoint(x: cardFrame.minX, y: cardFrame.minY)
@@ -340,7 +340,7 @@ final class PollCardView: UIView {
             }
         }
         if animate {
-            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
+            UIView.animateUnlessReduceMotion(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: apply)
         } else {
             UIView.performWithoutAnimation(apply)
         }
@@ -421,7 +421,9 @@ extension ConversationViewController {
 
     func presentPollComposer() {
         let composer = PollComposerViewController { [weak self] question, choices in
-            self?.store.sendPoll(question: question, choices: choices)
+            guard let self else { return }
+            let send = { [weak self] in _ = self?.store.sendPoll(question: question, choices: choices) }
+            if self.sendGateAllows(retry: send) { send() }
         }
         let nav = UINavigationController(rootViewController: composer)
         if let sheet = nav.sheetPresentationController {

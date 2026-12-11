@@ -38,9 +38,12 @@ struct MachineIconTests {
         services.machines.local.store.apply(snapshot: tree)
     }
 
-    /// A Cloud machine `id` this run has not loaded (stopped, or its link has not answered).
-    static func cloudMachine(_ services: AppServices, id: String) -> CloudMachineSession {
-        let session = CloudTestLink.session(id: id, name: "Icon VM", mainWork: services.mainWork)
+    /// An SSH machine `host` this run has not loaded (offline, or its link has not answered).
+    static func sshMachine(_ services: AppServices, host spec: String, name: String = "Icon Host") throws -> SSHMachineSession {
+        let host = try SSHHost(destination: SSHDestination(parsing: spec)).named(name)
+        let session = SSHMachineSession(host: host, binary: URL(fileURLWithPath: "/usr/bin/false"),
+                                        paths: SSHPaths(root: FileManager.default.temporaryDirectory.appendingPathComponent("cn-icon-\(UUID().uuidString)", isDirectory: true)),
+                                        environment: { [:] }, mainWork: services.mainWork)
         services.machines.add(session)
         return session
     }
@@ -106,6 +109,25 @@ struct MachineIconTests {
         #expect(SidebarMapping.machineIcon(Self.asset) == nil, "the machine symbol stands in while the asset loads")
         #expect(SidebarMapping.machineIcon("Not An Icon") == nil)
         #expect(SidebarMapping.machineIcon(nil) == nil)
+    }
+
+    /// With no icon of the person's own, a machine draws the symbol of the device its daemon says it
+    /// is (cmux-device-kind); the person's icon still wins.
+    @Test func noIconDrawsTheDeviceSymbol() {
+        #expect(SidebarMapping.machineIcon(nil, device: "macmini") == .symbol("macmini"))
+        #expect(SidebarMapping.machineIcon(Self.asset, device: "macmini") == .symbol("macmini"), "the device stands in while the asset loads")
+        #expect(SidebarMapping.machineIcon("star.fill", device: "macmini") == .symbol("star.fill"))
+    }
+
+    /// Leo, 2026-10-22: "but default group header can put cloud icon or mac mini icon or laptop icon".
+    /// A machine's header with no icon of the person's own draws the device it is: a Cloud machine
+    /// the cloud, whatever its VM reports; a Mac mini or a MacBook the symbol its daemon named.
+    @Test func aMachinesHeaderDrawsTheCloudMacMiniOrLaptopItIs() {
+        #expect(SidebarMapping.deviceSymbol(kind: .cloud, reported: nil) == "cloud")
+        #expect(SidebarMapping.deviceSymbol(kind: .cloud, reported: "server.rack") == "cloud", "a Cloud VM calls itself a Linux server")
+        #expect(SidebarMapping.deviceSymbol(kind: .ssh, reported: "macmini") == "macmini")
+        #expect(SidebarMapping.deviceSymbol(kind: .local, reported: "macbook.gen2") == "macbook.gen2")
+        #expect(SidebarMapping.deviceSymbol(kind: .server, reported: nil) == nil, "a daemon that says nothing draws as before")
     }
 
     /// The header draws a set icon before the name and nothing extra without one; the lone
@@ -177,7 +199,9 @@ struct MachineIconTests {
         // ungroups the host's rows (close: "Close, delete, forget, ungroup").
         #expect(ContextMenuCatalog.shared.entries(for: .machineSection)
             == [.folder(.appearance, [.action("machine.setIcon"), .action("machine.clearIcon")]),
-                .separator, .action("machine.reconnect"), .separator, .action("remote.removeGroup")])
+                .separator, .action("machine.reconnect"), .action("macScreen.shareThisMac"),
+                .action("machine.viewScreen"), .separator, .action("customize.open"),
+                .separator, .action("remote.removeGroup")])
     }
 
     /// Every machine header's right-click menu offers Set Icon, aimed at that machine, beside its
@@ -226,15 +250,14 @@ struct MachineIconTests {
     /// restore it read it. Its header draws that record's icon and Set/Remove aim at it.
     @Test func aMachineThatHasNotLoadedTakesItsIconFromItsHomeRegistryRecord() throws {
         let services = Self.services()
-        _ = Self.cloudMachine(services, id: "vm-icon1")
-        let ssh = try SSHHost(destination: SSHDestination(parsing: "me@box"))
+        let sshSession = try Self.sshMachine(services, host: "me@box", name: "Icon Box")
+        let ssh = sshSession.host
         let route = try #require(ServerReach.brainRoute(serverName: "mini"))
         let server = try ServerReach(hostID: "host_abcdef12", installID: "inst_abcdef12", name: "mini", route: route)
         func transport(_ fields: [String: String]) -> JSONValue { .object(fields.mapValues(JSONValue.string)) }
         var tree = DaemonTree(registryID: "s-local")
         tree.personal = PersonalState(sessions: [
             SessionRecord(id: "s-local", transport: transport(["kind": "local"]), migrated: true),
-            SessionRecord(id: "s-vm", transport: transport(["kind": "cloud", "machine": "vm-icon1"]), migrated: true, icon: "🚀"),
             SessionRecord(id: "s-ssh", transport: transport(ssh.transportFields.merging(["connect": "false"]) { $1 }), migrated: true,
                           icon: "star.fill"),
             SessionRecord(id: "s-server", transport: transport(server.transportFields), migrated: true, icon: "🦊"),
@@ -242,14 +265,59 @@ struct MachineIconTests {
         services.machines.local.store.apply(snapshot: tree)
 
         let header = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile).lazy.compactMap(\.machine)
-            .first { $0.id.rawValue == "vm-icon1" }
-        #expect(header?.icon == .emoji("🚀"), "the stopped Cloud machine's header draws its record's icon")
+            .first { $0.id.rawValue == ssh.machineID }
+        #expect(header?.icon == .symbol("star.fill"), "the offline SSH machine's header draws its record's icon")
         #expect(services.machines.icon(machine: ssh.machineID) == "star.fill", "an SSH machine, by its route")
         #expect(services.machines.icon(machine: server.machineID) == "🦊", "a paired server, by its host")
         #expect(services.machines.icon(machine: "vm-other") == nil, "another machine's record is not this one's")
+        let row = services.settingsWindow.machines.first { $0.id == ssh.machineID }
+        #expect(row?.icon == .symbol("star.fill"), "the Settings row draws the offline SSH machine's record icon")
 
-        let target = ActionInvocation(target: ActionTargetRef(kind: .machine, id: "vm-icon1"))
-        #expect(try MachineIconHandlers.machineID(target, services) == "vm-icon1", "Set/Remove aim at the recorded machine")
+        let target = ActionInvocation(target: ActionTargetRef(kind: .machine, id: ssh.machineID))
+        #expect(try MachineIconHandlers.machineID(target, services) == ssh.machineID, "Set/Remove aim at the recorded machine")
+    }
+
+    /// hang-watch 371c4a73e0 (cmuxterm-hq#26883): each sidebar pass looked up every machine that had not loaded by
+    /// scanning every home session record, a dictionary built per record, on main (2.4 s and 3.1 s hangs on a host
+    /// with a long registry). The machine to session index is built once per change of the records, never per pass.
+    @Test func machinesThatHaveNotLoadedLookUpTheirRecordOncePerRegistryChange() throws {
+        let services = Self.services()
+        let sessions = try (0..<40).map { try Self.sshMachine(services, host: "me@down-\($0).invalid", name: "Down \($0)") }
+        let machines = sessions.map(\.machineID)
+        func transport(_ fields: [String: String]) -> JSONValue { .object(fields.mapValues(JSONValue.string)) }
+        func records(icon: String) -> [SessionRecord] {
+            (0..<2_000).map { SessionRecord(id: "s-old\($0)", transport: .object(["kind": .string("cloud"), "machine": .string("vm-gone\($0)")]),
+                                            migrated: true) }
+                + sessions.map { SessionRecord(id: "s-\($0.machineID)", transport: transport($0.host.transportFields),
+                                               migrated: true, icon: icon) }
+                + [SessionRecord(id: "s-dup", transport: transport(sessions[0].host.transportFields),
+                                 migrated: true, icon: "🐢")]
+        }
+        var tree = DaemonTree(registryID: "s-local")
+        tree.personal = PersonalState(sessions: records(icon: "🚀"))
+        services.machines.local.store.apply(snapshot: tree)
+
+        let before = services.machines.local.store.personal.sessionIDsByKeyBuilds
+        let elapsed = ContinuousClock().measure {
+            for _ in 0..<50 { _ = SidebarBridge.sections(services.machines, doc: services.sidebarDoc, profile: .defaultProfile) }
+        }
+        // Before and after, one harness: the scan each pass ran (the old `sessionID(machine:)`) against the index.
+        let personal = services.machines.local.store.personal
+        let scan = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = personal.sessionIcons.first { MachineRegistry.machineID(transport: $0.transport) == id }?.id } }
+        }
+        let indexed = ContinuousClock().measure {
+            for _ in 0..<50 { for id in machines { _ = services.machines.sessionID(machine: id) } }
+        }
+        print("HANG-371c4a73e0 50 passes x 40 down machines, 2041 records: sections \(elapsed); lookups scan \(scan) vs index \(indexed)")
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 1, "50 passes over 40 down machines build the index once")
+        #expect(services.machines.icon(machine: machines[7]) == "🚀")
+        #expect(services.machines.sessionID(machine: machines[0]) == "s-\(machines[0])", "the first record naming a machine wins, as the scan did")
+
+        tree.personal = PersonalState(sessions: records(icon: "🦊"))
+        services.machines.local.store.apply(snapshot: tree)
+        #expect(services.machines.icon(machine: machines[7]) == "🦊", "a changed record list is read again")
+        #expect(services.machines.local.store.personal.sessionIDsByKeyBuilds - before == 2)
     }
 
     /// Until `SessionRegistrar`'s `put-session` lands, the machine has a `registry_id` but no home

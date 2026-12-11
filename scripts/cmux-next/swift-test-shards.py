@@ -32,6 +32,8 @@ SUITE = re.compile(r"^(?:@\w+(?:\([^\n]*?\))?(?:[ \t]+|\n))*(?:(?:public|package
                    r"(?:struct|class|enum|actor|extension)[ \t]+([A-Za-z_][A-Za-z0-9_]*)", re.M)
 TEST = re.compile(r"@Test\b|\bfunc test[A-Z0-9_]\w*\(")
 FUNC = re.compile(r"\bfunc[ \t]+([A-Za-z_][A-Za-z0-9_]*)")
+# A whole-line comment: a doc comment that names `@Test(arguments:)` (SessionFixtureSize.swift) declares no test.
+COMMENT_LINE = re.compile(r"^[ \t]*//[^\n]*", re.M)
 # Memory one test process takes at its peak (the whole test bundle, AppKit and WebKit loaded): it bounds the width.
 PROCESS_GB = 4
 # Suite families that run in a shard of their own, never packed beside other suites: (target, suite-name
@@ -50,11 +52,16 @@ def test_targets(package: Path) -> list[str]:
     return sorted(set(TEST_TARGET.findall(package.read_text(encoding="utf-8"))))
 
 
+def source_code(path: Path) -> str:
+    """A Swift source with its whole-line comments emptied (the lines stay): what a test or a suite is read from."""
+    return COMMENT_LINE.sub("", path.read_text(encoding="utf-8", errors="replace"))
+
+
 def suite_counts(target_dir: Path) -> dict[str, int]:
     """Tests per top-level suite name in a target's sources (a suite split over extensions counts once)."""
     counts: dict[str, int] = {}
     for path in sorted(target_dir.rglob("*.swift")):
-        text = path.read_text(encoding="utf-8", errors="replace")
+        text = source_code(path)
         starts = [(m.start(), m.group(1)) for m in SUITE.finditer(text)]
         # A free @Test function before any suite (AgentPageOpsBtwTests.swift) is named Target.function().
         head = text[:starts[0][0]] if starts else text
@@ -154,6 +161,9 @@ def runner_width() -> int:
 LOCKED = "database is locked"
 # The test helper is running: Swift Testing or XCTest has printed its first line.
 RAN = re.compile(r"^(?:[◇✔✘↪━] Test |Test Suite ')", re.M)
+# A test actually ran: a swift-testing run or an XCTest pass that counted one. "◇ Test run started." and XCTest's
+# "Executed 0 tests" match RAN even when the filter found no test, as a shard whose bundle is gone or misnamed does.
+RAN_TESTS = re.compile(r"(?:Test run with [1-9][0-9]* tests?\b|Executed [1-9][0-9]* tests?\b)")
 # How long a shard may take to get its helper running before the next one starts anyway.
 START_SECONDS = 180
 # The least time a shard starts with. Each shard's hang limit was the time left to the pass's deadline, so one slow
@@ -224,6 +234,12 @@ def run(shards: list[dict], at_once: int, wrapper: str, extra: list[str], deadli
                           flush=True)
                     continue
                 rows.append(f"| {shard['name']} | {shard['tests']} | {seconds:.0f} | {proc.returncode} |")
+                if proc.returncode == 0 and shard.get("tests", 0) > 0 and not RAN_TESTS.search(text):
+                    # Exit 0 with no test run is no pass: the shard's filter matched nothing in the bundle it found.
+                    failed.append(shard["name"])
+                    print(f"::error title=cmux-next swift test shard ran no test::{shard['name']} exited 0 but ran none "
+                          f"of its ~{shard['tests']} tests: {shard['filter']}", flush=True)
+                    continue
                 if proc.returncode != 0:
                     failed.append(shard["name"])
                     print(f"::error title=cmux-next swift test shard red::{shard['name']} exited {proc.returncode}: "

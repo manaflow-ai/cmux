@@ -20,6 +20,10 @@ public struct BrowserPageService: Sendable {
     /// Test-only seam for the direct pixel-capture contract. Production leaves this false because
     /// only cmux-browser-host has the cross-session secret masker required before agent captures.
     let allowsUnsafeCapture: Bool
+    /// CI test builds only (Leo, d-39f32830de: "Allow in CI test builds only"): pixel captures of a
+    /// page served from this machine's loopback address (the gallery's fake pages), never of a remote
+    /// page. Release builds never set it (``BrowserPageService/ciTestCaptureAllowed``).
+    let allowsLoopbackCapture: Bool
 
     /// - Parameters:
     ///   - engine: runs page operations in the app's tabs.
@@ -29,28 +33,31 @@ public struct BrowserPageService: Sendable {
     ///     (hosts without settings) uses the defaults, human motion with a 350 ms cap.
     ///   - mirrors: lists a tab in a second pane (``BrowserTabMirrorHost``); nil serves
     ///     `browser.page.mirror` as unavailable and mirrors no agent tab into Home.
+    ///   - allowsLoopbackCapture: lets `browser.page.screenshot` capture a page served from a
+    ///     loopback address; a CI test build passes ``ciTestCaptureAllowed``, everything else false.
     public init(engine: any BrowserPageEngine, passkeys: BrowserPasskeyRequests? = nil,
                 agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil,
-                mirrors: (any BrowserTabMirrorHost)? = nil) {
+                mirrors: (any BrowserTabMirrorHost)? = nil, allowsLoopbackCapture: Bool = false) {
         self.init(engine: engine, leases: BrowserTabLeases(), passkeys: passkeys, agentMouse: agentMouse,
-                  allowsUnsafeCapture: false, mirrors: mirrors)
+                  allowsUnsafeCapture: false, allowsLoopbackCapture: allowsLoopbackCapture, mirrors: mirrors)
     }
 
     init(engine: any BrowserPageEngine, leases: BrowserTabLeases, passkeys: BrowserPasskeyRequests? = nil,
          agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil, allowsUnsafeCapture: Bool = false,
-         mirrors: (any BrowserTabMirrorHost)? = nil) {
+         allowsLoopbackCapture: Bool = false, mirrors: (any BrowserTabMirrorHost)? = nil) {
         self.engine = engine
         self.leases = leases
         self.passkeys = passkeys
         self.mirrors = mirrors
         self.agentMouse = agentMouse ?? { AgentMouseSetting.fallback }
         self.allowsUnsafeCapture = allowsUnsafeCapture
+        self.allowsLoopbackCapture = allowsLoopbackCapture
     }
 
     public func install(on router: ControlRouter) {
         let engine = engine
         let leases = leases
-        let register: ([ControlMethod]) -> Void = { router.register($0.map(self.leasing)) }
+        let register: ([ControlMethod]) -> Void = { router.register($0.map { Self.intending(self.leasing($0)) }) }
         func page(_ name: String, _ operation: @escaping @Sendable (ControlCall) throws -> BrowserPageOperation) -> ControlMethod {
             .async("browser.page.\(name)") { call in
                 let tab = try Self.tab(call)
@@ -127,6 +134,21 @@ public struct BrowserPageService: Sendable {
         register([mirrorMethod()])
     }
 
+    /// `method`, telling the engine while it runs whether the call only reads its page (``BrowserPageIntent``).
+    /// Every async method also runs with its caller's agent session (``BrowserPageIntent/agentSession``).
+    static func intending(_ method: ControlMethod) -> ControlMethod {
+        let page = method.name.hasPrefix("browser.page.")
+        return method.wrappingAsync { call, body in
+            // concurrency-allow: the async overload of withValue binds inside the handler's task (always current in an
+            // async function), never in the thread's fallback storage that cx-bpcj is about.
+            try await BrowserPageIntent.$agentSession.withValue(BrowserPageIntent.agentSession(of: call)) {
+                guard page else { return try await body(call) }
+                // concurrency-allow: as above, the async overload inside the handler's task.
+                return try await BrowserPageIntent.$current.withValue(BrowserPageIntent.of(call)) { try await body(call) }
+            }
+        }
+    }
+
     /// Selector or snapshot ref (`e3`, `@e3`) actions run as page scripts.
     private func element(_ name: String, _ make: @escaping @Sendable (String, String?) -> String, engine: any BrowserPageEngine) -> ControlMethod {
         let agentMouse = agentMouse
@@ -134,6 +156,10 @@ public struct BrowserPageService: Sendable {
             let selector = try Self.string(call, "selector")
             let tab = try Self.tab(call)
             let text = call.request.params["text"]?.stringValue
+            // `cmux keys fill`: the text is a stored key. It goes only to a site it is for, the
+            // agent cursor masks it, and the answer never carries the field's value back.
+            let secret = Self.isSecret(call, element: name)
+            if secret { try await Self.checkSecretHost(call, tab: tab, engine: engine) }
             let mouse = name == "click" ? await agentMouse() : nil
             let value: JSONValue
             if let mouse, mouse.motion == .human {
@@ -145,12 +171,62 @@ public struct BrowserPageService: Sendable {
                 throw ControlError(code: "not_found", message: error, data: ["selector": .string(selector)])
             }
             if let input = Self.agentInput(element: name, answer: value, text: text) {
-                await engine.announce(Self.attributed(input, call), tabID: tab.id)
+                await engine.announce(Self.attributed(secret ? Self.masked(input) : input, call), tabID: tab.id)
             }
             var result: [String: JSONValue] = Self.base(tab)
-            result["value"] = value["value"] ?? .null
+            if secret { result["secret"] = .bool(true) } else { result["value"] = value["value"] ?? .null }
             return .object(result)
         }
+    }
+
+    /// Whether this `fill` or `type` carries a stored key (`params.secret`, `cmux keys fill`).
+    static func isSecret(_ call: ControlCall, element name: String) -> Bool {
+        (name == "fill" || name == "type") && call.request.params["secret"]?.boolValue == true
+    }
+
+    /// `params.secret_hosts`, lowercased, without a scheme, port, path or trailing dot; empty: any site.
+    static func secretHosts(_ call: ControlCall) -> [String] {
+        guard case .array(let items)? = call.request.params["secret_hosts"] else { return [] }
+        return items.compactMap { item -> String? in
+            guard var host = item.stringValue?.trimmingCharacters(in: .whitespaces).lowercased(), !host.isEmpty else { return nil }
+            if let rest = host.components(separatedBy: "://").last { host = rest }
+            host = String(host.prefix { $0 != "/" && $0 != ":" && $0 != "?" && $0 != "#" })
+            while host.hasSuffix(".") { host.removeLast() }
+            return host.isEmpty ? nil : host
+        }
+    }
+
+    /// Whether page `url`'s host is one of `hosts` or under one (`api.example.com` under
+    /// `example.com`). A URL with no host (`about:blank`, a file) is under none.
+    static func host(of url: String?, isIn hosts: [String]) -> Bool {
+        guard let url, var host = URLComponents(string: url)?.host?.lowercased(), !host.isEmpty else { return false }
+        while host.hasSuffix(".") { host.removeLast() }
+        return hosts.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    /// Refuses a secret fill before any script runs when the tab's page is not on a site the key is
+    /// for (`secret_host_mismatch`). The page's own URL wins over the snapshot's, which may lag a
+    /// redirect.
+    static func checkSecretHost(_ call: ControlCall, tab: Tab, engine: any BrowserPageEngine) async throws {
+        let hosts = secretHosts(call)
+        guard !hosts.isEmpty else { return }
+        let live = try? await engine.run(.state, tabID: tab.id, url: tab.url)["url"]?.stringValue
+        let url = live.flatMap { $0.isEmpty ? nil : $0 } ?? tab.url
+        guard host(of: url, isIn: hosts) else {
+            let shown = url.flatMap { URLComponents(string: $0)?.host } ?? url ?? "about:blank"
+            throw ControlError(code: "secret_host_mismatch", message: ControlStrings.format(
+                "control.error.secretHostMismatch", "This key is only for %1$@; the tab is on %2$@", hosts.joined(separator: ", "), shown),
+                data: ["hosts": .array(hosts.map(JSONValue.string)), "host": .string(shown)])
+        }
+    }
+
+    /// `input` with its text replaced by as many bullets, marked secret: the agent cursor never
+    /// holds a stored key.
+    static func masked(_ input: BrowserPageAgentInput) -> BrowserPageAgentInput {
+        var copy = input
+        copy.secret = true
+        copy.text = input.text.map { String(repeating: "•", count: $0.count) }
+        return copy
     }
 
     /// The agent input an element action made, for the agent cursor; nil

@@ -40,6 +40,10 @@ enum BookmarkHandlers {
         registry.bind("bookmark.openInNewTab", run: { invocation in try open(invocation, resolver, services, .newTab) })
         registry.bind("bookmark.openInBackgroundTab", run: { invocation in try open(invocation, resolver, services, .backgroundTab) })
         registry.bind("bookmark.openAll", run: { invocation in
+            if let target = invocation.target, target.kind == .bookmark, BookmarkRoot(rawValue: target.id) != nil {
+                BookmarkOpener(services: services).openAll(in: target.id, profile: resolver.profile(invocation))
+                return
+            }
             try resolver.withNode(invocation) { node, profile in
                 BookmarkOpener(services: services).openAll(in: node.isFolder ? node.id : node.parent, profile: profile)
             }
@@ -70,7 +74,7 @@ enum BookmarkHandlers {
             services.bookmarks.setBarShown(shown)
             guard let settings = services.settings else { return }
             services.registry.track(Task { @MainActor in
-                do { try await settings.setShowBookmarksBar(shown) } catch { return ActionWorkFailure(String(describing: error)) }
+                do { try await settings.setShowBookmarksBar(shown) } catch { return ActionWorkFailure(log: String(describing: error)) }
                 return nil
             })
         })

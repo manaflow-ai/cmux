@@ -1,7 +1,7 @@
 import CmuxNextActions
 import CmuxNextDaemon
+import CmuxNextRemoteView
 import CmuxNextRemoteLocalhostService
-
 /// Set Workspace Localhost (`ActionRegistry.setWorkspaceLocalhost`): the App resolves the
 /// workspace and shows the approval sheet.
 enum RemoteLocalhostHandlers {
@@ -21,23 +21,15 @@ enum RemoteLocalhostHandlers {
         })
     }
 }
-
 extension MachineRegistry: RemoteLocalhostMachines {
     /// The remote localhost service of these machines (`AppServices.remoteLocalhost`).
     func makeRemoteLocalhost() -> RemoteLocalhostService {
         RemoteLocalhostService(machines: self)
     }
-
     func personalAddress(ofWorkspace id: String) -> (session: String, key: String)? {
         WindowProfiles.qualified(id, machines: self).map { ($0.session, $0.key) }
     }
-
-    func cloudMachineBadge(machine machineID: String) -> String? {
-        cloudSession(machineID)?.machine.title
-    }
-
-    /// Open Desktop's URL carries the id lowercased (a DNS label).
-    private func cloudSession(_ machineID: String) -> CloudMachineSession? {
-        session(machineID) ?? cloud.first { $0.machineID.lowercased() == machineID.lowercased() }
-    }
+    func cloudMachineBadge(machine machineID: String) -> String? { nil }
+    func isSSHMachine(_ machineID: String) -> Bool { sshSession(machineID) != nil }
+    func cloudMachineConnectionTarget(machine machineID: String, requiresConfirmation: Bool = true) -> RemoteConnectionTarget? { nil }
 }

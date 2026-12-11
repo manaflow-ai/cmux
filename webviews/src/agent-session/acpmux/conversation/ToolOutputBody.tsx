@@ -1,19 +1,20 @@
 // The one readable body for non-shell tool results. Both rendered Markdown and Raw have a
 // compact, scrollable viewport and the same all-lines disclosure; copy always takes the full text.
-import { memo, useCallback, useId, useState } from "react";
+import { memo, useCallback, useId, useMemo, useState } from "react";
 import { useT } from "../i18n";
 import { experimentArm } from "../../../experiments/experiment";
 import { hoverActions } from "../../../ui/hoverActions.experiment";
-import { useBlockWrap } from "./blockWrap";
-import { Lines, PreviewMore, WrapButton } from "./BlockParts";
+import { outputWraps, useBlockWrap } from "./blockWrap";
+import { Lines, WrapButton } from "./BlockParts";
 import { lineCount, SIDEWAYS_SCROLLER, usePreview, useSidewaysRef } from "./blockPartsModel";
+import { useLineWindow } from "./lineWindow";
 import { CopyButton } from "./CopyButton";
 import { ChevronRight } from "./icons";
 import { Markdown } from "./Markdown";
 import { menuPartRef } from "./menuParts";
 import { watchOutputViewport } from "./outputViewport";
 import { OutputMore } from "./toolOutput";
-import { previewedOutput, useOutput } from "./toolOutputModel";
+import { useOutput } from "./toolOutputModel";
 import type { ToolResult } from "./toolResult";
 import { wholeBlocksAfter } from "./markdownCut";
 
@@ -25,16 +26,22 @@ function MonoOutput({
   preview,
   lang,
   viewport,
+  shaped,
 }: {
   text: string;
   cut: boolean;
   preview?: string;
   lang: ToolResult["lang"];
   viewport: (node: HTMLElement | null) => (() => void) | undefined;
+  /** Whether this output wraps until the viewer picks (blockWrap.ts `outputWraps`). */
+  shaped: boolean;
 }) {
   const t = useT();
-  const [wrap] = useBlockWrap("output");
+  const [wrap] = useBlockWrap("output", shaped);
   const sideways = useSidewaysRef<HTMLPreElement>();
+  // Cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
+  const lines = useMemo(() => text.split("\n").length, [text]);
+  const lineWindow = useLineWindow(sideways, lines, preview === "cut", t("handoff.tool_output"), lineCount(text));
   const ref = useCallback(
     (node: HTMLPreElement | null) => {
       sideways.current = node;
@@ -60,7 +67,7 @@ function MonoOutput({
           …{"\n"}
         </span>
       )}
-      {text && <Lines text={text} />}
+      {text && <Lines text={text} lineWindow={preview === "cut" ? lineWindow : undefined} />}
     </pre>
   );
 }
@@ -81,6 +88,7 @@ export const ToolOutput = memo(function ToolOutput({
   const generated = useId();
   const bodyId = `${id ?? generated}:body`;
   const raw = useOutput(result.text, reveal);
+  const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
   const [rawShown, setRawShown] = useState(false);
   const [revealed, setRevealed] = useState(reveal);
   if (revealed !== reveal) {
@@ -89,7 +97,6 @@ export const ToolOutput = memo(function ToolOutput({
   }
   const [overflows, setOverflows] = useState(false);
   const preview = usePreview(lineCount(raw.text), reveal, overflows);
-  const shown = previewedOutput(raw, preview);
   const markdown = result.lang === "markdown";
   const rendered = markdown && !rawShown;
   const viewport = useCallback(
@@ -100,7 +107,7 @@ export const ToolOutput = memo(function ToolOutput({
     <div id={id} className="cv-tool-output-card" ref={menuPartRef({ output: raw.text })}>
       <div className="cv-tool-output__box" id={bodyId}>
         <span className="cv-tool-output__actions" data-find-skip="">
-          {!rendered && <WrapButton kind="output" />}
+          {!rendered && <WrapButton kind="output" shaped={shaped} />}
           {ownCopy && experimentArm(hoverActions) === "all" && (
             <CopyButton text={raw.text ?? ""} label={t("turn.copy")} />
           )}
@@ -116,22 +123,21 @@ export const ToolOutput = memo(function ToolOutput({
             aria-label={t("handoff.tool_output")}
           >
             {/* A cut tail starts at its first whole block: never inside a fence or a span (markdownCut.ts). */}
-            {shown.shown && (
-              <Markdown plainCode>{(shown.cut && wholeBlocksAfter(shown.shown)) || shown.shown}</Markdown>
-            )}
+            {raw.shown && <Markdown plainCode>{(raw.cut && wholeBlocksAfter(raw.shown)) || raw.shown}</Markdown>}
           </div>
         ) : (
           <MonoOutput
-            text={shown.shown ?? ""}
-            cut={shown.cut}
+            text={raw.shown ?? ""}
+            cut={raw.cut}
             preview={preview.attribute}
             lang={result.lang}
             viewport={viewport}
+            shaped={shaped}
           />
         )}
-        {/* Show all / Show less is the box's whole bottom row, on its own fill (ExpandRow.tsx). */}
-        <PreviewMore preview={preview} />
-        {!preview.long && <OutputMore output={shown} />}
+        {/* Show all output / Show less, for an output long enough that only its end is drawn, is the
+            box's whole bottom row, on its own fill (ExpandRow.tsx). */}
+        <OutputMore output={raw} />
       </div>
       {markdown && (
         <div className="cv-tool-output__controls" data-find-skip="">

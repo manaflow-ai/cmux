@@ -31,8 +31,12 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = ROOT / "scripts" / "ci" / "promote-nightly-next.mjs"
@@ -898,8 +902,11 @@ def test_workflow_runs_the_guard_from_main_and_gates_the_move() -> None:
     assert "&& 'release-surface-ack' || ''" in WORKFLOW
     assert "requested.startsWith('dry-run:')" in WORKFLOW
     assert "ref: ${{ github.sha }}" in WORKFLOW
-    assert "if: steps.decide.outputs.action == 'promote' && steps.decide.outputs.dry_run != 'true'" in WORKFLOW
-    assert "if: needs.await-release-surface-ack.result == 'success' && needs.promote-nightly-next.outputs.action == 'needs-ack' && needs.promote-nightly-next.outputs.dry_run != 'true'" in WORKFLOW
+    # promote-nightly-next moves a "needs-ack" decision like a "promote" one (scripts/ci/promote-nightly-next.mjs, #25995).
+    assert ("if: (steps.decide.outputs.action == 'promote' || steps.decide.outputs.action == 'needs-ack') && "
+            "steps.decide.outputs.dry_run != 'true'") in WORKFLOW
+    # The acked mover is retired (`if: false`): the first job moves a needs-ack decision itself (#25995).
+    assert "promote-nightly-next-acked:" in WORKFLOW and "\n    if: false\n" in WORKFLOW
     assert "group: nightly-next-promote-ack-${{ github.run_id }}" in WORKFLOW
     assert "guard.decideNewest({" in WORKFLOW
 
@@ -922,7 +929,7 @@ def test_only_the_wait_for_the_approval_is_cancellable() -> None:
     assert "scan_failed == 'true' && format('-wait-{0}', github.run_id)" in wait["concurrency"]["group"]
     assert "'release-surface-ack'" in wait["environment"] and "action == 'needs-ack'" in wait["environment"]
     assert wait["permissions"] == {}
-    assert "secrets." not in json.dumps(wait)
+    assert not workflow_jobs.secret_names(wait)
     # The writers are never in a cancelling group.
     assert move["concurrency"]["cancel-in-progress"] is False and "github.run_id" in move["concurrency"]["group"]
     assert decide_job["concurrency"] == {"group": "nightly-next-promote", "cancel-in-progress": False}

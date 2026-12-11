@@ -6,7 +6,7 @@ import Foundation
 public nonisolated struct AddDeviceStrings {
     public nonisolated init() {}
     private static func s(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, table: "AddDevice", bundle: .module)
+        String(localized: key, defaultValue: value, table: "AddDevice", bundle: .localizedModule)
     }
 
     static var title: String { s("addDevice.title", "Add a Device") }
@@ -77,9 +77,12 @@ public nonisolated struct AddDeviceStrings {
         case .makeJoinLine: s("addDevice.joinLine.makeLine", "Make Line")
         case .newJoinLine: s("addDevice.joinLine.newLine", "New Line")
         case .signIn: SignInButton.defaultTitle
-        case .showMachines: s("addDevice.joinLine.showMachines", "Show in Machines")
         case .pairAnotherMachine: s("addDevice.joinLine.pairAnotherMachine", "Pair Another Machine…")
         case .toggleAdvanced: advanced
+        case .openCode: rowEnterCode
+        case .openInstall: rowInstallNewDevice
+        case .back: back
+        case .copyPrimaryCommand: copied ? s("addDevice.copied", "Copied") : copyCommand
         case .done: s("addDevice.done", "Done")
         case .cancel: s("addDevice.cancel", "Cancel")
         }
@@ -87,6 +90,42 @@ public nonisolated struct AddDeviceStrings {
 
     /// The disclosure over the ssh way (Add Machine's enroll), which the pair code replaced as the default.
     static var advanced: String { s("addDevice.advanced", "Advanced: add over SSH") }
+
+    // V2 zero-tab Add a Device copy (minimalist Settings Phase 1).
+    static var pairHeading: String { s("addDevice.v2.pairHeading", "Pair a Mac or Linux machine") }
+    static var pairDescription: String {
+        s("addDevice.v2.pairDescription", "Generate a one-time pairing code to link another machine to your account.")
+    }
+    static var pairSignedOutDescription: String {
+        s("addDevice.v2.pairSignedOutDescription", "Run this command in a terminal on the other machine.")
+    }
+    static var otherWays: String { s("addDevice.v2.otherWays", "Other ways") }
+    static var rowEnterCode: String { s("addDevice.v2.row.enterCode", "Enter a pairing code") }
+    static var rowInstallNewDevice: String { s("addDevice.v2.row.installNewDevice", "Install on a new device") }
+    static var rowConnectSSH: String { s("addDevice.v2.row.connectSSH", "Connect over SSH") }
+    static var codeTitle: String { s("addDevice.v2.code.title", "Enter a pairing code") }
+    static var codeFieldLabel: String { s("addDevice.v2.code.label", "Pairing code") }
+    static var codePlaceholder: String { "XXXX-XXXX" }
+    static var codeContinue: String { s("addDevice.v2.code.continue", "Continue") }
+    static var codeInvalid: String { s("addDevice.v2.code.invalid", "Enter the full pairing code.") }
+    static var installTitle: String { s("addDevice.v2.install.title", "Install on a new device") }
+    static func installNote(_ platform: AddDevicePlatform) -> String {
+        switch platform {
+        case .macOrLinux: s("addDevice.v2.install.noteMac", "Run in a terminal on the new computer.")
+        case .windows: s("addDevice.v2.install.noteWindows", "Run in PowerShell on the new computer.")
+        case .phone: s("addDevice.v2.install.notePhone", "Open cmux on your iPhone and sign in.")
+        }
+    }
+    static var copyCommand: String { s("addDevice.v2.copyCommand", "Copy Command") }
+    static var copiedLabel: String { s("addDevice.copied", "Copied") }
+    static var back: String { s("addDevice.v2.back", "Back") }
+    static var close: String { s("addDevice.v2.close", "Close") }
+    static var sshTitle: String { s("addDevice.v2.ssh.title", "Connect over SSH") }
+    static var enterHost: String { s("addDevice.v2.ssh.enterHost", "Enter host…") }
+    static func waitingExpires(_ seconds: Int) -> String {
+        let clock = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        return String(format: s("addDevice.v2.waitingExpires", "Waiting · expires in %@"), clock)
+    }
 
     // "Any machine": the pair code signed in, the one line signed out.
     static var joinLineHelp: String {
@@ -126,7 +165,7 @@ public nonisolated struct AddDeviceStrings {
 
     // Settings > Devices (the rows and labels the page draws).
     static var removeFailed: String { s("devices.removeFailed", "cmux could not remove it from every place. Try again, or run cmux device remove in a terminal to see why.") }
-    static var phoneRole: String { s("devices.role.phone", "Phone: approvals and terminals") }
+    static var phoneRole: String { s("devices.role.phone", "Phone") }
     static func role(_ role: String) -> String {
         switch role {
         case "runs-agents": s("devices.role.runsAgents", "Runs your agents")
@@ -167,6 +206,8 @@ public nonisolated struct AddDeviceStrings {
     public static var fullAccessTitle: String { s("devices.fullAccess", "Full access") }
     /// What Full access allows, under the device's name (a description line: 60 characters at most).
     static var fullAccessHelp: String { s("devices.fullAccessHelp", "Its chats edit files and run commands here without asking") }
+    /// What Full access allows a paired phone (T45: this Mac's rights, on by default; the person turns it off per phone).
+    static var phoneFullAccessHelp: String { s("devices.fullAccessHelp.phone", "Does anything you can do here. Turn off to have it ask") }
     static var fullAccessOnFailed: String { s("devices.fullAccessOnFailed", "Still off: this Mac could not confirm it was you") }
     static var fullAccessOffFailed: String { s("devices.fullAccessOffFailed", "Full access could not be turned off. Try again.") }
     public static var activityTitle: String { s("devices.activity", "Recent activity") }

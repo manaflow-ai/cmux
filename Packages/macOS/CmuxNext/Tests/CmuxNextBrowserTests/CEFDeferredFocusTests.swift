@@ -10,7 +10,7 @@ import Testing
 /// a moment before its Chromium window showed, `setFocused(true)` refused a hidden page, and only a
 /// browser's creation (`attach`) replayed that ask. The page then showed with no focus, and the
 /// focus applier, which had already asked, never asked again.
-@MainActor @Suite(.serialized, .closesItsWindows) struct CEFDeferredFocusTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct CEFDeferredFocusTests {
     /// A page with its browser asks for focus before its view is in a window; it gets it once it shows.
     @Test func focusAskedBeforeThePageShowsIsGrantedWhenItShows() throws {
         let (runtime, root) = try FocusSpyShim.runtime()
@@ -20,7 +20,7 @@ import Testing
         tab.setFocused(true)
         #expect(FocusSpyShim.granted.isEmpty, "a page that does not show takes no focus")
 
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         #expect(FocusSpyShim.granted.isEmpty, "a page shown in this turn took focus in this turn")
@@ -34,7 +34,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 8)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn()
@@ -47,6 +47,379 @@ import Testing
         #expect(FocusSpyShim.granted == [8])
     }
 
+    /// Lawrence 2026-11-10 ("there are multiple steps"): selecting a loaded Chromium tab shows its page in this turn,
+    /// and its focus ask is granted only after the turn's frame commit (up to 40 ms later on a busy Mac). Meanwhile the
+    /// cmux window has no first responder, so a plain key typed then reached no view. A page whose ask waits is not
+    /// ready for keys (the window's key hold keeps them), and it reports ready again at the grant, which ends the hold.
+    @Test func aLoadedPageWhoseFocusAskWaitsIsNotReadyForKeysUntilTheGrant() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, reported) = try Self.readyTab(runtime, browser: 31)
+        tab.contentView.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
+        Self.load(runtime, 31, "https://example.com/")
+        try #require(tab.pageReady && reported() == 1)
+        FocusSpyShim.granted = []
+
+        // The tab is selected: its view enters the window and the focus applier asks, in one turn.
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        tab.setFocused(true)
+        try #require(FocusSpyShim.granted.isEmpty, "the page took focus in the turn it showed: nothing waits, the test proves nothing")
+        #expect(!tab.pageReady, "a key typed before the grant reaches no view, and nothing holds it")
+
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [31])
+        #expect(tab.pageReady, "the page has the keys and is not ready")
+        #expect(reported() == 2, "the grant did not report the page ready: the key hold waits for its bound (reported \(reported()))")
+    }
+
+    /// #55174: a grant made while the page's cmux window was not on screen yet (Restart to Update shows its windows one
+    /// per frame) made the page window key before its cmux window showed, and the app lost its key window. The page shows
+    /// in its window, but the window is not on screen: the ask is kept, and granted once, after the window comes on screen.
+    @Test func focusAskedWhileTheWindowIsNotOnScreenIsGrantedOnceItIs() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 49)
+        let window = Self.offScreenWindow(runtime)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn() // shown before the ask's turn (a page shown in it takes focus after its commit)
+
+        tab.setFocused(true)
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while its cmux window was not on screen")
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "a frame commit granted the kept ask while the window was still not on screen")
+
+        window.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [49], "the kept ask was not granted after the window came on screen")
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [49], "the kept ask was granted more than once")
+    }
+
+    /// A window can come on screen many frames after its page asked (Restart to Update shows one window per frame). The
+    /// kept ask was re-asked after frame commits at most 120 times, and those re-asks ran back to back within one turn
+    /// (each commit wakes the run loop), so a window shown a few milliseconds later never got its grant. The ask waits for
+    /// the window, through occlusion changes that leave it off screen, and is granted once.
+    @Test func aWindowShownManyFramesAfterTheAskGetsExactlyOneGrant() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 52)
+        let window = Self.offScreenWindow(runtime)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        for _ in 0..<3 { Self.endTurn() }
+        // Covered or uncovered while still off screen (another window over it): no grant.
+        window.occlusionChanged?(window)
+        for _ in 0..<3 { Self.endTurn() }
+        try #require(FocusSpyShim.granted.isEmpty, "the page took focus while its cmux window was not on screen")
+
+        window.onScreen = true // 300 ms, about 18 frames, after the ask
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [52], "the window came on screen 18 frames after the ask, and its page got no grant")
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [52], "the kept ask was granted more than once")
+    }
+
+    /// A window that comes on screen and goes off again before the grant's frame commit keeps the ask: the grant finds it
+    /// off screen and waits again, and the ask is granted when the window comes back. A window that goes off screen and
+    /// comes back after its page has the focus grants nothing more.
+    @Test func aWindowOffScreenAgainBeforeTheGrantGetsItWhenItComesBack() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 53)
+        let window = Self.offScreenWindow(runtime)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true
+        window.onScreen = false
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while its cmux window was off screen again")
+
+        window.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [53], "the window came back on screen, and its page got no grant")
+
+        window.onScreen = false
+        Self.endTurn()
+        window.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [53], "a window that left the screen and came back after the grant granted again")
+    }
+
+    /// Restart to Update shows its windows one per frame. Each window's page asked before its window showed, and each is
+    /// granted once, when its own window comes on screen.
+    @Test func pagesOfWindowsShownInSuccessiveFramesEachGetOneGrant() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (first, _) = try createdTab(runtime, browser: 54)
+        let (second, _) = try createdTab(runtime, browser: 55)
+        let firstWindow = Self.offScreenWindow(runtime)
+        let secondWindow = Self.offScreenWindow(runtime)
+        defer {
+            firstWindow.closeAfterTest()
+            secondWindow.closeAfterTest()
+        }
+        try #require(firstWindow.contentView).addSubview(first.contentView)
+        try #require(secondWindow.contentView).addSubview(second.contentView)
+        Self.endTurn()
+
+        first.setFocused(true)
+        second.setFocused(true)
+        Self.endTurn()
+        try #require(FocusSpyShim.granted.isEmpty, "a page took focus while its cmux window was not on screen")
+
+        firstWindow.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [54], "the first window came on screen, and its page got no grant")
+        secondWindow.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [54, 55], "the second window came on screen a frame later, and its page got no grant")
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [54, 55], "a kept ask was granted more than once")
+    }
+
+    /// An ask taken back (focus moved on) while the page's cmux window was not on screen is not granted when it comes on
+    /// screen.
+    @Test func focusTakenBackWhileTheWindowIsNotOnScreenIsNotGrantedWhenItComesOnScreen() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 56)
+        let window = Self.offScreenWindow(runtime)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        tab.setFocused(false)
+        window.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "an ask taken back while the window was off screen was granted when it came on screen")
+    }
+
+    /// The user's window switch in an active app (Cmd-` to a window restored behind the key one): AppKit reports the
+    /// window on screen before it reports it key. The kept ask, re-asked when the window came on screen, waits while
+    /// another window has the keys, and is granted once, when its own window becomes key.
+    @Test func anAskHeldWhileAnotherWindowIsKeyIsGrantedWhenItsWindowBecomesKey() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 57)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.closeAfterTest()
+            other.closeAfterTest()
+        }
+        let keys = KeyRecorder(key: other)
+        tab.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true // on screen first, still behind the key window
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while another window had the keys")
+
+        Self.becomeKey(window, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [57], "its window became key, and the page that waited for it got no grant")
+        Self.becomeKey(other, keys, runtime)
+        Self.becomeKey(window, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [57], "the kept ask was granted more than once")
+    }
+
+    /// The window can get the keys back through one of its page windows, never becoming key itself: Cmd-` back to a
+    /// window whose page window had the keys makes that page window key, a child of the cmux window. The hold counts a
+    /// key child as its window having the keys (a page window of the same cmux window, the Cmd-N case), so the ask that
+    /// waited while another window was key is granted then, once.
+    @Test func anAskHeldWhileAnotherWindowIsKeyIsGrantedWhenAPageWindowOfItsWindowBecomesKey() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 61)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let child = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 150), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.removeChildWindow(child)
+            child.closeAfterTest()
+            window.closeAfterTest()
+            other.closeAfterTest()
+        }
+        window.addChildWindow(child, ordered: .above) // another page's window in the same cmux window
+        let keys = KeyRecorder(key: other)
+        tab.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true // on screen, still behind the key window
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while another window had the keys")
+
+        Self.becomeKey(child, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [61], "its window got the keys through a page window of it, and the page that waited got no grant")
+        Self.becomeKey(other, keys, runtime)
+        Self.becomeKey(child, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [61], "the kept ask was granted more than once")
+    }
+
+    /// A panel of the window (a popover, the tab-group editor, the palette) taking the keys is not the window getting
+    /// them back: the person types in the panel. The ask that waited while another window was key keeps waiting, and is
+    /// granted once, when the window itself becomes key (the panel closing makes its parent key).
+    @Test func anAskHeldWhileAnotherWindowIsKeyWaitsWhileAPanelOfItsWindowIsKey() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 62)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 150), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.removeChildWindow(panel)
+            panel.closeAfterTest()
+            window.closeAfterTest()
+            other.closeAfterTest()
+        }
+        window.addChildWindow(panel, ordered: .above) // a panel of the cmux window, not a page window
+        let keys = KeyRecorder(key: other)
+        tab.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true // on screen, still behind the key window
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while another window had the keys")
+
+        Self.becomeKey(panel, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took the keys from a panel of its window the person types in")
+        Self.becomeKey(window, keys, runtime) // the panel closed: its parent is key
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [62], "its window became key after the panel, and the page that waited got no grant")
+    }
+
+    /// The hold itself, not only the wake-up: while a panel of the page's window has the keys, a re-ask from another
+    /// path (here the content lifecycle showing the page again) still waits, and the window's own key change grants it.
+    @Test func aReAskWhileAPanelOfItsWindowIsKeyStillWaits() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 63)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 150), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.removeChildWindow(panel)
+            panel.closeAfterTest()
+            window.closeAfterTest()
+            other.closeAfterTest()
+        }
+        window.addChildWindow(panel, ordered: .above) // a panel of the cmux window, not a page window
+        let keys = KeyRecorder(key: other)
+        tab.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true // on screen, still behind the key window
+        Self.endTurn()
+        Self.becomeKey(panel, keys, runtime)
+        Self.endTurn()
+        try #require(FocusSpyShim.granted.isEmpty)
+
+        tab.setContentVisible(false)
+        tab.setContentVisible(true) // re-asks at once, while the panel is key
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "a re-ask took the keys from a panel of its window the person types in")
+        Self.becomeKey(window, keys, runtime) // the panel closed: its parent is key
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [63], "its window became key after the panel, and the page that waited got no grant")
+    }
+
+    /// The other order: the window becomes key while it is still off screen (AppKit reports the key change first). The
+    /// ask waits on, and is granted once, when the window comes on screen.
+    @Test func aWindowKeyBeforeItIsOnScreenGetsItsGrantWhenItIs() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 58)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.closeAfterTest()
+            other.closeAfterTest()
+        }
+        let keys = KeyRecorder(key: other)
+        tab.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+
+        tab.setFocused(true)
+        Self.endTurn()
+        Self.becomeKey(window, keys, runtime) // key, still off screen
+        Self.endTurn()
+        #expect(FocusSpyShim.granted.isEmpty, "the page took focus while its cmux window was not on screen")
+
+        window.onScreen = true
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [58], "its window came on screen after it became key, and its page got no grant")
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [58], "the kept ask was granted more than once")
+    }
+
+    /// A key change grants only the asks that wait for that window: a window whose page has the focus already, or that
+    /// has no page waiting, becoming key grants nothing; the page that waits gets its grant when its own window does.
+    @Test func aKeyChangeToAWindowWithNoAskWaitingGrantsNothing() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (waiting, _) = try createdTab(runtime, browser: 59)
+        let (focused, _) = try createdTab(runtime, browser: 60)
+        let window = Self.offScreenWindow(runtime)
+        let other = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let empty = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer {
+            window.closeAfterTest()
+            other.closeAfterTest()
+            empty.closeAfterTest()
+        }
+        let keys = KeyRecorder(key: other)
+        waiting.keyWindows = keys.seam
+        focused.keyWindows = keys.seam
+        try #require(window.contentView).addSubview(waiting.contentView)
+        try #require(other.contentView).addSubview(focused.contentView)
+        Self.endTurn()
+
+        focused.setFocused(true)
+        waiting.setFocused(true)
+        Self.endTurn()
+        window.onScreen = true
+        Self.endTurn()
+        try #require(FocusSpyShim.granted == [60], "the page of the key window got no grant, or the other page took focus")
+
+        Self.becomeKey(empty, keys, runtime)
+        Self.becomeKey(other, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [60], "a key change to a window with no ask waiting granted a page")
+
+        Self.becomeKey(window, keys, runtime)
+        Self.endTurn()
+        #expect(FocusSpyShim.granted == [60, 59], "its window became key, and the page that waited for it got no grant")
+    }
+
     /// An ask taken back (focus moved on) before the page showed is not granted later.
     @Test func focusTakenBackBeforeThePageShowsIsNotGranted() throws {
         let (runtime, root) = try FocusSpyShim.runtime()
@@ -55,7 +428,7 @@ import Testing
 
         tab.setFocused(true)
         tab.setFocused(false)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn()
@@ -71,7 +444,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 10)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let workspace = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         // Hidden first in AppKit's walk, as Chromium's view was: it asks for focus mid-hide.
@@ -99,7 +472,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 11)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let workspace = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         try #require(window.contentView).addSubview(workspace)
@@ -375,7 +748,7 @@ import Testing
     }
 
     /// One whole load of `url` in CEF's order, with its document's first contentful paint before its load end.
-    private static func load(_ runtime: CEFRuntime, _ browser: Int32, _ url: String) {
+    static func load(_ runtime: CEFRuntime, _ browser: Int32, _ url: String) {
         runtime.handle(.loadingState(browser: browser, loading: true, canGoBack: false, canGoForward: false))
         runtime.handle(.loadStart(browser: browser, url: url, fromPost: false))
         paint(runtime, browser)
@@ -423,7 +796,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 12)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn() // shown before the ask's turn (a page shown in it takes focus after its commit)
@@ -444,7 +817,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 13)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn() // shown before the ask's turn (a page shown in it takes focus after its commit)
@@ -464,13 +837,41 @@ import Testing
         #expect(keys.made.count == 1)
     }
 
+    /// Lawrence 2026-11-19: "i did cmd n and started typing and it didnt have focus". Cmd-N typed in a page (a New Tab
+    /// page, a chat) left that page's own window key, a child of the same cmux window. The new workspace's New Tab page was
+    /// granted focus (its renderer took it and reported its field ready), but its window did not become key. The keys held
+    /// for it went on to the key window, the old page, which the switch hid (cmux23 bench, cmdn-typing: "hllo world 123",
+    /// "lo world 123"). The page window takes the keys from another page window of the cmux window that shows it: one key
+    /// change.
+    @Test func aGrantTakesTheKeysFromAnotherPageWindowOfTheSameCmuxWindow() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, _) = try createdTab(runtime, browser: 15)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn() // shown before the ask's turn (a page shown in it takes focus after its commit)
+        let page = pageWindow(over: tab, in: window)
+        // The page that had the keys at Cmd-N: another child page window of the same cmux window, elsewhere.
+        let old = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 50, height: 50), styleMask: .borderless, backing: .buffered, defer: true)
+        window.addChildWindow(old, ordered: .above)
+        defer { page.closeAfterTest(); old.closeAfterTest() }
+        let keys = KeyRecorder(key: old)
+        tab.keyWindows = keys.seam
+
+        tab.setFocused(true)
+        #expect(FocusSpyShim.granted == [15])
+        #expect(keys.key === page, "the page has focus but the other page window of its cmux window kept the keys")
+        #expect(keys.made.count == 1, "one focus request made \(keys.made.count) key changes")
+    }
+
     /// A grant whose page window became key (CEF moved the keys itself) gets no second key change; an inactive app
     /// (no key window) and another window that has the keys keep them.
     @Test func aGrantTakesNoKeysWhenCEFMovedThemOrAnotherWindowOrNoneHasThem() throws {
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 14)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn() // shown before the ask's turn (a page shown in it takes focus after its commit)
@@ -504,7 +905,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 15)
         tab.contentView.frame = .zero
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
 
@@ -528,7 +929,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, _) = try createdTab(runtime, browser: 17)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let workspace = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         workspace.addSubview(tab.contentView)
@@ -550,13 +951,47 @@ import Testing
         #expect(FocusSpyShim.granted == [17])
     }
 
+    /// The cmux window that shows a test's page, as on screen unless a test says it is not (``onScreen``). A grant waits
+    /// while its window is not on screen (`CEFTab.grantFocus`, #55174: Restart to Update shows its windows one per frame).
+    /// Ordering a test window in (#70291) does not make it on screen under `swift test` on the fleet: 17 tests still
+    /// failed with `FocusSpyShim.granted == []`, on aws-m4pro-2 (step a81076b9) and on the display worker cmux32
+    /// (e3ff31dd). The agent render window sits off every screen by design, so it needs this to reach its guard either way.
+    final class ShownWindow: NSWindow {
+        /// Whether the window is on screen. A change is reported to ``occlusionChanged``, as AppKit reports a window
+        /// ordered in or out, covered or uncovered.
+        var onScreen = true {
+            didSet { if onScreen != oldValue { occlusionChanged?(self) } }
+        }
+        /// Where the window's occlusion changes go (``offScreenWindow(_:)``: the runtime's window guard).
+        var occlusionChanged: ((NSWindow) -> Void)?
+
+        override var isVisible: Bool { onScreen }
+        override var occlusionState: NSWindow.OcclusionState { onScreen ? .visible : [] }
+    }
+
+    /// A cmux window not on screen yet whose occlusion changes reach `runtime` as AppKit's reach it in the app: through
+    /// its window guard, the app's one observer of every window's occlusion (``CEFRuntime/windowGuard``).
+    static func offScreenWindow(_ runtime: CEFRuntime) -> ShownWindow {
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        window.occlusionChanged = { runtime.windowGuard.onOcclusionChanged?($0) }
+        window.onScreen = false
+        return window
+    }
+
+    /// `window` becomes the app's key window, reported to `runtime` as AppKit's key changes reach it in the app: through
+    /// its window guard, the app's one observer of every window's key changes (``CEFRuntime/windowGuard``).
+    static func becomeKey(_ window: NSWindow, _ keys: KeyRecorder, _ runtime: CEFRuntime) {
+        keys.key = window
+        runtime.windowGuard.onBecameKey?(window)
+    }
+
     /// Lets the main run loop end this turn: its frame commit, and the work queued after it (`AfterFrameCommit`).
-    private static func endTurn() {
+    static func endTurn() {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 
     /// A Chromium page window over `tab`'s view, a child of `window`, as the fork places it.
-    private func pageWindow(over tab: CEFTab, in window: NSWindow) -> NSWindow {
+    func pageWindow(over tab: CEFTab, in window: NSWindow) -> NSWindow {
         let frame = window.convertToScreen(tab.host.hostView.convert(tab.host.hostView.bounds, to: nil))
         let page = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
         page.setFrame(frame, display: false)
@@ -573,7 +1008,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, host) = try createdTab(runtime, browser: 12)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         try #require(window.contentView).addSubview(tab.contentView)
         Self.endTurn()
@@ -613,7 +1048,7 @@ import Testing
         let (runtime, root) = try FocusSpyShim.runtime()
         defer { try? FileManager.default.removeItem(at: root) }
         let (tab, host) = try createdTab(runtime, browser: 19)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
         defer { window.closeAfterTest() }
         let workspace = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         workspace.addSubview(tab.contentView)
@@ -650,7 +1085,63 @@ import Testing
         #expect(!hosting.isDetached)
     }
 
-    private func createdTab(_ runtime: CEFRuntime, browser: Int32) throws -> (CEFTab, CEFPaneHost) {
+    /// TAB SWITCH TAIL: Ctrl-Tab between two page tabs of one pane. Each page tab has its own Chromium window, so the
+    /// switch shows the incoming page's window in the place the leaving page's window still has in that turn. The
+    /// pane binds the incoming page's view first (`BrowserPageArea.show`, the host is still hidden then) and the
+    /// content lifecycle reveals the tab after (`TabContentCache.reveal`). The page took no first-frame hold: the
+    /// show saw a hidden host, and the leaving page's window at the same rect passed for the incoming page's. The fork
+    /// then ordered the window in from its run-loop exit observer, 6.7 ms of window-server work per switch that ran
+    /// before the turn's commit in 18 of 40 switches (aws-m4pro-7, macOS 26.7, 120 Hz: commit 17.8 ms after the key
+    /// against 5.3 ms, first frame 49 to 66 ms against 16 to 25 ms).
+    @Test func aPageSwitchedToInItsPaneOrdersItsWindowInOnlyAfterTheFrame() throws {
+        let (runtime, root) = try FocusSpyShim.runtime()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (tab, host) = try createdTab(runtime, browser: 23)
+        let window = ShownWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .borderless, backing: .buffered, defer: true)
+        defer { window.closeAfterTest() }
+        try #require(window.contentView).addSubview(tab.contentView)
+        Self.endTurn()
+        let log = CallLog()
+        let fork = CEFLayerHosting.Fork(setLayerHosting: { _, on in on ? 7 : 0 }, setResizeSync: { _, _ in true },
+                                        setDetachedHosting: { _, on in log.items.append(on ? "detach" : "attach"); return true })
+        let hosting = host.hostView.layerHosting
+        hosting.holdsFocus = { false }
+        hosting.pageWindowCreated(browser: 23, fork: fork)
+        let hosted = Date().addingTimeInterval(2)
+        while hosting.page == nil, Date() < hosted { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        try #require(hosting.page != nil)
+        // Another tab of the pane shows: this page parks hidden in the page area and the lifecycle conceals it.
+        tab.contentView.isHidden = true
+        tab.setContentVisible(false)
+        Self.endTurn()
+        try #require(host.hostView.isHidden, "a parked page's host is hidden by the end of the turn")
+        // The page that shows now: its window still fills the pane's page area in the turn of the switch back.
+        let leaving = pageWindow(over: tab, in: window)
+        leaving.isReleasedWhenClosed = false
+        defer { leaving.closeAfterTest() }
+        log.items = []
+        FocusSpyShim.granted = []
+        FocusSpyShim.onGrant = { log.items.append("grant") }
+        defer { FocusSpyShim.onGrant = nil }
+
+        // The switch's turn, in the pane's order (`PaneController.showSelected`): bind, reveal, focus.
+        tab.contentView.isHidden = false
+        tab.setContentVisible(true)
+        tab.setFocused(true)
+        #expect(!host.hostView.isHidden)
+        #expect(log.items == ["detach"], "a page switched to must stay out of the window until its frame showed: \(log.items)")
+        window.removeChildWindow(leaving)
+        let frames = FrameScheduler.forWindow(window)
+        let deadline = Date().addingTimeInterval(2)
+        while FocusSpyShim.granted.isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            frames.frameDidFire()
+        }
+        #expect(log.items == ["detach", "attach", "grant"], "the page attaches after the frame and takes the focus after the attach: \(log.items)")
+        #expect(!hosting.isDetached)
+    }
+
+    func createdTab(_ runtime: CEFRuntime, browser: Int32) throws -> (CEFTab, CEFPaneHost) {
         let host = CEFPaneHost(key: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default), runtime: runtime)
         let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
         // A pane host has an area: the fork orders an empty host's page window out, and an empty host takes no focus.
@@ -667,11 +1158,11 @@ import Testing
 
 /// The app's key window in a test: every change a grant makes is recorded.
 /// Fork and grant calls in the order they came.
-private final class CallLog {
+final class CallLog {
     var items: [String] = []
 }
 
-@MainActor private final class KeyRecorder {
+@MainActor final class KeyRecorder {
     var key: NSWindow?
     private(set) var made: [NSWindow] = []
 
@@ -697,7 +1188,7 @@ private final class HideSpyView: NSView {
 
 /// Stand-in shim functions: `cmux_shim_set_focus` records the browsers given focus,
 /// `cmux_shim_create_window` reports the browser started; every other function does nothing.
-private nonisolated enum FocusSpyShim {
+nonisolated enum FocusSpyShim {
     nonisolated(unsafe) static var granted: [Int32] = []
     /// Runs inside a grant (CEF's SetFocus), as a page window becoming key would.
     nonisolated(unsafe) static var onGrant: (() -> Void)?

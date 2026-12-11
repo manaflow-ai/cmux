@@ -6,7 +6,7 @@ import Testing
 /// POLISH (no flash): a window dialog and its scrim appeared in one frame, so the whole window
 /// darkened at once. Both fade in (the card on the fade-in token, the scrim on the scrim token),
 /// which Reduce Motion keeps; the card also grows in on the `appear` spring, which it drops.
-@MainActor @Suite(.serialized, .closesItsWindows) struct DialogFadeTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct DialogFadeTests {
     /// The close fades need an awake display with animations enabled: in a window with no screen
     /// or with motion off a change applies at once (`Motion.canAnimate`), so these tests run only
     /// where the fade can be observed.
@@ -136,7 +136,7 @@ import Testing
     /// its inactive grey frost: the card lit up a lighter grey for the whole fade (the close's first
     /// frame was further from both the open and the closed dialog than they are from each other).
     /// The card's glass keeps the key-window look. The card's glass is the sheet surface the dialog
-    /// drawing (CmuxNextPages `OverlayDialogView`) makes with the dialog's active-look scope.
+    /// drawing (``CmuxDialogView``) makes with the dialog's active-look scope.
     @Test func aDialogCardKeepsTheKeyWindowGlass() throws {
         func glass(in view: NSView) -> [GlassPanelView] {
             (view as? GlassPanelView).map { [$0] } ?? view.subviews.flatMap(glass(in:))

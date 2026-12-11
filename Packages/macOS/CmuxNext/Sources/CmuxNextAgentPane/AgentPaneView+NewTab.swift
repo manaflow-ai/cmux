@@ -5,36 +5,79 @@ extension AgentPaneView {
     /// 2.2): the model takes the tab's context, the page gets it as an
     /// `acpmux-newtab-adopt` event (WebKit runs it before any key typed after
     /// Cmd-T) and remounts the screen unless it already draws that context
-    /// (``prepareNewTab(_:)``), and the theme follows the scope the view moved into. A page still loading reads the context from its
-    /// handshake instead.
+    /// (``prepareNewTab(_:)``), and the theme follows the scope the view moved into. A page whose handshake the host did not
+    /// answer yet can be a page that does not listen yet: such a page loses the event. With no page host, the reply to its
+    /// `ready` calls this again (``AgentPaneBridge/reply(to:)``). With a page host no reply does: by a read of the page's
+    /// source, a page there gets no context with its document, and it asks `newTab.context` only after it listens.
     public func adoptNewTab(_ page: AgentPaneNewTab) {
+        adoptNewTab(page, replay: false)
+    }
+
+    func adoptNewTab(_ page: AgentPaneNewTab, replay: Bool) {
+        if !replay {
+            model.handshakeCwd = nil
+            model.startFolders.answer = nil
+        }
+        // Read before the model takes the context: a painted page that drew another screen until now keeps that
+        // screen's frame until it draws again.
+        let drewAnotherScreen = !replay && model.hasPainted && model.newTab.map { !$0.drawsSameScreen(as: page) } == true
         model.adoptNewTab(page)
         model.newTabPrepared = false
-        // With what a new chat of the window left, unless the host already gave it one (cmux#32276).
+        model.newTabAdoptUnheard = !model.hasHandshake
         show(page, sending: model.newTabForPage)
+        if drewAnotherScreen { oweNewTabFrame() }
+        // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
+        shownPushes.flush(self)
     }
 
     /// A parked spare takes `page`, the context a Cmd-T would give it, before the key (NewTabSparePool), unless it
     /// already draws that screen: its adoption then changes no screen. Only an untouched New Tab page that finished
     /// its handshake and first paint (an adopt event before React listens is lost); its handshake folder stays the
-    /// load's (``AgentPaneModel/newTabPrepared``), and its old remembered frame goes. Returns whether it took it.
+    /// load's (``AgentPaneModel/newTabPrepared``), its old remembered frame goes, and it is asked for the frame of
+    /// its new screen where it waits (``oweNewTabFrame()``). Returns whether it took it.
     @discardableResult
     public func prepareNewTab(_ page: AgentPaneNewTab) -> Bool {
+        var page = page
+        page.postOnboardingAgents = nil
         guard model.hasHandshake, model.hasPainted, model.newTab != nil, !model.userTouched,
               model.newTab?.drawsSameScreen(as: page) != true else { return false }
         model.adoptNewTab(page)
         model.newTabPrepared = true
-        redraw.forgetRememberedFrame()
         show(page)
+        oweNewTabFrame()
         return true
+    }
+
+    /// Promotes an already-visible blank New Tab to display the one-time post-onboarding
+    /// inline agent setup rows right after onboarding finishes.
+    public func showPostOnboardingAgentsIfPending() {
+        guard UserDefaults.standard.bool(forKey: NewTabChoiceMemory.postOnboardingAgentsKey),
+              window?.isVisible == true,
+              !isHiddenOrHasHiddenAncestor,
+              model.sessionId == nil,
+              var page = model.newTab,
+              page.parked != true,
+              page.history != true,
+              page.startsRemote != true,
+              page.postOnboardingAgents != true else { return }
+        UserDefaults.standard.set(false, forKey: NewTabChoiceMemory.postOnboardingAgentsKey)
+        page.postOnboardingAgents = true
+        adoptNewTab(page)
+    }
+
+    /// Outcome of preparing a parked or reserved New Tab view (``AgentPaneNewTabPreparer``).
+    public enum PrepareNewTabResult {
+        case ready(prepared: Bool)
+        case deferred
     }
 
     /// A chat without a session that is a new tab page after all
     /// (``AgentPaneModel/becomeNewTab(_:)``): the page shows it at once.
     public func becomeNewTab(_ page: AgentPaneNewTab) {
         model.becomeNewTab(page)
-        // With what a new chat of the window left, as a handshake gives it (cmux#32276).
         show(page, sending: model.newTabForPage)
+        // The New Tab data a chat page was not sent (``AgentPaneShownPushes/push(_:to:newTabOnly:_:)``).
+        shownPushes.flush(self)
     }
 
     /// The open tabs and workspaces changed while this page shows (Leo 2026-10-11: rows for New
@@ -77,21 +120,44 @@ extension AgentPaneView {
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-places', {detail: \(detail)}))")
     }
 
-    /// The weather widget's reading arrived or changed while this page shows (``AgentPaneNewTab/weather``):
-    /// the page takes it in place, as an `acpmux-newtab-weather` event, with no remount. nil (the
-    /// widget turned off) takes the reading away.
-    public func refreshNewTabWeather(_ weather: AgentPaneNewTabWeather?) {
-        guard model.sessionId == nil, var page = model.newTab, page.weather != weather else { return }
-        page.weather = weather
-        model.adoptNewTab(page)
-        let json = weather.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) } ?? "null"
-        evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-weather', {detail: \(json)}))")
-    }
-
     private func show(_ page: AgentPaneNewTab, sending sent: AgentPaneNewTab? = nil) {
-        guard model.newTab == page, let data = try? JSONEncoder().encode(sent ?? page),
-              let json = String(data: data, encoding: .utf8) else { return }
+        // The page's own part, joined in the page with the shared text that its document has (``AgentPaneNewTabShared``).
+        guard model.newTab == page, let json = model.newTabScriptValue(sent ?? page) else { return }
         evaluateScript("window.dispatchEvent(new CustomEvent('acpmux-newtab-adopt', {detail: \(json)}))")
         applyTheme()
+    }
+}
+
+/// Tracks parked and reserved New Tab views waiting for first paint and handshake before `prepareNewTab(_:)` runs.
+public struct AgentPaneNewTabPreparer {
+    private var awaitingPaint: Set<ObjectIdentifier> = []
+    private var awaitingHandshake: Set<ObjectIdentifier> = []
+
+    public init() {}
+
+    /// Prepares `view` once handshaked and painted; while still loading, registers at most one
+    /// callback per missing readiness signal (`whenPainted` / `whenHandshaked`) and returns `.deferred`.
+    public mutating func prepare(_ view: AgentPaneView, page: AgentPaneNewTab,
+                                 whenReady: (@MainActor () -> Void)? = nil) -> AgentPaneView.PrepareNewTabResult {
+        let id = ObjectIdentifier(view)
+        guard view.model.hasHandshake, view.model.hasPainted else {
+            if let whenReady {
+                if !view.model.hasPainted, awaitingPaint.insert(id).inserted {
+                    view.model.whenPainted { whenReady() }
+                }
+                if !view.model.hasHandshake, awaitingHandshake.insert(id).inserted {
+                    view.model.whenHandshaked { whenReady() }
+                }
+            }
+            return .deferred
+        }
+        awaitingPaint.remove(id)
+        awaitingHandshake.remove(id)
+        return .ready(prepared: view.prepareNewTab(page))
+    }
+
+    public mutating func reset() {
+        awaitingPaint.removeAll()
+        awaitingHandshake.removeAll()
     }
 }

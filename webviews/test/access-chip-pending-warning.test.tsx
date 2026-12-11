@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -80,12 +81,8 @@ afterEach(async () => {
   resetStartModesForTests();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 type Summary = Record<string, unknown> | undefined;
@@ -222,8 +219,8 @@ test("a new chat acpmux starts in full access draws its warning chip on the firs
   expect(access()).toEqual({ label: "Bypass permissions", warning: true });
 });
 
-// Leo, 2026-10-29, on the mode menu's "Granted access" section: "What is this bottom fucking
-// bullshit?" The menu lists the modes alone; grants are revoked in Session Info's Environment.
+// Leo, 2026-10-29, on the mode menu's "Granted access" section: "What is this bottom
+// nonsense?" The menu lists the modes alone; grants are revoked in Session Info's Environment.
 test("the access menu lists the modes alone, with no granted access section", async () => {
   await render(reported("chat", "default"));
   const chip = host.querySelector<HTMLElement>(".acpmux-mode")!;

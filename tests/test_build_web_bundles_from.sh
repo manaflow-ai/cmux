@@ -9,13 +9,20 @@
 # script in a scratch repository with a synthetic prebuilt tree. It never touches this
 # checkout's generated bundles or its .web-bundles.key.
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../scripts/cmux-next/tests/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+git_fixture_trap_exit 'rm -rf "$WORK"'
 
 REPO="$WORK/repo"
 mkdir -p "$REPO/scripts/cmux-next"
 cp "$ROOT/scripts/cmux-next/build-web-bundles.sh" "$ROOT/scripts/cmux-next/web-bundle-key.py" "$REPO/scripts/cmux-next/"
+# The key reads the pin through the one shared reader, one folder up.
+cp "$ROOT/scripts/webviews_bun_version.py" "$REPO/scripts/"
+# The script sources the shared BUN_OPTIONS joiner before it parses its flags (#56054).
+mkdir -p "$REPO/scripts/lib"
+cp "$ROOT/scripts/lib/bun-options.sh" "$REPO/scripts/lib/"
 SCRIPT="$REPO/scripts/cmux-next/build-web-bundles.sh"
 # The source key reads the declared bun version from webviews/package.json (#27680).
 mkdir -p "$REPO/webviews"
@@ -82,6 +89,23 @@ status=0
 python3 "$REPO/scripts/ci/nightly_inputs.py" install-web "$WORK/handoff" || status=$?
 [ "$status" = 3 ] || { echo "FAIL: changed inputs must refuse a handoff"; exit 1; }
 git -C "$REPO" checkout -- scripts/cmux-next/build-web-bundles.sh
+
+# A sparse checkout that leaves the committed page out (cmux-next-web-bundle-publish.yml's push checkout holds only
+# the source key's dirs, so Native/ is outside it) still judges it, against HEAD's tree entry: before, every push run
+# from 670be4c4940 on failed "generated file is stale" with the page current (job 148511249466).
+git -C "$REPO" sparse-checkout set --no-cone '/*' '!/Native/'
+[ ! -e "$REPO/$INSPECTOR/index.html" ] || { echo "FAIL: fixture: the sparse checkout must leave the inspector page out"; exit 1; }
+rm -f "$REPO/.web-bundles.key"
+"$SCRIPT" --from "$WORK/out" > "$WORK/log" 2>&1 || { cat "$WORK/log"; echo "FAIL: --from in a sparse checkout without the committed inspector page must judge it against HEAD"; exit 1; }
+cp -R "$WORK/out" "$WORK/sparse-stale"
+printf '<!doctype html><title>regenerated inspector</title>\n' > "$WORK/sparse-stale/$INSPECTOR/index.html"
+rm -f "$REPO/.web-bundles.key"
+if "$SCRIPT" --from "$WORK/sparse-stale" > "$WORK/log" 2>&1; then
+  echo "FAIL: a sparse checkout must still refuse a tree whose inspector page differs from HEAD's"; exit 1
+fi
+grep -q "generated file is stale" "$WORK/log" || { cat "$WORK/log"; echo "FAIL: a stale inspector page must be named in a sparse checkout too"; exit 1; }
+git -C "$REPO" sparse-checkout disable
+[ -e "$REPO/$INSPECTOR/index.html" ] || { echo "FAIL: fixture: disabling the sparse checkout must bring the page back"; exit 1; }
 
 # A committed inspector page that differs from the one generated for this source key is stale:
 # an in-tree build refuses it (build-optchat-inspector-web.sh --check), and so must --from.

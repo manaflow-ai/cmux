@@ -197,13 +197,50 @@ import PackageDescription
 // layer's contents (pixel size, content or resize, sequence, host time); it
 // replaces cmux's setContents: swizzle on IOSurfaceLayer.
 //
-// Since c370b103a..0efdef967 (release/cmux-gi-land-2 merges c370b103a and
-// c31377f1a, release/cmux-gi-renderer-sync-1; ghostty-integration step 4):
-// RESIZE SYNC in the renderer (GHOSTTY_HOST_PRESENT_RENDERER_SYNCED replaces
-// EMBEDDER; the host-frame API is gone). On top, red 74b8bb04f and fix
-// 0efdef967: a new content scale of a host-sized surface goes to the layer
-// with the first frame drawn at it, in one transaction; cmux no longer sets
-// the layer's contentsScale.
+// Since c370b103a..b37a94dfe (release/cmux-gi-land-1-cell-guard, the two
+// commits of fork PR #91: red c59eb2db0, fix b37a94dfe): a frame drawn before
+// the surface's first cell build runs no cell pass and has a 0 x 0 grid
+// (Contents.framePlan), so a new surface shows its plain background, never
+// cells of another buffer. No C API change.
+//
+// Since b37a94dfe..2bd5d2503 (release/cmux-vt-1.0.1): a merge of upstream
+// libghostty-vt tag vt-1.0.1 (108cacb17, 209 upstream commits since
+// c7f68a7f4), per plans/cmux-next/ghostty-next.md section 1. The embedded
+// C API (ghostty.h) only gains GHOSTTY_ACTION_SET_WINDOW_THEME; the
+// libghostty-vt C API takes upstream's 1.0 ABI (cmux-tui's ghostty-vt
+// binding moves with it in the same pin change).
+//
+// Since b37a94dfe..a84a1c7e4 (release/cmux-gi-land-1-cell-guard, fork PR
+// #93): two config keys, background-cells-opacity (an alpha for every
+// explicit cell background) and background-cells-neutral-fade (a near-grey
+// explicit background fades to clear by its Oklab lightness distance from the
+// theme background). Both unset = the old rule. No C API change.
+//
+// Since 2bd5d2503 and a84a1c7e4..5c01c7171 (release/cmux-vt-1.0.1-cell-bg): a
+// --no-ff merge of the two lines above, both changes in one pin.
+//
+// Since 5c01c7171..dc2b97454 (release/cmux-vt-1.0.1-cell-bg, fork PR #97):
+// Screen.setAttributes inlines the SGR decode (sgr.Parser.next); same
+// attributes, raw_parse +5-8%. No C API change.
+//
+// Since dc2b97454..eec9bac44 (release/cmux-vt-1.0.1-cell-bg, fork PRs #99 and
+// #100): a resize's deferred prompt clear moves the cursor both ways and
+// bash's redraw=last clears every row readline repaints (#99); and the
+// screen digest (#100): ghostty_surface_screen_digest, an output function,
+// gives the active screen, its grid, the cursor and one hash per active row
+// with no colors or cursor style, the same values as the daemon's
+// ghostty_terminal_screen_digest, so the mirror's drift probe (T7) compares
+// its screen with the daemon's idle digest.
+//
+// Since eec9bac44..75b1fa096 (release/cmux-vt-1.0.1-cell-bg, fork PR #103):
+// a change of the row count keeps the end of a frame a program drew below
+// its cursor at the bottom (GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM,
+// 1029, default off; on for a MANUAL surface). Fewer rows never trim the
+// first blank row below the text under the cursor, and more rows pull the
+// running command's rows out of scrollback, never rows above the last shell
+// prompt row. An inline renderer that repaints only the visible rows then
+// finds every other row in scrollback once. A new C API option; no existing
+// function changes.
 //
 // A pin change is one reviewed commit that changes the URL and the checksum
 // together (the zip's sha256, also in the release's SHA256SUMS). Never pin
@@ -228,8 +265,8 @@ let package = Package(
         ),
         .binaryTarget(
             name: "GhosttyNextKit",
-            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-0efdef967bd28f1f3327eaaddc306ba29e693e97-apple-v6/GhosttyNextKit.xcframework.zip",
-            checksum: "4cc00bf88b6f42a316c5ca520bee4964cc9cfe0c5d3a9540db61606cec275807"
+            url: "https://github.com/manaflow-ai/ghostty-next/releases/download/xcframework-75b1fa096ece582a98cc4e8b2dbc32beb3d8281b-apple-v6/GhosttyNextKit.xcframework.zip",
+            checksum: "90904c5553dd4e487d2c71a3d1885416a8b493d437bb12a3747b81d3dae38e38"
         ),
     ]
 )

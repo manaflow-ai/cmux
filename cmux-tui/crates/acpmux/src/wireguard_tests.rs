@@ -17,6 +17,7 @@ fn peer(key: String, endpoint: SocketAddr, address: SocketAddr) -> PeerConfig {
         peer_token: None,
         vm_boundary: false,
         github_broker: false,
+        group: None,
     }
 }
 
@@ -27,6 +28,81 @@ async fn pair(
     pair_on(UdpSocket::bind("127.0.0.1:0").await.unwrap(), target, wrong_key).await
 }
 
+#[test]
+fn aliases_of_one_wireguard_key_share_one_mesh_peer() {
+    runtime().block_on(async {
+        let home = tempfile::tempdir().unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let settings = StaticConfig {
+            listen: socket.local_addr().unwrap(),
+            address: "10.77.0.1:4100".parse().unwrap(),
+        };
+        let key = base64::engine::general_purpose::STANDARD.encode([7; 32]);
+        let first =
+            peer(key.clone(), "127.0.0.1:4101".parse().unwrap(), "10.77.0.2:4100".parse().unwrap());
+        let second =
+            peer(key, "127.0.0.1:4102".parse().unwrap(), "10.77.0.2:4100".parse().unwrap());
+        let configured =
+            BTreeMap::from([("host".into(), first.clone()), ("alias".into(), second.clone())]);
+        let lock = KeyHolder::acquire(home.path()).unwrap();
+        let transport = Transport::from_socket(
+            &settings,
+            &configured,
+            home.path(),
+            "127.0.0.1:4103".parse().unwrap(),
+            socket,
+            lock,
+        )
+        .await
+        .expect("two names for the same authenticated host must start");
+        assert_eq!(transport.peers.len(), 1, "one cryptographic identity, one session");
+        assert_eq!(transport.peers[0].candidates.len(), 2, "both aliases' endpoint paths survive");
+        assert_eq!(
+            transport.route_for("host", first.wireguard.as_ref().unwrap()),
+            Some("10.77.0.2:4100".parse().unwrap())
+        );
+        assert_eq!(
+            transport.route_for("alias", second.wireguard.as_ref().unwrap()),
+            Some("10.77.0.2:4100".parse().unwrap())
+        );
+        transport.shutdown(tokio::time::Instant::now() + BOUND).await;
+    });
+}
+
+#[test]
+fn different_wireguard_keys_cannot_claim_one_overlay_address() {
+    runtime().block_on(async {
+        let home = tempfile::tempdir().unwrap();
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let settings = StaticConfig {
+            listen: socket.local_addr().unwrap(),
+            address: "10.77.0.1:4100".parse().unwrap(),
+        };
+        let configured = BTreeMap::from([7u8, 8].map(|id| {
+            (
+                format!("host-{id}"),
+                peer(
+                    base64::engine::general_purpose::STANDARD.encode([id; 32]),
+                    "127.0.0.1:4101".parse().unwrap(),
+                    "10.77.0.2:4100".parse().unwrap(),
+                ),
+            )
+        }));
+        let lock = KeyHolder::acquire(home.path()).unwrap();
+        let result = Transport::from_socket(
+            &settings,
+            &configured,
+            home.path(),
+            "127.0.0.1:4103".parse().unwrap(),
+            socket,
+            lock,
+        )
+        .await;
+        let error = result.err().expect("different identities must not share an overlay address");
+        assert!(error.to_string().contains("overlap"), "{error}");
+    });
+}
+
 /// A pair whose `a` side runs on `a_socket`.
 async fn pair_on(
     a_socket: UdpSocket,
@@ -34,8 +110,8 @@ async fn pair_on(
     wrong_key: bool,
 ) -> (Arc<Transport>, Arc<Transport>, Vec<tempfile::TempDir>) {
     let homes = vec![tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-    let a_key = crate::cli::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
-    let b_key = crate::cli::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
+    let a_key = crate::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
+    let b_key = crate::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
     let b_socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let a = StaticConfig {
         listen: a_socket.local_addr().unwrap(),
@@ -131,7 +207,7 @@ fn a_held_key_lock_steps_the_transport_down_without_binding() {
         });
         // A link that serves this node's own key (one key on the machine) holds its lock.
         let link_dir = tempfile::tempdir().unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(dir.path()).unwrap();
+        crate::mesh_node_key::load_or_create_at(dir.path()).unwrap();
         let node = std::fs::read(cmux_link::key_holder::KeyFile::Node.path_in(dir.path())).unwrap();
         std::fs::write(
             cmux_link::key_holder::KeyFile::Link.path_in(link_dir.path()),
@@ -153,6 +229,39 @@ fn a_held_key_lock_steps_the_transport_down_without_binding() {
             start().await.is_err(),
             "with the lock free, the transport goes on to the (occupied) bind"
         );
+    });
+}
+
+/// Review F1 at 9e91bcea: a configured link turns the transport off only when it serves this
+/// home's node key (the app recorded this home for it). A link that keeps its own key (no
+/// home recorded, as under launchd before the fix) leaves the transport on, so the machine
+/// is never left with neither on the node key.
+#[test]
+fn the_transport_steps_down_only_for_a_link_that_serves_the_node_key() {
+    runtime().block_on(async {
+        // Occupied: a transport that goes on fails at its bind.
+        let occupied = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config::default();
+        cfg.transport.wireguard = true;
+        cfg.transport.wireguard_static = Some(StaticConfig {
+            listen: occupied.local_addr().unwrap(),
+            address: "10.77.0.1:4100".parse().unwrap(),
+        });
+        let link_dir = tempfile::tempdir().unwrap();
+        std::fs::write(link_dir.path().join("config.json"), r#"{"install":"inst_a","port":0}"#)
+            .unwrap();
+        let start = || {
+            Transport::start_with_link(
+                &cfg,
+                dir.path(),
+                Some(link_dir.path()),
+                "127.0.0.1:1".parse().unwrap(),
+            )
+        };
+        assert!(start().await.is_err(), "a link keeping its own key turned the transport off");
+        crate::mesh_node_key::record_link_home(link_dir.path(), Some(dir.path())).unwrap();
+        assert!(start().await.unwrap().is_none(), "the link serving the node key holds it");
     });
 }
 
@@ -187,7 +296,7 @@ fn wrong_key_cannot_open_a_stream() {
 
 async fn websocket_server() -> (SocketAddr, String, JoinHandle<()>, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
-    let auth = crate::server::peer_auth::PeerAuth::create(dir.path()).unwrap();
+    let auth = crate::peer_auth::PeerAuth::create(dir.path()).unwrap();
     let peer_token = std::fs::read_to_string(auth.path()).unwrap();
     let mut config = Config::default();
     config.store.mode = StoreMode::Memory;
@@ -217,7 +326,7 @@ async fn connect_ws(
     let mut request = "ws://localhost:4100/".into_client_request()?;
     request.headers_mut().insert("authorization", format!("Bearer {token}").parse()?);
     if let Some(peer_token) = peer_token {
-        request.headers_mut().insert(crate::server::peer_auth::HEADER, peer_token.trim().parse()?);
+        request.headers_mut().insert(crate::peer_auth::HEADER, peer_token.trim().parse()?);
     }
     Ok(tokio_tungstenite::client_async_with_config(
         request,
@@ -332,9 +441,7 @@ where
 {
     let mut request = "ws://localhost:4100/".into_client_request().unwrap();
     request.headers_mut().insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
-    request
-        .headers_mut()
-        .insert(crate::server::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
+    request.headers_mut().insert(crate::peer_auth::HEADER, "benchmark-peer-token".parse().unwrap());
     let (mut ws, _) = tokio_tungstenite::client_async_with_config(
         request,
         stream,
@@ -370,7 +477,7 @@ fn loopback_throughput_and_shutdown() {
                         response: tokio_tungstenite::tungstenite::handshake::server::Response| {
                         let listener = request.headers().get("authorization").and_then(|v| v.to_str().ok())
                             .and_then(cmux_local_auth::bearer_token);
-                        let peer = request.headers().get(crate::server::peer_auth::HEADER).and_then(|v| v.to_str().ok());
+                        let peer = request.headers().get(crate::peer_auth::HEADER).and_then(|v| v.to_str().ok());
                         if cmux_local_auth::check_token(listener, TOKEN).is_ok()
                             && peer.is_some_and(|p| cmux_local_auth::tokens_match(p, "benchmark-peer-token")) {
                             Ok(response)
@@ -458,8 +565,8 @@ fn a_restart_runs_the_mesh_with_the_new_key_on_the_same_port() {
     runtime().block_on(async {
         let target = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let homes = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
-        let b_key = crate::cli::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
+        let b_key = crate::mesh_node_key::load_or_create_at(homes[1].path()).unwrap();
+        crate::mesh_node_key::load_or_create_at(homes[0].path()).unwrap();
         let fresh = Zeroizing::new([42u8; 32]);
         let fresh_public = base64::engine::general_purpose::STANDARD.encode(
             x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(*fresh)).to_bytes(),

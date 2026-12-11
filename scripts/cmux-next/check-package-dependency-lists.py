@@ -27,7 +27,10 @@ Also: every target declares the local targets it imports. A source file of targe
 still builds X (it is in T's closure through another target), but an incremental build does not know T
 uses X: when X's interface changed (Mutex.withLock gained call-site arguments, 2026-10-24),
 CmuxNextDaemonTests' RetryWakeFolderTests.swift was not recompiled and its object linked against the old
-symbol, on the fleet's Linux pool and on a warm macOS slot. The imports undeclared before this check landed
+symbol, on the fleet's Linux pool and on a warm macOS slot.
+And a target that imports another package's product (`import CmuxVisibleRowsTesting`) links it through
+its dependencies: a `.product(...)` entry of its own or of a local target it reaches. Without one the build
+fails at link time ("Undefined symbols", pr-pipeline-mac on feat-cmux-next after #46277). The imports undeclared before this check landed
 are listed in IMPORT_BASELINE (each one is debt: declare it, or stop importing it, and drop its line); a new
 one fails.
 
@@ -72,12 +75,10 @@ IMPORT_BASELINE = frozenset((
     "CmuxNextApp: CmuxNextFileGrid",
     "CmuxNextBridge: CmuxNextDesign", "CmuxNextBridge: CmuxNextWakeups",
     "CmuxNextControlTests: CmuxNextDesign",
-    "CmuxNextCookieImport: CmuxNextCompat",
-    "CmuxNextPaletteTests: CmuxNextActions", "CmuxNextPaletteTests: CmuxNextDesign",
-    "CmuxNextPhoneAccessTests: CmuxNextMobile",
+    "CmuxNextPaletteTests: CmuxNextDesign",
 ) + tuple(f"CmuxNextAppTests: {module}" for module in (
-    "CmuxNextAccounts", "CmuxNextAgentActivity", "CmuxNextAgentPane", "CmuxNextBookmarks", "CmuxNextBridge",
-    "CmuxNextBrowser", "CmuxNextCloud", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
+    "CmuxNextAccounts", "CmuxNextAgentActivity", "CmuxNextBookmarks",
+    "CmuxNextBrowser", "CmuxNextCodeRouter", "CmuxNextControl", "CmuxNextDesignTokens",
     "CmuxNextDevices", "CmuxNextErrorJournal", "CmuxNextHostPressure", "CmuxNextIcons",
     "CmuxNextPages", "CmuxNextPopups", "CmuxNextRemoteBrowser", "CmuxNextRemoteLocalhost", "CmuxNextRemoteView",
     "CmuxNextResources", "CmuxNextSettingsWindow",
@@ -438,28 +439,92 @@ def undeclared_imports(text: str, package_root: Path) -> list[str]:
     found = set()
     for name, (kind, declared, path) in targets.items():
         folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
+        undeclared = [module for module in targets if module != name and module not in declared]
         for source in sorted(folder.rglob("*.swift")):
+            raw = source.read_text(encoding="utf-8", errors="replace")
+            # The masker only turns characters into spaces, so a masked line can name an undeclared module only
+            # where the raw text already does: a file naming none of them needs no mask (most files; the mask
+            # of every file took the check past the pre-push gate's 120 s limit on a 2-core host).
+            if "import" not in raw or not any(module in raw for module in undeclared):
+                continue
             # Comments and string contents masked: a test's golden source that says `import X` imports nothing.
-            for line in mask_swift_source(source.read_text(encoding="utf-8", errors="replace")).split("\n"):
+            for line in mask_swift_source(raw).split("\n"):
                 match = IMPORT.match(line)
                 if match and match.group(5) in targets and match.group(5) != name and match.group(5) not in declared:
                     found.add(f"{name}: {match.group(5)}")
     return sorted(found)
 
 
-def missing_imports(text: str, package_root: Path) -> list[tuple[str, str]]:
-    """(target, module) for each undeclared import IMPORT_BASELINE does not hold: what --fix-imports declares."""
-    return [tuple(pair.split(": ", 1)) for pair in undeclared_imports(text, package_root) if pair not in IMPORT_BASELINE]
+PRODUCT = re.compile(r'\.product\(\s*name:\s*"([A-Za-z0-9_]+)",\s*package:\s*"([A-Za-z0-9_.-]+)"')
 
 
-def import_problems(text: str, package_root: Path) -> list[str]:
-    found = undeclared_imports(text, package_root)
+def unlinked_products(text: str, package_root: Path) -> list[tuple[str, str, str]]:
+    """(target, product, package) for each product of another package that a target's sources import while nothing
+    in its dependency closure (its own `.product(...)` entries and those of the local targets it reaches) declares
+    it. Unlike an undeclared local import, this one does not build: no target in the closure links the product, so
+    the test bundle fails at link time with "Undefined symbols" (2026-11-30, #46277: CmuxNextAgentPaneTests
+    imported CmuxVisibleRowsTesting; pr-pipeline-mac red on feat-cmux-next). Products are the ones some target of
+    this manifest declares; a module no target declares is a system or toolchain module and is not judged."""
+    code = without_comments(text)
+    targets = manifest_targets(text)
+    packages: dict[str, str] = {}
+    direct: dict[str, set[str]] = {}
+    for name, (kind, open_at, close_at) in target_spans(code).items():
+        span = argument(code, open_at, close_at, "dependencies")
+        pairs = PRODUCT.findall(code[span[0]:span[1]]) if span else []
+        direct[name] = {product for product, _ in pairs}
+        for product, package in pairs:
+            packages.setdefault(product, package)
+    def closure(name: str) -> set[str]:
+        seen, stack, linked = set(), [name], set()
+        while stack:
+            current = stack.pop()
+            if current in seen or current not in targets:
+                continue
+            seen.add(current)
+            linked |= direct.get(current, set())
+            stack.extend(targets[current][1])
+        return linked
+    found = set()
+    for name, (kind, declared, path) in targets.items():
+        folder = package_root / (path or (("Tests" if kind == "testTarget" else "Sources") + "/" + name))
+        candidates = [product for product in packages if product not in targets]
+        if not folder.is_dir() or not candidates:
+            continue
+        linked = None
+        for source in sorted(folder.rglob("*.swift")):
+            raw = source.read_text(encoding="utf-8", errors="replace")
+            if "import" not in raw or not any(product in raw for product in candidates):
+                continue
+            for line in mask_swift_source(raw).split("\n"):
+                match = IMPORT.match(line)
+                module = match.group(5) if match else None
+                if module in packages and module not in targets:
+                    linked = closure(name) if linked is None else linked
+                    if module not in linked:
+                        found.add((name, module, packages[module]))
+    return sorted(found)
+
+
+def missing_imports(text: str, package_root: Path, found: list[str] | None = None) -> list[tuple[str, str]]:
+    """(target, module) for each undeclared import IMPORT_BASELINE does not hold: what --fix-imports declares.
+    FOUND is `undeclared_imports(text, package_root)` when the caller has it: the scan reads every source."""
+    found = undeclared_imports(text, package_root) if found is None else found
+    return [tuple(pair.split(": ", 1)) for pair in found if pair not in IMPORT_BASELINE]
+
+
+def import_problems(text: str, package_root: Path, found: list[str] | None = None) -> list[str]:
+    found = undeclared_imports(text, package_root) if found is None else found
     problems = [f"{target}: imports {module} but does not declare it in its dependencies (an incremental build then "
                 f"keeps objects compiled against its old interface). Fix: add \"{module}\" to the dependencies of {target}, "
                 "or run scripts/cmux-next/check-package-dependency-lists.py --fix-imports"
-                for target, module in missing_imports(text, package_root)]
+                for target, module in missing_imports(text, package_root, found)]
     problems += [f"IMPORT_BASELINE lists {pair}, which is declared or gone now: drop its line"
                  for pair in sorted(IMPORT_BASELINE - set(found))]
+    problems += [f"{target}: imports {product} but nothing in its dependencies links it (the build fails with "
+                 f"\"Undefined symbols\"). Fix: add .product(name: \"{product}\", package: \"{package}\") to the "
+                 f"dependencies of {target}"
+                 for target, product, package in unlinked_products(text, package_root)]
     return problems
 
 
@@ -555,7 +620,9 @@ def main() -> int:
         problems, _ = check(fixed, False)
         text = fixed
     package_tree = (args.manifest.parent / "Sources").is_dir()  # a package tree, not a bare manifest (the tests' --fix runs)
-    missing = missing_imports(text, args.manifest.parent) if package_tree else []
+    # One scan of every source per manifest text: `missing` and the import problems both come from it.
+    found = undeclared_imports(text, args.manifest.parent) if package_tree else []
+    missing = missing_imports(text, args.manifest.parent, found)
     if args.fix_imports and missing:
         declared = text
         for target, module in missing:
@@ -568,9 +635,10 @@ def main() -> int:
         args.manifest.write_text(declared, encoding="utf-8")
         text = declared
         problems, _ = check(text, False)
-        missing = missing_imports(text, args.manifest.parent)
+        found = undeclared_imports(text, args.manifest.parent)
+        missing = missing_imports(text, args.manifest.parent, found)
     if package_tree:
-        problems += import_problems(text, args.manifest.parent)
+        problems += import_problems(text, args.manifest.parent, found)
     if args.json:
         print(json.dumps({"problems": problems, "missing": [{"target": t, "module": m} for t, m in missing]}))
     for problem in problems:

@@ -1,20 +1,27 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AskCode, AskExpand, AskTitle, AskWell } from "./permissions/AskCard";
+import { useAskExpand, useProposedFiles } from "./permissions/askState";
+import { ALLOW_KEY, ALWAYS_KEY, DENY_KEY, type CardKey } from "./permissions/cardKeys";
+import { KeyHint } from "../../ui/KeyHint";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../ui/Menu";
 import { ChevronDown } from "./conversation/icons";
 import { Markdown } from "./conversation/Markdown";
 import { toolIcon } from "./conversation/toolRowModel";
 import { useT } from "./i18n";
-import { Keycap } from "./Keycap";
 import type { AcpmuxPermission } from "./model";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
+import { knownRefusalText } from "./transportErrors";
 import "./permissions/externalAccess.css";
 import { takePermissionFocus } from "./permissions/focusRequest";
 import { compareHarnesses, harnessName, type PlanBuildElsewhere } from "./permissions/planBuild";
 import { ProposedEdits } from "./permissions/ProposedEdits";
+import { HoldRing } from "./permissions/HoldButton";
+import { holdButtonProps, holdTitle, useHoldToApprove, type HoldControl } from "./permissions/useHoldToApprove";
+import { holdApplies, holdSettings } from "./permissions/holdToApprove";
+import type { HoldScope } from "./permissions/holdToApprove.experiment";
 import {
   alwaysAllowScope,
-  commandPreview,
   optionButtonLabel,
   permissionAnswers,
   permissionCommand,
@@ -23,9 +30,13 @@ import {
   permissionOptionKind,
   permissionScopeText,
   permissionTitle,
+  unwrapShell,
   type PermissionKeyAction,
 } from "./permissions/prompt";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
+import { focusRoute } from "../../ui/focusRoute";
+import { cx } from "../../ui/cx";
+import { Surface } from "../../ui/surface/Surface";
 
 type PermissionOption = AcpmuxPermission["options"][number];
 
@@ -43,22 +54,27 @@ type PermissionCardFrameProps = {
 export const PermissionCardFrame = React.forwardRef<HTMLFieldSetElement, PermissionCardFrameProps>(
   function PermissionCardFrame({ title, ariaLabel, leading, children, className, focusable }, ref) {
     const titleId = React.useId();
+    // The ask role's shell (ui/surface): the content material, the card corner, the hairline, the
+    // type and the padding are the role's, the same as every other card in the transcript. The
+    // `acpmux-permission-card` class is a hook for styles.css and the tests, with no shell rules.
     return (
-      <fieldset
+      <Surface
+        as="fieldset"
+        // oxlint-disable-next-line jsx-a11y/aria-role -- the Surface role, not an ARIA role
+        role="ask"
         ref={ref}
-        className={`acpmux-permission-card${className ? ` ${className}` : ""}`}
+        className={cx("acpmux-permission-card", className)}
         aria-labelledby={title ? titleId : undefined}
         aria-label={!title ? ariaLabel : undefined}
         tabIndex={focusable ? -1 : undefined}
       >
         {title && (
-          <div className="acpmux-permission-card-heading">
-            {leading && <span className="acpmux-permission-card-leading">{leading}</span>}
-            <strong id={titleId}>{title}</strong>
-          </div>
+          <Surface.Header icon={leading} titleId={titleId} className="acpmux-permission-card-heading">
+            {title}
+          </Surface.Header>
         )}
         {children}
-      </fieldset>
+      </Surface>
     );
   },
 );
@@ -66,73 +82,68 @@ export const PermissionCardFrame = React.forwardRef<HTMLFieldSetElement, Permiss
 /// How many asks' answers a card remembers: far more than a card shows before the snapshot moves on.
 const KEPT_ANSWERS = 32;
 
-/** A button's shortcut as a light hint after its label: the modifiers fainter than the key, so the
- * eye finds 1, 2, 3 as in Claude Code's and Codex's numbered prompts. Decoration only: the button
- * carries the key in `aria-keyshortcuts`. */
-function KeyHint({ shortcut }: { shortcut: string }) {
-  const key = Array.from(shortcut).at(-1) ?? "";
-  const modifiers = shortcut.slice(0, shortcut.length - key.length);
-  return (
-    <kbd className="acpmux-permission-action-shortcut" aria-hidden="true">
-      {modifiers && <span className="acpmux-permission-action-modifiers">{modifiers}</span>}
-      {key}
-    </kbd>
-  );
-}
-
-/// A key the card itself answers (Esc, ⌘↩), drawn as a keycap in its button: `keys` as shown,
-/// `aria` in `aria-keyshortcuts` form. `letter` is the answer's letter (y, a, n), drawn first.
-export type CardKey = { letter?: string; keys: string[]; aria: string };
-
 /** Shared action button so grouped and legacy cards present the same localized label and key hint.
  * Only the short label and the key: what an answer covers is the card's one scope line, never the
  * button's (Leo 2026-10-25: "the allow button ... it shouldn't be encompassing so much"). With
  * `cardKey` the button shows that key as a keycap, as Claude desktop's "Deny Esc" and "Allow ⌘↩",
- * and still answers `shortcut`, which it lists after the card key. */
+ * and still answers `shortcut`, which it lists after the card key (Unified C2: no letter keys). */
 export function PermissionActionButton({
   label,
   shortcut,
   cardKey,
+  kind,
+  hold,
+  holdDescription,
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
   shortcut?: string;
   cardKey?: CardKey;
+  /// On the ask card's actions row: the one primary, or a quiet secondary (ui/Button's solid and subtle).
+  /// Without it (the Home inbox's own answer buttons) the button keeps its caller's class styling.
+  kind?: "primary" | "secondary";
+  /// Hold to approve (permissions/HoldButton.tsx): the button answers after a held press, with a
+  /// ring at its leading edge; its click answers nothing. Absent, the button is today's.
+  hold?: HoldControl;
+  /// The hold's "Hold to allow", its tooltip and accessible description.
+  holdDescription?: string;
 }) {
   const { className, ...buttonProps } = props;
-  return (
-    <button
-      {...buttonProps}
-      className={className}
-      type="button"
-      aria-label={label}
-      aria-keyshortcuts={[cardKey?.aria, shortcut].filter(Boolean).join(" ") || undefined}
-    >
+  const content = (
+    <>
+      {hold && <HoldRing hold={hold} />}
       <span className="acpmux-permission-action-label">{label}</span>
-      {cardKey ? (
-        <span className="acpmux-permission-keys">
-          {cardKey.letter && <Keycap>{cardKey.letter.toUpperCase()}</Keycap>}
-          {cardKey.letter && (cardKey.keys.length > 0 || shortcut) && (
-            <span className="acpmux-permission-keys-or" aria-hidden="true">
-              /
-            </span>
-          )}
-          {cardKey.keys.length > 0
-            ? cardKey.keys.map((key) => <Keycap key={key}>{key}</Keycap>)
-            : shortcut && <KeyHint shortcut={shortcut} />}
-        </span>
-      ) : (
-        shortcut && <KeyHint shortcut={shortcut} />
-      )}
+      {cardKey
+        ? cardKey.keys.length > 0 && (
+            <Surface.Keys className="acpmux-permission-keys">
+              <KeyHint keys={cardKey.keys.join("")} aria-hidden="true" />
+            </Surface.Keys>
+          )
+        : shortcut && <KeyHint keys={shortcut} aria-hidden="true" />}
+    </>
+  );
+  const common = {
+    ...(hold ? holdButtonProps(hold, holdDescription ?? "") : {}),
+    title: hold ? holdTitle(buttonProps.title, holdDescription ?? "") : buttonProps.title,
+    "aria-label": label,
+    "aria-keyshortcuts": [cardKey?.aria, shortcut].filter(Boolean).join(" ") || undefined,
+  };
+  if (kind)
+    return (
+      <Surface.Action {...buttonProps} {...common} kind={kind} className={className}>
+        {content}
+      </Surface.Action>
+    );
+  return (
+    // The Home inbox's answer buttons keep their own row styling until that surface migrates.
+    <button {...buttonProps} {...common} className={className} type="button">
+      {content}
     </button>
   );
 }
 
-// One keycap per key, as Claude desktop draws "Esc" and "⌘ ↩", after the answer's letter
-// (permissions/prompt.ts PERMISSION_LETTERS): "Y / ⌘ ↩", "A / ⌥⌘2", "N / Esc".
-const DENY_KEY: CardKey = { letter: "n", keys: ["Esc"], aria: "n Escape" };
-const ALLOW_KEY: CardKey = { letter: "y", keys: ["⌘", "↩"], aria: "y Meta+Enter" };
-const ALWAYS_KEY: CardKey = { letter: "a", keys: [], aria: "a" };
+/// Where Approve plan builds: here (the ask's own allow) or one of the plan's other builds.
+export type PlanTarget = "here" | PlanBuildElsewhere;
 
 /// Approve plan joined to its build menu, one split button: the primary half approves here with its
 /// ⌘↩ as before; the chevron half opens a menu of where else the plan can be built: Build here (the same
@@ -143,10 +154,17 @@ export function PlanBuildSplit({
   cardKey,
   onHere,
   onBuild,
+  holdFocus,
+  onPick,
   children,
 }: {
   harness?: string;
   cardKey?: CardKey;
+  /// Under hold to approve, no item answers itself: each picks where the held Approve plan builds
+  /// (`onPick`) and the menu closes onto Approve plan, where a held Return or press approves
+  /// (HoldButton.tsx).
+  holdFocus?: React.RefObject<HTMLButtonElement | null>;
+  onPick?(target: PlanTarget): void;
   onHere(): void;
   onBuild(target: PlanBuildElsewhere): void;
   /// The Approve plan button.
@@ -159,6 +177,8 @@ export function PlanBuildSplit({
       {children}
       <Menu>
         <MenuButton
+          variant="solid"
+          size="md"
           className="acpmux-permission-primary acpmux-plan-build-chevron"
           label={t("permission.plan.buildMenu")}
           title={t("permission.plan.buildMenu")}
@@ -170,14 +190,19 @@ export function PlanBuildSplit({
           label={t("permission.plan.buildMenu")}
           align="end"
           className="acpmux-quick-menu acpmux-plan-build-menu"
+          finalFocus={holdFocus}
         >
-          <MenuItem data-value="here" shortcut={cardKey ? cardKey.keys.join("") : undefined} onSelect={onHere}>
+          <MenuItem
+            data-value="here"
+            shortcut={cardKey ? cardKey.keys.join("") : undefined}
+            onSelect={holdFocus ? () => onPick?.("here") : onHere}
+          >
             {t("permission.plan.buildHere")}
           </MenuItem>
-          <MenuItem data-value="worktree" onSelect={() => onBuild("worktree")}>
+          <MenuItem data-value="worktree" onSelect={() => (holdFocus ? onPick?.("worktree") : onBuild("worktree"))}>
             {t("permission.plan.buildWorktree")}
           </MenuItem>
-          <MenuItem data-value="compare" onSelect={() => onBuild("compare")}>
+          <MenuItem data-value="compare" onSelect={() => (holdFocus ? onPick?.("compare") : onBuild("compare"))}>
             <span className="acpmux-plan-build-item">
               <span>{t("permission.plan.buildCompare")}</span>
               <span className="acpmux-plan-build-detail">
@@ -194,15 +219,16 @@ export function PlanBuildSplit({
 /// A permission ask as Claude desktop draws its "Allow Claude to use …?" card (Leo, 2026-11-05: "The
 /// whole, like, allow whatever to use, allow for this session, or deny. And then it shows the
 /// hotkeys."): a glass card whose head, a shade lighter than the rest, holds what the call does, with
-/// the tool's glyph, and a muted reason under it; then the details, the command clamped to its first line ("Show full
-/// command" opens all of it) and what an answer covers (the folder or app, the Always allow rule) as
-/// one muted line, cut with an ellipsis and whole on hover; then the answers, short buttons sized to
-/// their labels: any other option the agent offered and Deny with its Esc keycap at the leading
-/// edge, Always allow and the filled Allow once with its ⌘ ↩ keycaps at the trailing edge, each shown only when the
-/// agent offered that kind (permissions/prompt.ts). Deny opens a field for what the agent should do instead, sent with the
-/// deny through `onDenyWithFeedback`. Keys y, a and n (drawn on the answers), 1, 2 and 3, Return and ⌘↩
-/// (Allow once) and Esc (Deny, or close the field) answer while this card is the prompt and nothing
-/// else has the keyboard; an empty composer gives it the letters, Return and Esc. In a chat
+/// the tool's glyph, and a muted reason under it; then the command or the edit's diff whole, in one well
+/// that scrolls with a live fade (Unified C2, permissions/AskCard.tsx; an edit of one file names it once,
+/// in the header, with its line counts). What an answer covers (the folder or app, the Always allow rule) is
+/// the title's and the answers' hover and accessible description, never a line of its own. Then the answers,
+/// short buttons sized to their labels: any other option the agent offered and Deny with its Esc keycap at the
+/// leading edge, Always allow and the filled Allow with its ⌘ ↩ keycaps at the trailing edge, each shown only
+/// when the agent offered that kind (permissions/prompt.ts). Deny opens a field for what the agent should do
+/// instead, sent with the deny through `onDenyWithFeedback`. Keys 1, 2 and 3, Return and ⌘↩ (Allow) and Esc
+/// (Deny, or close the field) answer while this card is the prompt and nothing else has the keyboard; an empty
+/// composer gives it Return, ⌘↩ and Esc. No letter answers (Lucas, 2026-11-29). In a chat
 /// running its highest mode (`fullAccessMode`), an ask still here is one the mode does not answer
 /// (acpmux hub/permissions.rs `full_access_allow`: an ask Claude Code marks as needing the person,
 /// one with no one-time allow), and one line under the title says so: Allow once lets it through
@@ -224,6 +250,8 @@ export function PermissionCard({
   fullAccessMode,
   onDraft,
   onBuildPlan,
+  onApproveEditedPlan,
+  hold: holdOverride,
 }: {
   permission: AcpmuxPermission;
   /// Sends the answer. A promise that rejects means acpmux refused it (already answered elsewhere,
@@ -251,11 +279,18 @@ export function PermissionCard({
   /// A plan approval's other builds (`_acpmux/plan/build`): in a new worktree, or on two harnesses
   /// to compare. With it, Approve plan is a split button whose menu offers them; acpmux answers the
   /// ask itself, and a promise that rejects is a refusal the card shows, as for `onAnswer`.
-  onBuildPlan?(target: PlanBuildElsewhere): Promise<unknown>;
+  onBuildPlan?(target: PlanBuildElsewhere, plan?: string): Promise<unknown>;
+  /// Approves the plan as the person edited it on the card (Leo's gap doc item 6: "an edit step
+  /// before Approve"). With it, the card offers Edit plan; an Approve after an edit sends the edit
+  /// here instead of the plain allow, and a build elsewhere starts from it.
+  onApproveEditedPlan?(plan: string): Promise<unknown>;
+  /// Hold to approve's scope and hold time, in place of the experiments' (holdToApprove.experiment.ts);
+  /// `reduced` draws the stepped ring. The pane passes none; the gallery and tests do.
+  hold?: { scope: HoldScope; durationMs: number; reduced?: boolean };
 }) {
   const t = useT();
   const command = permissionCommand(permission);
-  const preview = useMemo(() => commandPreview(command), [command]);
+  const files = useProposedFiles(permission.permissionId, permission.diffs);
   const external = permission.externalAccess;
   const [settingsError, setSettingsError] = useState<{ id: string; message: string }>();
   const title = external ? t("permission.external.title", { target: external.target }) : permissionTitle(permission, t);
@@ -268,8 +303,6 @@ export function PermissionCard({
   } = useMemo(() => permissionAnswers(permission.options), [permission.options]);
   const alwaysScope = allowAlways && alwaysAllowScope(permission, allowAlways);
   const scopeText = external ? undefined : permissionScopeText(permission, t);
-  /// The one scope line: the target the ask covers, then the Always allow rule.
-  const scopeLine = [scopeText, alwaysScope].filter(Boolean).join(" · ") || undefined;
   const targetId = React.useId();
   const ruleId = React.useId();
   const otherId = React.useId();
@@ -277,7 +310,7 @@ export function PermissionCard({
     allowAlways &&
     (permissionOptionKind(allowAlways) === "allow_chat" ? t("permission.allowChat") : t("permission.alwaysAllow"));
   const otherLabels = useMemo(() => {
-    const taken = new Set<string>([t("permission.allowOnce"), t("permission.deny")]);
+    const taken = new Set<string>([t("permission.allow"), t("permission.deny")]);
     if (allowAlwaysLabel) taken.add(allowAlwaysLabel);
     return others.map((option) => {
       const label = optionButtonLabel(option, t, taken);
@@ -293,24 +326,13 @@ export function PermissionCard({
     : claude
       ? t("permission.claude.feedbackPlaceholder")
       : t("permission.feedbackPlaceholder");
-  /// The ask whose full command is open: a new ask opens collapsed.
-  const [expanded, setExpanded] = useState<string>();
-  const showFull = expanded === permission.permissionId;
-  const fullId = React.useId();
-  // A one-line command longer than the two lines the preview holds is cut off: measured, so "Show
-  // full command" is offered whenever the preview does not show all of it.
-  const previewRef = useRef<HTMLElement>(null);
-  const [clamped, setClamped] = useState(false);
-  useLayoutEffect(() => {
-    const element = previewRef.current;
-    if (!element) return;
-    const measure = () => setClamped(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [preview.line, showFull]);
+  // What the ask runs or edits sits in one well that scrolls at once (Unified C2, permissions/AskCard.tsx);
+  // Expand gives it 300 px, in one frame, so the stack's room changes once (cmuxterm-hq
+  // docs/design/transcript-motion-model.md rule 7). A new ask opens collapsed.
+  const well = useAskExpand(permission.permissionId);
+  const [codeOverflow, setCodeOverflow] = useState(false);
+  const [diffOverflow, setDiffOverflow] = useState(false);
+  const wellId = React.useId();
   /// The field's text while it is open, for the ask it opened on; `sending` while its deny goes.
   const [draft, setDraft] = useState<{ permissionId: string; text: string; sending?: boolean }>();
   const writing = draft?.permissionId === permission.permissionId ? draft : undefined;
@@ -356,9 +378,18 @@ export function PermissionCard({
   /// The ask shown now, read when an answer settles: only its own outcome changes what the card shows.
   const shown = useRef(permission.permissionId);
   shown.current = permission.permissionId;
+  /// The plan as the person is editing it, for the ask it was opened on (Edit plan).
+  const [planEdit, setPlanEdit] = useState<{ permissionId: string; text: string }>();
+  const editingPlan = Boolean(plan && onApproveEditedPlan && planEdit?.permissionId === permission.permissionId);
+  /// The edit Approve sends: only a changed, non-empty one; else the plan goes as the agent wrote it.
+  const editedText = (() => {
+    if (!editingPlan || !planEdit) return undefined;
+    const text = planEdit.text.trim();
+    return text && text !== plan ? text : undefined;
+  })();
   /// The ask whose last answer acpmux refused: the card says so until the next answer.
   const [refused, setRefused] = useState<string>();
-  /// Why acpmux refused a plan build (its error's message), shown with the refusal.
+  /// A refused plan build's line, in plain words, shown in place of the answer's refusal.
   const [refusedWhy, setRefusedWhy] = useState<string>();
   type Sent = { permissionId: string; attempt: number };
   /// Starts one answer for the ask shown now; undefined while one is out or taken for it.
@@ -404,7 +435,11 @@ export function PermissionCard({
     if (!sent) return;
     let reply: unknown;
     try {
-      reply = onAnswer(option.id);
+      // Approve plan after an edit: the edited plan goes with the approval.
+      reply =
+        option === allowOnce && editedText !== undefined && onApproveEditedPlan
+          ? onApproveEditedPlan(editedText)
+          : onAnswer(option.id);
     } catch (error) {
       reply = Promise.reject(error);
     }
@@ -416,6 +451,38 @@ export function PermissionCard({
     );
   };
   const answerByKey = answer;
+  // Hold to approve (permissions/HoldButton.tsx, off unless its experiment is on): an allow of an
+  // ask the scope covers answers after a held press or key, never a click. Deny and the other
+  // answers never hold. The settings are read once per card, as the experiments' other readers do.
+  const [experimentHold] = useState(holdSettings);
+  const holdConfig = holdOverride ?? experimentHold;
+  const holds = permission.pending && holdApplies(holdConfig.scope, [{ kind: permission.kind, command }]);
+  const holdDescription = t("permission.holdToAllow");
+  // Under hold, a plan's build menu answers nothing: it picks where the held Approve plan builds,
+  // for this ask only (a new ask starts at here).
+  const [picked, setPicked] = useState<{ permissionId: string; target: PlanTarget }>();
+  const planTarget: PlanTarget =
+    plan && onBuildPlan && picked?.permissionId === permission.permissionId ? picked.target : "here";
+  // Each hold is bound to the ask, the answer and the plan target it was pressed on: a press on one
+  // ask never approves the ask that replaces it, nor builds where it was not pressed to (HoldButton.tsx
+  // `identity`).
+  const holdOnce = useHoldToApprove({
+    enabled: holds && !!allowOnce && !writing,
+    identity: `${permission.permissionId}\u0000${allowOnce?.id ?? ""}\u0000${planTarget}`,
+    durationMs: holdConfig.durationMs,
+    reducedOverride: holdOverride?.reduced,
+    onComplete: () => {
+      if (planTarget !== "here") build(planTarget);
+      else if (allowOnce) answer(allowOnce);
+    },
+  });
+  const holdAlways = useHoldToApprove({
+    enabled: holds && !!allowAlways && !alwaysAtSource && !writing,
+    identity: `${permission.permissionId}\u0000${allowAlways?.id ?? ""}`,
+    durationMs: holdConfig.durationMs,
+    reducedOverride: holdOverride?.reduced,
+    onComplete: () => allowAlways && answer(allowAlways),
+  });
   /// Builds the plan elsewhere: one answer for the ask, like a button's, which acpmux gives itself.
   const build = (target: PlanBuildElsewhere) => {
     if (!onBuildPlan) return;
@@ -423,7 +490,7 @@ export function PermissionCard({
     if (!sent) return;
     let reply: unknown;
     try {
-      reply = onBuildPlan(target);
+      reply = onBuildPlan(target, editedText);
     } catch (error) {
       reply = Promise.reject(error);
     }
@@ -432,8 +499,13 @@ export function PermissionCard({
     // says why: no build card exists to say it.
     Promise.resolve(reply).then(
       () => taken(sent),
-      (failure: unknown) =>
-        refuse(sent, failure instanceof Error ? failure.message : typeof failure === "string" ? failure : undefined),
+      (failure: unknown) => {
+        // In plain words, with the pane's reason when it words one; acpmux's text goes to the log.
+        const known = knownRefusalText(failure);
+        if (!known) console.warn("agent pane: the plan was not built", failure);
+        // retry-prompt-ok: building the plan again is an answer to the agent (a paid model turn).
+        refuse(sent, known ? t("permission.plan.buildRefused", { error: known }) : t("permission.plan.buildFailed"));
+      },
     );
   };
   /// Deny: the field for what to do instead when the pane can send it, else the deny itself.
@@ -445,9 +517,10 @@ export function PermissionCard({
     else answer(denyOption);
   };
   /// The keys' and the shortcuts' actions, read at the time of the key.
-  const act = useRef<(action: PermissionKeyAction) => boolean>(() => false);
+  /// `event` is the key that asked, absent for an app shortcut's page event.
+  const act = useRef<(action: PermissionKeyAction, event?: KeyboardEvent) => boolean>(() => false);
   useLayoutEffect(() => {
-    act.current = (action) => {
+    act.current = (action, event) => {
       if (action === "closeFeedback") {
         if (!writing || writing.sending) return false;
         closeFeedback();
@@ -461,6 +534,14 @@ export function PermissionCard({
       }
       const option = action === "allow_once" ? allowOnce : alwaysAtSource ? undefined : allowAlways;
       if (!option) return false;
+      const hold = action === "allow_once" ? holdOnce : holdAlways;
+      if (hold) {
+        // A held key fills the ring until it goes up; an app shortcut cannot be held, so it puts the
+        // keyboard on the button, where Return or Space held answers.
+        if (event) hold.holdKey(event);
+        else focusRoute(hold.ref.current, "person", "an app allow shortcut under hold to approve");
+        return true;
+      }
       answerByKey(option);
       return true;
     };
@@ -476,7 +557,7 @@ export function PermissionCard({
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
       const action = permissionKeyAction(event, group.current, fieldOpen);
-      if (!action || !act.current(action)) return;
+      if (!action || !act.current(action, event)) return;
       event.preventDefault();
       event.stopPropagation();
     };
@@ -489,10 +570,10 @@ export function PermissionCard({
     if (!active) return;
     const focus = () => {
       takePermissionFocus();
-      group.current?.focus();
+      focusRoute(group.current, "system", "a permission request");
     };
     // Asked just before this card mounted: the chat opened first.
-    if (takePermissionFocus()) group.current?.focus();
+    if (takePermissionFocus()) focusRoute(group.current, "system", "a permission request");
     window.addEventListener("cmux-acpmux-permissionFocus", focus);
     return () => window.removeEventListener("cmux-acpmux-permissionFocus", focus);
   }, [active]);
@@ -540,79 +621,122 @@ export function PermissionCard({
     if (onCard) field.current?.focus();
   };
 
-  const commandBlock = command && (
-    <div className="acpmux-permission-command" data-expanded={showFull || undefined}>
-      {showFull ? (
-        <pre id={fullId} className="acpmux-permission-command-full">
-          <code>{command}</code>
-        </pre>
-      ) : (
-        <div className="acpmux-permission-command-preview">
-          <code ref={previewRef}>{preview.line}</code>
-        </div>
-      )}
-      {(preview.more || clamped || showFull) && (
-        <button
-          type="button"
-          className="acpmux-permission-command-toggle"
-          aria-expanded={showFull}
-          aria-controls={showFull ? fullId : undefined}
-          onClick={() => setExpanded(showFull ? undefined : permission.permissionId)}
-        >
-          {showFull ? t("permission.hideFullCommand") : t("permission.showFullCommand")}
-        </button>
-      )}
-    </div>
+  // An edit of one file names it once, in the header, with its line counts (Unified C2).
+  const file = files.length === 1 ? files[0] : undefined;
+  const fileTitle = Boolean(file && !external && !permission.description?.trim());
+  const commandWell = command && (
+    <AskWell kind="code" expanded={well.expanded} onOverflow={setCodeOverflow} id={`${wellId}-code`}>
+      <AskCode>{unwrapShell(command).trim()}</AskCode>
+    </AskWell>
   );
-  const scopeBlock = !writing && scopeLine && (
-    <p className="acpmux-permission-scope" data-scope-kind={permission.scope?.kind} title={scopeLine}>
-      {scopeText && <span id={targetId}>{scopeText}</span>}
-      {scopeText && alwaysScope && " · "}
-      {alwaysScope && <span id={ruleId}>{alwaysScope}</span>}
-    </p>
+  const diffWell = files.length > 0 && (
+    <AskWell kind="diff" expanded={well.expanded} onOverflow={setDiffOverflow} id={`${wellId}-diff`}>
+      <ProposedEdits files={files} headless={fileTitle} />
+    </AskWell>
+  );
+  // The folder line is gone: what the ask covers is the title's hover and the answers' description.
+  const scopeNotes = (scopeText || alwaysScope) && (
+    <>
+      {scopeText && (
+        <span id={targetId} className="acpmux-permission-sr-only" data-scope-kind={permission.scope?.kind}>
+          {scopeText}
+        </span>
+      )}
+      {alwaysScope && (
+        <span id={ruleId} className="acpmux-permission-sr-only">
+          {alwaysScope}
+        </span>
+      )}
+    </>
   );
 
   return (
-    <PermissionCardFrame ref={group} className="acpmux-permission-ask ui-glass" ariaLabel={title} focusable>
-      <div className="acpmux-permission-request" data-harness={harness || undefined}>
-        <div className="acpmux-permission-request-head">
-          <span className="acpmux-permission-request-icon" aria-hidden="true">
-            {toolIcon(permission.kind ?? (command ? "execute" : undefined))}
-          </span>
-          <div className="acpmux-permission-request-label" data-external-access={external ? "" : undefined}>
-            {title}
-          </div>
-        </div>
-        {waiting > 0 && <p className="acpmux-permission-waiting">{t("permission.moreWaiting", { n: waiting })}</p>}
-        {detail && <p className="acpmux-permission-request-description">{detail}</p>}
-        {fullAccessMode && permission.pending && (
-          <p className="acpmux-permission-one-time">
-            {t(allowOnce ? "permission.fullAccessStillAsks" : "permission.fullAccessStillAsksNoOnce", {
-              mode: fullAccessMode,
-            })}
-          </p>
+    <PermissionCardFrame ref={group} className="acpmux-permission-ask" ariaLabel={title} focusable>
+      <Surface.Header
+        icon={toolIcon(permission.kind ?? (command ? "execute" : files.length ? "edit" : undefined))}
+        className="acpmux-permission-request-head"
+        titleClassName="acpmux-permission-request-label acpmux-ask-title"
+        titleProps={{ "data-external-access": external ? "" : undefined }}
+        trailing={
+          (command || files.length > 0) && (
+            <AskExpand
+              expanded={well.expanded}
+              overflow={codeOverflow || diffOverflow}
+              controls={[command && `${wellId}-code`, files.length && `${wellId}-diff`].filter(Boolean).join(" ")}
+              onToggle={well.toggle}
+            />
+          )
+        }
+      >
+        {fileTitle && file ? (
+          <AskTitle
+            text={t("permission.verb.edit")}
+            code={file.path.split("/").pop() || file.path}
+            full={file.path}
+            added={file.additions}
+            removed={file.deletions}
+          />
+        ) : (
+          <AskTitle text={title} full={permission.scope?.value} added={file?.additions} removed={file?.deletions} />
         )}
-        {plan && (
-          // Fences as plain code, scrolled inside the card when long.
-          <div className="acpmux-permission-plan selectable" role="document" aria-label={t("permission.plan.label")}>
-            <Markdown plainCode>{plan}</Markdown>
-          </div>
-        )}
-      </div>
-      {(commandBlock || scopeBlock) && (
-        <div className="acpmux-permission-details">
-          {commandBlock}
-          {scopeBlock}
-        </div>
+      </Surface.Header>
+      {/* Rendered only with content: an empty slot would still add the role's gap. */}
+      {(waiting > 0 || detail || (fullAccessMode && permission.pending) || plan || editedText !== undefined) && (
+        <Surface.Body className="acpmux-permission-request" data-harness={harness || undefined}>
+          {waiting > 0 && <p className="acpmux-permission-waiting">{t("permission.moreWaiting", { n: waiting })}</p>}
+          {detail && <p className="acpmux-permission-request-description">{detail}</p>}
+          {fullAccessMode && permission.pending && (
+            <p className="acpmux-permission-one-time">
+              {t(allowOnce ? "permission.fullAccessStillAsks" : "permission.fullAccessStillAsksNoOnce", {
+                mode: fullAccessMode,
+              })}
+            </p>
+          )}
+          {plan &&
+            (editingPlan && planEdit ? (
+              // The plan as text the person edits; Approve plan sends it to the agent.
+              <textarea
+                className="acpmux-permission-plan acpmux-permission-plan-editor"
+                aria-label={t("permission.plan.editLabel")}
+                value={planEdit.text}
+                rows={Math.min(16, Math.max(4, planEdit.text.split("\n").length + 1))}
+                spellCheck
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- the editor opens on the person's own click on Edit plan.
+                autoFocus
+                onChange={(event) => setPlanEdit({ permissionId: permission.permissionId, text: event.target.value })}
+                onKeyDown={(event) => {
+                  // Typing stays in the field; Escape closes the edit without sending it.
+                  event.stopPropagation();
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    setPlanEdit(undefined);
+                  }
+                }}
+              />
+            ) : (
+              // Fences as plain code, scrolled inside the card when long.
+              <Surface.Inset
+                scroll
+                className="acpmux-permission-plan selectable"
+                role="document"
+                aria-label={t("permission.plan.label")}
+              >
+                <Markdown plainCode>{plan}</Markdown>
+              </Surface.Inset>
+            ))}
+          {editedText !== undefined && <p className="acpmux-permission-plan-edited">{t("permission.plan.edited")}</p>}
+        </Surface.Body>
       )}
-      <ProposedEdits permissionId={permission.permissionId} diffs={permission.diffs} />
+      {commandWell}
+      {diffWell}
+      {scopeNotes}
       {!writing && refused === permission.permissionId && (
         <p className="acpmux-permission-refused" role="alert">
-          {refusedWhy ? t("permission.plan.buildRefused", { error: refusedWhy }) : t("permission.error.refused")}
+          {refusedWhy ?? t("permission.error.refused")}
         </p>
       )}
       {!writing && (
-        <div className="acpmux-permission-buttons">
+        <Surface.Actions className="acpmux-permission-buttons">
           {others.map((option, index) => {
             const label = otherLabels[index]!;
             const full = [option.name.trim(), option.description?.trim()].filter(Boolean).join(" · ");
@@ -624,6 +748,7 @@ export function PermissionCard({
                   label={label}
                   title={more}
                   aria-describedby={more ? fullId : undefined}
+                  kind="secondary"
                   className="acpmux-permission-other"
                   onClick={() => answer(option)}
                 />
@@ -635,6 +760,16 @@ export function PermissionCard({
               </React.Fragment>
             );
           })}
+          {plan && onApproveEditedPlan && permission.pending && (
+            <PermissionActionButton
+              label={editingPlan ? t("permission.plan.discardEdit") : t("permission.plan.edit")}
+              className="acpmux-permission-other acpmux-permission-plan-edit"
+              data-plan-editing={editingPlan ? "" : undefined}
+              onClick={() =>
+                setPlanEdit(editingPlan ? undefined : { permissionId: permission.permissionId, text: plan })
+              }
+            />
+          )}
           {denyOption && (
             <PermissionActionButton
               label={
@@ -643,6 +778,7 @@ export function PermissionCard({
               shortcut={shortcuts ? denyShortcut : undefined}
               cardKey={shortcuts ? DENY_KEY : undefined}
               aria-describedby={scopeText ? targetId : undefined}
+              kind="secondary"
               className="acpmux-permission-deny"
               data-feedback-opener=""
               onClick={() => deny()}
@@ -650,20 +786,18 @@ export function PermissionCard({
           )}
           {external && (
             <PermissionActionButton
+              kind="secondary"
               label={t("permission.external.openSettings")}
               onClick={() => {
                 const id = permission.permissionId;
                 setSettingsError(undefined);
                 void postNative("externalAccess.openSettings", { kind: external.kind }).catch((error: unknown) => {
+                  const remote = error instanceof NativeError && error.code === "remote.unsupported";
+                  if (!remote) console.warn("agent pane: Open Settings failed", error);
                   if (shown.current === id)
                     setSettingsError({
                       id,
-                      message:
-                        error instanceof NativeError && error.code === "remote.unsupported"
-                          ? t("permission.external.remote")
-                          : error instanceof Error
-                            ? error.message
-                            : t("error.nativeUnavailable"),
+                      message: remote ? t("permission.external.remote") : t("permission.external.settingsFailed"),
                     });
                 });
               }}
@@ -671,7 +805,7 @@ export function PermissionCard({
           )}
           {(allowAlways || allowOnce) && (
             // The allows keep the trailing edge together, so a narrow card wraps them as a pair.
-            <span className="acpmux-permission-allows">
+            <Surface.Trailing className="acpmux-permission-allows">
               {allowAlways && allowAlwaysLabel && (
                 <PermissionActionButton
                   label={allowAlwaysLabel}
@@ -681,26 +815,43 @@ export function PermissionCard({
                   aria-describedby={
                     [scopeText && targetId, alwaysScope && ruleId].filter(Boolean).join(" ") || undefined
                   }
+                  kind="secondary"
                   disabled={alwaysAtSource}
                   onClick={() => answer(allowAlways)}
+                  hold={holdAlways}
+                  holdDescription={holdDescription}
                 />
               )}
               {allowOnce &&
                 (() => {
                   const approve = (
                     <PermissionActionButton
-                      label={plan ? t("permission.plan.approve") : t("permission.allowOnce")}
+                      label={
+                        planTarget === "worktree"
+                          ? t("permission.plan.buildWorktree")
+                          : planTarget === "compare"
+                            ? t("permission.plan.buildCompare")
+                            : plan
+                              ? t("permission.plan.approve")
+                              : t("permission.allow")
+                      }
+                      data-plan-target={holdOnce && plan ? planTarget : undefined}
                       aria-describedby={scopeText ? targetId : undefined}
                       shortcut={shortcuts ? allowOnceShortcut : undefined}
                       cardKey={shortcuts ? ALLOW_KEY : undefined}
+                      kind="primary"
                       className="acpmux-permission-primary"
                       onClick={() => answer(allowOnce)}
+                      hold={holdOnce}
+                      holdDescription={holdDescription}
                     />
                   );
                   return plan && onBuildPlan ? (
                     <PlanBuildSplit
                       harness={harness}
                       cardKey={shortcuts ? ALLOW_KEY : undefined}
+                      holdFocus={holdOnce?.ref}
+                      onPick={(target) => setPicked({ permissionId: permission.permissionId, target })}
                       onHere={() => answer(allowOnce)}
                       onBuild={build}
                     >
@@ -710,9 +861,9 @@ export function PermissionCard({
                     approve
                   );
                 })()}
-            </span>
+            </Surface.Trailing>
           )}
-        </div>
+        </Surface.Actions>
       )}
       {settingsError?.id === permission.permissionId && (
         <p className="acpmux-permission-refused" role="alert">
@@ -746,19 +897,24 @@ export function PermissionCard({
             }}
           />
           <div className="acpmux-permission-feedback-actions">
-            <button type="button" aria-keyshortcuts="Escape" disabled={writing.sending} onClick={closeFeedback}>
+            <Surface.Action aria-keyshortcuts="Escape" disabled={writing.sending} onClick={closeFeedback}>
               {t("permission.feedbackCancel")}
-              <Keycap>{DENY_KEY.keys[0]}</Keycap>
-            </button>
-            <button
+              <Surface.Keys>
+                <KeyHint keys={DENY_KEY.keys.join("")} aria-hidden="true" />
+              </Surface.Keys>
+            </Surface.Action>
+            <Surface.Action
+              kind="primary"
               type="submit"
               className="acpmux-permission-feedback-send"
               aria-keyshortcuts="Enter"
               disabled={writing.sending}
             >
               {t("permission.feedbackSend")}
-              <Keycap>↩</Keycap>
-            </button>
+              <Surface.Keys>
+                <KeyHint keys="↩" aria-hidden="true" />
+              </Surface.Keys>
+            </Surface.Action>
           </div>
         </form>
       )}

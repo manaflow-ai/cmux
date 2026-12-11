@@ -228,11 +228,17 @@ import Testing
             let suite = "cmux-mobile-signout-\(UUID().uuidString)"
             defaults = UserDefaults(suiteName: suite)!
             snapshots = LiveSnapshotStore(directory: directory.appending(path: "snapshots"))
+            memory = WorkspaceMemoryDatabase(url: directory.appending(path: "memory.sqlite"))
         }
 
         func archive(_ user: String) -> FeedArchive { FeedArchive(url: directory.appending(path: "feed-\(user).json")) }
         func marks(_ user: String) -> FeedReadMarks { FeedReadMarks(url: directory.appending(path: "read-\(user).json")) }
         let snapshots: LiveSnapshotStore
+        /// The last tabs of `user`, in this fixture's own database.
+        let memory: WorkspaceMemoryDatabase
+        func tabs(_ user: String) -> TabMemory { TabMemory(database: memory, account: { user }) }
+        /// The group folds, in the same database.
+        func folds() -> WorkspaceGroupFolds { WorkspaceGroupFolds(database: memory) }
     }
 
     static func item(_ id: String) -> FeedItem {
@@ -240,9 +246,20 @@ import Testing
                  workspaceTitle: "w", markdown: "done", quote: nil, createdAt: Date())
     }
 
-    func signOut(_ f: Fixture, chief: @escaping @MainActor () -> Void = {}) -> AccountSignOut {
+    func signOut(_ f: Fixture, chief: @escaping @MainActor () -> Void = {},
+                 keptChats: @escaping @MainActor () -> Void = {}) -> AccountSignOut {
         AccountSignOut(snapshots: f.snapshots, feedStore: f.feed, feedArchive: f.archive, readMarks: f.marks,
-                       preferences: AccountPreferences(defaults: f.defaults), discardChiefOutbox: chief)
+                       preferences: AccountPreferences(defaults: f.defaults), tabMemory: f.tabs("nobody"),
+                       groupFolds: f.folds(), discardChiefTranscripts: chief, discardKeptChats: keptChats)
+    }
+
+    /// The Home rows, Agent Chats lists and agent chat messages kept to show at once leave
+    /// with the account (the user, 2026-11-09). Before, sign-out kept them for the next one.
+    @Test func signOutDropsTheKeptListsAndChats() {
+        let f = Fixture()
+        let discards = Tally()
+        signOut(f, keptChats: { discards.count += 1 }).signedOut(userID: "user-a", session: Session())
+        #expect(discards.count == 1)
     }
 
     @Test func signOutKeepsTheMacsApprovalAndTheDeviceIdentity() async throws {
@@ -311,6 +328,36 @@ import Testing
         prefs.activate(userID: "user-a")
         #expect(f.defaults.object(forKey: "cmuxMobile.setupComplete") == nil)
         #expect(f.marks("user-a").load().isEmpty)
+    }
+
+    /// The last tab per workspace is rows under the account: a sign-out keeps them for its next
+    /// sign-in, and a deleted account's go.
+    @Test func lastTabsStayWithASignedOutAccountAndGoWithADeletedOne() {
+        let f = Fixture()
+        f.tabs("user-a").set("t-docs", for: "ws-1")
+        f.tabs("user-b").set("t-zsh", for: "ws-1")
+        signOut(f).signedOut(userID: "user-a", session: Session())
+        #expect(f.tabs("user-a").load() == ["ws-1": "t-docs"])
+
+        let session = Session()
+        session.accountDeleted = true
+        signOut(f).signedOut(userID: "user-a", session: session)
+        #expect(f.tabs("user-a").load().isEmpty, "a deleted account's last tabs stayed on the phone")
+        #expect(f.tabs("user-b").load() == ["ws-1": "t-zsh"])
+    }
+
+    /// The group folds stay through a sign-out (they are this phone's view of its Macs) and go with
+    /// a deleted account.
+    @Test func groupFoldsStayThroughASignOutAndGoWithADeletedAccount() {
+        let f = Fixture()
+        f.folds().set(macID: "mac-1", groupID: "grp_r", collapsed: true)
+        signOut(f).signedOut(userID: "user-a", session: Session())
+        #expect(f.folds().isCollapsed(macID: "mac-1", groupID: "grp_r") == true)
+
+        let session = Session()
+        session.accountDeleted = true
+        signOut(f).signedOut(userID: "user-a", session: session)
+        #expect(f.folds().isCollapsed(macID: "mac-1", groupID: "grp_r") == nil, "a deleted account's group folds stayed on the phone")
     }
 
     @Test func feedReadMarksAreKeptPerAccount() {

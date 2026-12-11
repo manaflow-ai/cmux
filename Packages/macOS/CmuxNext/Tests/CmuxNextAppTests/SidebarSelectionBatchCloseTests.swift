@@ -219,7 +219,7 @@ struct SidebarSelectionBatchCloseTests {
     }
 
     /// Leo 2026-10-31, after a sidebar close of 8 rows showed "The workspace could not be closed." above
-    /// "Closed 8 workspaces  Undo": "plus the dumb shit when it apparently races a delete". A close of a
+    /// "Closed 8 workspaces  Undo": "plus the silly things when it apparently races a delete". A close of a
     /// workspace the daemon no longer has (closed before it came, or by another close that committed while
     /// it was on its way) is a close that went through, never a refusal; a real refusal still fails.
     @Test func closingAWorkspaceThatIsAlreadyGoneIsNoRefusal() async throws {
@@ -282,7 +282,7 @@ struct SidebarSelectionBatchCloseTests {
             print("SidebarSelectionBatchClose: raced batch failure \(String(describing: failure)), toasts \(toasts.map(\.message)), offered \(offered.shown)")
 
             #expect(failure == nil, "the batch failed: \(String(describing: failure))")
-            #expect(!toasts.contains { $0.id == "workspace-close-refused" }, "a refusal toast beside the batch's: \(toasts.map(\.message))")
+            #expect(!toasts.contains { $0.id == CmuxToast.refusalID }, "a refusal toast beside the batch's: \(toasts.map(\.message))")
             #expect(offered.shown == [WorkspaceBulkClose.closedToast(8)], "toasts offered: \(offered.shown)")
             try await PinnedPageTests.until({ Self.listed(ids, services).isEmpty }, within: .seconds(30))
         }

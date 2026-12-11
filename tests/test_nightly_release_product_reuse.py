@@ -28,8 +28,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 sys.path.insert(0, str(ROOT / "tests"))
+from nightly_workflow_text import write_out_step_aliases  # noqa: E402
 import dev_release_product_reuse as reuse  # noqa: E402
 import job_input_fingerprint as fingerprint  # noqa: E402
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 from test_dev_release_product_key import git  # noqa: E402
 import nightly_release_product_reuse as nightly  # noqa: E402
 
@@ -228,7 +236,7 @@ class RunningWorkflow(unittest.TestCase):
                     (products / "cmux.app").mkdir(parents=True, exist_ok=True)
                     run_env = {**env, "RUNNER_TEMP": tmp, **({"GITHUB_WORKFLOW_SHA": sha} if sha else {})}
                     out = subprocess.run(["bash", str(repo / "scripts/ci/nightly-release-product.sh"), "lookup"],
-                                         capture_output=True, text=True, env=run_env, cwd=repo)
+                                         capture_output=True, text=True, env=run_env, cwd=repo, stdin=subprocess.DEVNULL)
                     self.assertEqual(out.returncode, 0, out.stderr)
                     self.assertIn("key=\n", out.stdout)
                     self.assertIn("hit=false", out.stdout)
@@ -271,7 +279,7 @@ class Recording(unittest.TestCase):
 
     def run_script(self, command: str, **env) -> dict:
         out = subprocess.run(["bash", str(self.repo / "scripts/ci/nightly-release-product.sh"), command],
-                             capture_output=True, text=True, env={**self.env, **env}, cwd=self.repo)
+                             capture_output=True, text=True, env={**self.env, **env}, cwd=self.repo, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 0, out.stderr)
         return dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
 
@@ -292,7 +300,7 @@ class Recording(unittest.TestCase):
         self.assertEqual(self.lookup(SKIP_REASON="vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0")["record"], "false")
 
     def test_an_owned_runner_or_a_kept_tree_never_records(self):
-        self.assertEqual(self.lookup("cmux14-glaeda-2", "self-hosted")["record"], "false")
+        self.assertEqual(self.lookup("cmux74-glaeda-2", "self-hosted")["record"], "false")
         # An owned runner links its kept compilation cache into DerivedData before the lookup.
         self.derived.mkdir(exist_ok=True)
         (self.derived / "CompilationCache.noindex").symlink_to(self.repo)
@@ -302,7 +310,7 @@ class Recording(unittest.TestCase):
         self.assertEqual(self.lookup()["record"], "false")
 
     def test_record_never_packs_for_a_builder_that_is_not_clean(self):
-        self.lookup("cmux14-glaeda-2", "self-hosted")
+        self.lookup("cmux74-glaeda-2", "self-hosted")
         make_app(self.derived / "Build/Products/Release")
         result = self.run_script("record", KEY="d" * 64, BUILD_SHA="a" * 40)
         self.assertEqual((result["archive"], result["manifest"]), ("", ""))
@@ -319,13 +327,13 @@ class Recording(unittest.TestCase):
         link = Path(self.tmp.name) / "dd-link"
         link.symlink_to(self.repo)
         self.assertIn("did not start clean", reuse.clean_builder(nightly.builder(fresh, link)))
-        owned = nightly.builder({"RUNNER_NAME": "cmux14-glaeda-2", "RUNNER_ENVIRONMENT": "self-hosted"}, derived)
+        owned = nightly.builder({"RUNNER_NAME": "cmux74-glaeda-2", "RUNNER_ENVIRONMENT": "self-hosted"}, derived)
         self.assertEqual((owned["kind"], owned["fresh_vm"]), ("owned", False))
 
 
 class Workflow(unittest.TestCase):
     def setUp(self):
-        text = (ROOT / ".github/workflows/nightly.yml").read_text()
+        text = write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text())
         self.job = text[text.index("\n  build-nightly-app:\n"):text.index("\n  resolve-nightly-cmux-tui-client:\n")]
         self.lookup = self.job[self.job.index("id: nightly-product\n"):self.job.index("      - name: Compute Xcode compilation cache key")]
 
@@ -357,9 +365,13 @@ class Workflow(unittest.TestCase):
             for output in re.findall(r"needs\.decide\.outputs\.([a-z_]+)", step):
                 with self.subTest(step=step.splitlines()[0].strip(), output=output):
                     self.assertIn(output, allowed)
-            # A repository variable in a skipped step would change the app without changing the key.
+            # A repository variable in a skipped step would change the app without changing the key. The golden
+            # shadow's token steps (#79219) read CMUX_BOT_APP_ID only to choose whether to mint a read token for the
+            # shadow comparison; the shadow never changes the built app.
+            shadow_token = "golden-shadow-token" in step or "Mint the golden shadow's read token" in step
             with self.subTest(step=step.splitlines()[0].strip()):
-                self.assertEqual(re.findall(r"vars\.[A-Z0-9_]+", step), [])
+                self.assertEqual([v for v in re.findall(r"vars\.[A-Z0-9_]+", step)
+                                  if not (shadow_token and v == "vars.CMUX_BOT_APP_ID")], [])
 
     def test_only_a_recordable_build_packs_and_uploads(self):
         steps = {step.splitlines()[0].strip(): step for step in self.steps()}

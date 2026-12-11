@@ -26,10 +26,19 @@ public final class WindowOverlayHost {
     /// The parent window; nil for the app host.
     public private(set) weak var window: NSWindow?
     public let panel: OverlayHostPanel
+    /// Where each press in this window went (`cmux app clicks`, #49788): this host's own take and forward, a divider
+    /// catcher's forward and each page focus grant report here.
+    public let clickTrace = ClickTrace()
     let isAppHost: Bool
     var handles: [OverlayHandle] = []
     /// Dialogs still fading out after their removal: the panel stays until they finish.
     var fadingOut = 0
+    /// Each fade-out still running, with when it began (system uptime) and what ends it: a fade whose completion never
+    /// came (its animation dropped) ends at the next present instead of leaving its card on the panel for good.
+    var fades: [Int: (began: TimeInterval, end: () -> Void)] = [:]; var activeFadeID: [ObjectIdentifier: Int] = [:]
+    var nextFadeID = 1
+    /// A fade-out older than this when the next overlay shows has lost its completion (fades run well under a second).
+    static let staleFadeAge: TimeInterval = 3
     var nextID = 1
     /// The window's layout planes need the panel (pages show) even with no overlay presented.
     var planesWantPanel = false
@@ -68,6 +77,9 @@ public final class WindowOverlayHost {
     weak var forwardTarget: NSWindow?
     /// The button of that click (`NSEvent.buttonNumber`).
     var forwardButton = 0
+    /// The button of a press on an overlay that reached a window under the panel (`takeEventFromBelow`): its drags and
+    /// its release go to the panel too. Nil while no such press is held.
+    var takenButton: Int?
     /// Another window (not the panel nor the overlay's own window) became key while a modal
     /// showed: dismissing it leaves the keyboard there (`focusMoved`).
     var otherWindowTookKey = false
@@ -96,10 +108,17 @@ public final class WindowOverlayHost {
         panel.onMouseEvent = { [weak self] event in self?.panelMouseEvent(event) ?? false }
         for container in [panel.paneContainer, panel.windowContainer, panel.modalContainer] {
             container.clickRegions = { [weak self] view in
-                guard let self, let handle = handles.first(where: { ($0.clipView ?? $0.content) === view }) else { return nil }
-                return clickRegions(of: handle)
+                guard let self else { return [] }
+                if let handle = handles.first(where: { ($0.clipView ?? $0.content) === view }) { return clickRegions(of: handle) }
+                // A live dialog's scrim takes every click, so nothing under the dialog reacts.
+                if let scrim = view as? OverlayScrimView, handles.contains(where: { scrim.identifier?.rawValue == "overlay-scrim-\($0.id)" }) { return nil }
+                // Anything else is left from an overlay that ended (a dialog's card fading out, or one whose fade never
+                // finished): it takes no click, so a card on screen whose dialog ended never swallows clicks (Aziz
+                // 2026-11-12, "Close “IOS INTERNAL CI”?" ignored Close, Cancel and its check box).
+                return []
             }
         }
+        if let window { clickTrace.startMonitoring(window: window, panel: panel) }
         if isAppHost {
             // Above the app's own windows while cmux is active; hidden while
             // another app is active, so it never covers other apps.
@@ -127,6 +146,21 @@ public final class WindowOverlayHost {
         return host
     }
 
+    /// In-tree pages came on or went off once Chromium reported its engine's support
+    /// (``InTreePages/engineResolved(_:)``): every open window's overlays move onto the window or back to its panel.
+    static func inTreePagesActiveDidChange() {
+        for host in Array(hosts.values) where host.window != nil && !host.isTearingDown { host.syncPanel() }
+    }
+
+    #if DEBUG
+    /// Tests (``InTreePages/setForTesting(requested:engine:)``): a host whose overlay root an in-tree test left on its
+    /// window takes its panel again once the mode is off. Every other host is left as it is.
+    static func returnRootsLeftInWindow() {
+        for host in Array(hosts.values) where host.window != nil && !host.isTearingDown && host.isRootInWindow
+            && !host.usesWindowBackend { host.syncPanel() }
+    }
+    #endif
+
     /// `window` is closing (its controller tears down): its host tears down, also a host made
     /// during the close (by that teardown), which came after the close notification and never
     /// heard it, or for a window that never had a host before its close.
@@ -139,6 +173,14 @@ public final class WindowOverlayHost {
     public static func existingHost(for window: NSWindow) -> WindowOverlayHost? {
         hosts[ObjectIdentifier(window)].flatMap { $0.window === window && !$0.isTearingDown ? $0 : nil }
     }
+
+    /// Every open window's click trace (`input.clicks` merges them).
+    public static var clickTraces: [ClickTrace] {
+        hosts.values.filter { $0.window != nil && !$0.isTearingDown }.map(\.clickTrace)
+    }
+
+    /// The app host if one was made (never makes one).
+    public static var existingAppHost: WindowOverlayHost? { app }
 
     /// The host for overlays with no window (its own small panel, centered on the main screen).
     public static func appHost() -> WindowOverlayHost {
@@ -177,6 +219,12 @@ public final class WindowOverlayHost {
     }
     public var presentedHandles: [OverlayHandle] { handles }
 
+    /// A page child window shows over the window (`WindowOverlayLayer`'s placement): the overlays use the panel above
+    /// it even with in-tree pages on (``usesWindowBackend``). Set by the window's overlay layer only.
+    public var servesPageWindows = false {
+        didSet { if servesPageWindows != oldValue { syncPanel() } }
+    }
+
     /// The window's layout planes need the panel while pages show (`WindowOverlayLayer`).
     public func setPlanesWantPanel(_ wanted: Bool) {
         guard planesWantPanel != wanted else { return }
@@ -191,6 +239,7 @@ public final class WindowOverlayHost {
 
     func tearDown() {
         isTearingDown = true
+        clickTrace.stopMonitoring()
         // A detach still waiting for its empty frame is moot: the panel closes below.
         detachGeneration += 1
         detachPending = false
@@ -205,6 +254,7 @@ public final class WindowOverlayHost {
         removeAgentCursor()
         // The host stays in `hosts` for the closed window (`host(for:)`) until the window is gone.
         if let window, panel.parent === window { window.removeChildWindow(panel) }
+        if panel.root.inWindow { panel.root.removeFromSuperview() }
         // The window closed and the host goes with it: nothing orders this panel in again, so it
         // closes (ordered out only, it stayed in the app's window list, open, for good).
         panel.close()
@@ -217,6 +267,25 @@ public final class WindowOverlayHost {
         if isAppHost { return syncAppPanel() }
         guard let window, !isTearingDown else { return }
         let wanted = planesWantPanel || !handles.isEmpty || fadingOut > 0
+        if usesWindowBackend {
+            // In-tree pages: the overlays are views on top of the window's content (WindowOverlayHost+InWindow). A panel
+            // left from a page window that showed (``servesPageWindows``) leaves first: its root comes off it below.
+            if panel.parent === window, !detachPending { detachAfterEmptyFrame() }
+            // A modal keyed on the panel (beginModal's panel half) that moves with the root keeps the keyboard on the
+            // window, as one shown in-window takes it. Only that move: a modal being presented takes it in beginModal.
+            let movesKeyedModal = panel.acceptsKey && !isRootInWindow
+            syncInWindowRoot(wanted: wanted)
+            if movesKeyedModal, isRootInWindow, let top = handles.last(where: { $0.options.isModal }) {
+                makeOverlayFirstResponder(Self.firstKeyView(in: top.content) ?? top.content)
+            }
+            placeAgentCursor()
+            updateMouseRouting()
+            onPanelChange?()
+            return
+        }
+        // The window backend is off (the mode is off, the engine lacks the calls, or a page window shows): the root is
+        // the panel's again.
+        returnRootToPanel()
         if wanted {
             if panel.frame != window.frame { panel.setFrame(window.frame, display: false) }
             // A detach still waiting for its empty frame: the panel stays (it never left).
@@ -238,9 +307,10 @@ public final class WindowOverlayHost {
         onPanelChange?()
     }
 
-    /// Child order, bottom to top: page windows, this panel, then app panels
-    /// at the panel's level that are not on the host yet. `order(_:relativeTo:)`
-    /// has no effect on child windows, so reordering re-adds them.
+    /// Child order, bottom to top: page windows, the windows that take the mouse for the window's content
+    /// (``UnderOverlayWindow``: the divider catchers), this panel, then app panels at the panel's level that are not
+    /// on the host yet. Where an overlay takes the mouse (a toast), nothing under it gets the pointer.
+    /// `order(_:relativeTo:)` has no effect on child windows, so reordering re-adds them.
     public func reassertOrder() {
         // Re-adding windows below calls back here (the window's addChildWindow override).
         guard !isReordering, let window, panel.parent === window else { return }
@@ -248,18 +318,32 @@ public final class WindowOverlayHost {
         defer { isReordering = false }
         // AppKit places its own children (the full screen titlebar); they are never re-added.
         let children = (window.childWindows ?? []).filter { !Self.isAppKitChrome($0) }
-        guard let index = children.firstIndex(where: { $0 === panel }) else { return }
-        let visible = children.enumerated().filter { $0.element.isVisible || $0.element === panel }
-        let pageAbove = visible.contains { $0.offset > index && Self.isPageWindow($0.element) }
-        let panelBelow = visible.contains { $0.offset < index && !Self.isPageWindow($0.element) && $0.element.level <= panel.level }
-        guard pageAbove || panelBelow else { return }
+        guard children.contains(where: { $0 === panel }) else { return }
+        // The rank of each child in the wanted order; nil: a window above the panel's level, which stays where it is.
+        let rank: (NSWindow) -> Int? = { [panel] child in
+            if child === panel { return 2 }
+            if Self.isPageWindow(child) { return 0 }
+            if child is any UnderOverlayWindow { return 1 }
+            return child.level <= panel.level ? 3 : nil
+        }
+        let ranks = children.filter { $0.isVisible || $0 === panel }.compactMap(rank)
+        // The lowest rank that sits under a higher one: re-adding that rank and the ranks above it, in rank order,
+        // fixes every such pair and leaves the windows below it alone (pages always stay). A catcher added above the
+        // panel re-adds the panel and the app panels, not every catcher: each re-add is a window server order and
+        // keeps the window in the turn's autorelease pool.
+        var lowest: Int?
+        for (index, upper) in ranks.enumerated() {
+            for lower in ranks[..<index] where lower > upper { lowest = min(lowest ?? lower, lower) }
+        }
+        guard let lowest else { return }
         reorderCount += 1
-        let panels = children.filter { $0 !== panel && !Self.isPageWindow($0) && $0.level <= panel.level }
-        window.removeChildWindow(panel)
-        window.addChildWindow(panel, ordered: .above)
-        for child in panels {
-            window.removeChildWindow(child)
-            window.addChildWindow(child, ordered: .above)
+        autoreleasepool {
+            for wanted in max(1, lowest)...3 {
+                for child in children where rank(child) == wanted {
+                    window.removeChildWindow(child)
+                    window.addChildWindow(child, ordered: .above)
+                }
+            }
         }
         onPanelChange?()
     }
@@ -278,7 +362,7 @@ public final class WindowOverlayHost {
     /// AppKit's own child windows are not pages (`isAppKitChrome`).
     public nonisolated static func isPageWindow(_ child: NSWindow) -> Bool {
         if child is ContentChildPanel { return true }
-        return !(child is NSPanel) && !isAppKitChrome(child)
+        return !(child is NSPanel) && !isAppKitChrome(child) && !child.isChromiumBubbleWindow
     }
 
     /// A child window AppKit adds by itself: the full screen titlebar
@@ -298,7 +382,7 @@ public final class WindowOverlayHost {
     /// AppKit's private child window classes (`isAppKitChrome`).
     public nonisolated static let appKitChromeClassNames = ["NSToolbarFullScreenWindow"]
 
-    private func observeWindow(_ window: NSWindow) {
+    func observeWindow(_ window: NSWindow) {
         stopObservingWindow()
         let center = NotificationCenter.default
         windowObservers.append(center.addObserver(forName: NSWindow.didUpdateNotification, object: window, queue: .main) { [weak self] _ in
@@ -314,14 +398,18 @@ public final class WindowOverlayHost {
         }
     }
 
-    private func stopObservingWindow() {
+    func stopObservingWindow() {
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
     }
 
     private func windowGeometryDidChange() {
-        guard let window, panel.parent === window else { return }
-        if panel.frame != window.frame { panel.setFrame(window.frame, display: false) }
+        guard let window, panel.parent === window || isRootInWindow else { return }
+        if isRootInWindow {
+            syncInWindowRoot(wanted: true)
+        } else if panel.frame != window.frame {
+            panel.setFrame(window.frame, display: false)
+        }
         handles.forEach(layout)
         updateMouseRouting()
         placeAgentCursor()
@@ -362,7 +450,8 @@ extension WindowOverlayHost {
             guard let window, panel.parent === window else { return }
             window.removeChildWindow(panel)
             panel.orderOut(nil)
-            stopObservingWindow()
+            // The root that moved onto the window meanwhile keeps the panel's observers: it follows resizes too.
+            if !isRootInWindow { stopObservingWindow() }
             onPanelChange?()
         }
     }
