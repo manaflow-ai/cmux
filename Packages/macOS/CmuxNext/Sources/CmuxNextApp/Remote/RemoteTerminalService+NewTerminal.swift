@@ -84,9 +84,7 @@ extension RemoteTerminalService {
             let url = NewTabPage.browserURL(request, services: services)
             return openBrowser(url, engine: BrowserEngineTag.engine(for: url), besides: source, in: pane) { [weak pane] _ in pane?.close([StripTabID(key)]) }
         }
-        if request.kind == .agent || request.kind == .terminal, request.cloudTerminal == nil, case .unknown = origin(of: source, home: pane.daemon) {
-            services.registry.refuse(RemoteStrings.computerUnknown); return true
-        }
+        if request.kind == .agent || request.kind == .terminal, request.cloudTerminal == nil, case .unknown = origin(of: source, home: pane.daemon) { services.registry.refuse(RemoteStrings.computerUnknown); return true }
         if request.kind == .agent, case .machine = origin(of: source, home: pane.daemon) {
             guard let place = chatPlace(besides: source, home: pane.daemon, asks: true) else { return true }
             let seed = AgentPaneSeedSource(AgentPaneSeed(cwd: place.folder, prompt: request.text.isEmpty ? nil : request.text))
@@ -100,15 +98,10 @@ extension RemoteTerminalService {
             if surface != nil { pane?.close([StripTabID(key)]) }
         }
     }
-    /// A browser tab beside `source` in `pane` (D3, the one path of New Tab, a New Tab page pick and Insert New): made in
-    /// `source`'s computer's store and adopted here when that is another computer (``MachineLinks/newTab``), refused
-    /// when it is not connected or not known; false when it is `pane`'s own computer (the caller opens it there).
-    func openBrowser(_ url: URL?, engine: String?, besides source: TabModel?, in pane: PaneController, background: Bool = false, placementOwner: Bool = false,
-                     split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
-        services.machineLinks.newTab(url, engine: engine, source: source, holder: pane.daemon, profile: pane.signInProfile().engine, adopt: { [weak pane] in
-            pane?.newBrowserTab(engine: BrowserEngineTag.cef.rawValue, adopting: $0, background: background, profile: pane?.signInProfile().wire,
-                                placementOwner: placementOwner, split: split, then: then) ?? false
-        })
+    /// A browser tab beside `source` (D3; New Tab, a New Tab page pick, Insert New): `source`'s other computer's (``MachineLinks/newTab``), adopted in
+    /// `pane`, or refused (not connected or not known); false for `pane`'s own computer (the caller opens it).
+    func openBrowser(_ url: URL?, engine: String?, besides source: TabModel?, in pane: PaneController, background: Bool = false, placementOwner: Bool = false, split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+        services.machineLinks.newTab(url, engine: engine, source: source, holder: pane.daemon, profile: pane.signInProfile().engine) { [weak pane] in pane?.newBrowserTab(engine: BrowserEngineTag.cef.rawValue, adopting: $0, background: background, profile: pane?.signInProfile().wire, placementOwner: placementOwner, split: split, then: then) ?? false }
     }
     /// The daemon's split side for a pane edge: left and up land as right and down, then move to `edge`.
     static func direction(_ edge: PaneEdge) -> SplitDirection { edge == .left || edge == .right ? .right : .down }

@@ -38,21 +38,13 @@ enum DebugRemoteOrigin {
             for workspace in daemon.store.workspaces {
                 for pane in workspace.screens.flatMap(\.panes) where pane.id == paneID || pane.resourceID?.rawValue == paneID {
                     let origin: (TabModel) -> String = { tab in
-                        switch services.remoteTerminals.origin(of: tab, home: daemon) {
-                        case .home: "home"
-                        case .machine(_, let name, _): "machine:\(name)"
-                        case .notConnected(let name): "notConnected:\(name)"
-                        case .unknown: "unknown"
-                        }
+                        switch services.remoteTerminals.origin(of: tab, home: daemon) { case .home: "home"; case .machine(_, let name, _): "machine:\(name)"; case .notConnected(let name): "notConnected:\(name)"; case .unknown: "unknown" }
                     }
                     let controller = services.paneController(for: pane)
                     reply["pane"] = .object([
                         "id": .string(pane.resourceID?.rawValue ?? pane.id), "daemon_local": .bool(daemon.isLocal),
                         "shown": .bool(controller != nil), "selected": controller?.selectedTab.map { .string($0.id) } ?? .null, "default": pane.tabs.indices.contains(pane.defaultTabIndex) ? .string(pane.tabs[pane.defaultTabIndex].id) : .null,
-                        "tabs": .array(pane.tabs.map { tab in
-                            .object(["id": .string(tab.id), "resource": tab.resourceID.map { .string($0.rawValue) } ?? .null,
-                                     "kind": .string(String(describing: tab.kind)), "remote": remote(tab.remote), "origin": .string(origin(tab))])
-                        }),
+                        "tabs": .array(pane.tabs.map { tab in .object(["id": .string(tab.id), "resource": tab.resourceID.map { .string($0.rawValue) } ?? .null, "kind": .string(String(describing: tab.kind)), "remote": remote(tab.remote), "origin": .string(origin(tab))]) }),
                     ])
                     return .object(reply)
                 }
