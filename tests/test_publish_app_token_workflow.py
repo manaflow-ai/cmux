@@ -270,5 +270,29 @@ class WorkflowTests(unittest.TestCase):
         size = (ROOT / ".github/workflows/nightly.yml").stat().st_size
         self.assertLess(size, 512_000, f"nightly.yml is {size} bytes; GitHub will not start it")
 
+class ReleaseAppClassificationTest(unittest.TestCase):
+    def test_each_job_is_resolved_once_and_all_credential_reads_are_checked(self) -> None:
+        from unittest.mock import patch
+
+        jobs = {
+            "ordinary": {"environment": "pr-media"},
+            "release": {"environment": "RELEASE-NEXT"},
+            "decide": {"environment": "${{ needs.decide.outputs.environment }}"},
+            "unknown": {"environment": "${{ inputs.environment }}"},
+            "matrix": {"environment": "${{ matrix.environment }}",
+                       "strategy": {"matrix": {"environment": ["pr-media", "release"]}}},
+            "bracket": {"steps": [{"with": {"key": "${{ secrets['CMUX_RELEASE_APP_KEY'] }}"}}]},
+            "inherit": {"uses": "./.github/workflows/publish.yml", "secrets": "inherit"},
+        }
+        expected = (release_environment_jobs(jobs) | unresolved_environment_jobs(jobs)
+                    | {name for name, job in jobs.items() if workflow_jobs.reads_secret(job, *RELEASE_APP_SECRETS)})
+        self.assertEqual(expected, set(jobs) - {"ordinary"})
+        with patch.object(workflow_jobs, "environment_values", wraps=workflow_jobs.environment_values) as env, \
+             patch.object(workflow_jobs, "reads_secret", wraps=workflow_jobs.reads_secret) as secrets:
+            self.assertEqual(release_app_jobs(jobs), expected)
+        self.assertEqual(env.call_count, len(jobs))
+        self.assertEqual(secrets.call_count, len(jobs))
+
+
 if __name__ == "__main__":
     unittest.main()
