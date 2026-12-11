@@ -32,6 +32,7 @@ import { chatColumnOf, useChatSizing } from "../chatWidth";
 import { useComposerSettings } from "../composerSettings";
 import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
+import { ANCHORED_COLLAPSE_EVENT } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
@@ -803,6 +804,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [rowKeyTracker] = useState(() => new RowKeyVersionTracker());
   const itemKeyVersion = rowKeyTracker.versionOf(sessionId, rows);
+  const canFollowTail = sendTopRoom === 0 && !canLoadNewer;
+  const followsTail = following && canFollowTail && !pendingScroll;
 
   const virtualizer = useChatVirtualizer({
     // Keep `count: rows.length` even when `released` is true (hidden tab) so the spacer height
@@ -813,11 +816,11 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     getItemKey: getRowKey,
     itemKeyVersion,
     measureElement: measureRowElement,
-    followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
+    followOnAppend: followsTail ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
     // streaming growth near the bottom never pulls the reader back down after follow is released,
     // while keeping `anchorTo: "end"` active for prepend anchoring.
-    scrollEndThreshold: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? FOLLOW_END_THRESHOLD : -1,
+    scrollEndThreshold: followsTail ? FOLLOW_END_THRESHOLD : -1,
     overscan: OVERSCAN,
     paddingStart,
     paddingEnd,
@@ -1565,6 +1568,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     writeProgrammaticScrollTop,
     noteProgrammaticWrite,
   ]);
+
+  // Let the live-edge pin place a disclosure as it grows. While reading earlier rows or
+  // placing a sent prompt, the disclosure's own fallback still holds its clicked line.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el || !canFollowTail) return;
+    const holdAsked = (event: Event) => {
+      if (followingRef.current && !pendingScrollRef.current) event.preventDefault();
+    };
+    el.addEventListener(ANCHORED_COLLAPSE_EVENT, holdAsked);
+    return () => el.removeEventListener(ANCHORED_COLLAPSE_EVENT, holdAsked);
+  }, [canFollowTail]);
 
   // Synchronously keep pinned to latest when the viewport resizes, unblock initial positioning
   // when a hidden/zero-height pane becomes visible/sized (preventing stuck `data-pending-scroll`),
