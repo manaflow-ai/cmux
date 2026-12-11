@@ -5087,10 +5087,6 @@
   }
 }
 
-:root[data-settings-look="refined"] .settings .search-clear:active {
-  transform: scale(0.96);
-}
-
 /* Linear-style grouped sidebar search results: [Icon] Section with indented child settings. */
 :root[data-settings-look="refined"] .settings .sidebar-search-results {
   display: flex;

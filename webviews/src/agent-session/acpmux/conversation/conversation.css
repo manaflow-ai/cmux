@@ -8006,14 +8006,14 @@ a.cv-sha:focus-visible {
   color: var(--agent-on-accent, light-dark(#fff, #141413));
   font-weight: 500;
   box-shadow: none;
-  transition: background-color 120ms ease-out, transform 80ms ease-out;
+  transition: background-color 120ms ease-out;
 }
 .acpmux-render-card-head .acpmux-render-card-run:hover {
   background: color-mix(in srgb, var(--agent-text) 80%, transparent);
   color: var(--agent-on-accent, light-dark(#fff, #141413));
 }
 .acpmux-render-card-head .acpmux-render-card-run:active {
-  transform: scale(0.98);
+  background: color-mix(in srgb, var(--agent-text) 70%, transparent);
 }
 .acpmux-render-card-head .acpmux-render-card-run > svg {
   margin-left: 1px;
