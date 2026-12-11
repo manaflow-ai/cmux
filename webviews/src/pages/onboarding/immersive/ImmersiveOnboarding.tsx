@@ -124,6 +124,10 @@ export interface SplashSidebarMetrics {
   workspaceTextX: number;
   titleFontSize: number;
   titleFontFamily?: string | null;
+  trafficLightSize?: number | null;
+  trafficLightLeft?: number | null;
+  trafficLightTop?: number | null;
+  trafficLightGap?: number | null;
 }
 
 export interface ImmersiveClassicImportPayload {
@@ -178,7 +182,9 @@ export interface ImmersivePayload {
   computerUseIcon?: string | null;
   splashReplayNonce?: number;
   /** The card's Agents rows (ops.ts `AgentsState`), drawn by the card's own list (ImmersiveAgents.tsx). */
+  /** New hosts send AgentsState. Older fixtures send the pre-card agent array and agentsLoaded flag. */
   agents: ImmersiveAgentsState["agents"];
+  agentsLoaded?: boolean;
   signInAccounts?: ImmersiveAgentsState["signInAccounts"];
   signInReadiness?: ImmersiveAgentsState["signInReadiness"];
   launchAtLogin: boolean;
@@ -200,7 +206,7 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
+    cloud?: boolean;
     mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
