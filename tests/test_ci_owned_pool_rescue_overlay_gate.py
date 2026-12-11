@@ -1,13 +1,8 @@
-"""The rescue workflow's overlay job takes a runner only when its rescue job runs.
+"""Scheduled workflows do not allocate a runner for a remote CI-script overlay.
 
-ci-owned-pool-rescue.yml wakes on every cmux-next `requested` and `completed`
-event; its `rescue` job's `if` skips nearly all of them. The ci-infra-overlay
-job it needs ran unconditionally on a one-job cmux-need-secret runner, so each
-no-op wake still took one: on 2026-12-10 07:00-08:15Z 285 rescue runs put 266
-jobs in the ~750-job cmux-need-secret queue and the classic deploy guard (run
-48492944145) waited 36 min. This test keeps the overlay's `if` equal to the
-rescue job's, and fails for any workflow that wakes on workflow_run whose
-reusable overlay job has no `if` while the job that needs it does.
+The old overlay job ran before the rescue job could evaluate its own `if`, so
+no-op workflow-run events still consumed a one-job runner. The checked-in
+scripts/ci tree removes that extra job and artifact transfer entirely.
 """
 from __future__ import annotations
 
@@ -41,11 +36,10 @@ def needs(block: str) -> list[str]:
 
 
 class OverlayGate(unittest.TestCase):
-    def test_rescue_overlay_runs_only_when_the_rescue_does(self) -> None:
+    def test_rescue_has_no_remote_overlay_job(self) -> None:
         jobs = job_blocks((WORKFLOWS / "ci-owned-pool-rescue.yml").read_text())
-        self.assertIn("ci-infra-overlay", jobs)
-        self.assertIsNotNone(job_if(jobs["rescue"]))
-        self.assertEqual(job_if(jobs["ci-infra-overlay"]), job_if(jobs["rescue"]))
+        self.assertNotIn("ci-infra-overlay", jobs)
+        self.assertNotIn("ci-infra-overlay.yml", (WORKFLOWS / "ci-owned-pool-rescue.yml").read_text())
 
     def test_workflow_run_wakes_never_take_an_overlay_runner_for_a_skipped_job(self) -> None:
         bad = []

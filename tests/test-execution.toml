@@ -1922,6 +1922,10 @@ path = "tests/test_pr_status.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_pr_target_trust_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_gh_budget_wait.py"
 lane = "linux-guard"
 
