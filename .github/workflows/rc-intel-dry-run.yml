@@ -130,8 +130,15 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
           # grep without -q reads all of base64's output: -q exits at the first match, base64 then dies on a broken
           # pipe, and pipefail read that as a refusal (run 48573095375).
-          knows() { # ref path text: the file at ref carries text
-            GH_TOKEN="$read_token" gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content | base64 -d | grep -F "$3" >/dev/null
+          knows() { # ref path text: the file at ref carries text. A file GitHub did not serve stops the step as
+            # what it is, never as a refusal: runs 48714033387 and 48700243436 (12-11) read "decide.cjs does not know
+            # rc-dry/" for an API rate limit (scripts/nightly-sim/rc_dry.py, scenario contents-rate-limited).
+            local body
+            if ! body="$(GH_TOKEN="$read_token" gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content)"; then
+              echo "::error title=RC dry run could not read $2::GitHub did not serve $2 at $1 (the gh error above), so nothing was checked, moved or dispatched. Not a refusal: rerun when the API answers."
+              exit 1
+            fi
+            printf '%s' "$body" | base64 -d | grep -F "$3" >/dev/null
           }
           for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
             if ! knows "$ref" scripts/ci/nightly-steps/decide.cjs "startsWith('rc-dry/')"; then
