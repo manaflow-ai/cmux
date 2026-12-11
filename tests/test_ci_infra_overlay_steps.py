@@ -77,13 +77,8 @@ def own_events(doc: dict) -> set[str]:
 
 
 # Workflows that lay ci-stable and start on an event of their own, yet some laying job does not need a
-# ci-infra-overlay job of the workflow's own. Each is a follow-up; the set only shrinks (one that is wired fails the
-# test below until it leaves the set).
-OWN_EVENT_UNWIRED = {
-    "cloud-ops-served-by-platform.yml", "cloud-vm-image-bake.yml", "cloud-vm-image-qcow2.yml",
-    "cmux-next-fast-gates.yml", "cmux-tui-spec.yml", "ios-review-gate.yml", "mobile-old-phones.yml",
-    "nightly-next-health.yml", "nightly-next-rollback.yml",
-}
+# ci-infra-overlay job of the workflow's own. Empty: a new one is wired, never listed here.
+OWN_EVENT_UNWIRED: set[str] = set()
 
 
 def own_event_findings(name: str, text: str) -> list[str]:
