@@ -750,7 +750,7 @@ jobs:
     # not skip what follows a build that ran past it.
     if: ${{ !cancelled() && needs.build.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' }}
     # A size label that fits its RAM (2026-12-08, coordinator relaying Leo: "PUT THEM ON LINUX THEN WHY ARE THEY
-    # WAITING"). rustc of cmux-app-ffi peaks past 8 GiB: on cmux-linux an owned light slot (MemoryMax 4 GiB, ovh-5-el-*)
+    # WAITING"). rustc of cmux-app-ffi peaks past 8 GiB: on cmux-linux an owned light slot (MemoryMax 4 GiB)
     # or a small overflow (nscloud 4x8, job 147579285205: rustc SIGKILL) killed the compile. cmux-need-xl is the owned
     # elastic need label with a 32 GiB floor (owned_elastic_runners LABEL_MEM_FLOOR, the sibling jobs' label); the
     # overflow route takes only its large size, never the small one.
@@ -771,8 +771,8 @@ jobs:
       - name: Unit-test the parity verdict
         run: python3 tests/test_ci_macho_parity.py
 
-      # Owned Linux runners have no sudo (their run user never does) and already carry these packages (cmuxterm-hq
-      # owned-host-manifest.json, kept by owned-host-converge): ovh-5-el-3816eec8 failed here on "sudo: a password is
+      # Owned Linux runners have no sudo (their run user never does) and already carry these packages (the owned-host
+      # manifest, kept by owned-host-converge): an owned runner failed here on "sudo: a password is
       # required" (job 147212968262). apt runs only for a package that is missing, on a runner that has sudo.
       - name: Install LLVM 19 and the cctools build dependencies
         run: |
