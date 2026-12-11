@@ -982,7 +982,7 @@ jobs:
       - *wipe-owned-credentials
 
   probe-nightly-tag-permission:
-    permissions: &publish-perms
+    permissions:
       contents: write
       attestations: write
       id-token: write
@@ -994,7 +994,10 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-28-refresh-compilation-caches-comments.md
   refresh-compilation-caches:
-    permissions: *publish-perms
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     needs: [runner-preflight, decide]
     # Why: docs/ci/nightly-workflow-notes/2026-11-25-cloud-cache-warmer.md
     if: github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && vars.CI_PR_POOL_OWNED != '1' || github.event_name == 'workflow_dispatch' && inputs.seed_only
@@ -1069,7 +1072,10 @@ jobs:
           retention-days: &s-retention-days-4 1  # retention-class: handoff
 
   build-nightly-ghostty-cli-helper:
-    permissions: *publish-perms
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
     needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-ghostty-cli-helper-comments.md
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
