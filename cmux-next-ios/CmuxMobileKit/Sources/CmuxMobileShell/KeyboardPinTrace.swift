@@ -143,13 +143,16 @@ final class KeyboardPinTrace: NSObject {
     /// animation> she=<events> pl=<land>,<pt>,<landRoom>,<pt>,<clamp>,<pt>,<rest>,<pt>,<landHidden> plw=<offset writes>`.
     private var chatSummary: String {
         func n(_ key: String) -> Double { chatCounts[key] ?? 0 }
-        return String(format: "sh=%.0f,%.0f shin=%.0f,%.0f shan=%.0f shck=%.0f she=%d pl=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f plw=%.0f fit=%.0f",
-                      n("chat.shift.frames"), n("chat.shift.pt"), n("chat.shift.inFrames"), n("chat.shift.inPt"),
-                      n("chat.shift.animPt"), n("chat.shift.checked"), shiftEvents,
-                      n("chat.place.land"), n("chat.place.landPt"), n("chat.place.landRoom"), n("chat.place.landRoomPt"),
-                      n("chat.place.clamp"), n("chat.place.clampPt"), n("chat.place.rest"), n("chat.place.restPt"),
-                      n("chat.place.landHidden"), n("chat.place.writes"), n("chat.fitMiss"))
-            + " shlog=" + (shiftLog.isEmpty ? "-" : shiftLog.joined(separator: "|"))
+        let shifts: String = String(format: "sh=%.0f,%.0f shin=%.0f,%.0f shan=%.0f shck=%.0f she=%d",
+                                    n("chat.shift.frames"), n("chat.shift.pt"), n("chat.shift.inFrames"), n("chat.shift.inPt"),
+                                    n("chat.shift.animPt"), n("chat.shift.checked"), shiftEvents)
+        let lands: String = String(format: "pl=%.0f,%.0f,%.0f,%.0f", n("chat.place.land"), n("chat.place.landPt"),
+                                   n("chat.place.landRoom"), n("chat.place.landRoomPt"))
+        let clamps: String = String(format: ",%.0f,%.0f,%.0f,%.0f,%.0f", n("chat.place.clamp"), n("chat.place.clampPt"),
+                                    n("chat.place.rest"), n("chat.place.restPt"), n("chat.place.landHidden"))
+        let writes: String = String(format: "plw=%.0f fit=%.0f", n("chat.place.writes"), n("chat.fitMiss"))
+        let log: String = shiftLog.isEmpty ? "-" : shiftLog.joined(separator: "|")
+        return [shifts, lands + clamps, writes, "shlog=" + log].joined(separator: " ")
     }
 
     /// A failed write (a full disk) drops the line: `write(_:)` of `FileHandle` raises an
