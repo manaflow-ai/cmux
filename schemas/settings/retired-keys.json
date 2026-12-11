@@ -102,12 +102,7 @@
       "key": "remote.ultraMode",
       "reason": "Ultra Connection Mode is now remote.ultra: Off, Auto or Always (true reads as Always)",
       "replaced_by": "remote.ultra",
-      "values": [
-        {
-          "from": true,
-          "to": "always"
-        }
-      ],
+      "values": [{"from": true, "to": "always"}],
       "since": "2026-11-14",
       "until": "2027-01-13",
       "why": "Auto became the default on Mac and iPhone (Leo, 2026-11-09: it is a different kind of default, it is auto)."
@@ -177,12 +172,7 @@
       "key": "computerUse.enabled",
       "reason": "computerUse.mode replaces it: set it to \"off\" to turn Computer Use off",
       "replaced_by": "computerUse.mode",
-      "values": [
-        {
-          "from": false,
-          "to": "off"
-        }
-      ],
+      "values": [{"from": false, "to": "off"}],
       "why": "cmux Computer Use is built in and on by default (Aziz 2026-11-05); the mode picker (off, look only, ask every time, approved apps, full access) replaces the switch. An old \"enabled\": false still reads as mode \"off\" (RenamedSettingKeys)."
     },
     {
@@ -306,12 +296,7 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [
-        {
-          "from": false,
-          "to": "off"
-        }
-      ],
+      "values": [{"from": false, "to": "off"}],
       "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
@@ -320,12 +305,7 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [
-        {
-          "from": true,
-          "to": "idle"
-        }
-      ],
+      "values": [{"from": true, "to": "idle"}],
       "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
@@ -334,16 +314,7 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [
-        {
-          "from": true,
-          "to": "download"
-        },
-        {
-          "from": false,
-          "to": "notify"
-        }
-      ],
+      "values": [{"from": true, "to": "download"}, {"from": false, "to": "notify"}],
       "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
