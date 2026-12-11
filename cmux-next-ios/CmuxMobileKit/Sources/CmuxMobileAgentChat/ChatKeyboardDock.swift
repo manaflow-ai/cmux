@@ -1004,6 +1004,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // two 60 Hz frames). The frame in which rows arrive is the long one (their reload), so the tick
         // after the chase's first drew two frames of the spring at its fastest: a third of the arrival's
         // height in one frame (53 of 159 pt when an answer's first block came in, in every bench run).
+        let sinceLastTick = dt
         if ChatTranscriptList.followsByFrame { dt = min(dt, max(link.targetTimestamp - link.timestamp, 1.0 / 120)) }
         chaseTime = link.targetTimestamp
         let target = bottomOffset.y
@@ -1012,7 +1013,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
         chaseStepped?(min(max(dt, 0), ChatFollowChase.maxFrameSeconds), y - from)
         #if DEBUG
-        ChatScrollBench.noteChaseStep(y - from, seconds: dt)
+        ChatScrollBench.noteChaseStep(y - from, seconds: sinceLastTick)
         #endif
         self.chase = chase
         chaseDrawnAt = CACurrentMediaTime()

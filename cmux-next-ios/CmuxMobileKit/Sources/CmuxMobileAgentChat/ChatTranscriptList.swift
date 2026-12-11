@@ -2105,7 +2105,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             guard var turn = shownTurns[turnID], !turn.unready.isEmpty else { continue }
             for position in turn.ids.indices {
                 let id = turn.ids[position]
-                guard turn.unready.contains(id), let row = rows[id], !streamsOffScreen(row) else { continue }
+                // Not the turn that runs: its rows far from the reader are laid out as they come near.
+                guard turn.unready.contains(id), let row = rows[id], row.turnID != lastRunningTurn || !store.isRunning else { continue }
                 guard CACurrentMediaTime() - start < seconds else { break }
                 var item = turn.items[position]
                 if lookup.eligible(row), let native = lookup.layouts.makeNow(row, revision: item.revision, expanded: lookup.expanded(id)) {
@@ -3530,9 +3531,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 }
             } else if let row = rows[id] {
                 // A SwiftUI row (a call that still runs, a row that is open): the disclosure its first line toggles.
+                // Only what a tap opens (`DisclosureContent.opens`); an open group's calls too.
                 switch row.kind {
-                case .tool(let call): out.append(("tool-\(call.id)", id, shown.frame.minY + 8))
-                case .toolGroup(let calls, _): out.append(("group-\(calls.first?.id ?? "")", id, shown.frame.minY + 8))
+                case .tool(let call) where DisclosureContent.opens(call):
+                    out.append(("tool-\(call.id)", id, shown.frame.minY + 8))
+                case .toolGroup(let calls, _) where DisclosureContent.opens(group: calls):
+                    let key = "group-\(calls.first?.id ?? "")"
+                    out.append((key, id, shown.frame.minY + 8))
+                    if surface.disclosures.isOpen(key) == true {
+                        for (index, call) in calls.enumerated() where DisclosureContent.opens(call) {
+                            out.append(("tool-\(call.id)", id, shown.frame.minY + 8 + CGFloat(index + 1) * 34))
+                        }
+                    }
                 case .thought: out.append(("thought-\(row.id)", id, shown.frame.minY + 8))
                 default: break
                 }

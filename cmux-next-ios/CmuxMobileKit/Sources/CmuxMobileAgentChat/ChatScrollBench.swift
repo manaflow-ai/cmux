@@ -224,6 +224,7 @@ final class ChatScrollBench: NSObject {
         var since: CFTimeInterval
         var route: String
         var following: Bool
+        var content: CGFloat = 0
     }
 
     /// A row a step watches (the row tapped, or the reader's first row before the chat's size
@@ -1734,7 +1735,7 @@ final class ChatScrollBench: NSObject {
                         return inner.contains(kind) && taps(kind) < wanted
                     }
                     let middle = offset + bandTop + (bandBottom - bandTop) * 0.45
-                    let pick = kindOpened.count >= 2 ? nil : fresh.min { a, b in
+                    let pick = kindOpened.count >= 3 ? nil : fresh.min { a, b in
                         let tapsA = taps(Self.kind(of: a.key)), tapsB = taps(Self.kind(of: b.key))
                         return tapsA != tapsB ? tapsA < tapsB : abs(a.y - middle) < abs(b.y - middle)
                     }
@@ -1877,15 +1878,19 @@ final class ChatScrollBench: NSObject {
         if let row = rows.first(where: { $0.id == id }) {
             beginWatch(row, among: rows, offset: offset, base: 0, kind: Self.kind(of: key), following: following)
         }
+        let content = port.scrollView?.contentSize.height ?? 0
         let route = list.benchToggle(key, row: id)
         watch?.route = route
-        kindTap = KindTap(key: key, id: id, open: open, since: now, route: route, following: following)
+        kindTap = KindTap(key: key, id: id, open: open, since: now, route: route, following: following, content: content)
     }
 
     /// One `tap` line: what the rows did in the 1.3 s after a tap of the `kinds` pass.
     private func emitTap(_ tap: KindTap, when: String, step: String) {
         var seen: [String: Any] = ["kind": Self.kind(of: tap.key), "act": tap.open ? "open" : "close", "when": when, "route": tap.route,
                                    "following0": tap.following, "following1": port.surface?.following ?? false, "seen": watch != nil]
+        // The content's height at the tap and now: what the tap (and a stream beside it) opened or closed.
+        seen["content0"] = num(Double(tap.content), 1)
+        seen["content1"] = num(Double(port.scrollView?.contentSize.height ?? 0), 1)
         if let watched = watch {
             seen["row"] = String(watched.id.prefix(14))
             seen["y0"] = num(Double(watched.y0), 1)
