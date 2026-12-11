@@ -248,10 +248,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
             }
             ok(text, structured)
         }
-        Err(e) => match &note {
-            Some(note) => error_result(format!("{note}\n{e:#}")),
-            None => refusal(e),
-        },
+        Err(e) => refusal(e),
     }
 }
 
