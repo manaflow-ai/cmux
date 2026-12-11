@@ -895,24 +895,47 @@ def event_text(event: dict) -> str:
     return json.dumps(event_update(event), ensure_ascii=False, separators=(",", ":"))
 
 
+def terminal_ids(value: object) -> set[str]:
+    """Return terminal attachment identifiers nested in a tool event's content."""
+    if isinstance(value, dict):
+        found = {value["terminalId"]} if isinstance(value.get("terminalId"), str) else set()
+        for nested in value.values():
+            found.update(terminal_ids(nested))
+        return found
+    if isinstance(value, list):
+        found: set[str] = set()
+        for nested in value:
+            found.update(terminal_ids(nested))
+        return found
+    return set()
+
+
 def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
     call_status: dict[str, str] = {}
     call_output: dict[str, list[str]] = {}
     terminal_output: dict[str, list[str]] = {}
+    terminal_call_ids: dict[str, str] = {}
+    pending_terminal_output: list[tuple[str | None, str | None, str]] = []
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
         call_id = update.get("toolCallId") or event.get("toolCallId")
-        if not isinstance(call_id, str) or not call_id:
-            continue
         if event.get("t") == "tool_output":
             if isinstance(event.get("data"), str):
-                terminal_output.setdefault(call_id, []).append(event["data"])
+                pending_terminal_output.append((
+                    call_id if isinstance(call_id, str) and call_id else None,
+                    event.get("terminalId") if isinstance(event.get("terminalId"), str) else None,
+                    event["data"],
+                ))
+            continue
+        if not isinstance(call_id, str) or not call_id:
             continue
         if kind not in {"tool_call", "tool_call_update"}:
             continue
+        for terminal_id in terminal_ids(event.get("content")) | terminal_ids(update.get("content")):
+            terminal_call_ids[terminal_id] = call_id
         accumulated = call_text[call_id] = f"{call_text.get(call_id, '')} {event_text(event)}"
         accumulated_lower = accumulated.lower()
         has_browser_tool = "agent-browser" in accumulated_lower or re.search(
@@ -927,6 +950,11 @@ def browser_event_proof(events: list[dict], codex_success: dict[str, bool]) -> d
             call_output.setdefault(call_id, []).append(
                 said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
             )
+
+    for output_id, terminal_id, data in pending_terminal_output:
+        call_id = terminal_call_ids.get(output_id or "") or terminal_call_ids.get(terminal_id or "") or output_id
+        if call_id:
+            terminal_output.setdefault(call_id, []).append(data)
 
     browser_result_seen = False
     browser_said = ""
