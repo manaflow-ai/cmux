@@ -584,6 +584,7 @@ EXPLAINED = {
     ".github/scripts/rust-workspaces.py": "a refused clippy or test run names the stale lock",
     ".github/scripts/cmux-tui-clippy-changed.py": "cmux#42257",
     "scripts/cmux-next/rust_panic_ratchet.py": "cmux#42257",
+    "scripts/ci/cmux-next-member-tests.sh": "explain stops the retry loop",
 }
 # scripts/ci is cmux-infra's overlay (RFD 0284): a script that lives only there is named without its path here.
 OVERLAY = "scripts/ci/"
@@ -616,6 +617,28 @@ PASSES_THROUGH = {
         "set -e stops at cargo; ::error judges its listing",
     ".github/workflows/cmux-tui.yml#cdp-browser-smoke/Run browser host Chromium driver test":
         "set -e stops at cargo; ::error judges its listing",
+    "scripts/ci/app-store-shelf-check.sh": "set -e stops at cargo; ::error counts the shelf tests",
+    "scripts/ci/cargo_lock_local_versions.py": "runs no cargo; --locked is in its docstring",
+    "scripts/ci/cargo_lock_members.py": "runs no cargo; --locked is in its docstring",
+    "scripts/ci/cmux-next-steps/swift-test-fleet-step.sh": "step() streams cargo; ::error gives its exit code",
+    "scripts/ci/cmux-tui-test-target.sh": "cargo streams to the log; ::error is about runner disk",
+    "scripts/ci/cmux_tui_lib_changed_tests.py": "cargo's output is printed before each ::error",
+    "scripts/ci/head_compile.py": "each check's output goes to the log; FAIL is a verdict name",
+    "scripts/ci/nightly_pr_build.py": "cargo streams to the log; ::error gives its exit code",
+    "scripts/cmux-next/base-autofix-push.sh": "set -e stops at cargo test; ::error lines are git's",
+    "scripts/cmux-next/large-session-bench.py": "a failed build records cargo's log tail; FAIL is a bench row",
+    "scripts/measure/chief-brain-proof.sh": "set -e stops at the cargo build, its stderr in the log",
+    ".github/workflows/cloud-vm-dogfood.yml#journey/Journey":
+        "set -e stops at cargo; ::error judges the inputs",
+    ".github/workflows/cmux-next-fast-gates.yml#compile-ios-rust/Compile the cmux-next-ios/rust workspace at the "
+    "merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)":
+        "cargo's errors print before the ::error",
+    ".github/workflows/cmux-projection-publish.yml#build/Build":
+        "set -e stops at cargo; ::error judges the built binary",
+    ".github/workflows/cmux-tui-spec.yml#acpmux-tests/v2 row 8 gates: 20 live chats against 500, 30 peers (timed)":
+        "the step greps cargo's error lines into the log first",
+    ".github/workflows/cmux-tui-spec.yml#clippy/visible-only frame work contracts":
+        "cargo is teed into the log before ::error",
 }
 
 RUNS_CARGO_LOCKED = re.compile(r"(?<![\w./-])cargo\b(?![-_.\w]).*--locked\b|[\"']cargo[\"'].*[\"']--locked[\"']")
