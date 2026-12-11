@@ -302,7 +302,10 @@ final class SidebarRegionView: NSView {
             case let .app(id):
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
-                guard let section = sections[id], let view = appView?(section) ?? appViews[id] else { continue }
+                // A provider with no view now (its app was uninstalled or never existed here) draws nothing:
+                // never the dead mount's view kept from before, whose card says "no such app" (Leo 2026-12-07:
+                // "no such app ... what the hell!?"). Only a region with no provider keeps what it drew.
+                guard let section = sections[id], let view = appView.map({ $0(section) }) ?? appViews[id] else { continue }
                 if let drawn = appViews[id], drawn !== view { drawn.removeFromSuperview() }
                 liveApps.insert(id)
                 let new = view.superview !== self
