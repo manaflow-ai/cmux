@@ -8958,6 +8958,19 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
       - *ci-infra-scripts
+      # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
+      - name: Mint the cmux bot App token for the report
+        id: report-token
+        if: vars.CMUX_BOT_CLIENT_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-issues: write
+          permission-actions: read
+          permission-contents: read
       - name: Open or update the nightly failure issue
         uses: *a-github-script
         env:
@@ -8972,6 +8985,7 @@ jobs:
           REFUSAL_REASON: ${{ needs.publish-nightly.outputs.refusal_reason || needs.nightly-next-one.outputs.refusal_reason }}
           TRACK: ${{ needs.decide.outputs.track || needs.published-build.outputs.track || inputs.nightly_next_post_publish != '' && 'nightly-next' || '' }}
         with:
+          github-token: ${{ steps.report-token.outputs.token || github.token }}
           script: await require('./.publish-tooling/scripts/ci/nightly-steps/report-nightly-failure.cjs')({github, context, core});
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-report-nightly-failure-open-or-update-the-nightly-failure-is.md
