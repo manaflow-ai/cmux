@@ -2562,7 +2562,6 @@ function Columns({
                     data-col-focus={col === 0 && railKeys ? "" : undefined}
                   >
                     {tabs.map((entry, index) => {
-                      if (index === 0 && entry.starred) return null;
                       const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
                       const selected = !query && entry === shownTab;
                       // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.

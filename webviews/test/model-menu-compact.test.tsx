@@ -531,6 +531,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 test("unstarring the only Starred model returns to the running harness", async () => {
   await mount({ routes: [] });
   await open();
+  expect(railTabs()[0]?.getAttribute("aria-label")).toBe("Starred");
   await click(modelRows(cols()!)[0]!.querySelector<HTMLElement>(".acpmux-cols-star")!);
   await click(railTab("Starred"));
   expect(railTab("Starred").getAttribute("aria-selected")).toBe("true");
