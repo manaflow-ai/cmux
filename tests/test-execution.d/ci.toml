@@ -746,6 +746,11 @@ path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
+
+[[test]]
 path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
@@ -1215,6 +1220,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_pull_request_caches_are_read_only.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_push_runs_coalesce.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1721,6 +1730,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_lib_changed_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_linux_pool_warm.py"
 lane = "linux-guard"
 
 [[test]]
