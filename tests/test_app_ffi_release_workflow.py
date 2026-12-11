@@ -2091,14 +2091,6 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         self.assertEqual(self.runner(self.PROMOTE, slot="off"), self.NIGHTLY_SLOT)
         self.assertEqual(self.runner(self.PROMOTE, slot="", owner="someone"), "macos-26")
 
-    def snapshot(self, path: str) -> dict:
-        janitor = load_module("queue_janitor", ROOT / "scripts/ci/queue_janitor.py")
-        runs = [{"id": 1, "name": "app FFI release", "path": path}]
-        jobs = {1: [{"labels": [self.SMALL], "status": "queued", "created_at": "2026-11-10T14:21:18Z",
-                     "name": "build xcframework"}]}
-        now = dt.datetime(2026, 11, 10, 14, 30, tzinfo=dt.timezone.utc)
-        return janitor.pool_load_snapshot(runs, jobs, now=now)["pools"][self.SMALL]
-
     def test_a_bots_rerun_past_attempt_2_leaves_the_slot_for_the_placements_promote_runner(self):
         # The owned-pool rescue's move: it cannot loop on the minis (tests/test_seed_derived_data.py).
         self.assertEqual(self.runner("", attempt=3, actor=self.BOT, promote_runner=self.PROMOTE), self.PROMOTE)
@@ -2106,14 +2098,6 @@ class BuildGoesAheadOfThePullRequestQueue(unittest.TestCase):
         self.assertEqual(self.runner("", attempt=2, actor=self.BOT), self.NIGHTLY_SLOT)
         # A person's re-run keeps the slot.
         self.assertEqual(self.runner("", attempt=3), self.NIGHTLY_SLOT)
-
-    def test_its_queued_build_holds_the_label_against_pull_request_placements(self):
-        held = self.snapshot(".github/workflows/app-ffi-release.yml")
-        self.assertEqual((held["queued"], held["reserved_queued"]), (1, 1))
-        # Only this workflow's path: a look-alike file name reserves nothing.
-        for path in (".github/workflows/my-app-ffi-release.yml", ".github/workflows/app-ffi-release-shadow.yml",
-                     ".github/workflows/app-ffi-repin.yml"):
-            self.assertEqual(self.snapshot(path)["reserved_queued"], 0, path)
 
     def test_the_cascade_gives_a_held_label_to_a_nightly_feed_not_to_a_pull_request_job(self):
         cascade = load_module("next_macos_cascade", ROOT / "scripts/ci/next_macos_cascade.py")

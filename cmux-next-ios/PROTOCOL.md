@@ -1207,7 +1207,13 @@ channel its own SCTP stream:
 - **Use.** The app sends terminal keystrokes (`send`) on a `daemon` channel
   opened on the input lane. `resize-surface` stays on the attach channel,
   because the daemon gives geometry authority to the attaching client.
-  Output, attach streams, `acpmux` and `file` stay bulk.
+  The Workspaces list's pages (`list-workspaces` with `after` or `snapshot`)
+  are read on a `daemon` channel of their own opened on the input lane
+  (`WorkspaceListLane`): on the main stream each page waited behind what the
+  chat, the browser and the terminals had queued, and over a relay the list
+  never arrived (2026-12-09). The channel that subscribes stays on the main
+  stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
+  stay bulk.
 - **Probe.** A side that asks whether the link is alive (the app's
   heartbeat, `Link::probe`) pings on the main stream. When that pong is
   500 ms late (a quarter of a shorter timeout) and the link has the lane, it
@@ -2059,6 +2065,24 @@ phone's `bundleId` and `appBuild` in memory per device and logs one `phone app`
 line at each `auth` open (device, variant `appstore`/`testflight`/`dev`/`other`/
 `unknown`, bundle, build, link path). It refuses nothing on them; an older phone
 sends none.
+
+### Held or asked (`pending` frames, added 2026-12-09)
+
+While hostd waits on the app's answer, it sends the phone `{"pending":true,"asked":false}` once
+(held: the app decides, and may let the phone in by itself, as for a paired phone while the app's
+list loads after a relaunch, a tagged dev build's own phone, or Approve Phone Requests
+Automatically), then `{"pending":true,"asked":true}` once the app puts the request before its
+person. The app says which requests those are, the whole set on every change, on stdin:
+
+```json
+{"type":"pair_asking","requests":[{"id":"<uuid>","identity_key":"04…","approval_key":"04…","kind":"phone"}]}
+```
+
+A request matches on its device id, both keys and kind (`kind` absent: a phone; a machine has an
+empty `approval_key`). The phone says "Approve this iPhone on <Mac>" only when asked; held, it keeps
+its loading state and waits as long. A phone that reads a plain `{"pending":true}` (an older hostd)
+treats it as asked; an older phone treats either as asked. An app that sends no `pair_asking` leaves
+every waiting phone held. The `link_socket` CLI passes on only asked frames.
 
 ### Mac identity (trust on first use)
 

@@ -12,12 +12,18 @@ public import Foundation
 /// is kept across relaunches. A change replaces the listener's route and ends its open connections, so no
 /// keep-alive or tunnel Chromium opened before keeps the old way; the App reloads the machine's tabs.
 extension RemoteLocalhostService {
-    /// UserDefaults key of the choices that are not ``CloudBrowserEgress/automatic``: machine id to raw value.
+    /// UserDefaults key of the choices that are not the machine's ``defaultEgress(machine:)``: machine id to raw value.
     public static let cloudEgressDefaultsKey = "cmux.next.browser.cloudEgress"
 
-    /// The egress choice of Cloud browser machine `id`: ``CloudBrowserEgress/automatic`` unless switched.
+    /// The egress choice of Cloud or SSH browser machine `id`: its ``defaultEgress(machine:)`` unless switched.
     public func cloudBrowserEgress(machine id: String) -> CloudBrowserEgress {
-        loadedCloudEgress()[id] ?? .automatic
+        loadedCloudEgress()[id] ?? defaultEgress(machine: id)
+    }
+
+    /// A Cloud browser starts ``CloudBrowserEgress/automatic`` (localhost from the machine); an SSH host's workspace
+    /// browses every site through the host, as cmux Classic's `cmux ssh` did, until the switch says otherwise (cmux#76980).
+    public func defaultEgress(machine id: String) -> CloudBrowserEgress {
+        proxyMachines[id] == nil && machines.isSSHMachine(id) ? .cloud : .automatic
     }
 
     /// The Cloud or SSH browser machine of browser tab `key` and its egress choice; nil for any other tab (a tab
@@ -84,7 +90,7 @@ extension RemoteLocalhostService {
             let old = cloudBrowserEgress(machine: id)
             guard old != egress else { return .none }
             var choices = loadedCloudEgress()
-            choices[id] = egress == .automatic ? nil : egress
+            choices[id] = egress == defaultEgress(machine: id) ? nil : egress
             cloudEgress = choices
             saveCloudEgress(choices)
             let oldKey = cloudStoreKey(machine: id, egress: old), newKey = cloudStoreKey(machine: id, egress: egress)
@@ -107,7 +113,7 @@ extension RemoteLocalhostService {
         let old = cloudBrowserEgress(machine: id)
         guard old != egress else { return .none }
         var choices = loadedCloudEgress()
-        choices[id] = egress == .automatic ? nil : egress
+        choices[id] = egress == defaultEgress(machine: id) ? nil : egress
         cloudEgress = choices
         saveCloudEgress(choices)
         let registryID = daemon.store.registryID ?? id
@@ -142,7 +148,8 @@ extension RemoteLocalhostService {
     public func egressSwitch(ofTab key: String, url: URL?) -> BrowserEgressSwitch? {
         guard let cloud = cloudBrowser(ofTab: key) else { return nil }
         let choice = BrowserEgressSwitch.Choice(rawValue: cloud.egress.rawValue) ?? .automatic
-        return BrowserEgressSwitch(choice: choice, leavesFromCloud: cloud.egress.leavesFromCloud(url: url), machineName: cloud.name)
+        return BrowserEgressSwitch(choice: choice, leavesFromCloud: cloud.egress.leavesFromCloud(url: url), machineName: cloud.name,
+                                   machineIsCloud: proxyMachines[cloud.machine] != nil || !machines.isSSHMachine(cloud.machine))
     }
 
     /// Sets the egress of tab `key`'s Cloud machine, then reloads every tab of that machine on its new route (their
@@ -228,7 +235,7 @@ extension RemoteLocalhostService {
         if let cloudEgress { return cloudEgress }
         var choices: [String: CloudBrowserEgress] = [:]
         for (machine, raw) in defaults.dictionary(forKey: Self.cloudEgressDefaultsKey) ?? [:] {
-            if let raw = raw as? String, let egress = CloudBrowserEgress(rawValue: raw), egress != .automatic { choices[machine] = egress }
+            if let raw = raw as? String, let egress = CloudBrowserEgress(rawValue: raw) { choices[machine] = egress } // an SSH host's Automatic too
         }
         cloudEgress = choices
         return choices

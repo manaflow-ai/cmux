@@ -73,6 +73,15 @@ class CheckUiShellScenesTests(unittest.TestCase):
         bad = check.problems(self.found, self.worker, self.products + ["cmux-ui-nope"])
         self.assertTrue(any("cmux-ui-nope" in line for line in bad), bad)
 
+    def test_gallery_links_every_host_scene(self):
+        gallery = check.gallery()
+        self.assertIsNotNone(gallery, "cmux-ui-gallery is not in Prototypes/UiLayerHost/Package.swift")
+        self.assertNotIn(check.GALLERY_PRODUCT, self.found, "the gallery is not a host of its own")
+        self.assertEqual(check.problems(self.found, self.worker, check.ci_products(), gallery), [])
+        short = dict(gallery, scenes=[s for s in gallery["scenes"] if s != "menu-bar"])
+        bad = check.problems(self.found, self.worker, check.ci_products(), short)
+        self.assertTrue(any("does not link cmux-ui-actions's scenes ['menu-bar']" in line for line in bad), bad)
+
     def test_product_for_names_the_host(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

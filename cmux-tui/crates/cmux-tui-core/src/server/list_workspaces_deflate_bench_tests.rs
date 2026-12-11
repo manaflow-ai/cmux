@@ -18,6 +18,10 @@
 //! text and the cost on a reply under the threshold; writes them to
 //! $FAST_CHECKS_OUT/list-deflate-bench.txt when that is set.
 //!
+//! The `snapshot` variants read the pages from one snapshot (`list-workspaces-snapshot-v1`) and
+//! then catch up with `since` (`workspace-list-delta-v1`), the reply bytes and daemon time of
+//! the catch-up included.
+//!
 //! CMUX_LIST_SYNC_BENCH=1 cargo test -p cmux-tui-core --release --lib -- list_deflate_bench --nocapture
 
 use super::super::tests::captured_writer;
@@ -33,6 +37,11 @@ use std::time::Instant;
 
 const WORKSPACES: usize = 1_500;
 const TABS: usize = 3_500;
+
+/// `CMUX_LIST_SYNC_BENCH_WORKSPACES` / `_TABS` size the Mac (default 1,500 / 3,500).
+fn sized(name: &str, default: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+}
 const CHANGES_PER_SECOND: [f64; 2] = [20.0, 8.0];
 const AWAY_SECONDS: f64 = 30.0;
 /// The mobile host's threshold (`link_deflate::MIN_BYTES`).
@@ -125,20 +134,32 @@ fn inflate(body: &[u8], text_len: usize) -> f64 {
 
 /// What the phone asked for: rows without their empty fields (`list-workspaces-omit-empty-v1`)
 /// and the channel's envelope (`compression: deflate`).
+/// With `snapshot`, the pages come from one snapshot (`list-workspaces-snapshot-v1`) and a
+/// `since` catch-up follows the last page.
 #[derive(Clone, Copy)]
 struct Variant {
     name: &'static str,
     shape: RowShape,
     deflate: bool,
+    snapshot: bool,
 }
 
-const VARIANTS: [Variant; 6] = [
-    Variant { name: "today", shape: RowShape::Full, deflate: false },
-    Variant { name: "deflate", shape: RowShape::Full, deflate: true },
-    Variant { name: "omit-empty", shape: RowShape::OmitEmpty, deflate: false },
-    Variant { name: "omit-empty+deflate", shape: RowShape::OmitEmpty, deflate: true },
-    Variant { name: "slim", shape: RowShape::Slim, deflate: false },
-    Variant { name: "slim+deflate", shape: RowShape::Slim, deflate: true },
+const VARIANTS: [Variant; 10] = [
+    Variant { name: "today", shape: RowShape::Full, deflate: false, snapshot: false },
+    Variant { name: "deflate", shape: RowShape::Full, deflate: true, snapshot: false },
+    Variant { name: "omit-empty", shape: RowShape::OmitEmpty, deflate: false, snapshot: false },
+    Variant {
+        name: "omit-empty+deflate",
+        shape: RowShape::OmitEmpty,
+        deflate: true,
+        snapshot: false,
+    },
+    Variant { name: "slim", shape: RowShape::Slim, deflate: false, snapshot: false },
+    Variant { name: "slim+deflate", shape: RowShape::Slim, deflate: true, snapshot: false },
+    Variant { name: "snapshot", shape: RowShape::Full, deflate: false, snapshot: true },
+    Variant { name: "snapshot+deflate", shape: RowShape::Full, deflate: true, snapshot: true },
+    Variant { name: "snapshot+slim", shape: RowShape::Slim, deflate: false, snapshot: true },
+    Variant { name: "snapshot+slim+deflate", shape: RowShape::Slim, deflate: true, snapshot: true },
 ];
 
 /// A writer for a connection that declared `shape`'s capability.
@@ -150,8 +171,10 @@ fn writer(shape: RowShape) -> MessageWriter {
 
 struct Link {
     profile: Profile,
-    shape: RowShape,
     deflate: bool,
+    snapshot: bool,
+    /// The connection's writer: a snapshot is held on it between pages.
+    writer: MessageWriter,
     mux: Arc<Mux>,
     client: u64,
     server_free: f64,
@@ -170,8 +193,9 @@ impl Link {
     fn new(mux: &Arc<Mux>, profile: Profile, variant: Variant, now: f64) -> Self {
         Self {
             profile,
-            shape: variant.shape,
             deflate: variant.deflate,
+            snapshot: variant.snapshot,
+            writer: writer(variant.shape),
             mux: mux.clone(),
             client: mux.local_test_client(0),
             server_free: now,
@@ -199,9 +223,8 @@ impl Link {
         let start = arrives.max(self.server_free);
         churn.until(&self.mux, start);
         let command: Command = serde_json::from_value(request).unwrap();
-        let writer = writer(self.shape);
         let began = Instant::now();
-        let reply = handle_command(&self.mux, self.client, command, &writer).unwrap();
+        let reply = handle_command(&self.mux, self.client, command, &self.writer).unwrap();
         let text = json!({"id": "m7", "ok": true, "data": &reply}).to_string();
         let served = began.elapsed().as_secs_f64();
         self.server += served;
@@ -223,6 +246,8 @@ impl Link {
 }
 
 struct Run {
+    rtt: f64,
+    bits_per_second: f64,
     first_rows: f64,
     whole: f64,
     bytes_down: usize,
@@ -235,6 +260,9 @@ struct Run {
 
 /// The phone's paged read: the first page, then each page from its `next`, one at a time.
 fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
+    if link.snapshot {
+        return snapshot_pages(link, churn, start);
+    }
     let mut now = start;
     let mut first_rows = None;
     let mut after = None::<u64>;
@@ -253,8 +281,69 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES) / 2);
     Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
+        first_rows: first_rows.unwrap() - start,
+        whole: now - start,
+        bytes_down: link.bytes_down,
+        text_down: link.text_down,
+        replies: link.replies,
+        server: link.server,
+        deflating: link.deflating,
+        inflating: link.inflating,
+    }
+}
+
+/// The phone's read from one snapshot: the first page with `snapshot: true`, each later page
+/// naming it (a `snapshot_expired` page starts again), then the `since` catch-up from the
+/// first page's cursor for what changed while the pages were read.
+fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
+    let mut now = start;
+    let mut first_rows = None;
+    let mut rows = 0;
+    let mut cursor = None;
+    let mut snapshot = None::<Value>;
+    let mut after = None::<u64>;
+    loop {
+        let request = match (&snapshot, after) {
+            (Some(id), Some(after)) => json!({"cmd": "list-workspaces", "limit": 100_000,
+                                              "after": after, "snapshot": id}),
+            _ => json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000,
+                        "snapshot": true}),
+        };
+        let (at, reply) = link.send(churn, now, request);
+        now = at;
+        if reply.get("snapshot_expired").is_some() {
+            (snapshot, after, rows) = (None, None, 0);
+            continue;
+        }
+        if snapshot.is_none() {
+            snapshot = reply.get("snapshot").cloned();
+            cursor = Some((reply["epoch"].clone(), reply["seq"].clone()));
+        }
+        rows += reply["workspaces"].as_array().map_or(0, Vec::len);
+        first_rows.get_or_insert(now);
+        match reply.get("next").and_then(Value::as_u64) {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    assert!(rows >= sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES) / 2);
+    if let Some((epoch, seq)) = cursor {
+        let (at, reply) = link.send(
+            churn,
+            now,
+            json!({"cmd": "list-workspaces", "limit": 100_000,
+                   "since": {"epoch": epoch, "seq": seq}}),
+        );
+        now = at;
+        assert!(reply.get("delta").is_some() || reply.get("since_stale").is_some(), "{reply}");
+    }
+    Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
         bytes_down: link.bytes_down,
@@ -279,11 +368,21 @@ fn open(root: &Path) -> Arc<Mux> {
     .unwrap()
 }
 
+/// The whole list's time split: a round trip per page waiting (the serial reads), the bytes at
+/// the link's rate, and the rest (daemon, deflate, inflate); `pipelined` is the same bytes read
+/// with every page asked at once (one round trip, then the bytes and the CPU back to back).
 fn line(name: &str, case: &str, arm: &str, run: &Run) -> String {
+    let waiting = run.replies as f64 * run.rtt;
+    let transfer = run.bytes_down as f64 * 8.0 / run.bits_per_second;
+    let pipelined = run.rtt + transfer.max(run.server + run.deflating) + run.inflating;
     format!(
-        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s, {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s",
+        "LIST-SYNC-BENCH {name} {case} {arm}: first rows {:.3} s, whole list {:.3} s (round trips {:.3} s, transfer {:.3} s, cpu {:.3} s; pipelined {:.3} s), {} bytes down ({} text), {} replies, daemon {:.3} s, deflate {:.3} s, inflate {:.3} s",
         run.first_rows,
         run.whole,
+        waiting,
+        transfer,
+        (run.whole - waiting - transfer).max(0.0),
+        pipelined,
         run.bytes_down,
         run.text_down,
         run.replies,
@@ -424,7 +523,9 @@ fn list_deflate_bench() {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
     ));
     let mux = open(&root);
-    for index in 0..WORKSPACES {
+    let workspaces = sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES);
+    let tabs = sized("CMUX_LIST_SYNC_BENCH_TABS", TABS).max(workspaces);
+    for index in 0..workspaces {
         mux.new_workspace(
             Some(format!("Workspace {index}: a task an agent works on")),
             Some((80, 24)),
@@ -440,7 +541,7 @@ fn list_deflate_bench() {
             })
             .collect::<Vec<_>>()
     });
-    for index in 0..TABS - WORKSPACES {
+    for index in 0..tabs - workspaces {
         mux.new_tab_as(
             &crate::Actor::Daemon,
             Some(panes[index % panes.len()]),

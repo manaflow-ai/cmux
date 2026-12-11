@@ -52,11 +52,11 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/select-ci-xcode.sh": (
         3, "safe: `sudo -n xcode-select` only after DEVELOPER_DIR is set and plain xcode-select failed; warns and goes on"),
     "scripts/install-zig-ci.sh": (
-        15, "safe: move/copy fallback and ownership calls stay inside install_zig_with_sudo, reached only after `sudo -n true`; otherwise installs job-locally"),
+        16, "safe: every call is `sudo -n` (never prompts); install_zig_with_sudo runs only after `sudo -n true` and the "
+        "install's own first write, `sudo -n mkdir`, both pass; otherwise installs job-locally"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
         "and NOT RUN text); it never prompts, and a failed `pfctl -s info` records the flaps leg NOT RUN and returns"),
-    "scripts/cmux-next/auto-journey.ts": (1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files"),
     "scripts/cmux-next/cloud-github-main-path.py": (3, "safe: names GitHub's sudo page, runs no sudo"),
     "tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py": (2, "safe: sudo in test data, runs none"),
     "scripts/ci/frame-pacing/console-session.sh": (
@@ -73,6 +73,13 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
         "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
 }
+
+# auto-journey.yml is retired (its v1 Auto store went with Cloud v1, cmux#76577): this entry holds only while cmux
+# still has the workflow, so the cmux deletion and this repository's pin land in either order. Drop it once cmux's
+# feat-cmux-next has no .github/workflows/auto-journey.yml.
+if (WORKFLOWS / "auto-journey.yml").is_file():
+    SCRIPTS["scripts/cmux-next/auto-journey.ts"] = (
+        1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files")
 
 
 def scripts_run_by(text: str) -> list[Path]:
