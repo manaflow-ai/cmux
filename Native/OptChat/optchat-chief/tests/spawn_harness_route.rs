@@ -60,6 +60,31 @@ fn sub_harnesses(h: &Harness) -> Vec<String> {
         .collect()
 }
 
+/// Every local Chief child is prewarmed before its session is created, with
+/// the same harness, preset and working directory as the recorded session.
+#[test]
+fn local_chief_children_are_prewarmed_before_creation() {
+    let mut h = Harness::new(default_script());
+    h.agents.hold(true);
+    let sp = spawner(&h);
+    h.brain.set_sub_starter(Some(sp.queue_starter()));
+
+    let a = sp.clone();
+    let started = run(&mut h, move || {
+        a.spawn_with_route(vec!["write the doc".into()], None, None, None, None, None)
+    })
+    .unwrap();
+    assert!(started.contains("Started a1"), "{started}");
+
+    let inner = h.agents.inner.lock().unwrap();
+    assert_eq!(inner.prewarms.len(), inner.specs.len());
+    for (prewarm, spec) in inner.prewarms.iter().zip(&inner.specs) {
+        assert_eq!(prewarm.0, spec.harness);
+        assert_eq!(prewarm.1.as_deref(), spec.preset.as_deref());
+        assert_eq!(prewarm.2, spec.cwd);
+    }
+}
+
 /// Off by default (Leo, 2026-11-01: "optional ofc we don't wanna change
 /// defaults or whatnot yet"): only the person turns it on.
 #[test]
