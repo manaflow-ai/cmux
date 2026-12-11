@@ -65,5 +65,6 @@ extension DevSwitches {
         .workspacesSlim,
         .tabsHiddenPause,
         .tabsStillsOnOpen,
+        .zeroFixes,
     ]
 }
