@@ -40321,6 +40321,17 @@ export default {
                     printCodexForkSessionStartResult(bound: false)
                     return
                 }
+                // The first SessionStart reports the Antigravity model before
+                // any session record exists, so the updateLastModelName call
+                // at the top of the handler no-opped. The accepted upsert above
+                // just created the record; apply the observation now so it
+                // survives hooks that omit the model. #69923
+                if let observedHookModelName {
+                    try? store.updateLastModelName(
+                        sessionId: sessionId,
+                        modelName: observedHookModelName
+                    )
+                }
             }
             if codexSessionStartWentStaleAfterAccept() {
                 telemetry.breadcrumb("\(def.name)-hook.session-start.stale-after-turn")
