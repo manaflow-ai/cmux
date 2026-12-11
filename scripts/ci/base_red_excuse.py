@@ -621,6 +621,45 @@ def settle(route: str, found) -> None:
                                   or jobless_settled(found, state)):
             settled_put(route, found, state)
 
+# land-judge's host-wide jobs cache (2026-12-09, forge-land-no-github-read). This store and land-judge's own
+# (land_judge_heads.cached_jobs: a completed attempt's page, kept for good once every job in it names that attempt)
+# each kept a completed attempt's job list apart, so each process read the same run's jobs live again.
+# When land-judge names its module in JOBS_KEEPER_ENV (engine.classifier_env), each page of a completed run's jobs
+# (last_real_jobs' filter=all, base_run_jobs' filter=latest) is asked of it first, under the attempt run_now says the
+# run completed at, and a live page is kept there once it is that attempt's alone. A run not known completed, or no
+# module named, reads as before. Detector: tests/test_base_red_excuse.py JobsKeeper.
+JOBS_KEEPER_ENV = "BASE_RED_EXCUSE_JOBS_KEEPER"
+_JOBS_KEEPER: list = []
+
+
+def jobs_keeper():
+    """land_judge_heads, loaded from the file JOBS_KEEPER_ENV names (absolute), or None: never raises."""
+    if not _JOBS_KEEPER:
+        named, module = os.environ.get(JOBS_KEEPER_ENV, ""), None
+        if named and os.path.isabs(named) and os.path.isfile(named):
+            try:
+                spec = importlib.util.spec_from_file_location("land_judge_heads", named)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                if not callable(getattr(module, "cached_jobs", None)):
+                    module = None
+            except Exception:  # noqa: BLE001  (no keeper: every page reads as before)
+                module = None
+        _JOBS_KEEPER.append(module)
+    return _JOBS_KEEPER[0]
+
+
+def kept_jobs_page(route: str, url: str, jq: str | None, read: Callable[[], object]):
+    """READ()'s answer for URL (a page of ROUTE, a run's jobs list), through land-judge's jobs cache when the run is
+    known completed (run_now) and a keeper is named; else READ() as before."""
+    found = SETTLED_RUN_JOBS.fullmatch(route)
+    keeper = jobs_keeper() if found is not None else None
+    state = completed_state(run_now(found["repo"], int(found["run"]))) if keeper is not None else None
+    if state is None:
+        return read()
+    # its get and put never raise: whatever does is READ()'s own, the judgement's as before
+    return keeper.cached_jobs(found["repo"], int(found["run"]), state[0], url, jq, read)
+
 
 # A completed run with no job (2026-12-10, cmux#78924): a workflow's push runs can end `failure` before any job
 # starts, and settle kept only a list with jobs in it, so each such run's job list was read live by every judgement
@@ -1078,6 +1117,11 @@ class GitHub(_evidence.GitHub):
             return json_shape(url, found)
         if not paginate:
             return fetch(route)
+        if SETTLED_RUN_JOBS.fullmatch(route) is not None:
+            read_page = fetch
+
+            def fetch(url: str):  # noqa: F811  (each page of a run's jobs: land-judge's cache first)
+                return kept_jobs_page(route, url, jq, lambda: read_page(url))
         try:
             return _evidence.gh_pages.pages(fetch, route, per_page=per_page, workers=PAGE_WORKERS)
         except _evidence.gh_pages.PageCapError as error:
@@ -2621,7 +2665,9 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
     for part, part_log in parts:
         if not part_log.strip():
             continue
-        owned = step_owners(part, part_log, step_names=step_names)
+        part_names = (step_names.by_job.get(part.get("id"), STEP_NAMES_UNKNOWN)
+                      if isinstance(step_names, LegStepNames) else step_names)
+        owned = step_owners(part, part_log, step_names=part_names)
         if any(status == AMBIGUOUS for _, _, status in owned):
             return UNPLACED
         steps = [step for step in part.get("steps") or [] if step.get("conclusion") != "skipped"]
@@ -2636,7 +2682,7 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         # commit: 'nope'", a missing rustfmt's warning).
         named = None if base else rollup_named(steps, owned, whole=True)
         keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
-        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
+        vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, part_names) \
             if keep == (FAILED,) else frozenset()
         # A head ERRORED section of a strict step (its workflow step has no continue-on-error, _step_headers) whose
         # jobs-API conclusion is success is a step that passed and printed a live `##[error]`: a test's fixture
@@ -2941,6 +2987,11 @@ class StepNames(dict):
     specs: dict | None = None  # {step number: its workflow step}, None when two workflow jobs could be it
 
 
+class LegStepNames(NamedTuple):
+    """The workflow step proof of each real job in a joined base verdict, keyed by its job ID."""
+    by_job: dict[int, dict[int, bool] | StepNamesUnknown]
+
+
 # One `steps.<id>.outcome == 'failure'` test, the whole of a gate's disjunct (_failure_gates).
 FAILURE_TEST = re.compile(r"""steps\.([A-Za-z_][A-Za-z0-9_-]*)\.outcome\s*==\s*'failure'""")
 
@@ -3078,11 +3129,15 @@ def _step_headers(declared: list[dict], api: list[dict], marks: list) -> dict[in
     return found
 
 
-def job_step_names(repo: str, job: dict, github, seen: dict, path=None) -> dict[int, bool] | StepNamesUnknown:
+def job_step_names(repo: str, job: dict, github, seen: dict, path=None
+                   ) -> dict[int, bool] | StepNamesUnknown | LegStepNames:
     """workflow_step_names for JOB, its workflow's PATH read from its run's record when not given (rest_run, once per
     run in SEEN; an unread record is STEP_NAMES_UNKNOWN). Read for every job: its headers (StepNames) let step_owners
     place a log whose steps are not one header each (_aligned_starts), not only a step named "Run ..." (cmux#41001,
     hq#9191: every step named, so neither was read and both logs went unplaced)."""
+    if isinstance(legs := job.get("legs"), list):
+        # A joined base check has a synthetic name and duplicate step numbers. Read each actual matrix job.
+        return LegStepNames({leg["id"]: job_step_names(repo, leg, github, seen, path) for leg in legs})
     if path is None:
         key = ("run-record", job.get("run_id"))
         if key not in seen:
