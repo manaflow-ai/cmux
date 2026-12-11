@@ -50,8 +50,7 @@ final class SSHMachineSession {
     /// link comes up, SSH's own status says what is wrong.
     var daemonFailure: DaemonFailure?
     /// The SSH link came up since the last connect (ssh reached the machine).
-    @ObservationIgnored private var linkReached = false
-    @ObservationIgnored private var renewalsSeen: UInt64 = 0
+    @ObservationIgnored private var linkReached = false, renewalsSeen: UInt64 = 0 // renewalsSeen: the link's session renewals already woken for
     @ObservationIgnored private var startupError: DaemonError?
     /// Connect at launch (the user did not disconnect it). Saved in the session registry's transport.
     var autoConnect = true
