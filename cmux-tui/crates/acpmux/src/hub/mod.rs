@@ -74,8 +74,12 @@ mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
 mod history_bytes;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "indexed_kinds_tests.rs"]
+mod indexed_kinds_tests;
 mod resume_gate;
 mod shared_row;
+
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) use shared_row::MAX_HELD_ROWS;
 #[cfg(test)]
