@@ -79,7 +79,9 @@ def parse_depinfo(path: Path):
 
 def wrap(argv):
     rustc, args = argv[0], argv[1:]
+    t0 = time.time()
     rc = subprocess.call([rustc] + args)
+    secs = round(time.time() - t0, 3)
     log = os.environ.get("BKD_LOG")
     if rc != 0 or not log or "--crate-name" not in args or "___" in args:
         return rc
@@ -134,7 +136,7 @@ def wrap(argv):
         unit += ":build-script"
     bparts = dict(parts, externs=ext_bytes)
     rec = {"unit": unit, "key": sha(json.dumps(parts, sort_keys=True).encode()),
-           "bkey": sha(json.dumps(bparts, sort_keys=True).encode()), "out_paths": out_paths,
+           "bkey": sha(json.dumps(bparts, sort_keys=True).encode()), "out_paths": out_paths, "secs": secs,
            "comp": {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in parts.items()},
            "parts": parts, "outs": outs}
     with open(log, "a") as f:
@@ -148,7 +150,34 @@ def load(path):
         if line.strip():
             r = json.loads(line)
             units[r["unit"]] = r
+    chain_keys(units)
     return units
+
+
+def chain_keys(units):
+    """Each unit's key over its own inputs and its dependencies' keys (what a cache that the first machine
+    populated returns for them), computed after the build: with pipelined compilation a unit starts on its
+    dependency's rmeta before that dependency's rustc has exited and logged."""
+    producer = {o: u for u, r in units.items() for o in r.get("out_paths", [])}
+    keys = {}
+
+    def key(u, depth=0):
+        if u in keys:
+            return keys[u]
+        r = units[u]
+        parts = dict(r["parts"])
+        ext = {}
+        for path, value in parts["externs"].items():
+            dep = producer.get(path)
+            ext[path] = key(dep, depth + 1) if dep and dep != u and depth < 200 else value
+        parts["externs"] = ext
+        comp = {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in parts.items()}
+        keys[u] = sha(json.dumps(parts, sort_keys=True).encode())
+        r["key"], r["comp"], r["parts"] = keys[u], comp, parts
+        return keys[u]
+
+    for u in units:
+        key(u)
 
 
 def compare(a, b):
@@ -185,7 +214,11 @@ def compare(a, b):
         miss.append({"unit": u, "why": kind, "differs": diff})
     n = len(b)
     bhits = sum(1 for u, rb in b.items() if u in a and a[u].get("bkey") == rb.get("bkey"))
-    return {"units": n, "hits": hit, "byte_extern_hits": bhits, "hit_pct": round(100.0 * hit / n, 1) if n else 0.0,
+    # Compile seconds: what the misses cost (b's own time per unit), so a miss of cmux-tui-lib counts as what it is.
+    total = sum(r.get("secs", 0) for r in b.values())
+    hit_secs = sum(r.get("secs", 0) for u, r in b.items() if u in a and a[u]["key"] == r["key"])
+    return {"units": n, "hits": hit, "byte_extern_hits": bhits,
+            "compile_secs": round(total, 1), "hit_secs_pct": round(100.0 * hit_secs / total, 1) if total else None, "hit_pct": round(100.0 * hit / n, 1) if n else 0.0,
             "misses": len(miss), "root_misses": len(roots_), "cascade_misses": cascades,
             "same_key_different_output": len(out_diff), "roots": roots_,
             "out_diff_units": out_diff[:40], "miss_units": [m["unit"] for m in miss]}
@@ -239,8 +272,10 @@ def run(opts):
     results = {}
     for v in variants:
         commit = v.split(":", 1)[1] if v.startswith("commit:") else head
-        # Same-length siblings, so only the path's bytes differ, not its length.
-        tree = work / ("src-" + sha(v.encode())[:8])
+        # Same-length siblings, so only the path's bytes differ, not its length. The edit reuses path-a's tree and
+        # target paths (path-a's are gone by then), so path-a against edit is the one-file edit alone, at one path.
+        place = sha(("path-a" if v == "edit" else v).encode())[:8]
+        tree = work / ("src-" + place)
         if tree.exists():
             shutil.rmtree(tree)
         sh(["git", "-C", str(root), "worktree", "add", "--detach", str(tree), commit])
@@ -259,7 +294,7 @@ def run(opts):
                                                           "GIT_COMMITTER_EMAIL": "bkd@localhost",
                                                           "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
                                                           "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z"})
-        target = work / ("tgt-" + sha(v.encode())[:8])
+        target = work / ("tgt-" + place)
         log = work / f"keys-{re.sub(r'[^a-z0-9-]', '_', v)}.jsonl"
         log.unlink(missing_ok=True)
         env = {k: val for k, val in os.environ.items()
