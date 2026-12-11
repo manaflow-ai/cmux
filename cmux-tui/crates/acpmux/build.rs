@@ -144,11 +144,20 @@ fn methods_dispatch() -> Result<()> {
         }
     }
     names.sort();
+    // `#[path]` takes no macro, so each path is written relative to OUT_DIR, the folder of the
+    // file `mod.rs` includes (include! resolves `#[path]` from there). An absolute path made the
+    // generated file, and so acpmux's compile-cache key and every crate above it, differ per
+    // checkout path; the relative one is the same wherever the target folder sits in the same
+    // place relative to the checkout (scripts/measure/build-key-determinism.py).
+    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
+    let out_dir = std::fs::canonicalize(&out)?;
     let mut generated = String::new();
     for (name, path) in &names {
-        let path = path
+        let relative = relative_to(&out_dir, path);
+        let path = relative
             .to_str()
-            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?;
+            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?
+            .replace('\\', "/");
         let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
     }
     generated.push_str(concat!(
@@ -168,8 +177,23 @@ fn methods_dispatch() -> Result<()> {
         );
     }
     generated.push_str("        _ => None,\n    }\n}\n");
-    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
     std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
+}
+
+/// `target` relative to the folder `base`, both absolute and canonical: `..` up to their common
+/// ancestor, then down to `target`.
+fn relative_to(base: &Path, target: &Path) -> PathBuf {
+    let base: Vec<_> = base.components().collect();
+    let target: Vec<_> = target.components().collect();
+    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
+    let mut relative = PathBuf::new();
+    for _ in common..base.len() {
+        relative.push("..");
+    }
+    for part in &target[common..] {
+        relative.push(part);
+    }
+    relative
 }
 
 fn main() {

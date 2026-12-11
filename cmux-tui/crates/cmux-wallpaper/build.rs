@@ -78,6 +78,22 @@ fn scene_file(manifest: &Path) -> Option<String> {
     ["scene", "lottie"].iter().find_map(|k| v.get(*k)?.as_str().map(str::to_string))
 }
 
+/// The `include_str!` argument for `path`: through `env!("CARGO_MANIFEST_DIR")` or `env!("OUT_DIR")`
+/// when it is under one, so the generated file holds no absolute path and its bytes, and this
+/// crate's compile-cache key, are the same at every checkout path (scripts/measure/build-key-determinism.py).
+fn include_arg(here: &Path, out_dir: &Path, path: &Path) -> String {
+    for (var, base) in [("OUT_DIR", out_dir), ("CARGO_MANIFEST_DIR", here)] {
+        if base.as_os_str().is_empty() {
+            continue;
+        }
+        if let Ok(relative) = path.strip_prefix(base) {
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            return format!("concat!(env!({var:?}), {:?})", format!("/{relative}"));
+        }
+    }
+    format!("{:?}", path.display().to_string())
+}
+
 fn main() {
     // Read at run time, not with env!(): fleet Macs share one cargo target folder across checkouts, so a build
     // script compiled for another (since deleted) tree would otherwise look for wallpapers/ there (cmux25, step
@@ -127,7 +143,7 @@ fn main() {
         let manifest = dir.join("wallpaper.json");
         println!("cargo:rerun-if-changed={}", dir.display());
         println!("cargo:rerun-if-changed={}", manifest.display());
-        let manifest_lit = format!("{:?}", manifest.display().to_string());
+        let manifest_lit = include_arg(here, out_dir, &manifest);
         let entry = if let Some(file) = scene_file(&manifest) {
             // A scene: its file's bytes, drawn by the engine.
             let scene_path = dir.join(&file);
@@ -136,8 +152,8 @@ fn main() {
                 fail(&format!("wallpapers/{folder}: no {file}"));
             }
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some(include_str!({:?})) }},\n",
-                scene_path.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: SCENE_ENGINE_SOURCE, msl: SCENE_ENGINE_MSL, scene_json: Some(include_str!({})) }},\n",
+                include_arg(here, out_dir, &scene_path),
             )
         } else {
             let program_path = dir.join("wallpaper.wgsl");
@@ -152,9 +168,9 @@ fn main() {
             let msl = out_dir.join(format!("{folder}.metal"));
             write(&msl, &compiled.msl);
             format!(
-                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: include_str!({:?}), msl: include_str!({:?}), scene_json: None }},\n",
-                program_path.display().to_string(),
-                msl.display().to_string(),
+                "    FirstParty {{ folder: {folder:?}, manifest_json: include_str!({manifest_lit}), source: include_str!({}), msl: include_str!({}), scene_json: None }},\n",
+                include_arg(here, out_dir, &program_path),
+                include_arg(here, out_dir, &msl),
             )
         };
         embedded.push_str(&entry);
@@ -166,8 +182,8 @@ fn main() {
     let _ = writeln!(out, "/// `wallpapers/{SCENE_ENGINE}`: the scene engine's WGSL.");
     let _ = writeln!(
         out,
-        "pub const SCENE_ENGINE_SOURCE: &str = include_str!({:?});",
-        engine_path.display().to_string()
+        "pub const SCENE_ENGINE_SOURCE: &str = include_str!({});",
+        include_arg(here, out_dir, &engine_path)
     );
     let _ = writeln!(
         out,
@@ -175,8 +191,8 @@ fn main() {
     );
     let _ = writeln!(
         out,
-        "pub const SCENE_ENGINE_MSL: &str = include_str!({:?});",
-        engine_msl.display().to_string()
+        "pub const SCENE_ENGINE_MSL: &str = include_str!({});",
+        include_arg(here, out_dir, &engine_msl)
     );
     let _ = writeln!(
         out,
@@ -184,8 +200,8 @@ fn main() {
     );
     let _ = writeln!(
         out,
-        "pub const SCENE_ENGINE_GLSL: &str = include_str!({:?});",
-        engine_glsl.display().to_string()
+        "pub const SCENE_ENGINE_GLSL: &str = include_str!({});",
+        include_arg(here, out_dir, &engine_glsl)
     );
     let _ = writeln!(
         out,

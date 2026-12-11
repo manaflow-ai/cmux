@@ -245,6 +245,12 @@ def run(opts):
             shutil.rmtree(tree)
         sh(["git", "-C", str(root), "worktree", "add", "--detach", str(tree), commit])
         populate_submodules(root, tree)
+        # carry=SHA[,SHA]: cherry-pick these commits onto another commit's tree, so two commits both carry a fix
+        # under test (the after arm of NIGHTLY after NIGHTLY).
+        if v.startswith("commit:") and opts.get("carry"):
+            for c in opts["carry"].split(","):
+                sh(["git", "-C", str(tree), "-c", "user.name=bkd", "-c", "user.email=bkd@localhost",
+                    "cherry-pick", "--no-commit", c])
         if v == "edit":
             with open(tree / edit, "a") as f:
                 f.write("\n// build-key-determinism one-file edit\n")
