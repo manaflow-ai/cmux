@@ -29,6 +29,7 @@ use serde_json::{Map, Value, json};
 use super::Session;
 use crate::store::TurnUsage;
 
+#[allow(unused_imports)]
 pub use crate::pricing::{CPU_USD_PER_HOUR, GIB_MEMORY_USD_PER_HOUR, compute_usd_per_second};
 
 /// This machine's rate when it is a cmux Cloud VM, read once (its CPUs and `/proc/meminfo`).

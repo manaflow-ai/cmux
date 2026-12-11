@@ -128,7 +128,10 @@ impl Hub {
 }
 
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(crate) use crate::stop_continue::CONTINUE_FOR_TEST;
+// The old paths (RFD 0280): code above base may still name them here.
+#[allow(unused_imports)]
 pub(crate) use crate::stop_continue::{
     BLOCK_CAP, BLOCK_CAP_ENV, CONTINUE_FEATURE, CONTINUE_SETTING, Continuation, ContinueCounters,
     FINGERPRINT_LIMIT, SOFT_BUDGET, continue_enabled, continue_enabled_in, repeat_stop,
