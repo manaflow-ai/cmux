@@ -73,6 +73,24 @@ fn a_peer_down_past_the_bound_goes_cold_and_a_list_naming_it_reads_it_back() {
 }
 
 #[test]
+fn a_cold_peer_keeps_its_rows_protected_through_hydration() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-cold");
+    let hub = hub_at(dir.path());
+    down_peer(&hub, "dead-vm", vec![row("m1", "lane", "idle")], COLD_AFTER_MS + 1_000);
+    assert_eq!(hub.sweep_cold_peers(), 1);
+    let writer = hub.peer_cache_writer("dead-vm");
+    assert!(hub.read_cold_peer_with("dead-vm", |hub, peer| {
+        assert!(hub.is_cold_peer("dead-vm"), "do not advertise warm before installing rows");
+        assert!(matches!(writer.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
+        assert_eq!(saved_rows(dir.path(), "dead-vm"), 1);
+        hub.load_peer_rows(peer, true);
+    }));
+    assert!(!hub.is_cold_peer("dead-vm"));
+    assert_eq!(hub.remote_sessions().len(), 1);
+    assert!(!hub.read_cold_peer("dead-vm"));
+}
+
+#[test]
 fn a_restart_leaves_a_cold_peers_rows_on_disk() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-cold");
     let hub = hub_at(dir.path());
