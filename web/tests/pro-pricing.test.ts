@@ -82,12 +82,13 @@ describe("pricing plans", () => {
       NEXT_MAX_PRICING_USD.month,
     ];
     for (const price of current) {
-      expect(price.lookupKey.endsWith(`-${price.billedAmount}`)).toBe(true);
+      expect(price.lookupKey).toMatch(new RegExp(`-${price.billedAmount}(?:-v\\d+)?$`));
       expect(LEGACY_PRICE_LOOKUP_KEYS).not.toContain(price.lookupKey);
     }
     expect(LEGACY_PRICE_LOOKUP_KEYS).toEqual([
       "cmux-starter-monthly-20",
       "cmux-next-plus-monthly-20",
+      "cmux-next-plus-monthly-10",
       "cmux-go-monthly-10",
       "cmux-pro-monthly",
       "cmux-pro-yearly",
