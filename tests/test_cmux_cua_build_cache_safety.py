@@ -61,6 +61,16 @@ if [[ "${{1:-}}" == "-C" ]]; then
       exit 0
       ;;
     cat-file|checkout|clean|apply) exit 0 ;;
+    config)
+      # adopt_legacy_source_cache reads the configured origin with
+      # `config --get remote.origin.url` (not `remote get-url`, which
+      # returns a mirror's insteadOf rewrite), since #79826.
+      if [[ "${{2:-}}" == "--get" && "${{3:-}}" == "remote.origin.url" ]]; then
+        echo "fake://cmux-cua"
+        exit 0
+      fi
+      exit 1
+      ;;
     remote)
       [[ "${{2:-}}" == "add" ]] && exit 0
       echo "fake://cmux-cua"
