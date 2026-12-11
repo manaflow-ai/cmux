@@ -38,8 +38,11 @@ queues behind a signer); each ends in the same fallback, nightly-next-one compil
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,6 +65,9 @@ PREBUILD_JOB = "nightly-next-prebuild"
 BUILD_JOB = "nightly-next-build"
 PRODUCER_JOBS = (BUILD_JOB, PREBUILD_JOB)
 HANDOFF_SCHEMA = "cmux-signer-handoff/1"
+# The LAN cache identity is deliberately separate from app-host product
+# receipts. The handoff manifest remains the signer-side source of truth.
+NIGHTLY_PRODUCT_CONTRACT = "sha256:" + hashlib.sha256(b"cmux-nightly-prebuilt-app-v1").hexdigest()
 ARCHIVE_NAME = "cmux-prebuilt-app.tar.gz"
 MANIFEST_NAME = "cmux-prebuilt-app.json"
 TAKE_STEP = "Take the prebuilt app"
@@ -446,10 +452,103 @@ def emit(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
-def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
+def _peer_identity(expected_sha: str, expected_source: str, run_id: str):
+    """Build the cache identity shared by the producer seed and signer fetch."""
+    import node_product_cache as cache
+
+    if not re.fullmatch(r"[a-fA-F0-9]{6,64}", expected_source or ""):
+        return None
+    try:
+        artifact_id = int(os.environ.get("PREBUILT_APP_ARTIFACT_ID", "1") or "1")
+        producer_run_id = int(run_id)
+        producer_attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT", "1") or "1")
+    except ValueError:
+        return None
+    provider_digest = (os.environ.get("PREBUILT_APP_PROVIDER_DIGEST", "") or expected_sha).removeprefix("sha256:")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", provider_digest):
+        provider_digest = expected_sha
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha):
+        return None
+    contract = os.environ.get("CMUX_PRODUCT_CONTRACT", NIGHTLY_PRODUCT_CONTRACT).removeprefix("sha256:")
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", contract):
+        contract = NIGHTLY_PRODUCT_CONTRACT.removeprefix("sha256:")
+    return cache.Identity(
+        repository=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"),
+        artifact_id=artifact_id,
+        provider_digest=provider_digest.lower(),
+        archive_digest=expected_sha.lower(),
+        product_contract=contract.lower(),
+        source_revision=expected_source.lower(),
+        producer_run_id=producer_run_id,
+        producer_run_attempt=producer_attempt,
+    )
+
+
+def _manifest_from_env() -> dict | None:
+    encoded = os.environ.get("PREBUILT_APP_MANIFEST", "").strip()
+    if not encoded:
+        return None
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        value = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
+    """Fetch the producer's archive from the Mac LAN cache, when available."""
+    expected_sha = os.environ.get("PREBUILT_APP_SHA256", "").strip()
+    manifest = _manifest_from_env()
+    expected_source = str((manifest or {}).get("source_sha") or os.environ.get("PREBUILT_APP_SOURCE_SHA", "")).strip()
+    if not expected_sha or manifest is None:
+        return None
+    identity = _peer_identity(expected_sha, expected_source, run_id)
+    if identity is None:
+        return None
+    try:
+        import peer_product_source as peer
+
+        helper = peer.lan_helper()
+        if helper is None:
+            return None
+        workdir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="nightly-peer-", dir=workdir.resolve()) as raw:
+            destination = Path(raw) / "peer-product"
+            result = peer.lan_fetch_exact(identity, destination, helper)
+            if not result.get("hit"):
+                return None
+            source = destination / "app-host-products.tar.gz"
+            if not source.is_file():
+                return None
+            download = Path(tempfile.mkdtemp(prefix="nightly-direct-", dir=workdir.resolve()))
+            shutil.move(source, download / ARCHIVE_NAME)
+            (download / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+            print(f"::notice title=nightly prebuild::direct LAN handoff hit from {result.get('lan_peer') or 'peer'} "
+                  f"({result.get('bytes_transferred', 0)} bytes in {result.get('lan_seconds', 0)} s)")
+            return download
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def stage_archive(run_id: str, workdir: Path, timeout: float, direct: Path | None = None) -> None:
     import nightly_release_product_reuse as reuse
 
     workdir.mkdir(parents=True, exist_ok=True)
+    expected_source = os.environ.get("PREBUILT_APP_SOURCE_SHA", "").strip()
+    if direct is None:
+        direct = stage_direct_archive(workdir, run_id)
+    if direct is not None:
+        try:
+            expected_source = expected_source or source_sha()
+            manifest = check_handoff(direct, run_id, expected_source, os.environ.get("PREBUILT_APP_SHA256", "").strip())
+            reuse.unpack(direct / ARCHIVE_NAME, STAGING)
+            shutil.rmtree(direct, ignore_errors=True)
+            print(f"::notice title=nightly prebuild::using the direct LAN handoff for source {manifest['source_sha']}")
+            return
+        except (OSError, reuse.reuse.Miss) as error:
+            print(f"::warning title=nightly prebuild::direct LAN handoff rejected, using GitHub fallback: {error}", file=sys.stderr)
+            shutil.rmtree(direct, ignore_errors=True)
     # Own the downloader's temporary files too so a killed downloader cannot leave a partial archive on the signer.
     with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
         subprocess.run(
@@ -457,7 +556,8 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
              "--name", artifact_name(run_id), "--out", download],
             check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
         )
-        manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
+        expected_source = expected_source or source_sha()
+        manifest = check_handoff(Path(download), run_id, expected_source, os.environ.get("PREBUILT_APP_SHA256", "").strip())
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
               f"({manifest.get('clean_env', 'unrecorded')}, caches {manifest.get('cache_trust', 'unrecorded')})")
@@ -494,16 +594,23 @@ def main(argv: list[str] | None = None) -> int:
         manifest = write_manifest(Path(args.out))
         emit("sha256", manifest["sha256"])
         emit("source_sha", manifest["source_sha"])
+        emit("contract", NIGHTLY_PRODUCT_CONTRACT)
+        emit("manifest", base64.urlsafe_b64encode(json.dumps(manifest, sort_keys=True).encode()).decode())
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
     deadline = time.monotonic() + RUN_WAIT_SECONDS
-    verdict, why = take_wait(api_fetch, repo, run_id)
+    # The producer seeds the same archive on its Mac before the GitHub upload
+    # completes. A LAN hit is authoritative after the manifest check and skips
+    # the GitHub API wait entirely. A LAN miss keeps the bounded API wait and
+    # the artifact download as the fallback.
+    direct = stage_direct_archive(Path(args.workdir), run_id)
+    verdict, why = ("ready", "") if direct is not None else take_wait(api_fetch, repo, run_id)
     if verdict == "ready":
         timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
         try:
             if timeout <= 0:
                 raise reuse.reuse.Miss("the handoff wait ended before downloading the archive")
-            stage_archive(run_id, Path(args.workdir), timeout)
+            stage_archive(run_id, Path(args.workdir), timeout, direct=direct)
         except subprocess.TimeoutExpired:
             verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s"
         except subprocess.CalledProcessError as error:

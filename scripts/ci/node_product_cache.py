@@ -52,8 +52,13 @@ DEFAULT_RESTORE_LEASE_SECONDS = 2 * 60 * 60
 MAX_RECEIPT_BYTES = 1024 * 1024
 MAX_TAR_MEMBERS = 250_000
 MAX_WAITERS_PER_FILL = 64
-# glaeda names its runners `<mini>-glaeda` and `<mini>-glaeda-<n>`.
-OWNED_RUNNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*-glaeda(?:-[0-9]+)?")
+# glaeda names its ordinary runners `<mini>-glaeda` and `<mini>-glaeda-<n>`.
+# The nightly-only build pool uses the same persistent Mac with a role suffix,
+# for example `ultra2-glaeda-nightly-only-xl-2`.  It must share the node store
+# so the signer can fetch the exact archive over the LAN.
+OWNED_RUNNER = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9.-]*-glaeda(?:-[0-9]+|-(?:nightly-only|host)-[A-Za-z0-9.-]+)?"
+)
 OWNED_DEFAULT_ROOT = "/Users/Shared/cmux-build-fleet/node-products"
 _HEX64 = re.compile(r"[a-f0-9]{64}")
 # Where a published object came from, as stored in its metadata. Consumers on an
@@ -959,13 +964,20 @@ def _publish_locked(
     archive: Path,
     source_class: str,
     provider_created_at: str | None,
+    *,
+    validate_receipts: bool = True,
 ) -> dict:
     key = identity.key()
     existing = _validate_entry_locked(store, identity)
     if existing:
         metadata, _ = existing
         return metadata
-    verified_size = _verify_archive(archive, identity)
+    if validate_receipts:
+        verified_size = _verify_archive(archive, identity)
+    else:
+        verified_size = archive.stat().st_size
+        if verified_size <= 0 or _sha256(archive) != identity.archive_digest:
+            raise ValueError("nightly archive digest mismatch")
     parent = store.entry(key).parent
     _mkdir(parent)
     staging = Path(tempfile.mkdtemp(prefix=f"{key}.", dir=store.root / "staging"))
@@ -1131,6 +1143,40 @@ def seed(
         reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
         return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
     except (OSError, ValueError, KeyError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
+        return {"status": "cache-error", "error": type(error).__name__}
+
+
+def seed_nightly(
+    store: Store | None,
+    identity: Identity,
+    archive: Path,
+    *,
+    budget: int = DEFAULT_BUDGET_BYTES,
+) -> dict:
+    """Publish a nightly handoff archive for the LAN helper.
+
+    Nightly's archive is a signed-app handoff, not the app-host product format,
+    so it has no app-host receipts for ``seed`` to validate. The producer still
+    records the exact SHA-256 in the handoff manifest, and the signer verifies
+    that manifest after the LAN fetch. The node store remains immutable and
+    content-addressed, which is the only data the LAN helper serves.
+    """
+    if store is None:
+        return {"status": "disabled"}
+    key = identity.key()
+    try:
+        with store.lock(key):
+            metadata = _publish_locked(
+                store,
+                identity,
+                archive,
+                "producer-local",
+                None,
+                validate_receipts=False,
+            )
+        reclaim_result = reclaim(store, _pressure_budget(store, budget), protected_key=key)
+        return {"status": "seeded", "archive_bytes": metadata["size"], **reclaim_result}
+    except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
         return {"status": "cache-error", "error": type(error).__name__}
 
 
@@ -1438,9 +1484,9 @@ def _maintenance_reclaim(argv: list[str]) -> int:
 
 
 def main() -> None:
-    if len(sys.argv) < 2 or sys.argv[1] not in {"acquire", "finalize", "seed", "reclaim"}:
+    if len(sys.argv) < 2 or sys.argv[1] not in {"acquire", "finalize", "seed", "seed-nightly", "reclaim"}:
         raise SystemExit(
-            "usage: node-product-cache.py acquire DEST | finalize ARCHIVE | seed ARCHIVE | "
+            "usage: node-product-cache.py acquire DEST | finalize ARCHIVE | seed ARCHIVE | seed-nightly ARCHIVE | "
             "reclaim [--plan|--apply]"
         )
     command = sys.argv[1]
@@ -1492,8 +1538,11 @@ def main() -> None:
         )
     else:
         if len(sys.argv) != 3:
-            raise SystemExit("usage: node-product-cache.py seed ARCHIVE")
-        result = seed(store, identity, Path(sys.argv[2]), budget=budget_bytes())
+            raise SystemExit(f"usage: node-product-cache.py {command} ARCHIVE")
+        if command == "seed-nightly":
+            result = seed_nightly(store, identity, Path(sys.argv[2]), budget=budget_bytes())
+        else:
+            result = seed(store, identity, Path(sys.argv[2]), budget=budget_bytes())
     _report(command, result)
 
 

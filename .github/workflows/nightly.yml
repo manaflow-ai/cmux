@@ -6717,7 +6717,7 @@ jobs:
 
   nightly-next-one:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-comments.md
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build, nightly-next-prebuild]
     if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     environment: ${{ needs.decide.outputs.environment }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-push-per-host.md
@@ -6951,6 +6951,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          PREBUILT_APP_SHA256: ${{ needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          PREBUILT_APP_SOURCE_SHA: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          PREBUILT_APP_MANIFEST: ${{ needs.nightly-next-build.outputs.manifest || needs.nightly-next-prebuild.outputs.manifest }}
+          PREBUILT_APP_ARTIFACT_ID: ${{ needs.nightly-next-build.outputs.artifact_id || needs.nightly-next-prebuild.outputs.artifact_id || '1' }}
+          PREBUILT_APP_PROVIDER_DIGEST: ${{ needs.nightly-next-build.outputs.artifact_digest || needs.nightly-next-prebuild.outputs.artifact_digest || needs.nightly-next-build.outputs.app_sha256 || needs.nightly-next-prebuild.outputs.app_sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ needs.nightly-next-build.outputs.contract || needs.nightly-next-prebuild.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ needs.nightly-next-build.outputs.source_sha || needs.nightly-next-prebuild.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7481,6 +7490,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      app_sha256: ${{ steps.pack.outputs.sha256 }}
+      source_sha: ${{ steps.pack.outputs.source_sha }}
+      contract: ${{ steps.pack.outputs.contract }}
+      manifest: ${{ steps.pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: &prebuild-steps
       - *clear-stale-git-locks-self-hos-2
@@ -7568,9 +7584,11 @@ jobs:
       - *x46
       - name: Pack the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
+        id: pack
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
+        id: up_app
         uses: *a-upload
         with:
           name: cmux-nightly-prebuilt-app-${{ github.run_id }}
@@ -7578,6 +7596,18 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
+      - name: Seed the direct LAN handoff
+        if: ${{ !env.LEFT_SLOT && steps.up_app.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          ARTIFACT_ID: ${{ steps.up_app.outputs.artifact-id || '1' }}
+          ARTIFACT_PROVIDER_DIGEST: ${{ steps.up_app.outputs.artifact-digest || steps.pack.outputs.sha256 }}
+          EXPECTED_SHA256: ${{ steps.pack.outputs.sha256 }}
+          CMUX_PRODUCT_CONTRACT: ${{ steps.pack.outputs.contract }}
+          CMUX_PRODUCT_SOURCE_REVISION: ${{ steps.pack.outputs.source_sha }}
+          CMUX_PRODUCT_PRODUCER_RUN_ID: ${{ github.run_id }}
+          CMUX_PRODUCT_PRODUCER_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: python3 scripts/ci/node_product_cache.py seed-nightly prebuilt-app-handoff/cmux-prebuilt-app.tar.gz
       - name: Publish the prebuilt app handoff to R2
         if: ${{ !env.LEFT_SLOT }}
         env:
@@ -7600,6 +7630,13 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      app_sha256: ${{ steps.pack.outputs.sha256 }}
+      source_sha: ${{ steps.pack.outputs.source_sha }}
+      contract: ${{ steps.pack.outputs.contract }}
+      manifest: ${{ steps.pack.outputs.manifest }}
+      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
+      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
     env: *one-env
     steps: *prebuild-steps
 
