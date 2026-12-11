@@ -1679,8 +1679,7 @@ jobs:
           FAST_LABEL: ${{ vars.CI_FAST_LANE_RUNNER }}
           # Why: note-121
           SESSION_LANE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || '' }}
-          # The side runner is the packed overmac route when owned GUI/session labels are full. A fork's pull
-          # request (or a fork's own copy) gets hosted macos-26, which is never an online owned runner, so no overmac.
+          # Why: 2026-12-11-moved-comment-6.md
           OVERMAC_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_OVERMAC_RUNNER || vars.CI_SIDE_LANE_RUNNER }}
           # Why: note-23
           FRESH_LABEL: ${{ vars.CI_DEV_COMPILE_RUNNER || 'mac-dev' }}
@@ -1868,8 +1867,7 @@ jobs:
         env:
           EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
-      # Every call has a deadline and an answer. A new acpmux call that can block forever (a Command's
-      # .output()/.status()/.wait() or a socket connect with no timeout in reach) fails; the ratchet holds today's.
+      # Why: 2026-12-11-moved-comment-5.md
       - name: No new unbounded calls in acpmux
         id: unbounded-calls
         continue-on-error: true
@@ -2559,8 +2557,7 @@ jobs:
           path: ${{ steps.compiler-cache.outputs.dir }}
           key: ${{ steps.compiler-cache.outputs.key }}
 
-      # Saved from feat-cmux-next pushes only: its readers (ci-web.yml, cmux-next-base-autofix.yml) run on
-      # the base, and this run's Mac jobs get the bundles by artifact, so a pull request's entry went unread.
+      # Why: 2026-12-11-moved-comment-4.md
       - name: Cache the web bundles under this source key
         if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -3337,8 +3334,7 @@ jobs:
       GHOSTTY_ZIG_SOURCE: ghostty-next
       CMUX_GHOSTTY_SRC: ""
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
-      # The R2 target is restored across hosts and incremental state is stripped before save. Keep Cargo's
-      # compiler inputs deterministic and let the fleet wrapper or R2 target provide the reusable outputs.
+      # Why: 2026-12-11-moved-comment-3.md
       CARGO_INCREMENTAL: "0"
       # Why: 2026-11-26-fast-tier-cargo-reuse.md
       CMUX_GHOSTTY_VT_ZIG_CPU: baseline
@@ -6397,9 +6393,7 @@ jobs:
           echo "::error::web-bundles were delivered but could not be installed; refusing to compile without them"
           exit 1
 
-      # Bun even when the web bundles were restored: build-cloud-v2-bridge.sh compiles the app's
-      # bin/cmux-cloud-v2-bridge with it, and the DEV app of run 47986334872 shipped with no Cloud
-      # ("warning: no bun on PATH") because these steps were skipped (cloud-chat-proof run 48127109428).
+      # Why: 2026-12-11-moved-comment-2.md
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: ${{ (inputs.dev_daily != true || steps.dev-product.outputs.hit != 'true') && steps.fleet-app.outputs.ok != 'true' }}
         shell: bash
@@ -7225,8 +7219,7 @@ jobs:
       own_checks_green: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
 
   pr-red-checks-compile:
-    # The fleet Release compile is a marked check (TRACKED in scripts/ci/pr_red_checks_comment.py), not a required
-    # one; its red lands on the status comment's checks line. Green on a first attempt starts no runner.
+    # Why: 2026-12-11-moved-comment-1.md
     needs: [compile-status]
     if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && needs.compile-status.result != 'skipped' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     permissions:
