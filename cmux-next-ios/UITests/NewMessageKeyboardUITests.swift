@@ -1,11 +1,12 @@
 import XCTest
 
-/// New Message's message bar rides the keyboard (Aziz, 2026-12-10: "in New MEssage the kaybord
-/// overtakes the composer"). With To: focused and a name typed, the bar went away while the matches
-/// showed, so the keyboard seemed to cover it. The bar now stays on the keyboard's top edge in every
-/// state: To: focused, a name typed in To: (its matches scroll above the bar), the bar's own field
-/// focused, and with the keyboard down. Real touches and typing, light then dark, on the demo
-/// `new-message-many` (New Message from the Chief tab's "…" menu, more than 20 Chiefs).
+/// New Message's message bar rides the keyboard (Aziz, 2026-12-10, on his iPhone: the keyboard
+/// "overtakes the composer" with a name typed in To:). With a name typed, the bar went away while
+/// the matches showed, so the keyboard sat where it had been. The bar now stays on the keyboard's
+/// top edge in every state: To: focused, a name typed in To: (its matches rest above the bar and
+/// scroll under it), the bar's own field focused, back from a picker, and a Chief's conversation
+/// under To: with another name typed (the list over it). Real touches and typing, light then dark,
+/// on the demo `new-message-many` (New Message from the Chief tab's "…" menu, more than 20 Chiefs).
 final class NewMessageKeyboardUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -40,17 +41,20 @@ final class NewMessageKeyboardUITests: XCTestCase {
             assertBarAboveKeyboard(app, keyboard, "\(look), a name typed in To:")
             let chiefs = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.compose.suggestion.chief'"))
             XCTAssertGreaterThan(chiefs.count, 0, "\(look): typed matches list")
-            // The matches end above the bar at rest and scroll under it.
-            let bar = composerBar(app)
-            if bar.exists, let last = visibleCells(list).max(by: { $0.maxY < $1.maxY }) {
-                XCTAssertLessThanOrEqual(last.minY, bar.frame.minY, "\(look): a match shows above the bar")
+            // At rest the last match ends on the bar (the list's bottom inset), and the matches scroll.
+            let plusTop = app.inNewMessage(.button, "conversation.composer.plus")
+            if plusTop.exists {
+                let resting = visibleCells(list).filter { $0.minY < plusTop.frame.minY }
+                XCTAssertFalse(resting.isEmpty, "\(look): matches show above the bar")
             }
             let firstMatch = chiefs.element(boundBy: 0)
-            let before = firstMatch.exists ? firstMatch.frame.minY : 0
+            XCTAssertTrue(firstMatch.exists, "\(look): the first match")
+            let before = firstMatch.frame.minY
             list.swipeUp(velocity: .slow)
             pause(1.2)
             attach("\(look)-3-to-typed-scrolled")
-            XCTAssertTrue(!firstMatch.exists || firstMatch.frame.minY < before - 20, "\(look): the matches scroll")
+            XCTAssertTrue(!firstMatch.isHittable || firstMatch.frame.minY < before - 20,
+                          "\(look): the matches scroll (first match at \(firstMatch.frame.minY), was \(before))")
             assertBarAboveKeyboard(app, keyboard, "\(look), matches scrolled")
 
             // The bar's own field focused: To: keeps its text, the bar stays on the keyboard.
@@ -68,10 +72,12 @@ final class NewMessageKeyboardUITests: XCTestCase {
 
             // The keyboard down (a picker over the sheet takes it): the bar rests at the sheet's bottom.
             let plus = app.inNewMessage(.button, "conversation.composer.plus")
-            if plus.waitForExistence(timeout: 3), plus.isHittable {
+            XCTAssertTrue(plus.waitForExistence(timeout: 3) && plus.isHittable, "\(look): the bar's +")
+            if plus.exists, plus.isHittable {
                 plus.tap()
                 let photos = app.descendants(matching: .any)["conversation.apps.photo.on.rectangle"]
-                if photos.waitForExistence(timeout: 5) {
+                XCTAssertTrue(photos.waitForExistence(timeout: 5), "\(look): the + opens Photos")
+                if photos.exists {
                     photos.tap()
                     pause(2.5)
                     attach("\(look)-5-picker-keyboard-down")
@@ -88,6 +94,27 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     }
                 }
             }
+
+            // A Chief's conversation under To:, then another name typed: the list covers the
+            // conversation, and New Message's own bar rides the keyboard over it.
+            to.tap()
+            to.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 8))
+            pause(1)
+            let chief = list.cells["conversation.compose.suggestion.chief:mac"]
+            XCTAssertTrue(chief.waitForExistence(timeout: 5) && chief.isHittable, "\(look): the Mac's Chief to pick\n\(app.debugDescription)")
+            if chief.exists, chief.isHittable {
+                chief.tap()
+                let existing = app.descendants(matching: .any)["conversation.compose.existing"]
+                XCTAssertTrue(existing.waitForExistence(timeout: 10), "\(look): the Chief's conversation under To:")
+                pause(1.2)
+                attach("\(look)-7-existing-conversation")
+                if !keyboard.exists { to.tap() }
+                to.typeText("Chief")
+                pause(1.2)
+                attach("\(look)-8-existing-then-typed")
+                XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "\(look): the keyboard is up")
+                assertBarAboveKeyboard(app, keyboard, "\(look), a name typed over a conversation")
+            }
             app.terminate()
         }
     }
@@ -95,20 +122,25 @@ final class NewMessageKeyboardUITests: XCTestCase {
     /// The message bar (its field, + and the record or send button) lies wholly above the keyboard.
     @MainActor private func assertBarAboveKeyboard(_ app: XCUIApplication, _ keyboard: XCUIElement, _ state: String,
                                                    file: StaticString = #filePath, line: UInt = #line) {
-        let bar = composerBar(app)
-        guard bar.exists, keyboard.exists else {
-            XCTFail("\(state): the message bar (\(bar.exists)) and the keyboard (\(keyboard.exists)) are on screen", file: file, line: line)
+        // The whole bar: its field and its + (the record or send button sits inside the field).
+        let parts = [("field", app.inNewMessage(.textView, "conversation.composer.text")),
+                     ("+", app.inNewMessage(.button, "conversation.composer.plus"))]
+        guard keyboard.exists, parts.allSatisfy({ $0.1.exists }) else {
+            XCTFail("\(state): the message bar (\(parts.map { "\($0.0) \($0.1.exists)" })) and the keyboard (\(keyboard.exists)) are on screen",
+                    file: file, line: line)
             return
         }
-        XCTAssertTrue(bar.isHittable, "\(state): the message bar takes touches", file: file, line: line)
-        XCTAssertGreaterThan(bar.frame.height, 20, "\(state): the message bar has its height", file: file, line: line)
-        XCTAssertLessThanOrEqual(bar.frame.maxY, keyboard.frame.minY + 0.5,
-                                 "\(state): the message bar \(bar.frame) ends above the keyboard \(keyboard.frame)", file: file, line: line)
-        XCTAssertGreaterThan(bar.frame.maxY, keyboard.frame.minY - 40,
-                             "\(state): the message bar \(bar.frame) sits on the keyboard \(keyboard.frame)", file: file, line: line)
+        for (name, part) in parts {
+            XCTAssertTrue(part.isHittable, "\(state): the bar's \(name) takes touches", file: file, line: line)
+            XCTAssertGreaterThan(part.frame.height, 20, "\(state): the bar's \(name) has its height", file: file, line: line)
+            XCTAssertLessThanOrEqual(part.frame.maxY, keyboard.frame.minY + 0.5,
+                                     "\(state): the bar's \(name) \(part.frame) ends above the keyboard \(keyboard.frame)", file: file, line: line)
+            XCTAssertGreaterThan(part.frame.maxY, keyboard.frame.minY - 40,
+                                 "\(state): the bar's \(name) \(part.frame) sits on the keyboard \(keyboard.frame)", file: file, line: line)
+        }
     }
 
-    /// New Message's message field: the bar's frame.
+    /// New Message's message field.
     @MainActor private func composerBar(_ app: XCUIApplication) -> XCUIElement {
         app.inNewMessage(.textView, "conversation.composer.text")
     }
