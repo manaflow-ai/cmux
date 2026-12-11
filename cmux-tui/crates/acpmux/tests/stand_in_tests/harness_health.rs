@@ -514,10 +514,16 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     let first = asked.lock().unwrap().clone();
     assert_eq!(first.len(), 6, "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
-    assert!(
-        std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
-        "no saved copy"
-    );
+    // The daemon's disk writer saves the copy after the reply (`write_atomic_later`): wait for it.
+    let saved = async {
+        loop {
+            match std::fs::read_to_string(&cache) {
+                Ok(text) if text.contains("@zed-industries/codex-acp") => break,
+                _ => tokio::time::sleep(Duration::from_millis(20)).await,
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), saved).await.expect("no saved copy in 10 s");
 
     // After an update, `refresh` reads the new version; the newest-version
     // answers are fresh, so no source is asked again.
