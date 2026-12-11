@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48755240593",
+  "recorded_at": "2026-12-11T09:50:22Z",
+  "reason": "cmux-tui 4700b711d863 changes the image's cmux-tui (pinned c9a354f40765)",
+  "dry_run": false,
+  "cmux_tui": "4700b711d863b78cb982b8ae6e86b54d6d947f1b",
+  "fixes": [
+    {
+      "sha": "02124beeaab9e436d8ae347174a740f1bca9c00d",
+      "mergedAt": "2026-12-11T08:54:33Z",
+      "subject": "acpmux: help examples for mac, mac grants, mac revoke, worktree add; SKILL names mac (#75754)"
+    },
+    {
+      "sha": "67777def9b570312dca556d70acc3229ece12a2a",
+      "mergedAt": "2026-12-11T00:40:58-08:00",
+      "subject": "acpmux collate: worktrees tracking one upstream share one fetch (the key held the branch name) (#78364)"
+    },
+    {
+      "sha": "1c4b4c5f492f4a158d34cc846d35b28f54b74a0a",
+      "mergedAt": "2026-12-11T08:36:07Z",
+      "subject": "fix(cmux-tui): refresh API registry counts (#80065)"
+    },
+    {
+      "sha": "8ef635e15b3bb0102b1fd2cc27c9f0a4c0f2665d",
+      "mergedAt": "2026-12-11T08:24:21Z",
+      "subject": "cmux-config: settings owner serves its file by a linked folder (/tmp vs /private/tmp) (#80254)"
+    },
+    {
+      "sha": "33b6309a57350f43c55698b96e7f0259280dcbe9",
+      "mergedAt": "2026-12-11T07:58:57Z",
+      "subject": "acpmux: a Claude chat that names its start mode spawns in it (#55473)"
+    },
+    {
+      "sha": "fc8279a1069d5b5d298b832ab4291fd60336c6a2",
+      "mergedAt": "2026-12-10T23:50:02-08:00",
+      "subject": "Fix base red: acpmux harness_health tests serve a native Claude install's newest version from its release bucket (#79976)"
+    },
+    {
+      "sha": "263e5b318e9b67c9c21bc4b98951cf9e6bfde9c4",
+      "mergedAt": "2026-12-11T07:49:17Z",
+      "subject": "acpmux: a live Claude Code process reopens its closed watched chat (#74719)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T09:50:22Z",
+    "snapshot_id": "sh-59680166bfee4f4b9b729b737c95f959",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48755240593): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "422650ee1bd699112187389f3f1373bd0fe1d799",
+    "image": "cloud-native-auto-4700b711-48755240593-1",
+    "revision": "ci-48755240593-1",
+    "at": "2026-12-11T09:50:22Z"
+  },
+  "rolled_back": false
+}
