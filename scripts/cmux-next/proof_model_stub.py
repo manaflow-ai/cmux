@@ -80,6 +80,49 @@ def codex_login(now: float | None = None) -> str:
                        "last_refresh": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))})
 
 
+
+def create_machine(bridge: str, env: dict, name: str, timeout: int = 900) -> tuple[int, str, str]:
+    """Allocate the fixture without starting an agent before its model endpoint exists.
+
+    The published bridge exposes machine_create through its full MCP catalog. This uses
+    the same app token and backend as the chat, including the server's machine admission.
+    """
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "cloud-chat-proof", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+         "params": {"name": "machine_create", "arguments": {"name": name}}},
+    ]
+    try:
+        done = subprocess.run([bridge, "mcp", "--all"], env=env, capture_output=True, text=True,
+                              input="".join(json.dumps(m) + "\n" for m in messages), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124, "", f"machine_create timed out after {timeout}s"
+    except OSError as err:
+        return 127, "", f"no Cloud v2 command line in the app: {err}"
+    for line in done.stdout.splitlines():
+        try:
+            response = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(response, dict) or response.get("id") != 2:
+            continue
+        if response.get("error"):
+            return done.returncode or 1, "", json.dumps(response["error"])
+        result = response.get("result")
+        if not isinstance(result, dict):
+            break
+        answer = result.get("structuredContent")
+        if not isinstance(answer, dict):
+            break
+        if result.get("isError") or answer.get("error"):
+            return done.returncode or 1, "", json.dumps(answer.get("error") or answer)
+        return done.returncode, json.dumps(answer), done.stderr
+    return done.returncode or 1, "", done.stderr or "machine_create returned no structured reply"
+
+
 def bearer(claude: bool, login: str) -> str:
     """What the agent sends the model endpoint for LOGIN: Claude's token, Codex's ChatGPT access token."""
     return login if claude else json.loads(login)["tokens"]["access_token"]
