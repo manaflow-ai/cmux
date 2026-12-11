@@ -148,6 +148,39 @@ jobs:
         id: model-plan
         run: python3 -I tests/model_contract_inputs.py "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT"
 
+      # On a change to the bounded-input planner or its wiring, exercise the
+      # real input sets while the checkout is still sparse. This is separate
+      # from the synthetic planner fixtures and keeps arbitrary tests on the
+      # normal full-tree path.
+      - name: Prove reviewed models execute before widening checkout
+        if: github.run_attempt == '1'
+        timeout-minutes: 1
+        run: |
+          set -euo pipefail
+          if ! grep -Eq '^([.]github/workflows/changed-tests[.]yml|tests/model_contract_inputs[.]py|tests/test_ci_model_contract_inputs[.]py)$' "$RUNNER_TEMP/changed-tests-paths"; then
+            exit 0
+          fi
+          # A tracked, deliberately excluded root file witnesses the sparse index.
+          git ls-files -t -- .node-version | grep -Fx 'S .node-version'
+          test ! -e .node-version
+          python3 -I - <<'PY'
+          import subprocess
+          import sys
+
+          sys.path.insert(0, "tests")
+          from model_contract_inputs import MODELS, ROOT, plan
+
+          for test, (_, inputs, _) in sorted(MODELS.items()):
+              early, fallback, narrow = plan(ROOT, inputs)
+              if fallback:
+                  print(f"{test}: reviewed identity or input changed; full-tree fallback", flush=True)
+                  continue
+              if early != [test] or not narrow:
+                  raise SystemExit(f"{test}: unexpected bounded plan: {early}, {fallback}, {narrow}")
+              print(f"bounded checkout witness: {test}", flush=True)
+              subprocess.run([sys.executable, "-I", test], check=True)
+          PY
+
       # These exact reviewed Python tests read only the explicit sparse inputs above.
       # Run the contract on source or schema edits, even when the test itself was unchanged.
       - name: Run reviewed behavior models on the initial checkout
@@ -165,6 +198,7 @@ jobs:
 
       # A changed test can read files anywhere in the repository. Restore the full tree before routing or running it.
       - name: Checkout the full tree for changed tests
+        id: full-checkout
         if: steps.model-plan.outputs.fallback != '' || (steps.candidates.outputs.full == 'true' && steps.model-plan.outputs.narrow != 'true')
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -182,6 +216,7 @@ jobs:
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.full-checkout.outcome == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
