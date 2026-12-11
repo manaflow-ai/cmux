@@ -89,10 +89,18 @@ class FatLegsNeverOneShot(unittest.TestCase):
                         fat_runner(event="push", ref=ref, nightly="true" if nightly else "false"),
                         BUILD_JIT,
                     )
+            with self.subTest(job=job, dispatch="intel"):
+                nightly = route(expr, {"github.event_name": "workflow_dispatch",
+                                       "github.ref": "refs/heads/feat-cmux-next",
+                                       "inputs.rc_dry": "intel"}).lower() == "true"
+                self.assertTrue(nightly, f"{job} nightly_runner must be true for Intel dry dispatch")
+                self.assertEqual(fat_runner(event="workflow_dispatch", ref="refs/heads/feat-cmux-next",
+                                            nightly="true" if nightly else "false"), BUILD_JIT)
             with self.subTest(job=job, ref="refs/heads/lane/other"):
                 nightly = route(expr, {"github.event_name": "push", "github.ref": "refs/heads/lane/other"}).lower() == "true"
                 self.assertFalse(nightly, f"{job} nightly_runner must stay false on ordinary lane pushes")
                 self.assertEqual(fat_runner(event="push", ref="refs/heads/lane/other", nightly="false"), "")
+
 
     def test_the_channel_thin_legs_keep_their_build_vm(self) -> None:
         self.assertEqual(fat_runner(nightly="false", lto="thin", ref="refs/heads/feat-cmux-next"), BUILD_JIT)
