@@ -69,7 +69,8 @@ public struct MirroringGesturePlan: Sendable {
         for index in 1...count {
             let t = Double(index) / Double(count)
             steps.append(.pause(milliseconds: total / count))
-            steps.append(.drag(PhonePoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)))
+            // The last step is the target itself, not a rounded interpolation of it.
+            steps.append(.drag(index == count ? end : PhonePoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)))
         }
         steps.append(.up(end, clicks: 1))
         return steps
