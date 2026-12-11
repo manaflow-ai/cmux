@@ -650,6 +650,45 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(rec["daemon_version"], "1.2.3-nightly.4321")
         self.assertEqual(rec["resolve_build_sha"], "a" * 40)
 
+    def test_wipe_keeps_products_on_the_builder_and_wipes_credentials(self) -> None:
+        # Leo, 2026-12-11: "throwing away asap is not good. it needs grace periods/etc."
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws, rt, keep_root = root / "ws", root / "runner-temp", root / "kept"
+            (ws / "signed/cmux NIGHTLY.app/Contents").mkdir(parents=True)
+            (ws / "signed/cmux NIGHTLY.app/Contents/Info.plist").write_text("app")
+            (ws / "final-dmg").mkdir()
+            (ws / "final-dmg/cmux-nightly-next-macos-arm64.dmg").write_text("dmg")
+            (rt / "cmux-signing-keychain").mkdir(parents=True)
+            (rt / "cmux-signing-keychain/k.password").write_text("secret")
+            # Four older kept runs: past the newest 3, only the one older than 24 h goes.
+            for i, age_min in enumerate((10, 20, 30, 2000)):
+                old = keep_root / f"10{i}-1-nightly-next-one"
+                old.mkdir(parents=True)
+                os.utime(old, (os.path.getmtime(old) - age_min * 60,) * 2)
+            env = dict(os.environ, RUNNER_TEMP=str(rt), HOME=str(root), GITHUB_RUN_ID="200",
+                       GITHUB_RUN_ATTEMPT="2", GITHUB_JOB="nightly-next-one", CMUX_NIGHTLY_KEEP_DIR=str(keep_root),
+                       CMUX_NIGHTLY_KEEP_MIN_FREE_GB="0", NIGHTLY_BUILD="20002")
+            p = subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/one-job.sh"), "wipe"], cwd=ws, env=env,
+                               capture_output=True, text=True, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            kept = keep_root / "200-2-nightly-next-one"
+            self.assertEqual((kept / "signed/cmux NIGHTLY.app/Contents/Info.plist").read_text(), "app")
+            self.assertEqual((kept / "final-dmg/cmux-nightly-next-macos-arm64.dmg").read_text(), "dmg")
+            self.assertIn("build=20002", (kept / "kept.txt").read_text())
+            self.assertFalse((ws / "signed").exists())
+            self.assertEqual(list(rt.iterdir()), [])
+            self.assertEqual(sorted(p.name for p in keep_root.iterdir()),
+                             ["100-1-nightly-next-one", "101-1-nightly-next-one", "102-1-nightly-next-one",
+                              "200-2-nightly-next-one"])
+            # CMUX_NIGHTLY_KEEP=off: wiped as before.
+            (ws / "final-dmg").mkdir()
+            env["CMUX_NIGHTLY_KEEP"], env["GITHUB_RUN_ID"] = "off", "201"
+            subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/one-job.sh"), "wipe"], cwd=ws, env=env,
+                           check=True, capture_output=True, timeout=60)
+            self.assertFalse((ws / "final-dmg").exists())
+            self.assertFalse((keep_root / "201-2-nightly-next-one").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
