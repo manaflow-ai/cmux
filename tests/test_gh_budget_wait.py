@@ -818,8 +818,14 @@ class WorkflowTests(unittest.TestCase):
 
     def test_the_failure_close_waits_through_a_rate_limit(self) -> None:
         # Run 45823496118's close-nightly-failure-issue died on "API rate limit exceeded" (2026-11-26). It has no
-        # checkout, so its github-script carries the same wrap inline.
-        scripts = [s for s in self.jobs["close-nightly-failure-issue"]["steps"] if "github-script" in str(s.get("uses", ""))]
+        # checkout, so its github-script carries the same wrap inline. Since cmux#80787 the job calls
+        # nightly-close-failure-issue.yml (a same-run workflow_call); its steps are that callee's job of the same name.
+        job = self.jobs["close-nightly-failure-issue"]
+        callee = job.get("uses", "")
+        if callee.startswith("./.github/workflows/"):
+            import yaml
+            job = yaml.safe_load((ROOT / callee[2:]).read_text())["jobs"]["close-nightly-failure-issue"]
+        scripts = [s for s in job["steps"] if "github-script" in str(s.get("uses", ""))]
         self.assertTrue(scripts)
         for step in scripts:
             script = step["with"]["script"]

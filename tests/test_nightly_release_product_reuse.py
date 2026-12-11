@@ -22,6 +22,8 @@ import sys
 import tarfile
 import tempfile
 import unittest
+
+import yaml
 import unittest.mock
 from pathlib import Path
 
@@ -343,7 +345,14 @@ class Workflow(unittest.TestCase):
     def test_every_decide_flag_reaches_the_key(self):
         for name in fingerprint.NIGHTLY_PRODUCT_FLAGS:
             with self.subTest(flag=name):
-                self.assertIn(f"NIGHTLY_PRODUCT_{name.upper()}: ${{{{ needs.decide.outputs.{name} }}}}", self.lookup)
+                # Read through YAML: nightly.yml shares a repeated value as an anchor (`&same-...`, `*same-...`).
+                self.assertEqual(self.lookup_env().get(f"NIGHTLY_PRODUCT_{name.upper()}"),
+                                 f"${{{{ needs.decide.outputs.{name} }}}}")
+
+    def lookup_env(self) -> dict:
+        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        step = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("id") == "nightly-product")
+        return {k: str(v).strip() for k, v in (step.get("env") or {}).items()}
 
     def test_skipped_steps_read_no_unkeyed_decide_output(self):
         condition = self.lookup.splitlines()[1]
@@ -380,8 +389,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("steps.nightly-product-upload.outcome == 'success'", steps["- name: Upload the nightly app record"])
 
     def test_the_xcodebuild_step_is_skipped_on_a_hit(self):
-        build = next(step for step in self.steps() if step.startswith("      - name: Build nightly app (Release)"))
-        self.assertIn("steps.nightly-product.outputs.hit != 'true'", build.splitlines()[1])
+        # Read through YAML: the step's if may be a shared anchor (`if: *same-if-1`).
+        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+        build = next(s for s in doc["jobs"]["build-nightly-app"]["steps"] if s.get("name") == "Build nightly app (Release)")
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", str(build.get("if")))
 
     def test_only_nightly_yml_uses_the_nightly_lane(self):
         for workflow in (ROOT / ".github/workflows").glob("*.y*ml"):

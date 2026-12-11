@@ -43,8 +43,12 @@ class SpanFetchAuth(unittest.TestCase):
     def test_published_in_fetches_the_span_with_the_job_token(self):
         fetch = step("published-in", "Fetch the published span")
         self.assertEqual(fetch.get("env", {}).get("GH_TOKEN"), "${{ github.token }}")
-        self.assertIn("http.https://github.com/.extraheader", fetch["run"])
-        self.assertIn("::add-mask::", fetch["run"])
+        # The body moved to scripts/ci/nightly-steps/ (cmux, nightly.yml inline-N-*.sh): read the script it runs.
+        run = str(fetch["run"]).strip()
+        if run.startswith("bash scripts/ci/nightly-steps/") and run.endswith(".sh") and " " not in run[5:]:
+            run = (ROOT / run[5:]).read_text(encoding="utf-8")
+        self.assertIn("http.https://github.com/.extraheader", run)
+        self.assertIn("::add-mask::", run)
 
 
 class CommentArgs(unittest.TestCase):

@@ -29,7 +29,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DISPATCH_ONLY = {"workflow_dispatch", "workflow_call"}
 
 REGISTERED = frozenset({
-    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "auto-journey.yml", "billing-nightly.yml",
+    "accounts-nightly-probe.yml", "acpmux-sim-sweep.yml", "billing-nightly.yml",
     "build-ghosttykit.yml", "cloud-capture-provision.yml", "cloud-chat-proof.yml",
     "chat-size-ladder.yml", "cloud-vm-dogfood.yml", "cloud-vm-image-bake.yml",
     "cloud-vm-image-promote.yml", "cloud-vm-migrate.yml", "cmux-actions.yml",
@@ -38,6 +38,8 @@ REGISTERED = frozenset({
     "cmux-next-perf-budgets.yml", "cmux-next-tip-test-compile.yml", "cmux-next-web-bundles.yml",
     "cmux-next-web-pieces.yml", "cmux-next-web.yml", "cmux-platform-prod-logs.yml", "cmux-tui-release-cut.yml",
     "cmux-tui-testbox-warmup.yml", "cmux-tui.yml", "fast-checks.yml",
+    # GitHub lists it (GET /actions/workflows/cmux-tui-linux-bench.yml: id 449461478, active, 2026-12-11), so its dispatch cannot 404.
+    "cmux-tui-linux-bench.yml",
     "first-user-journey-ios.yml", "first-user-journey-web.yml", "fixit-handoff.yml", "fleet-compile-check.yml",
     "fleet-test-compile.yml", "gallery-health.yml", "ios-app-store.yml", "ios-appstore-upload.yml",
     "ios-screenshots.yml", "ios-streamed-validate.yml", "iroh-release-gate.yml",
@@ -46,7 +48,7 @@ REGISTERED = frozenset({
     "presence.yml", "reload-build.yml", "repair-nightly-appcast-content-types.yml",
     "resume-nightly-notarization.yml", "screen-stream-eval.yml", "sdk-publish-crates.yml", "sdk-publish-go.yml",
     "sdk-publish-java.yml", "sdk-publish-npm.yml", "sdk-publish-python.yml", "stable-next-rollback.yml",
-    "swift-acpmux-protocol.yml", "test-feed-reply-providers.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
+    "swift-acpmux-protocol.yml", "tui-publish-npm.yml", "tui-publish-pypi.yml",
 })
 
 UNREGISTERED = frozenset({
@@ -55,6 +57,8 @@ UNREGISTERED = frozenset({
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
     "cmux-web-layer-fork.yml", 
     "ios-asc-subscription-records.yml", "ios-testflight.yml",
+    # #74735 one-shot key handoff; test_ci_signing_owned_mac.py requires workflow_dispatch only.
+    "signer-key-handoff.yml",
 })
 
 

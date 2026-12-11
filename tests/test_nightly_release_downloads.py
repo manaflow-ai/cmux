@@ -147,7 +147,11 @@ class WiringTest(unittest.TestCase):
         for job in yaml.safe_load(WORKFLOW.read_text())["jobs"].values():
             for step in job.get("steps") or []:
                 for name, env in wanted.items():
-                    if f"nightly-steps/{name}" in str(step.get("run") or ""):
+                    run = str(step.get("run") or "")
+                    # helper-build.sh --cache-only (cmux#77192) reads only the validated local cache (exit 2 on a
+                    # miss in scripts/build-ghostty-cli-helper.sh): no download, so no token.
+                    if f"nightly-steps/{name}" in run and not (name == "helper-build.sh" and run.rstrip().endswith(
+                            f"nightly-steps/{name}\" --cache-only")):
                         seen[name] += 1
                         self.assertEqual((step.get("env") or {}).get(env), "${{ github.token }}", step.get("name"))
         self.assertTrue(all(seen.values()), seen)

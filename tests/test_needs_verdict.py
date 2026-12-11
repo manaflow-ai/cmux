@@ -78,7 +78,6 @@ NOT_MERGE_GATES = {
     ("cmux-next-perf-budgets.yml", "report"): "a perf report, not a merge gate",
     ("cmux-next.yml", "compile-status-handoff"): "a status poster: cmux-next/compile carries the fallback's verdict; "
                                                  "no fallback run posts error with the no-verdict marker (exit 3)",
-    ("cmux-tui-artifacts.yml", "coalesce-failed"): "re-opens the coalescing window after a failed run; it passes publish-tree's result as `held`, never judges the change",
     ("cmux-next.yml", "generated-verdict"): "its own no-verdict line (base_red_excuse GENERATED_NO_VERDICT)",
     ("cmux-next.yml", "same-tree-status-daemon"): "a status poster: scripts/ci/cmux_next_same_tree_status.py judges "
                                                   "toJSON(needs) with needs_verdict.judge; no verdict posts error",
@@ -113,7 +112,6 @@ NOT_MERGE_GATES = {
     ("cmux-next.yml", "release-compile"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
     ("cmux-next.yml", "cmux-scheme-compile"): "a Mac fallback: the fleet result picks the fleet's app or a Mac build; "
                                               "its verdict is its own",
-    ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "a fallback plan for failed macOS legs, not a summary",
     ("cmux-tui-artifacts.yml", "sign-nightly-linux-release"): "a nightly publish, not a merge gate",
     ("cmux-tui-artifacts.yml", "point-machine-channel"): "a channel publish, not a merge gate",
     ("ios-fast-verdict-dispatch.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error "
@@ -121,6 +119,8 @@ NOT_MERGE_GATES = {
     ("pr-router.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error (no verdict), "
                                           "never failure",
     ("nightly.yml", "nightly-next-hedge-verdict"): "nightly, not a merge gate",
+    ("nightly.yml", "nightly-next-one"): "nightly, not a merge gate: its slot step reads nightly-next-build's "
+                                         "result only to reuse a prebuilt app",
     ("screen-share-remote-commands-timing.yml", "comment"): "a workflow_dispatch timing comment, not a gate",
     ("screen-stream-eval.yml", "gate-fallback"): "a workflow_dispatch eval, not a merge gate",
 }

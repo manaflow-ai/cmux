@@ -74,8 +74,9 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-run-43608103300":
         failures.append(f"with the one job on, {name} must be run-scoped at the workflow level, got {group!r}")
-# The one job off (the split jobs build): the workflow-level push group serializes them, as before.
-for name, ctx in (("a push run", context(one_job="")), ("the loop's retry", context("workflow_dispatch", "", **RETRY))):
+# The one job off (the split jobs build): the workflow-level push group serializes them, as before. An unset
+# NIGHTLY_NEXT_ONE_JOB means on since cmux#79861 (`vars.NIGHTLY_NEXT_ONE_JOB || 'on'`), so off is an explicit value.
+for name, ctx in (("a push run", context(one_job="off")), ("the loop's retry", context("workflow_dispatch", "off", **RETRY))):
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-push":
         failures.append(f"with the one job off, {name} must keep the workflow-level push group, got {group!r}")
@@ -139,11 +140,13 @@ for var in sorted(one_job_vars):
     if f"vars.{var}" not in top:
         failures.append(f"decide's one_job reads vars.{var}, the workflow-level concurrency group does not")
 # Every combination of those variables (unset, or each value decide compares), for a push run and the loop's retry.
-choices = {var: sorted({""} | set(re.findall(rf"process\.env\.{env_name} === '([^']*)'", DECIDE_JS)))
+choices = {var: sorted({"", "off"} | set(re.findall(rf"process\.env\.{env_name} === '([^']*)'", DECIDE_JS)))
            for var, env_name in one_job_vars.items()}
 for values in itertools.product(*choices.values()):
     vars_ctx = {f"vars.{var}": value for var, value in zip(choices, values)}
-    decide_env = {one_job_vars[var]: value for var, value in zip(choices, values)}
+    # decide's env as the workflow sets it from those variables (an unset one may default, e.g. `|| 'on'`).
+    decide_env = {env_name: substitute(str(DECIDE_STEP["env"][env_name]), vars_ctx)
+                  for env_name in one_job_vars.values()}
     for name, event, extra in (("a push run", "push", {}), ("the loop's retry", "workflow_dispatch", RETRY)):
         env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", "")}
         try:

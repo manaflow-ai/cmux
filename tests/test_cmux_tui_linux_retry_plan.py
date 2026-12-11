@@ -261,7 +261,11 @@ class Wiring(unittest.TestCase):
     def test_publish_takes_the_retry_and_still_needs_every_linux_target(self):
         job = self.job("publish")
         condition = next(line for line in job.splitlines() if line.startswith("    if:"))
-        self.assertIn("(needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success')", condition)
+        # A built Linux leg or its retry; since cmux#80541 an RC x86_64-only run (it reuses the published Linux tree and
+        # skips build-linux) is the one other way through, and nothing else is.
+        self.assertRegex(condition, re.escape("(needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success'")
+                         + r"(?: \|\| \(needs\.tree-preflight\.outputs\.rc_build_mode == 'x86_64-only' && "
+                         + r"needs\.build-linux\.result == 'skipped'\))?\)")
         needs = next(line for line in job.splitlines() if line.startswith("    needs:"))
         self.assertIn("build-linux-retry", needs)
 

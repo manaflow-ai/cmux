@@ -248,6 +248,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 import pr_runner_pool
 from next_macos_cascade import owned_label_full, OWNED_HEALTH_QUEUE_SECONDS, _fleet_gates
 from pr_runner_pool import MAX_QUEUE_ROUNDS, QUEUE_ROUND_MINUTES, nightly_dedicated, parse_queue_rounds, persistent  # noqa: E402
@@ -901,11 +902,10 @@ class GitHub:
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(f"{API}/repos/{self.repo}{path}", method=method, headers=headers, data=data)
         try:
-            with urllib.request.urlopen(request, timeout=20) as response:
-                body = response.read()
-                seen = getattr(response, "headers", None) or {}
-                self.remaining = seen.get("X-RateLimit-Remaining") or self.remaining
-                self.limit = seen.get("X-RateLimit-Limit") or self.limit
+            # gh_http: a bounded call, asked again on a refusal that can change (tests/test_ci_no_bare_urlopen.py)
+            _, body, seen = gh_http.request(request, 20, raise_errors=True)
+            self.remaining = seen.get("X-RateLimit-Remaining") or self.remaining
+            self.limit = seen.get("X-RateLimit-Limit") or self.limit
         except urllib.error.HTTPError as error:
             if error.code not in (401, 403) or headers is self.headers:
                 raise

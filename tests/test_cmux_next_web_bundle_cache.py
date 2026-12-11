@@ -16,6 +16,46 @@ WEB_CACHE_KEY = "cmux-next-web-bundles-v1-${{ steps.web-bundle-key.outputs.key }
 CONSUMERS = ("swift-test", "daemon-test", "generated-files")
 
 
+def expand_step_aliases(workflow: str) -> str:
+    """The workflow text with each YAML step alias (`      - *x`) written out as its anchored step and each anchored
+    step (`      - &x` then `        name: ...`) as a plain `      - name: ...`: cmux#80417 writes a repeated step once
+    in cmux-next.yml, and these checks read step text."""
+    lines = workflow.split("\n")
+    steps: dict[str, list[str]] = {}
+    for i, line in enumerate(lines):
+        m = re.fullmatch(r"(\s*)- &([A-Za-z0-9_.-]+)\s*", line)
+        if not m:
+            continue
+        indent = len(m.group(1))
+        body = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and len(nxt) - len(nxt.lstrip(" ")) <= indent:
+                break
+            body.append(nxt)
+        while body and not body[-1].strip():
+            body.pop()
+        steps[m.group(2)] = [(indent, body)]
+    out: list[str] = []
+    for line in lines:
+        anchor = re.fullmatch(r"(\s*)- &([A-Za-z0-9_.-]+)\s*", line)
+        alias = re.fullmatch(r"(\s*)- \*([A-Za-z0-9_.-]+)\s*", line)
+        if anchor:
+            out.append(None)  # the next line, the step's first key, takes the dash
+            continue
+        if alias and alias.group(2) in steps:
+            (indent, body), = steps[alias.group(2)]
+            shift = len(alias.group(1)) - indent
+            moved = [(" " * shift + b) if shift >= 0 else b[-shift:] for b in body]
+            out.append(alias.group(1) + "- " + moved[0].lstrip(" "))
+            out.extend(moved[1:])
+            continue
+        if out and out[-1] is None:
+            out[-1] = line[:len(line) - len(line.lstrip(" ")) - 2] + "- " + line.lstrip(" ")
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def job_block(workflow: str, name: str) -> str:
     match = re.search(rf"^  {re.escape(name)}:\n(?P<body>(?:^(?!  [a-z0-9_-]+:\n).*(?:\n|$))*)", workflow, re.MULTILINE)
     assert match, f"missing job {name}"
@@ -76,7 +116,7 @@ def check_delivery_builder_counts() -> None:
 
 
 def main() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = expand_step_aliases(WORKFLOW.read_text(encoding="utf-8"))
 
     producer = job_block(workflow, "web-bundles")
     for name in ("Look up the cached web bundles", "Cache the web bundles under this source key"):

@@ -1395,6 +1395,13 @@ class SettledEvidenceGitHub(excuse.GitHub):
     def run(self, args):
         assert args[0] == "api", args
         route = args[1]
+        if route == "graphql":
+            # GitHub.entry now probes the post-merge manifest through GraphQL before falling back to the workflow's
+            # own runs. This fixture has no manifest, so model a resolved repository with an empty text blob. That
+            # keeps the probe a harmless absent source read while avoiding an unmodeled REST assertion.
+            return json.dumps({"data": {"repository": {"object": {"text": "", "isBinary": False,
+                                                                       "isTruncated": False},
+                                                          "parent": {"entries": []}}}})
         self.live.append(route)
         path, _, query = route.partition("?")
         params = dict(part.split("=", 1) for part in query.split("&") if part)

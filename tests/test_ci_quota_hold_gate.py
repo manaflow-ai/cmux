@@ -126,7 +126,11 @@ def covered_jobs(workflow: dict, listed: tuple[str, ...] = ()) -> dict[str, dict
     jobs = {job_id: job for job_id, job in (workflow.get("jobs") or {}).items() if isinstance(job, dict)}
     if listed:
         return {job_id: jobs.get(job_id, {}) for job_id in listed}
-    return {job_id: job for job_id, job in jobs.items() if not job.get("needs")}
+    # A job that waits only on the ci-infra-overlay call (RFD 0284, it lays scripts/ci) is still a root.
+    def needs(job: dict) -> list[str]:
+        raw = job.get("needs") or []
+        return [n for n in ([raw] if isinstance(raw, str) else raw) if n != "ci-infra-overlay"]
+    return {job_id: job for job_id, job in jobs.items() if not needs(job)}
 
 
 def step_gated(job: dict, step_id: str | None) -> bool:
@@ -139,8 +143,9 @@ def step_gated(job: dict, step_id: str | None) -> bool:
 def ungated_jobs(workflow: dict, listed: tuple[str, ...] = (), name: str = "",
                  dispatch: dict | None = None) -> list[str]:
     steps = STEP_GATED.get(name, {})
+    # The ci-infra-overlay job (RFD 0284) only lays cmux-infra's scripts/ci for the jobs that need it: no work to hold.
     return [job_id for job_id, job in covered_jobs(workflow, listed).items()
-            if not (step_gated(job, steps[job_id]) and edit_gated(job) and (dispatch is None or edit_gated(dispatch))
+            if job.get("uses") != "./.github/workflows/ci-infra-overlay.yml" and not (step_gated(job, steps[job_id]) and edit_gated(job) and (dispatch is None or edit_gated(dispatch))
                     if job_id in steps else GATE in str(job.get("if", "")))]
 
 

@@ -3281,7 +3281,7 @@ def warning_led(line: str) -> bool:
 # that command alone (cmux#45212, ported from cmux#45597). An error line only in a section of a check its job's failed
 # rollup names red (FailedView.checks): the failing check's own lines, its file's digits kept and its line number
 # masked (normalise_error).
-CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]+/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*:(?:\d+:)?(?:\s|$)")
+CHECK_FINDING = re.compile(r"(?<![\w/.+-])(?:[\w.+-]++/)+[\w+-][\w.+-]*\.[A-Za-z][A-Za-z0-9]*+:(?:\d+:)?(?:\s|$)")
 
 
 def step_errors(view: FailedView) -> set[tuple[str, str]]:
@@ -3290,11 +3290,12 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
     head error only when a base printed it from a failed step of the same name."""
     text = view_text(view)
     scope = view.lines()
-    skip = test_reds.echoed(test_reds.log_lines(text))
+    raw_lines = test_reds.log_lines(text)
+    skip = test_reds.echoed(raw_lines)
     tests = set(test_reds.failed_in(text))
     job = view.job
     found: set[tuple[str, str]] = set()
-    for n, line in enumerate(lines_of(text)):
+    for n, line in enumerate(raw_lines):
         if n in skip or line.startswith(test_reds.TAP_MARKER) or SUMMARY_RED.match(line):
             continue
         if ((ERROR.search(line)
@@ -10652,6 +10653,9 @@ class Head(NamedTuple):
     compile: "CompileErrors | None" = None
     # The base commit its run merged the head into (tested_base_of: actions/checkout's merge-ref line), or None.
     tested_base: str | None = None
+    # own_file_finding's refusal and the finding lines it rests on, judged against the base's newest verdict of the
+    # job before anything excuses it (own_finding_on_base), else None.
+    own_finding: "OwnFinding | None" = None
 
 
 # A stale tested base (2026-11-29, a PR in another repo): a pull_request run tests GitHub's merge ref, built when the
@@ -10968,6 +10972,69 @@ def own_file_finding(repo: str, base: str, sha: str, name: str, view: "FailedVie
             f"({findings[mine[0]][:300]}); a finding in a changed file is never a base red")
 
 
+class OwnFinding(NamedTuple):
+    """read_head's own_file_finding refusal (WHY) and every finding line of the head's failed steps that names a file
+    the PR changes (LINES, own_finding_key of each)."""
+    why: str
+    lines: frozenset
+
+
+def own_finding_key(line: str) -> str:
+    """A finding line as two runs of one check print it alike: without the runner's error prefix and outer blanks."""
+    return re.sub(r"^(?:##\[error\]|::error[^:]*::)", "", line.strip()).strip()
+
+
+def own_file_finding_lines(text: str) -> dict[str, set[str]]:
+    """{path: every finding line naming it (own_finding_key)} over TEXT, skipping units that exited 0, as
+    own_file_findings reads it but keeping each line, not only the first."""
+    found: dict[str, set[str]] = {}
+    passed = False
+    for line in test_reds.lines_of(text):
+        if match := GROUP_EXIT.match(line):
+            passed = match.group(1) == "0"
+            continue
+        if GROUP_END.match(line):
+            passed = False
+            continue
+        if not passed and (match := OWN_FILE_FINDING.match(line)):
+            found.setdefault(match.group(1).removeprefix("./"), set()).add(own_finding_key(line))
+    return found
+
+
+def own_finding_of(why: str | None, view: "FailedView", changed: list[str]) -> "OwnFinding | None":
+    """WHY (own_file_finding's refusal) with the finding lines of VIEW that name a file in CHANGED, or None."""
+    if why is None:
+        return None
+    lines = frozenset(line for path, said in own_file_finding_lines(view_text(view)).items()
+                      if touched_by(path, changed) for line in said)
+    return OwnFinding(why, lines)
+
+
+def own_finding_on_base(repo: str, base: str, name: str, own: OwnFinding, run: dict | None, found: dict | None,
+                        github, run_reads: dict) -> str:
+    """The audit note when every changed-file finding line of red job NAME (OWN) is printed word for word by BASE's
+    newest verdict of the job (RUN, its job FOUND), red; else Refused with OWN's refusal. Such a finding is the base's:
+    the PR edits the file and leaves the line the check refuses as the base has it. hq#52782 and hq#53241
+    (2026-12-11) each edited .github/workflows/skills-tests.yml; main's own skills-tests.yml step 'worktree-dedupe'
+    broke tests/test_steps_run_every_test.py, so 'Skill policy tests' printed `.github/workflows/skills-tests.yml:
+    tests-policy / ... stops the step when it fails` on main and on both heads alike, and both were refused as their
+    own red while the same red stopped every hq PR. A line the base does not print (hq#51480's
+    `build-fleet/fleet_client.py: 1 glaeda-* references`), a green or missing base verdict, or a base log not placed
+    by step keeps the refusal. The comparison runs before any excuse, so no excuse path skips it."""
+    if not own.lines or run is None or found is None or found.get("conclusion") != "failure":
+        raise Refused(own.why)
+    try:
+        _, view, _, _ = base_evidence(repo, base, name, run, found, github, run_reads)
+    except BaseUnplaced:
+        raise Refused(f"{own.why}; {base}'s newest verdict of it is not placed by step, so its lines are not "
+                      "compared") from None
+    theirs = {line for said in own_file_finding_lines(view_text(view)).values() for line in said}
+    if missing := sorted(own.lines - theirs):
+        raise Refused(f"{own.why}; {base} run {run.get('id')} does not print it ({missing[0][:300]})")
+    return (f"'{name}': the finding lines in the files the PR changes are {base}'s own, word for word in {base} run "
+            f"{run.get('id')} ({sorted(own.lines)[0][:200]})")
+
+
 # --- Web complexity's refusal of a trusted policy file: the gate's own design, not a red to compare ---------------
 # web/scripts/check-complexity.mjs runs from the base and, before it scans anything, refuses any merge whose copy of one
 # of its trusted policy files (.github/workflows/web-complexity-trusted.yml, scripts/ci/scope-web-complexity.py, ...)
@@ -11101,8 +11168,11 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         raise Refused(f"'{name}': " + "; ".join(own.crashes + own.truncated[:1])[:800]
                       + " (a crash, a cut-short run or a failure no parser names is never a base red)")
 
+    # A finding in a changed file is the PR's own unless the base's newest verdict prints it word for word
+    # (own_finding_on_base, judged before any excuse).
+    own_finding = None
     if view is not UNPLACED and (mine := own_file_finding(repo, base, sha, name, view, github, run_reads)):
-        raise Refused(mine)
+        own_finding = own_finding_of(mine, view, pr_paths_once(repo, base, sha, github, run_reads)[1])
 
     def per_test(workflow_info: dict) -> str | None:
         return (gallery_crash_verdict(repo, base, name, job, head_log, workflow_info, github, evidence)
@@ -11115,7 +11185,7 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
                 unplaced_signature(job, head_log) if view is UNPLACED or bare else None,
                 compile_errors(test_reds.lines_of(head_log) if view is UNPLACED else list(lines_of(view_text(view))),
                                job),
-                tested_base_of(head_log, sha))
+                tested_base_of(head_log, sha), own_finding)
 
 
 def compile_base_evidence(repo: str, run: dict, found: dict, github, run_reads: dict) -> "CompileErrors":
@@ -11750,7 +11820,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 if rolled is not None and any(step == FFI_PIN_CHECK for step, _ in rolled[0]):
                     pinned, _ = ffi_pin_step_a(repo, base, sha, name, rolled[0], rolled[1] | {pin}, set(),
                                                set(u.crashes), github, seen=run_reads)
-        if pinned is not None:
+        if pinned is not None and got.own_finding is None:
             audit.append(pinned)
             continue
         workflow_info = run_reads.get(("run-record", job["run_id"]))
@@ -11774,11 +11844,11 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
         # bridge a green base run; it never changes the deterministic comparison when state is absent or invalid.
         known = ({} if view is UNPLACED
                  else test_reds.flaky_failures(view_text(view), name, workflow_info.get("name", ""), flake_state))
-        if base == "feat-cmux-next" and quarantined_only(view, known):
+        if base == "feat-cmux-next" and quarantined_only(view, known) and got.own_finding is None:
             audit.append(f"excused '{name}': quarantined base flakes: "
                          + "; ".join(f"{test} ({why})" for test, why in sorted(known.items())))
             continue
-        if (per_test := got.per_test(workflow_info)) is not None:
+        if got.own_finding is None and (per_test := got.per_test(workflow_info)) is not None:
             audit.append(per_test)
             continue
         # The newest base run where this job has a verdict decides whether it is red on the base.
@@ -11830,6 +11900,10 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             raise infra(name, job, f"its failed steps printed only GitHub's API rate-limit refusal {quota[:300]!r}")
         if (missing := setup_tool_missing(view)) is not None:
             raise infra(name, job, f"its failed setup action found no tool: {missing[:300]!r}")
+        if got.own_finding is not None:
+            # Refused unless the base's newest verdict prints the same finding lines; then compared as any red, so
+            # its note settles nothing and is not an audit line.
+            own_finding_on_base(vrepo, base, name, got.own_finding, base_run, base_job, github, run_reads)
         if base_run is None:
             if (old_base := retargeted_red(repo, base, sha, name, job, workflow_info, github, run_reads)) is not None:
                 audit.append(old_base)  # a red from the pull request's old base (retargeted_red)
