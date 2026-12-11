@@ -471,7 +471,10 @@ class Scenario:
         observed, failure = self.cli.wait_for_idle_pause(machine)
         self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
                   machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
-                  pause_policy=observed.get("pause_policy"), why=failure)
+                  pause_policy=observed.get("pause_policy"), last_active_at=observed.get("last_active_at"),
+                  # Why it stayed up (GET /v1/edge/idle: idle ms, window, busy, retry_at, the platform's last hold):
+                  # run 48778368226 read it and then dropped it here, so its row said only "ready".
+                  idle_sweep=observed.get("idle_sweep"), why=failure)
         return machine if not failure else None
 
     def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
@@ -517,6 +520,11 @@ class Scenario:
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
+        if on == "here" and not isinstance(first, int) and code == 0 and reply:
+            # A chat here answers `--wait` at its turn's end with no turn_ms (agents/turn.rs; only Cloud's start-chat
+            # has one), so its first reply is the send's own time (run 48730878700: reply "ok" in 2.1 s, failed as
+            # "no turn_ms.first_output").
+            first = ms
         ok = code == 0 and isinstance(first, int) and (expect_reply is None or reply.strip() == expect_reply)
         problem = "no turn_ms.first_output" if not isinstance(first, int) else "unexpected reply"
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,
