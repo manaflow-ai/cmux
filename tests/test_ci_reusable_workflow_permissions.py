@@ -679,6 +679,47 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
 
 
+def test_anchored_and_aliased_permission_blocks_are_judged() -> None:
+    """cmux#80506: nightly.yml wrote a job's permissions as `&publish-perms` and later jobs as `*publish-perms`;
+    the reader took the anchor text for the value and failed every PR. Anchors, aliases and `<<:` merges read
+    the block they name, and an aliased grant is still judged against its callee."""
+    callee = """\
+        on:
+          workflow_call:
+        permissions:
+          contents: write
+          id-token: write
+        jobs:
+          run:
+            runs-on: ubuntu-latest
+            steps:
+              - run: echo hi
+        """
+
+    def caller(first: str, second: str) -> str:
+        return f"""\
+            on: push
+            jobs:
+              first:
+                permissions: {first}
+                uses: ./.github/workflows/callee.yml
+              second:
+                permissions: {second}
+                uses: ./.github/workflows/callee.yml
+            """
+
+    enough = caller("&perms\n                  contents: write\n                  id-token: write", "*perms")
+    assert failures_for({"caller.yml": enough, "callee.yml": callee}) == []
+
+    short = caller("&perms\n                  contents: write", "*perms")
+    failures = failures_for({"caller.yml": short, "callee.yml": callee})
+    assert len(failures) == 2 and all("requests 'id-token: write'" in f for f in failures), failures
+
+    merged = caller("&perms\n                  contents: write", "\n                  <<: *perms\n                  id-token: write")
+    failures = failures_for({"caller.yml": merged, "callee.yml": callee})
+    assert len(failures) == 1 and "first" in failures[0], failures
+
+
 def load_tests(loader, tests, pattern):
     """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
     import unittest

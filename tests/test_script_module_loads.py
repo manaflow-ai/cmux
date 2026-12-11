@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import functools
 import importlib.util
 import json
 import os
@@ -138,7 +139,14 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
     imports by a name this scan cannot read). An import by name is `import x`, import_module("x") or __import__("x"),
     or a call of the file's own import helper (`def load(name, ...): ... importlib.import_module(name)`) as
     load("x"); any other import_module or __import__ call, or a helper call with a computed name, is unread."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    imported, loads, unread = scan_source(path.read_text(encoding="utf-8"))
+    return set(imported), list(loads), list(unread)
+
+
+@functools.lru_cache(maxsize=4096)
+def scan_source(source: str) -> tuple[frozenset[str], tuple[tuple[int, str, str], ...], tuple[tuple[int, str], ...]]:
+    """Cache only the immutable analysis of exact source text; never a path or a tree-wide verdict."""
+    tree = ast.parse(source)
     assigns: dict[str, list[ast.AST]] = collections.defaultdict(list)
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
@@ -255,7 +263,7 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
             name = file_name(target)
             if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
                 loads.append((node.lineno, called, Path(name).stem))
-    return imported, loads, unread
+    return frozenset(imported), tuple(loads), tuple(unread)
 
 
 def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]], dict[str, set[str]]]:
@@ -416,6 +424,29 @@ class ScriptModuleLoadTests(unittest.TestCase):
         is_carried = carried()
         converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found and is_carried(rel))
         self.assertEqual(converted, [], "no longer path-loaded: remove from ALLOWED (shrink-only)\n" + "\n".join(converted))
+
+    def test_scan_reuses_exact_source_and_returns_independent_results(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "first.py", Path(tmp) / "second.py"
+            source = "import scan_cache_fixture\n"
+            first.write_text(source)
+            second.write_text(source)
+            with patch.object(ast, "parse", wraps=ast.parse) as parse:
+                imported, loads, unread = scan(first)
+                self.assertEqual((imported, loads, unread), ({"scan_cache_fixture"}, [], []))
+                imported.clear()
+                loads.append((1, "bogus", "bogus"))
+                unread.append((1, "bogus"))
+                self.assertEqual(scan(second), ({"scan_cache_fixture"}, [], []))
+                self.assertEqual(parse.call_count, 1)
+                first.write_text("import scan_cache_edited\n")
+                self.assertEqual(scan(first), ({"scan_cache_edited"}, [], []))
+                self.assertEqual(parse.call_count, 2)
+                first.write_text(source)
+                self.assertEqual(scan(first), ({"scan_cache_fixture"}, [], []))
+                self.assertEqual(parse.call_count, 2)
 
     def test_the_scan_finds_the_route_copy_that_broke_linux_lane_tests(self):
         """The detector itself: the polluting load, in a scratch tree, is a finding."""

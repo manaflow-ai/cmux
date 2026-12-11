@@ -270,6 +270,23 @@ API_CALL_LOG_ENV_BY_COMMIT = API_CALL_LOG_ENV.replace(
     "cmux's ci-infra/stable branch when", "the job's own commit when")
 
 
+DOCS_FALLBACK_SPLIT = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['docs-only-fallback/gate'] || "
+
+
+# The public CI overlay and the app workflow roll out independently. Keep the
+# two exact forms readable during that transition, but only generate the new one.
+def fallback_check_variants(rendered: str) -> tuple[str, ...]:
+    overlay = f"  ci-infra-overlay:\n    if: {gate_condition()}\n"
+    legacy = rendered.replace(overlay, "  ci-infra-overlay:\n", 1)
+    # Older app branches predate the per-job runner split key too.
+    return tuple(
+        form
+        for candidate in (rendered, legacy)
+        for routed in (candidate, candidate.replace(DOCS_FALLBACK_SPLIT, "", 1))
+        for form in (routed, routed.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
+    )
+
+
 def render_fallback(root: Path) -> str:
     """FALLBACK's text, written by --sync from WORKFLOWS (their triggers and permissions)."""
     configs = {job_id(n) + ".yml": pull_request_config(root, n) for n in WORKFLOWS}
@@ -308,6 +325,7 @@ concurrency:
 
 {API_CALL_LOG_ENV}jobs:
   ci-infra-overlay:
+    if: {gate_condition()}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: docs-only-fallback
@@ -319,7 +337,7 @@ concurrency:
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: {gate_condition()}
-    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || {DOCS_FALLBACK_SPLIT}vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -620,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
     drifted = []
     fallback = args.root / FALLBACK
     rendered = render_fallback(args.root)
-    accepted = (rendered,) if args.sync else (rendered, rendered.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
+    accepted = (rendered,) if args.sync else fallback_check_variants(rendered)
     if not fallback.is_file() or fallback.read_text() not in accepted:
         if args.sync:
             fallback.write_text(rendered)

@@ -177,8 +177,14 @@ elif created="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-
   && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
   stale="a push run that waited $waited min for the build slot"
 fi
+# A fresh admission already has its verdict. A feature-tip read can only
+# influence a stale run; avoid another API request on the signer or resolver.
+if [[ -z "$stale" ]]; then
+  echo "superseded=false" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 tip="$(gh_bounded api "repos/$REPOSITORY/git/ref/heads/feat-cmux-next" --jq .object.sha 2>/dev/null || true)"
-if [[ -z "$stale" || ! "$tip" =~ ^[0-9a-f]{40}$ || "$tip" == "$TIP_SHA" ]]; then
+if [[ ! "$tip" =~ ^[0-9a-f]{40}$ || "$tip" == "$TIP_SHA" ]]; then
   echo "superseded=false" >> "$GITHUB_OUTPUT"
   exit 0
 fi

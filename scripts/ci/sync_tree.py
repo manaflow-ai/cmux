@@ -18,7 +18,10 @@ root links .spm-cache to its kept packages and drops build-universal itself).
 The quick check is the one rsync and make use, at nanosecond precision (openrsync truncates to seconds). The kept
 checkout's files change through git and the build steps, which both write a new mtime.
 
-Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]...   Prints one summary line; exit 1 on an error.
+The quick check is a heuristic. For timestamp-preserving checkouts or sampled verification, --verify-content
+also reads both files on a quick-check hit. Identical files are still kept in place.
+
+Usage: sync_tree.py SOURCE DESTINATION [--keep NAME]... [--verify-content]
 """
 from __future__ import annotations
 
@@ -67,7 +70,17 @@ def copy_file(src: str, dst: str, entry_stat: os.stat_result, counts: Counts) ->
     counts.copied_bytes += entry_stat.st_size
 
 
-def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts) -> None:
+def same_content(source: str, destination: str) -> bool:
+    with open(source, "rb") as left, open(destination, "rb") as right:
+        while True:
+            chunk = left.read(256 * 1024)
+            if chunk != right.read(256 * 1024):
+                return False
+            if not chunk:
+                return True
+
+
+def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts, verify_content: bool) -> None:
     try:
         dst_entries = {entry.name: entry for entry in os.scandir(dst)}
     except FileNotFoundError:
@@ -102,11 +115,12 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts) -> None:
                 os.mkdir(target)
             if have_st is None or stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                 os.chmod(target, stat.S_IMODE(st.st_mode))
-            sync_dir(entry.path, target, frozenset(), counts)
+            sync_dir(entry.path, target, frozenset(), counts, verify_content)
         elif stat.S_ISREG(st.st_mode):
             if have_st is not None:
                 if (stat.S_ISREG(have_st.st_mode) and have_st.st_size == st.st_size
-                        and have_st.st_mtime_ns == st.st_mtime_ns):
+                        and have_st.st_mtime_ns == st.st_mtime_ns
+                        and (not verify_content or same_content(entry.path, target))):
                     if stat.S_IMODE(have_st.st_mode) != stat.S_IMODE(st.st_mode):
                         os.chmod(target, stat.S_IMODE(st.st_mode))
                     continue
@@ -122,14 +136,15 @@ def sync_dir(src: str, dst: str, keep: frozenset[str], counts: Counts) -> None:
         counts.removed += 1
 
 
-def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset()) -> Counts:
+def sync_tree(source: Path, destination: Path, keep: frozenset[str] = frozenset(), *,
+              verify_content: bool = False) -> Counts:
     if not source.is_dir() or source.is_symlink():
         raise NotADirectoryError(f"{source} is not a directory")
     if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
         destination.unlink()
     destination.mkdir(parents=True, exist_ok=True)
     counts = Counts()
-    sync_dir(str(source), str(destination), keep, counts)
+    sync_dir(str(source), str(destination), keep, counts, verify_content)
     return counts
 
 
@@ -138,10 +153,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--keep", action="append", default=[], help="top-level name the sync leaves alone")
+    parser.add_argument("--verify-content", action="store_true", help="compare bytes when size and mtime match")
     args = parser.parse_args(argv[1:])
     started = time.monotonic()
     try:
-        counts = sync_tree(args.source, args.destination, frozenset(args.keep))
+        counts = sync_tree(args.source, args.destination, frozenset(args.keep), verify_content=args.verify_content)
     except OSError as error:
         print(f"sync_tree: {error}", file=sys.stderr)
         return 1

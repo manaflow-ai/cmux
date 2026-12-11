@@ -181,7 +181,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 self.assertLess(ensure, names.index("Wait through GitHub API rate limits in this job's gh calls"))
                 self.assertLess(ensure, names.index(first_gh_step))
         script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
-        self.assertIn("apt-get install -y -q gh", script)
+        # Linux takes the .deb without root: an owned cmux-need-secret* runner has no sudo.
+        self.assertIn("apt-get download -q gh", script)
+        self.assertIn("dpkg-deb -x", script)
         self.assertIn("HOMEBREW_NO_AUTO_UPDATE=1 \"$brew\" install gh", script)
         self.assertIn("https://cli.github.com/packages", script)
         self.assertIn("::error", script)

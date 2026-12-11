@@ -394,6 +394,37 @@ class Transport(unittest.TestCase):
             deadline_http.request(urllib.request.Request(server.url, data=b"{}", method="POST"), 2)
         self.assertEqual(len(server.requests), 1)
 
+    def test_bounded_read_retries_a_truncated_body(self):
+        answers = iter([self.SHORT, self.OK])
+        server = self.serve(lambda _request: next(answers))
+        status, body, _ = deadline_http.request(server.url, 2, max_bytes=64)
+        self.assertEqual((status, body, len(server.requests)), (200, b'{"ok": true}', 2))
+
+    def test_bounded_read_rejects_persistent_truncation(self):
+        for answer in (self.SHORT, self.SHORT.replace(b"200 OK", b"502 Bad Gateway")):
+            with self.subTest(answer=answer):
+                server = self.serve(answer)
+                with self.assertRaises(deadline_http.BrokenAnswer):
+                    deadline_http.request(server.url, 2, max_bytes=64, raise_errors=True)
+                self.assertEqual(len(server.requests), 2)
+
+    def test_bounded_write_with_truncated_answer_is_not_repeated(self):
+        server = self.serve(self.SHORT)
+        request = urllib.request.Request(server.url, data=b"{}", method="POST")
+        with self.assertRaises(deadline_http.BrokenAnswer):
+            deadline_http.request(request, 2, max_bytes=64)
+        self.assertEqual(len(server.requests), 1)
+
+    def test_bounded_read_accepts_exact_cap_head_and_close_delimited_body(self):
+        server = self.serve(self.OK)
+        self.assertEqual(deadline_http.request(server.url, 2, max_bytes=12)[:2],
+                         (200, b'{"ok": true}'))
+        head = self.serve(b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n")
+        self.assertEqual(deadline_http.request(urllib.request.Request(head.url, method="HEAD"),
+                                               2, max_bytes=12)[:2], (200, b""))
+        close = self.serve(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}")
+        self.assertEqual(deadline_http.request(close.url, 2, max_bytes=12)[:2], (200, b"{}"))
+
     def test_trickled_headers_end_at_the_deadline(self):
         slow = b"HTTP/1.1 204 No Content\r\nX-Trickle: " + b"a" * 40 + b"\r\nContent-Length: 0\r\n\r\n"
         server = self.serve(slow, 0.03)
@@ -510,6 +541,47 @@ class Transport(unittest.TestCase):
             with self.assertRaises(deadline_http.Stalled):
                 answer.read(1)
         self.assertLess(time.monotonic() - started, self.BOUND + 0.3)
+
+    def test_stream_fixed_length_premature_eof_is_retryable(self):
+        for first, second in ((2, 6), (3, 1)):
+            with self.subTest(first=first, second=second):
+                server = self.serve(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 8\r\n\r\nabc")
+                with deadline_http.stream(server.url, 2) as answer:
+                    self.assertEqual(answer.read(first), b"abc"[:first])
+                    with self.assertRaises(deadline_http.BrokenAnswer) as raised:
+                        answer.read(second)
+                    self.assertIsInstance(raised.exception, OSError)
+                self.assertEqual(len(server.requests), 1)
+
+    def test_stream_chunked_premature_eof_is_retryable_without_reissuing_the_request(self):
+        for size in (5, -1):
+            with self.subTest(size=size):
+                server = self.serve(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nabc")
+                with deadline_http.stream(server.url, 2) as answer:
+                    with self.assertRaises(deadline_http.BrokenAnswer):
+                        answer.read(size)
+                self.assertEqual(len(server.requests), 1)
+
+    def test_stream_unbounded_truncated_fixed_length_is_retryable(self):
+        server = self.serve(self.SHORT)
+        with deadline_http.stream(server.url, 2) as answer:
+            with self.assertRaises(deadline_http.BrokenAnswer):
+                answer.read()
+        self.assertEqual(len(server.requests), 1)
+
+    def test_stream_normal_short_final_reads_and_zero_reads_still_work(self):
+        for headers, body in (
+            (b"Content-Length: 3\r\n", b"abc"),
+            (b"Connection: close\r\n", b"abc"),
+            (b"Transfer-Encoding: chunked\r\n", b"3\r\nabc\r\n0\r\n\r\n"),
+        ):
+            with self.subTest(headers=headers):
+                server = self.serve(b"HTTP/1.1 200 OK\r\n" + headers + b"\r\n" + body)
+                with deadline_http.stream(server.url, 2) as answer:
+                    self.assertEqual(answer.read(0), b"")
+                    self.assertEqual(answer.read(2), b"ab")
+                    self.assertEqual(answer.read(4), b"c")
+                    self.assertEqual(answer.read(1), b"")
 
     def test_a_headers_only_stream_closes_without_reading_the_body(self):
         # A probe of a big download: status and headers, then out, never waiting for the body.

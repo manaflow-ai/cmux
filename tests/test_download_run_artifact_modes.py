@@ -131,5 +131,103 @@ class ModeTests(unittest.TestCase):
             download.main()
             self.assertTrue((Path(out) / "nightly-next-dsyms-abc/cmux.app.dSYM/Contents/Info.plist").is_file())
 
+
+class OrphanSafetyTests(unittest.TestCase):
+    def test_orphaned_main_stops_before_next_artifact_and_leaves_fallback_files_untouched(self) -> None:
+        # Run 48783133945 attempt 4 (job 150116800614): Download nightly variant artifacts (parallel)
+        # timed out at 10m, yet download-run-artifact.py kept calling GitHub API and downloading
+        # alongside actions/download-artifact.
+        archives = {}
+        for name, member in (("cmux-nightly-variant-arm64", "a.dmg"), ("cmux-nightly-variant-x86_64", "x.dmg")):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as bundle:
+                bundle.writestr(member, f"primary-{name}")
+            archives[name] = buffer.getvalue()
+
+        ppid = [4242]
+        downloaded: list[str] = []
+
+        def fake_download(found: dict, token: str, dest: str, connections: int) -> None:
+            downloaded.append(found["name"])
+            Path(dest).write_bytes(archives[found["name"]])
+            # Simulate parent step timing out right after the first artifact finishes.
+            ppid[0] = 1
+
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}), \
+                mock.patch.object(download.os, "getppid", side_effect=lambda: ppid[0]), \
+                mock.patch.object(download, "api_json",
+                                  lambda path, token: {"artifacts": [
+                                      artifact(1, "cmux-nightly-variant-arm64", "1"),
+                                      artifact(2, "cmux-nightly-variant-x86_64", "1"),
+                                  ]}), \
+                mock.patch.object(download, "download", fake_download), \
+                mock.patch.object(download, "verify", lambda path, found: None), \
+                mock.patch.object(sys, "argv", ["x", "--pattern", "cmux-nightly-variant-*", "--out", out]):
+            with self.assertRaisesRegex(SystemExit, "parent process exited"):
+                download.main()
+            self.assertEqual(downloaded, ["cmux-nightly-variant-arm64"])
+            self.assertEqual(list(Path(out).iterdir()), [])
+
+    def test_orphaned_fetch_range_and_with_retries_abort_without_io(self) -> None:
+        prev = download.PARENT_PID
+        download.PARENT_PID = 4242
+        try:
+            with mock.patch.object(download.os, "getppid", return_value=1), \
+                    mock.patch.object(download.deadline_http, "stream") as stream:
+                with self.assertRaisesRegex(SystemExit, "parent process exited"):
+                    download.fetch_range("https://example.invalid/blob", -1, 0, 15, 16)
+                stream.assert_not_called()
+
+            called = []
+            with mock.patch.object(download.os, "getppid", return_value=1):
+                with self.assertRaisesRegex(SystemExit, "parent process exited"):
+                    download.with_retries(lambda: called.append(1), "GET /test")
+                self.assertEqual(called, [])
+        finally:
+            download.PARENT_PID = prev
+
+    def test_existing_fallback_file_is_never_overwritten_even_when_parent_is_alive(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as bundle:
+            bundle.writestr("cmux-rc-macos-x86_64.dmg", b"stale-primary")
+
+        with tempfile.TemporaryDirectory() as out:
+            fallback = Path(out) / "cmux-rc-macos-x86_64.dmg"
+            fallback.write_bytes(b"fallback-dmg")
+            with mock.patch.dict(os.environ, {"GH_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1"}), \
+                    mock.patch.object(download, "api_json",
+                                      lambda path, token: {"artifacts": [artifact(2, "cmux-nightly-variant-x86_64", "1")]}), \
+                    mock.patch.object(download, "download",
+                                      lambda found, token, dest, connections: Path(dest).write_bytes(buffer.getvalue())), \
+                    mock.patch.object(download, "verify", lambda path, found: None), \
+                    mock.patch.object(sys, "argv", ["x", "--name", "cmux-nightly-variant-x86_64", "--out", out]):
+                with self.assertRaisesRegex(SystemExit, "already exists"):
+                    download.main()
+            self.assertEqual(fallback.read_bytes(), b"fallback-dmg")
+
+    def test_exdev_fallback_uses_exclusive_create_and_never_overwrites_existing_file(self) -> None:
+        import errno as _errno
+
+        with tempfile.TemporaryDirectory() as tmp:
+            staging = Path(tmp) / "staging"
+            out = Path(tmp) / "out"
+            staging.mkdir()
+            (staging / "fresh.dmg").write_bytes(b"fresh-payload")
+            (staging / "existing.dmg").write_bytes(b"stale-payload")
+            out.mkdir()
+            (out / "existing.dmg").write_bytes(b"fallback-payload")
+
+            def cross_device(_src, _dst):
+                raise OSError(_errno.EXDEV, "Invalid cross-device link")
+
+            with mock.patch.object(download.os, "link", side_effect=cross_device):
+                download._publish_file_exclusive(staging / "fresh.dmg", out / "fresh.dmg")
+                self.assertEqual((out / "fresh.dmg").read_bytes(), b"fresh-payload")
+                with self.assertRaisesRegex(SystemExit, "already exists"):
+                    download._publish_file_exclusive(staging / "existing.dmg", out / "existing.dmg")
+            self.assertEqual((out / "existing.dmg").read_bytes(), b"fallback-payload")
+
+
 if __name__ == "__main__":
     unittest.main()

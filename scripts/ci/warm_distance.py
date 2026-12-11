@@ -227,11 +227,13 @@ def git(workspace: Path, *args: str, timeout: float = GIT_TIMEOUT_SECONDS) -> st
     if timeout <= 0:
         return None
     try:
-        result = subprocess.run(["git", "-C", str(workspace), *args], capture_output=True, text=True,
+        result = subprocess.run(["git", "-C", str(workspace), *args], capture_output=True,
                                 timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
-    return result.stdout if result.returncode == 0 else None
+    # Preserve Git path bytes, including CR/LF and non-UTF-8 names; text mode
+    # normalizes newlines before callers can split NUL-delimited paths.
+    return os.fsdecode(result.stdout) if result.returncode == 0 else None
 
 
 def have_commit(workspace: Path, sha: str) -> bool:
@@ -265,7 +267,8 @@ def diff_interface(workspace: Path, old: str, new: str, paths: Sequence[str]) ->
     """Whether the package PATHS changed an interface between two commits; None when git cannot say."""
     if not paths:
         return False
-    text = git(workspace, "diff", "-U0", "--no-color", "--no-ext-diff", old, new, "--", *paths)
+    text = git(workspace, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
+               "--no-relative", old, new, "--", *(":(top,literal)" + path for path in paths))
     return None if text is None else interface_change(text)
 
 
@@ -277,10 +280,10 @@ def pull_request_files(workspace: Path, base: str, fetch: bool = True) -> tuple[
     """
     if not (ensure_commit(workspace, base) if fetch else have_commit(workspace, base)):
         return None
-    names = git(workspace, "diff", "--name-only", "--no-renames", base, "HEAD")
+    names = git(workspace, "diff", "--name-only", "-z", "--no-renames", "--no-relative", base, "HEAD")
     if names is None:
         return None
-    files = sorted(path for path in names.split("\n") if app_swift(path))
+    files = sorted(path for path in names.split("\0") if app_swift(path))
     packages = [path for path in files if package_swift(path)]
     return files, diff_interface(workspace, base, "HEAD", packages)
 
@@ -1144,10 +1147,10 @@ def parse_at(row: Mapping[str, Any]) -> dt.datetime | None:
 
 def tree_features(repo: Path, old: str, new: str, hot_files: Iterable[str]) -> dict[str, Any] | None:
     """features() of the diff between two commits in REPO (the backfill and refit, never a job)."""
-    names = git(repo, "diff", "--name-only", "--no-renames", old, new, timeout=120)
+    names = git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-relative", old, new, timeout=120)
     if names is None:
         return None
-    files = [path for path in names.split("\n") if app_swift(path)]
+    files = [path for path in names.split("\0") if app_swift(path)]
     packages = [path for path in files if package_swift(path)]
     return features(files, diff_interface(repo, old, new, packages), hot_files)
 

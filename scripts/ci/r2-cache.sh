@@ -411,26 +411,31 @@ multipart_upload() { # <archive> <url> <generation> <work dir>
   # The id is opaque and may hold base64's + / =, which a query string must escape.
   local query
   query="uploadId=$(printf '%s' "$upload_id" | sed -e 's/%/%25/g' -e 's/+/%2B/g' -e 's:/:%2F:g' -e 's/=/%3D/g')"
-  local parts=$(((size + part_bytes - 1) / part_bytes)) result
-  # Batches of part_jobs, each waited on whole: plain wait, so macOS's bash 3.2 runs it too.
+  local parts=$(((size + part_bytes - 1) / part_bytes)) result first finished
+  printf '<CompleteMultipartUpload>' > "$work/complete.xml"
+  # Wait for every worker in a batch before checking its result, so no worker
+  # races the abort. Never schedule another batch after an exhausted failure.
+  # Plain wait also works with the system Bash on macOS.
   while ((number <= parts)); do
+    first=$number
     for ((offset = 0; offset < part_jobs && number <= parts; offset++, number++)); do
       upload_part "$archive" "$url" "$query" "$work" "$number" "$(((number - 1) * part_bytes))" "$size" &
     done
     wait
-  done
-  printf '<CompleteMultipartUpload>' > "$work/complete.xml"
-  for ((number = 1; number <= parts; number++)); do
-    result="$(cat "$work/part.$number.result" 2>/dev/null || echo 000)"
-    status="${result%% *}" etag="${result#* }"
-    [[ "$result" == *' '* ]] || etag=""
-    if [[ "$status" != 200 || -z "$etag" ]]; then
-      echo "r2-cache: part $number got HTTP $status; aborting the upload" >&2
-      request -X DELETE "$url?$query" >/dev/null 2>&1 || true
-      echo "$status"
-      return 0
-    fi
-    printf '<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>' "$number" "$etag" >> "$work/complete.xml"
+    for ((finished = first; finished < number; finished++)); do
+      result="$(cat "$work/part.$finished.result" 2>/dev/null || echo 000)"
+      status="${result%% *}" etag="${result#* }"
+      [[ "$result" == *' '* ]] || etag=""
+      if [[ "$status" != 200 || -z "$etag" ]]; then
+        echo "r2-cache: part $finished got HTTP $status (etag=${etag:+present}); aborting before later batches" >&2
+        request -X DELETE "$url?$query" >/dev/null 2>&1 || true
+        # HTTP 200 without an ETag is an incomplete receipt, not a saved object.
+        [[ "$status" != 200 ]] || status=000
+        echo "$status"
+        return 0
+      fi
+      printf '<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>' "$finished" "$etag" >> "$work/complete.xml"
+    done
   done
   printf '</CompleteMultipartUpload>' >> "$work/complete.xml"
   status="$(request_to "$work/completed.xml" -X POST -H 'content-type: application/xml' \

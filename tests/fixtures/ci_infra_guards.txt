@@ -10,6 +10,7 @@ scripts/ci/test_launch_tti_binders.py
 scripts/ci/test_launch_tti_check.py
 scripts/ci/test_reds.py
 scripts/ci/test_step_owners_ordered_steps.py
+scripts/ci/test_step_owners_container_hook.py
 scripts/ci/test_step_owners_container_steps.py
 scripts/ci/test_step_owners_runner_hooks.py
 scripts/ci/test_touches_diff.py
@@ -18,6 +19,10 @@ scripts/ci/tests/test_base_red_checks.py
 scripts/ci/tests/test_check_runs_on_pools.py
 scripts/ci/tests/test_fetch_xcodegen.sh
 scripts/ci/tests/test_fleet_compile_result.py
+scripts/ci/tests/test_head_tier_status_gate.py
+scripts/ci/tests/test_pr_router_reuse_read_order.py
+scripts/ci/tests/test_compile_package_plan_reuse.py
+scripts/ci/tests/test_pr_router_snapshot.py
 scripts/ci/tests/test_ios_launch_samples.py
 scripts/ci/tests/test_ios_sim_release_build.py
 scripts/ci/tests/test_ios_sim_runtime_paths.py
@@ -25,6 +30,8 @@ scripts/ci/tests/test_ios_sim_test_filter.py
 scripts/ci/tests/test_ios_sim_ui_products.py
 scripts/ci/tests/test_launch_tti_control.py
 scripts/ci/tests/test_launch_tti_percentiles.py
+scripts/ci/tests/test_pr_router_head_facts.py
+scripts/ci/tests/test_nightly_interaction_latency_infra_fault.py
 scripts/ci/tests/test_relaunch_daemon_diag.py
 scripts/ci/tests/test_relaunch_launch_stalls.py
 scripts/ci/tests/test_stall_step_bounds.py
@@ -53,6 +60,7 @@ tests/test_bash32_comsub_check.py
 tests/test_bash32_linux_job.py
 tests/test_cancel_superseded_pr_runs.py
 tests/test_cargo_groups.sh
+tests/test_changed_test_files_merge_parent.py
 tests/test_check_ghostty_zig_workflows.py
 tests/test_check_pool_whole_baseline.py
 tests/test_check_swift_acpmux_protocol.py
@@ -78,6 +86,8 @@ tests/test_ci_bun_cache_warm.py
 tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
 tests/test_ci_cargo_delta_matched_entry.py
+tests/test_ci_changed_test_router_candidates.py
+tests/test_ci_chat_probe_args.py
 tests/test_ci_check_test_struct_literals.py
 tests/test_ci_checkout_network_diagnostics.py
 tests/test_ci_cmux_next_compile_status.py
@@ -239,6 +249,7 @@ tests/test_ci_pr_media_lint.py
 tests/test_ci_pr_media_ocr_workers.py
 tests/test_ci_pr_media_privacy.py
 tests/test_ci_pr_reads_pool.py
+tests/test_ci_pr_router_area_report.py
 tests/test_ci_pr_router_handoff_queue.py
 tests/test_ci_pr_swift_test_compile.py
 tests/test_ci_private_names_local.py
@@ -297,6 +308,7 @@ tests/test_ci_side_lane_placement.py
 tests/test_ci_signing_owned_mac.py
 tests/test_ci_simple_pool_picker.py
 tests/test_ci_single_host_fallbacks.py
+tests/test_ci_source_cache_cargo_scope.py
 tests/test_ci_sparse_checkout_own_path.py
 tests/test_ci_stable_next_ui_journey_viewers.py
 tests/test_ci_step_shadow_keys.py
@@ -584,6 +596,7 @@ tests/test_nightly_signer_jobs.py
 tests/test_nightly_sim_scenarios.py
 tests/test_nightly_timing.py
 tests/test_nightly_sparkle_key.sh
+tests/test_nightly_source_audit.py
 tests/test_nightly_source_prepared.sh
 tests/test_nightly_step_coverage.py
 tests/test_nightly_stop_if_publish_doomed.py
@@ -698,3 +711,5 @@ tests/test_nightly_in_run_version_passes_require.py
 tests/test_nightly_sign_shadow_step.py
 tests/test_secret_scripts_never_trace.py
 tests/test_ci_result_key.py
+tests/test_warm_distance_paths.py
+tests/test_ts_check_shared_bindings_install.py

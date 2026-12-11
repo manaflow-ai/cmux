@@ -50,12 +50,17 @@ _TEST_ID_RE = re.compile(r"^(?:(FAIL|ERROR): |(FAILED|ERROR) [^ ]+::|not ok [0-9
 
 def derived_inputs(root: Path = ROOT) -> list[str]:
     """The globs the step routes on: a file a linux-guard test reads, `dir/**` for a small folder it enumerates."""
-    corpus = focused_tests.python_tests(root)
     registry = focused_tests.lanes(root)
+    corpus = {test: text for test, text in focused_tests.python_tests(root).items()
+              if registry.get(test, ("",))[0] == LANE}
+    if not corpus:
+        return []
+    # Keep the full module index: an eligible test can read through a helper
+    # that is itself unregistered or registered in another lane.
     # Only the module index, from git's listing: no scripts/ file is read, so a route job's sparse checkout
     # (ci_steps.BUILT_INPUTS_SPARSE) derives the same list as a full one.
     reads = focused_tests.test_reads(root, corpus, focused_tests.python_modules(root))
-    paths = set().union(*(found for test, found in reads.items() if registry.get(test, ("",))[0] == LANE))
+    paths = set().union(*reads.values())
     files = set(focused_tests.tracked(root, "."))
     return sorted(f"{p}/**" if ((p not in files) if files else (root / p).is_dir()) else p for p in paths)
 

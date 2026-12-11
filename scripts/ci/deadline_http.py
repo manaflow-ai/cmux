@@ -372,6 +372,12 @@ def _request_once(req: urllib.request.Request, deadline: Deadline, follow_redire
             body = response.read(max_bytes + 1)
             if len(body) > max_bytes:
                 raise AnswerTooLarge(f"{req.get_method()} {req.full_url}: answered over {max_bytes} bytes")
+            # HTTPResponse.read(n), unlike read(), may return a premature EOF
+            # without raising IncompleteRead. Preserve the bounded read and
+            # let request() apply its existing read-only retry policy.
+            remaining = getattr(response, "length", None)
+            if isinstance(remaining, int) and remaining > 0:
+                raise http.client.IncompleteRead(body, remaining)
         status = response.status
         raw = response.headers
     # The answer may have finished from bytes already buffered, with no receive left to check the time.
@@ -392,9 +398,21 @@ class Stream:
         self.headers = _headers(response.headers)
 
     def read(self, size: int | None = -1) -> bytes:
-        data = self._response.read() if size is None or size < 0 else self._response.read(size)
-        # A read served from bytes already buffered waits on no receive: past the deadline it is no answer.
-        self._deadline.left("reading the answer")
+        try:
+            data = self._response.read() if size is None or size < 0 else self._response.read(size)
+            # A read served from bytes already buffered waits on no receive: past the deadline it is no answer.
+            self._deadline.left("reading the answer")
+            # Sized HTTPResponse reads can return early EOF without IncompleteRead.
+            if size is not None and size > 0 and len(data) < size:
+                remaining = getattr(self._response, "length", None)
+                if isinstance(remaining, int) and remaining > 0:
+                    raise http.client.IncompleteRead(data, remaining)
+        except http.client.HTTPException as error:
+            if isinstance(error, OSError):
+                raise
+            # The caller owns resume/retry; a stream cannot safely replay bytes
+            # that have already been delivered or repeat a mutating request.
+            raise BrokenAnswer(f"stream body broke off: {type(error).__name__}") from error
         return data
 
 

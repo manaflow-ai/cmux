@@ -37,5 +37,14 @@ class NightlySignShadowStepTest(unittest.TestCase):
         self.assertIn("spctl --assess --type execute", self.code)
 
 
+    def test_signs_with_the_live_script_through_codesign_via_signer(self):
+        # Parity in shadow (signer-service.md step 3): the same inside-out signing as live, each codesign --sign
+        # made by the signer, and a manifest line nightly.yml compares with the live signed app.
+        self.assertRegex(self.code, r'CMUX_CODESIGN_TOOL="\$shim"[^\n]*\\\n\s*\./scripts/sign-cmux-bundle\.sh "\$app"')
+        self.assertIn('shim="$base/codesign-via-signer"', self.code)
+        self.assertNotIn('"$client" sign ', self.code)
+        self.assertIn('scripts/signed-app-manifest.py manifest "$app" --encode', self.code)
+
+
 if __name__ == "__main__":
     unittest.main()

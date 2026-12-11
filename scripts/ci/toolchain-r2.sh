@@ -307,9 +307,19 @@ restore_rust() {
   mkdir -p "$rustup_home/toolchains" "$rustup_home/update-hashes"
   if (( ${#rust_targets[@]} )); then
     # Linux only here. Do not replace a toolchain installed in parallel after our first local check.
-    mv -T -n "$work/get/toolchains/$rust_name" "$rustup_home/toolchains/$rust_name"
-    if [[ -e "$work/get/toolchains/$rust_name" ]]; then
-      say "another installer populated Rust $channel during restore"; return 0
+    local move_status=0
+    mv -T -n "$work/get/toolchains/$rust_name" "$rustup_home/toolchains/$rust_name" || move_status=$?
+    # GNU mv versions differ in the exit status of a skipped no-clobber
+    # move. If a competitor installed the destination and our source still
+    # exists, leave its toolchain and metadata alone on either exit status.
+    if [[ -e "$work/get/toolchains/$rust_name" || -L "$work/get/toolchains/$rust_name" ]]; then
+      if [[ -e "$rustup_home/toolchains/$rust_name" || -L "$rustup_home/toolchains/$rust_name" ]]; then
+        say "another installer populated Rust $channel during restore"; return 0
+      fi
+      say "could not install cached Rust $channel; rustup will install it"; return 0
+    fi
+    if (( move_status != 0 )) || [[ ! -x "$rustup_home/toolchains/$rust_name/bin/rustc" ]]; then
+      say "could not install cached Rust $channel; rustup will install it"; return 0
     fi
   else
     rm -rf "$rustup_home/toolchains/$rust_name"

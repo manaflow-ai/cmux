@@ -9,8 +9,9 @@ parallel ranges instead: a range that sends nothing for --stall seconds is dropp
 for again from where it stopped, with a fresh signed URL. The zip's SHA-256 is checked against
 the digest GitHub recorded at upload, then it is unpacked into --dest, as download-artifact does.
 
-A failure exits non-zero and leaves --dest empty, so the workflow's download-artifact step can
-take over.
+Download and extraction own a temporary sibling directory. A failure leaves --dest untouched,
+so a fallback or another producer's completed output is never removed. The caller supplies a
+fresh or empty destination; a nonempty destination is refused rather than overwritten.
 
 It asks the artifact service download-artifact itself uses (ListArtifacts, GetSignedArtifactURL)
 with the job's runtime token, so it needs no GITHUB_TOKEN permission. A run step does not get
@@ -32,6 +33,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -141,13 +143,18 @@ class Api:
         return url
 
 
+def _parent_gone(parent_pid: int | None) -> bool:
+    """Whether the step that spawned this process has exited."""
+    return parent_pid is not None and os.getppid() != parent_pid
+
+
 class Ranged:
     """Reads [start, end] of the blob into one file at the same offsets, resuming on a stall."""
 
     def __init__(self, api: Api, artifact: dict, url: str, out: Path, total: int, *, parts: int, stall: float,
-                 attempts: int, deadline: float):
+                 attempts: int, deadline: float, parent_pid: int | None = None):
         self.api, self.artifact, self.url, self.out, self.total = api, artifact, url, out, total
-        self.stall, self.attempts, self.deadline = stall, attempts, deadline
+        self.stall, self.attempts, self.deadline, self.parent_pid = stall, attempts, deadline, parent_pid
         self.lock = threading.Lock()
         if total <= 0:
             raise Failed("the artifact blob is empty")
@@ -161,15 +168,15 @@ class Ranged:
         with self.lock:
             if self.url == stale:
                 left = self.deadline - time.monotonic()
-                if left <= 0:
-                    raise Failed("deadline passed before refreshing the blob URL")
+                if left <= 0 or _parent_gone(self.parent_pid):
+                    raise Failed("deadline passed or parent exited before refreshing the blob URL")
                 self.url = self.api.blob_url(self.artifact, timeout=min(30.0, left))
             return self.url
 
     def part(self, fd: int, start: int, end: int) -> None:
         offset, url = start, self.url
         for attempt in range(1, self.attempts + 1):
-            if time.monotonic() >= self.deadline:
+            if time.monotonic() >= self.deadline or _parent_gone(self.parent_pid):
                 break
             try:
                 request = urllib.request.Request(url, headers={"Range": f"bytes={offset}-{end}",
@@ -184,7 +191,7 @@ class Ranged:
                     if response.headers.get("Content-Range") != expected:
                         raise Failed("blob returned an incorrect Content-Range")
                     while offset <= end:
-                        if time.monotonic() >= self.deadline:
+                        if time.monotonic() >= self.deadline or _parent_gone(self.parent_pid):
                             raise Failed("deadline passed")
                         data = response.read(min(CHUNK, end + 1 - offset))
                         if not data:
@@ -193,7 +200,7 @@ class Ranged:
                             raise Failed("blob exceeded the requested range")
                         view = memoryview(data)
                         while view:
-                            if time.monotonic() >= self.deadline:
+                            if time.monotonic() >= self.deadline or _parent_gone(self.parent_pid):
                                 raise Failed("deadline passed")
                             written = os.pwrite(fd, view, offset)
                             if written <= 0 or written > len(view):
@@ -208,10 +215,10 @@ class Ranged:
                 # An exhausted range has no use for another signed URL. Keep
                 # backoff and URL renewal inside the same range deadline.
                 left = self.deadline - time.monotonic()
-                if attempt == self.attempts or left <= 0:
+                if attempt == self.attempts or left <= 0 or _parent_gone(self.parent_pid):
                     break
                 time.sleep(min(2 ** attempt, 8, left))
-                if time.monotonic() >= self.deadline:
+                if time.monotonic() >= self.deadline or _parent_gone(self.parent_pid):
                     break
                 try:
                     url = self.fresh_url(url)
@@ -301,33 +308,49 @@ def setup_timeout(deadline: float, phase: str) -> float:
 
 
 def fetch(api: Api, name: str, dest: Path, *, parts: int, stall: float, attempts: int,
-          budget: float | None = None) -> None:
+          budget: float | None = None, parent_pid: int | None = None) -> None:
     started = setup_clock()
     probe_budget = DEFAULT_BUDGET if budget is None else budget
     if not math.isfinite(probe_budget) or probe_budget <= 0:
         raise Failed("download budget must be positive and finite")
+    if _parent_gone(parent_pid):
+        raise Failed("parent process exited before download")
+    if dest.is_symlink() or (dest.exists() and (not dest.is_dir() or any(dest.iterdir()))):
+        raise Failed("destination already contains another producer's output")
     probe_deadline = started + probe_budget
     artifact = api.artifact(name, timeout=setup_timeout(probe_deadline, "artifact lookup"))
     digest = str(artifact.get("digest") or "")
-    dest.mkdir(parents=True, exist_ok=True)
-    archive = dest.parent / f".{dest.name}.{artifact['id']}.zip"
-    try:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Never remove or write into dest in an error path. A timed-out step can
+    # outlive its parent and overlap download-artifact. Stage privately and use
+    # the filesystem's directory rename: a nonempty competing dest is refused.
+    with tempfile.TemporaryDirectory(prefix=f".{dest.name}.{artifact['id']}.", dir=dest.parent) as work:
+        archive = Path(work) / "artifact.zip"
+        staging = Path(work) / "payload"
+        if _parent_gone(parent_pid):
+            raise Failed("parent process exited before signed URL request")
         url = api.blob_url(artifact, timeout=setup_timeout(probe_deadline, "signed URL request"))
         setup_timeout(probe_deadline, "blob size probe")
         total = blob_size(url, stall, probe_deadline)
         effective_budget = budget_for_size(total, budget)
         ranged = Ranged(api, artifact, url, archive, total, parts=parts,
-                        stall=stall, attempts=attempts, deadline=started + effective_budget)
+                        stall=stall, attempts=attempts, deadline=started + effective_budget, parent_pid=parent_pid)
         ranged.run()
         sha = hashlib.sha256()
         with open(archive, "rb") as handle:
             for block in iter(lambda: handle.read(CHUNK), b""):
+                if _parent_gone(parent_pid):
+                    raise Failed("parent process exited while checking artifact")
                 sha.update(block)
         if digest.startswith("sha256:") and sha.hexdigest() != digest.split(":", 1)[1]:
             raise Failed(f"zip digest sha256:{sha.hexdigest()} is not the uploaded {digest}")
-        names = extract(archive, dest)
-    finally:
-        archive.unlink(missing_ok=True)
+        staging.mkdir()
+        names = extract(archive, staging)
+        if _parent_gone(parent_pid):
+            raise Failed("parent process exited; leaving destination untouched")
+        # A competing producer can start between the parent check and rename.
+        # In that case rename fails if its directory is nonempty. No rmtree(dest).
+        staging.rename(dest)
     seconds = time.monotonic() - started
     mb = ranged.total / 1e6
     print(f"{name}: {mb:.0f} MB in {seconds:.1f} s ({mb / max(seconds, 0.001):.1f} MB/s) over "
@@ -354,12 +377,12 @@ def main(argv: list[str] | None = None) -> int:
         print("::warning::fetch_run_artifact: no ACTIONS_RUNTIME_TOKEN or ACTIONS_RESULTS_URL (run it from a JavaScript "
               "action step); download-artifact takes over", file=sys.stderr)
         return 2
+    start_ppid = os.getppid()
     try:
         api = Api(results_url, token)
         fetch(api, args.name, args.dest, parts=args.parts, stall=args.stall,
-              attempts=args.attempts, budget=args.budget)
+              attempts=args.attempts, budget=args.budget, parent_pid=start_ppid)
     except (Failed, OSError, ValueError, zipfile.BadZipFile, urllib.error.URLError) as error:
-        shutil.rmtree(args.dest, ignore_errors=True)
         print(f"::warning title=Ranged artifact download::{args.name}: {error}; download-artifact takes over",
               file=sys.stderr)
         return 1

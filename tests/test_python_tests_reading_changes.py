@@ -43,7 +43,65 @@ def selected(root: Path, *changed: str) -> dict[str, str]:
     return {t["path"]: t["why"] for t in focused_tests.plan(root, list(changed))["python"]}
 
 
+class IndexedReadsTests(unittest.TestCase):
+    def test_index_preserves_scan_matches_and_first_sorted_reason(self) -> None:
+        from itertools import combinations, product
+
+        refs = ("a", "a/", "a/b", "a/b/c", "a/bb", "a//b", "x/y")
+        choices = [set(c) for n in range(3) for c in combinations(refs, n)]
+        paths = (*refs, "a/b/c/d", "a/bbb", "a//b/c", "ab", "x/y/z", "z")
+        for left, right in product(choices, repeat=2):
+            reads = {"tests/test_a.py": left, "tests/test_b.py": right}
+            indexed = focused_tests.index_readers(reads)
+            for path in paths:
+                expected = {}
+                for name, found in reads.items():
+                    via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+                    if via is not None:
+                        expected[name] = via
+                self.assertEqual(focused_tests.matching_readers(indexed, path), expected,
+                                 (reads, path))
+
+    def test_shared_reads_select_every_reader_but_only_exact_path_boundaries(self) -> None:
+        reads = {"a": {"docs/one", "docs/one/x"}, "b": {"docs/one/x"}, "c": {"docs/one"}}
+        indexed = focused_tests.index_readers(reads)
+        self.assertEqual(focused_tests.matching_readers(indexed, "docs/one/x"),
+                         {"a": "docs/one", "b": "docs/one/x", "c": "docs/one"})
+        self.assertEqual(focused_tests.matching_readers(indexed, "docs/oneish/x"), {})
+
+
 class ReadsSelectTests(unittest.TestCase):
+    def test_derived_inputs_analyzes_only_linux_guard_tests_but_keeps_all_helpers(self) -> None:
+        import python_tests_reading_changes as step
+
+        root = tree({
+            "docs/direct.md": "x",
+            "docs/helper.md": "x",
+            "docs/other.md": "x",
+            "docs/unregistered.md": "x",
+            "tests/test-execution.d/a.toml": (
+                '[[test]]\npath = "tests/test_linux.py"\nlane = "linux-guard"\n'
+                '[[test]]\npath = "tests/test_helper.py"\nlane = "macos"\n'
+                '[[test]]\npath = "tests/test_other.py"\nlane = "macos"\n'
+            ),
+            "tests/test_linux.py": 'import test_helper\nP = ROOT / "docs" / "direct.md"\n',
+            "tests/test_helper.py": 'P = ROOT / "docs" / "helper.md"\n',
+            "tests/test_other.py": 'P = ROOT / "docs" / "other.md"\n',
+            "tests/test_unregistered.py": 'P = ROOT / "docs" / "unregistered.md"\n',
+        })
+        with mock.patch.object(focused_tests, "test_reads", wraps=focused_tests.test_reads) as reads:
+            self.assertEqual(step.derived_inputs(root), ["docs/direct.md", "docs/helper.md"])
+        self.assertEqual(set(reads.call_args.args[1]), {"tests/test_linux.py"})
+        self.assertIn("test_helper", reads.call_args.args[2])
+
+    def test_no_linux_guard_tests_needs_no_read_analysis(self) -> None:
+        import python_tests_reading_changes as step
+
+        with mock.patch.object(focused_tests, "lanes", return_value={}), \
+             mock.patch.object(focused_tests, "python_tests", return_value={"tests/test_a.py": "pass"}), \
+             mock.patch.object(focused_tests, "test_reads", side_effect=AssertionError("unexpected analysis")):
+            self.assertEqual(step.derived_inputs(), [])
+
     def test_a_sparse_checkout_derives_the_same_folders(self) -> None:
         """A folder a test enumerates is `dir/**` by git's listing, not the disk: a route job's sparse checkout lacks
         the folder on disk and must build the same list (ci_steps.BUILT_INPUTS_SPARSE)."""
@@ -68,6 +126,28 @@ class ReadsSelectTests(unittest.TestCase):
         corpus = {"tests/test_gate.py": (root / "tests/test_gate.py").read_text()}
         reads = focused_tests.test_reads(root, corpus, {})["tests/test_gate.py"]
         self.assertEqual(reads, {"docs/privacy.md"})
+
+    def test_tracked_folder_counts_match_original_ancestor_scans(self) -> None:
+        from itertools import combinations
+
+        paths = ("a", "a/b", "a/b/c", "a//b/c", "./a/b", "a/../b", "/a/b",
+                 "a/b c", "a/b\tc", "a\\b/c", "x/y/z", "x/y/w",
+                 "../a/b", "a/.hidden", "a/b/")
+        for count in range(4):
+            for group in combinations(paths, count):
+                files = set(group)
+                expected = {}
+                for f in files:
+                    for parent in Path(f).parents:
+                        if str(parent) != ".":
+                            expected[str(parent)] = expected.get(str(parent), 0) + 1
+                self.assertEqual(focused_tests.tracked_folder_counts(files), expected, files)
+
+    def test_tracked_folder_counts_accumulate_shared_parent_and_ancestors(self) -> None:
+        files = {"root.txt", "docs/a/x.md", "docs/a/y.md", "docs/b/z.md", "docs/readme.md"}
+        self.assertEqual(focused_tests.tracked_folder_counts(files),
+                         {"docs/a": 2, "docs/b": 1, "docs": 4})
+        self.assertEqual(focused_tests.tracked_folder_counts(set()), {})
 
     def test_a_path_chain_and_a_markdown_file_select_the_reader(self) -> None:
         root = tree({"docs/privacy.md": "x", "tests/test_gate.py": 'DOC = ROOT / "docs" / "privacy.md"\n'})
@@ -311,6 +391,42 @@ class DataPathsSelectTheirReadersTests(unittest.TestCase):
                                   "tests/test_ci_affected_jobs.py", "tests/test_cmux_next_fast_gates.py"):
             self.assertNotIn(spells_it_as_data, got)
         self.assertIn("tests/test_cargo_lock_local_versions.py", got)
+
+
+class AssertionSpellingScanTests(unittest.TestCase):
+    def test_numeric_assertions_do_not_scan_unrelated_spelling_nodes(self):
+        source = 'self.assertEqual(3, 4)\nfoo("unrelated/path")\n'
+        with mock.patch.object(focused_tests, "_chain", wraps=focused_tests._chain) as chain:
+            self.assertEqual(focused_tests.asserted_only(source), set())
+        self.assertEqual(chain.call_count, 2)
+
+    def test_resolved_candidates_stop_before_unrelated_nodes(self):
+        source = 'self.assertIn("docs/x", out)\nfoo("docs/x/")\nfoo("unrelated/path")\n'
+        with mock.patch.object(focused_tests, "_chain", wraps=focused_tests._chain) as chain:
+            self.assertEqual(focused_tests.asserted_only(source), set())
+        self.assertFalse(any(getattr(call.args[0], "value", None) == "unrelated/path"
+                             for call in chain.call_args_list))
+
+    def test_candidates_match_the_original_set_difference(self):
+        import ast
+        from itertools import product
+
+        snippets = ('self.assertIn("docs/x", out)', 'foo("./docs/x/")',
+                    'self.assertIn("docs/y", out)', 'ROOT / "docs" / "x"',
+                    'self.assertEqual(3, 4)', 'self.assertIn("/", out)',
+                    'self.assertIn(member="docs/x", container=out)',
+                    'self.assertIn("with space", out)', 'foo("/")')
+        for parts in product(snippets, repeat=3):
+            source = "\n".join(parts)
+            tree = ast.parse(source)
+            nodes = list(ast.walk(tree))
+            expected = [arg for node in nodes if focused_tests._is_assertion(node)
+                        for arg in focused_tests._call_arguments(node)
+                        if isinstance(arg, ast.Constant)]
+            held = {id(arg) for arg in expected}
+            want = focused_tests._spelled(tree, expected) - focused_tests._spelled(
+                tree, (node for node in nodes if id(node) not in held))
+            self.assertEqual(focused_tests.asserted_only(source), want, source)
 
 
 class ReplayOutputTests(unittest.TestCase):

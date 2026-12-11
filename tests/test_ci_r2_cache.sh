@@ -140,6 +140,71 @@ PY
 )
 echo "PASS: multipart ranges are exact under pipefail; short input never reaches transport"
 
+# A failed batch must stop the upload before scheduling any later batch.
+# Exercise the real coordinator with a deterministic transport/worker stub.
+(
+  set -euo pipefail
+  source <(sed -n '/^multipart_upload() {/,/^publish_pointer() {/p' "$SCRIPT" | sed '$d')
+  part_bytes=5
+  part_jobs=2
+  printf 'abcdefghijklmnopqrstuvwxyz' > "$WORK/multipart-batches"
+  request_to() {
+    local dest="$1"
+    case "$dest" in
+      */create.xml) printf '<UploadId>fixture</UploadId>\n' > "$dest"; printf 200 ;;
+      */completed.xml) printf 'complete\n' >> "$case_work/operations"; printf '<CompleteMultipartUploadResult/>' > "$dest"; printf 200 ;;
+      *) return 1 ;;
+    esac
+  }
+  request() {
+    [[ "$1 $2" == "-X DELETE" ]] || return 1
+    printf 'abort\n' >> "$case_work/operations"
+  }
+  upload_part() {
+    local work="$4" n="$5"
+    touch "$work/launched.$n"
+    if [[ "$n" == "$failed_part" ]]; then
+      case "$failure" in
+        http) printf '403\n' > "$work/part.$n.result" ;;
+        missing) return 0 ;;
+        etag) printf '200 \n' > "$work/part.$n.result" ;;
+      esac
+    else
+      printf '200 "part-%s"\n' "$n" > "$work/part.$n.result"
+    fi
+  }
+  for scenario in first missing etag later success; do
+    case_work="$WORK/batch-$scenario"
+    mkdir -p "$case_work"
+    : > "$case_work/operations"
+    case "$scenario" in
+      first) failed_part=1; failure=http; expected=403; launched=2 ;;
+      missing) failed_part=2; failure=missing; expected=000; launched=2 ;;
+      etag) failed_part=1; failure=etag; expected=000; launched=2 ;;
+      later) failed_part=3; failure=http; expected=403; launched=4 ;;
+      success) failed_part=0; failure=none; expected=200; launched=6 ;;
+    esac
+    result="$(multipart_upload "$WORK/multipart-batches" https://example.invalid 1 "$case_work")"
+    [[ "$result" == "$expected" ]] || fail "$scenario: unexpected multipart status $result"
+    count="$(find "$case_work" -name 'launched.*' | wc -l | tr -d ' ')"
+    [[ "$count" == "$launched" ]] || fail "$scenario: launched $count parts, wanted $launched"
+    if [[ "$scenario" == success ]]; then
+      [[ "$(cat "$case_work/operations")" == complete ]] || fail "successful batch did not complete exactly once"
+      python3 - "$case_work/complete.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+parts = ET.parse(sys.argv[1]).getroot()
+assert [(int(p.findtext("PartNumber")), p.findtext("ETag")) for p in parts] == [
+    (n, f'"part-{n}"') for n in range(1, 7)
+]
+PY
+    else
+      [[ "$(cat "$case_work/operations")" == abort ]] || fail "$scenario: upload not aborted exactly once"
+    fi
+  done
+)
+echo "PASS: multipart stops after a failed batch and only completes verified receipts"
+
 mkdir -p "$WORK/src/nested"
 echo alpha > "$WORK/src/a.txt"
 echo beta > "$WORK/src/nested/b.txt"

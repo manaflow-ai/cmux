@@ -203,6 +203,34 @@ class PickTests(unittest.TestCase):
         self.assertEqual(host, SIGNER_B, why)
         self.assertIn("tail job", why)
 
+    def test_a_signer_runner_held_past_a_tails_length_is_never_pinned(self):
+        """BUSY_PIN_REFUSED, run 48818665228 (2026-12-11 16:28Z): signer A had run a non-tail job for over an hour;
+        the pick pinned it and nightly-next-one queued 48 min beside 6 idle signer carriers."""
+        now = dt.datetime(2026, 12, 11, 16, 28, tzinfo=dt.timezone.utc)
+        runners = [runner(f"{SIGNER_A}-{POOL}", busy=True), runner(f"{SIGNER_A}-{POOL}-1", status="offline")]
+        held = {"name": "recover", "status": "in_progress", "runner_name": f"{SIGNER_A}-{POOL}",
+                "started_at": "2026-12-11T16:16:29Z"}
+        held["started_at"] = "2026-12-11T15:16:29Z"
+        host, pin, why = pick_mod.pick(runners, [held], now=now)
+        self.assertEqual(pin, LABEL_ONLY, why)
+        self.assert_pin(pin)
+
+    def test_a_signer_runner_held_for_minutes_is_still_a_tail_pin(self):
+        now = dt.datetime(2026, 12, 11, 16, 28, tzinfo=dt.timezone.utc)
+        runners = [runner(f"{SIGNER_A}-{POOL}", busy=True)]
+        short = {"name": "keep-published-dsyms", "status": "in_progress", "runner_name": f"{SIGNER_A}-{POOL}",
+                 "started_at": "2026-12-11T16:20:00Z"}
+        host, pin, why = pick_mod.pick(runners, [short], now=now)
+        self.assert_pin(pin, f"{SIGNER_A}-{POOL}")
+
+    def test_an_idle_signer_beats_a_held_one(self):
+        now = dt.datetime(2026, 12, 11, 16, 28, tzinfo=dt.timezone.utc)
+        runners = [runner(f"{SIGNER_A}-{POOL}", busy=True), runner(f"{SIGNER_B}-{POOL}")]
+        held = {"name": "x", "status": "in_progress", "runner_name": f"{SIGNER_A}-{POOL}",
+                "started_at": "2026-12-11T15:00:00Z"}
+        host, pin, why = pick_mod.pick(runners, [held], now=now)
+        self.assert_pin(pin, f"{SIGNER_B}-{POOL}")
+
     def test_a_tie_between_tail_hosts_goes_to_the_signer_order_not_the_name(self):
         """Run 47855180202's pick, 2026-12-07 15:33Z: signer-b and signer-a both busy with a tail, signer-b first in
         NIGHTLY_NEXT_SIGNER_ORDER; the tie went to the name (signer-a)."""

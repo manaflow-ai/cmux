@@ -694,7 +694,8 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, "")
 
-    def run_pinned_gh(self, sha256: str | None) -> tuple[subprocess.CompletedProcess, str, str, Path]:
+    def run_pinned_gh(self, sha256: str | None, linux_deb: bool = False,
+                      distro_has_gh: bool = False) -> tuple[subprocess.CompletedProcess, str, str, Path]:
         """ensure-gh.sh on a Linux x86_64 runner without gh: curl serves a local gh_<v>_linux_amd64.tar.gz.
         Returns the result, the calls log, the GITHUB_PATH file's text and the RUNNER_TEMP dir (deleted after)."""
         temp = Path(tempfile.mkdtemp())
@@ -709,6 +710,18 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
         stub(bin_dir, "uname", 'case "$1" in -m) echo x86_64 ;; *) echo Linux ;; esac')
         for tool in ("sudo", "apt-get", "dpkg", "brew"):
             stub(bin_dir, tool, f'echo "{tool} $*" >> "{log}"; exit 1')
+        if linux_deb:
+            # apt-get as a user: `download` drops gh_*.deb in the cwd when the lists it reads have gh (the runner's
+            # own, or a private sources list); `update` succeeds only on a private lists dir, never /var/lib/apt.
+            stub(bin_dir, "apt-get", f'echo "apt-get $*" >> "{log}"\n'
+                                     'case "$*" in *Dir::State::Lists=/var/lib/apt*) exit 1 ;; esac\n'
+                                     'case "$*" in *" update"*) case "$*" in *Dir::State::Lists=*) exit 0 ;; esac; exit 1 ;; esac\n'
+                                     f'if [ {"1" if distro_has_gh else "0"} = 1 ] || [[ "$*" == *SourceList=* ]]; then '
+                                     ': > gh_9.9.9_amd64.deb; exit 0; fi; exit 100')
+            stub(bin_dir, "dpkg", f'echo "dpkg $*" >> "{log}"; echo amd64')
+            stub(bin_dir, "dpkg-deb", f'echo "dpkg-deb $*" >> "{log}"\n'
+                                      'mkdir -p "$3/usr/bin" && printf "#!/bin/bash\\necho gh version deb\\n" > "$3/usr/bin/gh"'
+                                      ' && chmod +x "$3/usr/bin/gh"')
         version = re.search(r"^GH_PIN_VERSION=(\S+)", (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text(), re.M)[1]
         name = f"gh_{version}_linux_amd64"
         (temp / "src" / name / "bin").mkdir(parents=True)
@@ -746,6 +759,37 @@ class ToolInstallersWorkOnAMac(unittest.TestCase):
         self.assertIn("apt-get", calls)
         self.assertEqual(result.returncode, 1)
         self.assertIn("::error title=No GitHub CLI::", result.stdout)
+
+    def run_linux_deb_gh(self, distro_has_gh: bool) -> tuple[subprocess.CompletedProcess, str, str]:
+        """ensure-gh.sh on Linux x86_64 whose pinned download fails its sha256: the .deb route, as a user with no sudo.
+        apt-get download writes a gh_*.deb (from the runner's lists when distro_has_gh, else only once a private
+        sources list is passed), dpkg-deb -x unpacks a usr/bin/gh. Returns the result, the calls log, GITHUB_PATH."""
+        result, calls, github_path, _ = self.run_pinned_gh("0" * 64, linux_deb=True, distro_has_gh=distro_has_gh)
+        return result, calls, github_path
+
+    def test_ensure_gh_on_linux_takes_the_distro_deb_without_sudo(self) -> None:
+        result, calls, github_path = self.run_linux_deb_gh(distro_has_gh=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("unpacked without root", result.stdout)
+        self.assertIn("apt-get download -q gh", calls)
+        self.assertIn("dpkg-deb -x", calls)
+        self.assertNotRegex(calls, r"sudo|apt-get[^\n]* update|apt-get install")
+        self.assertTrue(github_path.strip().endswith("apt-gh/root/usr/bin"), github_path)
+
+    def test_ensure_gh_on_linux_reads_cli_github_com_through_private_apt_state(self) -> None:
+        result, calls, github_path = self.run_linux_deb_gh(distro_has_gh=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("githubcli-archive-keyring.gpg", calls)
+        self.assertRegex(calls, r"apt-get -o Dir::Etc::SourceList=\S+/apt-gh/sources\.list .*Dir::State::Lists=\S+/apt-gh/lists")
+        self.assertNotRegex(calls, r"sudo|/etc/apt|apt-get install")
+        self.assertTrue(github_path.strip().endswith("apt-gh/root/usr/bin"), github_path)
+
+    def test_ensure_gh_has_no_sudo(self) -> None:
+        # cmux tests/test_ci_owned_linux_secret_jobs_no_sudo.py counts sudo in every script a job on an owned
+        # cmux-need-secret* runner runs; that runner's user has no sudo.
+        script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()
+        code = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
+        self.assertEqual([line for line in code if re.search(r"(?<![\w./-])sudo(?![\w-])", line)], [])
 
     def test_ensure_gh_pins_every_runner_platform(self) -> None:
         script = (ROOT / "scripts/ci/nightly-steps/ensure-gh.sh").read_text()

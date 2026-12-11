@@ -55,6 +55,7 @@ switched off. tests/test_ci_guards_read_through_workflow_jobs.py keeps every gua
 from __future__ import annotations
 
 import copy
+import functools
 import importlib
 import json
 import re
@@ -88,6 +89,13 @@ KEYCHAIN = "test_ci_signing_keychain_is_deleted_before_bundle_code"
 _RAW_RUNS_ON = workflow_jobs.runs_on
 
 
+@functools.lru_cache(maxsize=512)
+def _prefixed_yaml(text: str) -> Any:
+    # Keep the historical loader and its quirks; only reuse parsing of identical text.
+    # Callers always deep-copy the result, so one fixture cannot mutate another.
+    return yaml.safe_load(text)
+
+
 class PreFixReader:
     """The readers the guards used before tests/workflow_jobs.py, patched into that module."""
 
@@ -101,7 +109,7 @@ class PreFixReader:
     @staticmethod
     def document(source: str | Path) -> dict[str, Any]:
         text = source.read_text(encoding="utf-8") if isinstance(source, Path) else source
-        return yaml.safe_load(text)
+        return copy.deepcopy(_prefixed_yaml(text))
 
     @classmethod
     def jobs(cls, source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -118,7 +126,7 @@ class PreFixReader:
             # land in the job before it, as they did.
             lines = [line[4:] if line.startswith("    ") else "" for line in body[head.end() - 1:end].splitlines()]
             try:
-                parsed = yaml.safe_load("\n".join(lines))
+                parsed = copy.deepcopy(_prefixed_yaml("\n".join(lines)))
             except yaml.YAMLError:
                 parsed = {}
             found[head.group(1)] = parsed if isinstance(parsed, dict) else {}
@@ -636,6 +644,26 @@ class PreFixMutation(unittest.TestCase):
                     found = outcome(run_fixture(module, cls, red))
                 print(f"pre-fix reader: {label}: {red}: {found}", file=sys.stderr)
                 self.assertTrue(found.startswith("red"), f"{label}: {red} stays green with the pre-fix reader")
+
+    def test_pre_fix_reader_reuses_exact_text_and_isolates_mutations(self) -> None:
+        text = ("jobs:\n  a:\n    runs-on: cache-fixture\n"
+                "    steps:\n      - run: echo cache-fixture\n")
+        expected = yaml.safe_load(text)
+        changed = text.replace("echo cache-fixture", "echo new-fixture")
+        with mock.patch.object(yaml, "safe_load", wraps=yaml.safe_load) as load:
+            doc = PreFixReader.document(text)
+            jobs = PreFixReader.jobs(text)
+            self.assertEqual(doc, expected)
+            self.assertEqual(jobs, expected["jobs"])
+            doc["jobs"]["a"]["steps"][0]["run"] = "changed by document caller"
+            jobs["a"]["steps"][0]["run"] = "changed by job caller"
+            self.assertEqual(PreFixReader.document(text), expected)
+            self.assertEqual(PreFixReader.jobs(text), expected["jobs"])
+            self.assertEqual(load.call_count, 2)
+            self.assertEqual(PreFixReader.document(changed)["jobs"]["a"]["steps"][0]["run"],
+                             "echo new-fixture")
+            self.assertEqual(PreFixReader.jobs(changed)["a"]["steps"][0]["run"], "echo new-fixture")
+            self.assertEqual(load.call_count, 4)
 
     def test_the_pre_fix_reader_is_the_one_described(self) -> None:
         self.assertEqual(PreFixReader.secret_names({"a": "${{ secrets.X }}", "b": "${{ secrets['Y'] }}"}), {"X"})

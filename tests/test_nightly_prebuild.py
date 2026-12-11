@@ -15,6 +15,8 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
+from own_clock import own_sleep
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
 import nightly_prebuild as pb  # noqa: E402
 
@@ -209,8 +211,77 @@ class SignerOnly(unittest.TestCase):
             self.assertEqual(output.read_text(), "hit=false\n")
 
 
+class R2PublishKeys(unittest.TestCase):
+    """Run 48805536335: no CI-cache keys in the job must skip the publish, never upload to an empty endpoint."""
+
+    EMPTY = {"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": "",
+             "CI_CACHE_R2_ENDPOINT": "https://.r2.cloudflarestorage.com", "CI_CACHE_R2_BUCKET": "cmux-ci-cache"}
+    FULL = {"AWS_ACCESS_KEY_ID": "k", "AWS_SECRET_ACCESS_KEY": "s",
+            "CI_CACHE_R2_ENDPOINT": "https://acct.r2.cloudflarestorage.com", "CI_CACHE_R2_BUCKET": "cmux-ci-cache",
+            "CI_CACHE_R2_PUBLIC_URL": "https://ci-cache.cmux.com", "GITHUB_REPOSITORY": REPO, "GITHUB_RUN_ID": RUN,
+            "GITHUB_RUN_ATTEMPT": "1"}
+
+    def publish(self, env):
+        err = io.StringIO()
+        with patch.dict(os.environ, env), patch.object(pb.R2Handoff, "publish") as publish, \
+                patch.object(pb, "emit"), contextlib.redirect_stderr(err):
+            code = pb.main(["publish"])
+        return code, publish.call_count, err.getvalue()
+
+    def test_no_keys_and_an_empty_account_endpoint_skip_with_a_warning(self):
+        self.assertEqual(pb.r2_publish_missing(self.EMPTY),
+                         ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CI_CACHE_R2_ENDPOINT"])
+        code, calls, err = self.publish(self.EMPTY)
+        self.assertEqual((code, calls), (0, 0))
+        self.assertIn("R2 publish skipped", err)
+
+    def test_partial_keys_or_no_bucket_fail_naming_what_is_empty(self):
+        code, calls, err = self.publish({**self.FULL, "CI_CACHE_R2_ENDPOINT": "https://.r2.cloudflarestorage.com"})
+        self.assertEqual((code, calls), (1, 0))
+        self.assertIn("empty: CI_CACHE_R2_ENDPOINT", err)
+        code, calls, err = self.publish({**self.FULL, "CI_CACHE_R2_BUCKET": ""})
+        self.assertEqual((code, calls), (1, 0))
+        self.assertIn("empty: CI_CACHE_R2_BUCKET", err)
+
+    def test_all_keys_publish(self):
+        code, calls, _ = self.publish(self.FULL)
+        self.assertEqual((code, calls), (0, 1))
+
+
 class R2Take(unittest.TestCase):
     SOURCE = "a" * 40
+
+    def test_readiness_probes_the_marker_first_and_reuses_the_size(self):
+        r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
+        with patch.object(r2, "_head", side_effect=[None, 10, 64, 712]) as head:
+            self.assertFalse(r2.ready())
+            self.assertEqual([call.args[0] for call in head.call_args_list], [pb.MANIFEST_NAME])
+            self.assertTrue(r2.ready())
+            self.assertEqual(r2.size(), 712)
+            self.assertEqual([call.args[0] for call in head.call_args_list],
+                             [pb.MANIFEST_NAME, pb.MANIFEST_NAME, pb.ARCHIVE_DIGEST_NAME, pb.ARCHIVE_NAME])
+
+    def test_readiness_requires_every_object_and_clears_a_previous_size(self):
+        r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
+        with patch.object(r2, "_head", side_effect=[10, 64, 712, 10, None, 900]) as head:
+            self.assertTrue(r2.ready())
+            self.assertEqual(r2.size(), 712)
+            self.assertFalse(r2.ready())
+            self.assertEqual(r2.size(), 900)
+            self.assertEqual(head.call_count, 6)
+        with patch.object(r2, "_head", side_effect=[10, 64, None]):
+            self.assertFalse(r2.ready())
+
+    def test_unknown_size_is_retried_and_a_new_handoff_has_no_cached_size(self):
+        r2 = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "1")
+        with patch.object(r2, "_head", side_effect=[10, 64, 0, 712]) as head:
+            self.assertTrue(r2.ready())
+            self.assertEqual(r2.size(), 712)
+            self.assertEqual(head.call_count, 4)
+        other = pb.R2Handoff("https://ci-cache.cmux.com", REPO, RUN, "2")
+        with patch.object(other, "_head", return_value=123) as head:
+            self.assertEqual(other.size(), 123)
+            head.assert_called_once_with(pb.ARCHIVE_NAME)
 
     def test_publish_writes_archive_manifest_and_digest_to_one_immutable_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -325,8 +396,8 @@ class SignOnlyDownload(unittest.TestCase):
                 patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "y"}),
                 patch.object(pb, "source_sha", return_value="y"),
                 patch("nightly_release_product_reuse.unpack"),
+                own_sleep(pb, sleep),
                 patch.object(pb.time, "monotonic", side_effect=lambda: clock["t"]),
-                patch.object(pb.time, "sleep", side_effect=sleep),
                 patch.object(pb.subprocess, "run", side_effect=download),
                 contextlib.redirect_stdout(log),
                 contextlib.redirect_stderr(err),
@@ -378,21 +449,87 @@ class SignOnlyDownload(unittest.TestCase):
     def test_archive_size_reads_the_service_first_and_survives_failed_reads(self):
         name = pb.artifact_name(RUN)
 
-        class Own:
-            class api:
-                @staticmethod
-                def listed():
-                    return {name: 712}
+        own = pb.OwnRun(types.SimpleNamespace(listed=lambda: {name: 712}))
 
         def no_rest(path):
             raise AssertionError("the service answered; no REST read")
-        self.assertEqual(pb.archive_size(Own, no_rest, REPO, RUN), 712)
+        self.assertEqual(pb.archive_size(own, no_rest, REPO, RUN), 712)
         listing = {"artifacts": [{"name": name, "size_in_bytes": 9, "expired": False}]}
         self.assertEqual(pb.archive_size(None, lambda path: listing, REPO, RUN), 9)
 
         def refused(path):
             raise OSError("HTTP 403")
         self.assertIsNone(pb.archive_size(None, refused, REPO, RUN))
+
+    def test_artifact_size_reuses_only_confirmed_readiness_for_the_same_name(self):
+        from unittest.mock import Mock
+        import fetch_run_artifact
+
+        name = pb.artifact_name(RUN)
+        api = Mock()
+        api.listed.return_value = {name: 712, "other": 123}
+        own = pb.OwnRun(api)
+
+        def no_rest(path):
+            raise AssertionError("the service answered; no REST read")
+
+        self.assertTrue(own.has(name))
+        self.assertEqual(pb.archive_size(own, no_rest, REPO, RUN), 712)
+        api.listed.assert_called_once_with()
+        api.artifact.assert_called_once_with(name)
+        self.assertEqual(own.size("other"), 123)
+        self.assertEqual(api.listed.call_count, 2)
+
+        # The unfiltered listing can precede the finalized by-name lookup.
+        api.artifact.side_effect = fetch_run_artifact.Failed("not yet visible")
+        self.assertFalse(own.has(name))
+        api.listed.return_value = {name: 900}
+        self.assertEqual(pb.archive_size(own, no_rest, REPO, RUN), 900)
+        self.assertEqual(api.listed.call_count, 4)
+
+        api.artifact.side_effect = None
+        self.assertTrue(own.has(name))
+        api.listed.return_value = {}
+        self.assertFalse(own.has(name))
+        api.listed.return_value = {name: 1100}
+        self.assertEqual(own.size(name), 1100)
+        self.assertEqual(api.artifact.call_count, 3)
+
+        # An exceptional poll must also invalidate a prior sizing hint.
+        self.assertTrue(own.has(name))
+        api.listed.side_effect = OSError("service unavailable")
+        with self.assertRaises(OSError):
+            own.has(name)
+        listing = {"artifacts": [{"name": name, "size_in_bytes": 22, "expired": False}]}
+        self.assertEqual(pb.archive_size(own, lambda path: listing, REPO, RUN), 22)
+        self.assertEqual(pb.archive_size(pb.OwnRun(types.SimpleNamespace(listed=lambda: {name: 42})),
+                                         no_rest, REPO, RUN), 42)
+
+    def test_retry_sleep_does_not_run_past_the_remaining_budget(self):
+        clock = [0.0]
+        slept = []
+
+        def fail(*_args):
+            clock[0] = 55.0
+            raise OSError("transfer failed")
+
+        def sleep(seconds):
+            slept.append(seconds)
+            clock[0] += seconds
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(pb, "STAGING", Path(tmp) / "staging"),
+            patch.object(pb, "download_bound", return_value=60.0),
+            patch.object(pb, "stage_archive", side_effect=fail) as stage,
+            own_sleep(pb, sleep),
+            patch.object(pb.time, "monotonic", side_effect=lambda: clock[0]),
+        ):
+            verdict, reason = pb.download_until_verified(RUN, Path(tmp), floor=60.0)
+        self.assertEqual(verdict, "compile")
+        self.assertIn("transfer failed", reason)
+        self.assertEqual(slept, [5.0])
+        stage.assert_called_once()
 
     def test_a_timed_out_try_spent_the_budget_and_is_not_repeated(self):
         code, _, log, seen, _ = self.run_take(["timeout"])
@@ -524,7 +661,8 @@ class HandoffContract(unittest.TestCase):
                     self.values = values
                     self.archive_digest = values["archive_digest"]
 
-            fake_cache = types.SimpleNamespace(Identity=Identity)
+            fake_cache = types.SimpleNamespace(Identity=Identity, configured_existing_store=lambda: None,
+                                               materialize_nightly=lambda *args: False)
 
             def fetch(_identity, destination, _helper):
                 destination.mkdir(parents=True)
@@ -537,6 +675,50 @@ class HandoffContract(unittest.TestCase):
             self.assertIsNotNone(result)
             self.assertEqual((result / pb.ARCHIVE_NAME).read_bytes(), archive.read_bytes())
             self.assertEqual(json.loads((result / pb.MANIFEST_NAME).read_text())["source_sha"], self.SOURCE)
+
+    def test_admitted_receiver_can_serve_exact_retry_without_peer_or_origin(self):
+        import node_product_cache as cache
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out, manifest = self.packed(root)
+            env = {
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "GITHUB_RUN_ID": RUN,
+                # The signer has retried; the producer's original attempt
+                # is still the identity of the bytes.
+                "GITHUB_RUN_ATTEMPT": "2",
+                "PREBUILT_APP_SHA256": manifest["sha256"],
+                "PREBUILT_APP_SOURCE_SHA": self.SOURCE,
+                "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps(manifest).encode()).decode(),
+                "CMUX_NODE_PRODUCT_CACHE_ROOT": str(root / "cache"),
+                "NIGHTLY_PREBUILD_RELAY": "on",
+            }
+            fake_peer = types.SimpleNamespace(lan_helper=lambda: self.fail("local hit contacted LAN"))
+            with patch.dict(os.environ, env), patch.dict(sys.modules, {"peer_product_source": fake_peer}):
+                pb.retain_admitted_archive(out, RUN, manifest, "github")
+                identity = pb._peer_identity(manifest["sha256"], self.SOURCE, RUN, "1")
+                store = cache.configured_existing_store()
+                self.assertIsNotNone(store)
+                metadata = json.loads((store.entry(identity.key()) / cache.METADATA_NAME).read_text())
+                self.assertEqual(metadata["source_class"], "github")
+                copy = pb.stage_direct_archive(root / "downloads", RUN)
+                self.assertIsNotNone(copy)
+                self.assertEqual((copy / pb.ARCHIVE_NAME).read_bytes(), (out / pb.ARCHIVE_NAME).read_bytes())
+                self.assertEqual(pb.check_handoff(copy, RUN, self.SOURCE, manifest["sha256"])["sha256"],
+                                 manifest["sha256"])
+                # Reclaim the original after materialization: the independent
+                # copy must remain readable for the canonical unpacker.
+                cache.reclaim(store, 0)
+                self.assertEqual((copy / pb.ARCHIVE_NAME).read_bytes(), (out / pb.ARCHIVE_NAME).read_bytes())
+
+    def test_receiver_does_not_seed_without_exact_producer_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, manifest = self.packed(Path(tmp))
+            with patch.dict(os.environ, {"PREBUILT_APP_SHA256": "", "NIGHTLY_PREBUILD_RELAY": "on"}):
+                import node_product_cache as cache
+                with patch.object(cache, "seed_nightly", side_effect=AssertionError("unadmitted seed")):
+                    pb.retain_admitted_archive(out, RUN, manifest, "github")
 
     def test_a_direct_hit_skips_the_github_api_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -648,6 +830,51 @@ class StoreSigning(unittest.TestCase):
 
 class R2MissFallsBack(unittest.TestCase):
     """nightly-next's prebuild has no R2 write credential (run 48793725119), so an R2 miss reads the GitHub artifact."""
+
+    def test_r2_service_and_rest_share_one_transfer_deadline(self):
+        for r2_spend, service_spend, expected in (
+            (30, 20, [("r2", 60), ("service", 30), ("rest", 10)]),
+            (60, 0, [("r2", 60)]),
+            (10, 50, [("r2", 60), ("service", 50)]),
+            (0, 0, [("r2", 60), ("service", 60), ("rest", 60)]),
+        ):
+            with self.subTest(r2=r2_spend, service=service_spend), tempfile.TemporaryDirectory() as tmp:
+                clock = [0.0]
+                seen = []
+
+                def r2_download(_dest, timeout):
+                    seen.append(("r2", timeout))
+                    clock[0] += r2_spend
+                    raise pb.R2Absent("missing")
+
+                def service(_run_id, _dest, timeout):
+                    seen.append(("service", timeout))
+                    clock[0] += service_spend
+                    return False
+
+                def rest(_command, *, check, timeout, env):
+                    seen.append(("rest", timeout))
+
+                with (
+                    patch.dict(os.environ, {"ACTIONS_RUNTIME_TOKEN": "fixture"}),
+                    own_sleep(pb),
+                    patch.object(pb.time, "monotonic", side_effect=lambda: clock[0]),
+                    patch.object(pb, "stage_direct_archive", return_value=None),
+                    patch.object(pb, "service_download", side_effect=service),
+                    patch.object(pb.subprocess, "run", side_effect=rest),
+                    patch.object(pb, "source_sha", return_value="a" * 40),
+                    patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "a" * 40}),
+                    patch("nightly_release_product_reuse.unpack") as unpack,
+                ):
+                    r2 = types.SimpleNamespace(download=r2_download)
+                    if expected[-1][0] == "rest":
+                        pb.stage_archive(RUN, Path(tmp), 60, r2=r2)
+                        unpack.assert_called_once()
+                    else:
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            pb.stage_archive(RUN, Path(tmp), 60, r2=r2)
+                        unpack.assert_not_called()
+                self.assertEqual(seen, expected)
 
     def test_an_r2_miss_downloads_the_github_artifact(self):
         class MissingR2:

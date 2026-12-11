@@ -131,7 +131,9 @@ case "${1:-}" in
     ;;
   final-dmg)
     mkdir -p final-dmg
-    cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
+    # These are large verified images on the same workspace volume. APFS clones
+    # avoid rewriting their bytes while keeping independent paths for the consumers.
+    cp -c "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/ 2>/dev/null || cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
     ;;
   final-dmg-verify-start)
     # One attach of the final DMG (and one hdiutil checksum pass) for the verify, the launch smoke, the acpmux soak
@@ -162,7 +164,8 @@ case "${1:-}" in
     [[ "$NIGHTLY_BUILD" =~ ^[0-9]+$ && "$BUILD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "invalid build $NIGHTLY_BUILD at $BUILD_SHA" >&2; exit 1; }
     # nightly-out (and cef-runtime, language-packs): what publish-nightly downloads, from this workspace.
     mkdir -p nightly-out
-    cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
+    cp -c final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/ 2>/dev/null || \
+      cp final-dmg/* remote-daemon-assets/cmuxd-remote-* nightly-out/
     if [ "$CEF" = true ]; then cp -R "$RUNNER_TEMP/cef-runtime" cef-runtime; fi
     # The packs and their pin only (not the split's stage/), as the language-packs artifact carries.
     if [ "${LANGUAGE_PACKS:-false}" = true ]; then

@@ -21,8 +21,11 @@ import ast
 import importlib
 import re
 import sys
+import tempfile
 import unittest
+from functools import cache
 from pathlib import Path
+from unittest import mock
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -54,28 +57,20 @@ def _allowed(path: str, source: str) -> str | None:
     return next((key for key in ALLOWED if key[0] == path and source.startswith(key[1])), None)
 
 
-def _scanning_regexes() -> list[tuple[str, int, str]]:
-    found = []
-    for base in ("scripts", "tests"):
-        for path in sorted((ROOT / base).rglob("*.py")):
-            if path.resolve() == Path(__file__).resolve():
-                continue
-            try:
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-            except (SyntaxError, UnicodeDecodeError):
-                continue
-            docstrings = set()
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                    body = getattr(node, "body", [])
-                    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
-                        docstrings.add(id(body[0].value))
-            for node in ast.walk(tree):
-                if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
-                        and any(GENERIC.search(body) for body in SCAN.findall(node.value))):
-                    found.append((str(path.relative_to(ROOT)), node.lineno, node.value))
-    return found
+def _scanning_regexes_in(tree: ast.AST) -> list[tuple[int, str]]:
+    docstrings = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = getattr(node, "body", [])
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                docstrings.add(id(body[0].value))
+    return [(node.lineno, node.value) for node in ast.walk(tree)
+            if (isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
+                and any(GENERIC.search(body) for body in SCAN.findall(node.value)))]
 
+
+def _scanning_regexes() -> tuple[tuple[str, int, str], ...]:
+    return _repository_findings()[0]
 
 class Tokenizer(unittest.TestCase):
     def setUp(self) -> None:
@@ -172,7 +167,10 @@ def _substitutions_in(source: str, guards: bool) -> list[int]:
     """Lines that rewrite `${{ ... }}` text by regex (`re.sub` with a `${{` pattern, or `.sub` on a name compiled
     from one), or, in a guard script (`guards`), by `str.replace` of a `${{` string. Either one rewrites text inside
     another expression's string literal too (cmux#41768 follow-up F1)."""
-    tree = ast.parse(source)
+    return _substitutions_in_tree(ast.parse(source), guards)
+
+
+def _substitutions_in_tree(tree: ast.AST, guards: bool) -> list[int]:
     compiled = set()
     for node in ast.walk(tree):
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
@@ -194,20 +192,70 @@ def _substitutions_in(source: str, guards: bool) -> list[int]:
     return lines
 
 
-def _regex_substitutions() -> list[str]:
-    found = []
+def _scan_repository(root: Path, own_file: Path) -> tuple[tuple[tuple[str, int, str], ...], tuple[str, ...]]:
+    """Read and parse each source once; both detectors consume the same per-file AST."""
+    scans = []
+    substitutions = []
+    own_file = own_file.resolve()
     for base in ("scripts", "tests"):
-        for path in sorted((ROOT / base).rglob("*.py")):
-            if path.resolve() == Path(__file__).resolve():
+        for path in sorted((root / base).rglob("*.py")):
+            if path.resolve() == own_file:
                 continue
             try:
-                source = path.read_text(encoding="utf-8")
-                lines = _substitutions_in(source, guards=base == "scripts" or path.name == "workflow_jobs.py")
+                tree = ast.parse(path.read_text(encoding="utf-8"))
             except (SyntaxError, UnicodeDecodeError):
                 continue
-            found += [f"{path.relative_to(ROOT)}:{line}" for line in lines]
-    return found
+            relative = str(path.relative_to(root))
+            scans.extend((relative, line, source) for line, source in _scanning_regexes_in(tree))
+            substitutions.extend(f"{relative}:{line}" for line in _substitutions_in_tree(
+                tree, guards=base == "scripts" or path.name == "workflow_jobs.py"))
+    return tuple(scans), tuple(substitutions)
 
+
+@cache
+def _repository_findings() -> tuple[tuple[tuple[str, int, str], ...], tuple[str, ...]]:
+    # The repository is read-only during these assertions; mutation fixtures call the pure helpers directly.
+    return _scan_repository(ROOT, Path(__file__))
+
+
+def _regex_substitutions() -> list[str]:
+    return list(_repository_findings()[1])
+
+
+class SharedRepositoryScan(unittest.TestCase):
+    def test_one_parse_per_source_preserves_both_detectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            (root / "tests").mkdir()
+            old = OPEN + "(.*?)" + CLOSE
+            fixture = "import re\npattern = " + repr(old) + "\nre.sub(" + repr(old) + ", 'x', text)\n"
+            replace = "text.replace('$" + "{{ runner.temp }}', 'tmp')\n"
+            script = root / "scripts" / "example.py"
+            script.write_text(fixture + replace, encoding="utf-8")
+            ordinary = root / "tests" / "example.py"
+            ordinary.write_text(replace, encoding="utf-8")
+            workflow = root / "tests" / "workflow_jobs.py"
+            workflow.write_text(replace, encoding="utf-8")
+            own = root / "tests" / "self.py"
+            own.write_text(fixture, encoding="utf-8")
+            malformed = root / "tests" / "invalid.py"
+            malformed.write_text("def :\n", encoding="utf-8")
+            with mock.patch.object(ast, "parse", wraps=ast.parse) as parse:
+                scans, substitutions = _scan_repository(root, own)
+            self.assertEqual(parse.call_count, 4)
+            self.assertEqual(scans, (("scripts/example.py", 2, old), ("scripts/example.py", 3, old)))
+            self.assertEqual(substitutions, ("scripts/example.py:3", "scripts/example.py:4",
+                                             "tests/workflow_jobs.py:1"))
+
+    def test_both_assertions_share_the_immutable_snapshot(self) -> None:
+        _repository_findings.cache_clear()
+        self.addCleanup(_repository_findings.cache_clear)
+        with mock.patch(__name__ + "._scan_repository", return_value=((), ())) as scan:
+            self.assertEqual(_scanning_regexes(), ())
+            self.assertEqual(_scanning_regexes(), ())
+            self.assertEqual(_regex_substitutions(), [])
+        scan.assert_called_once_with(ROOT, Path(__file__))
 
 class NoTextSubstitutions(unittest.TestCase):
     """cmux#41768 follow-up F1: expand_matrix replaced `${{ matrix.KEY }}` with re.sub, so a copy of it inside

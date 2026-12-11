@@ -1141,6 +1141,35 @@ if [ ! -f "$FAST_IMMUTABLE" ] || ! cmp -s "$FAST_DMG" "$FAST_IMMUTABLE"; then
 fi
 echo "PASS: fast dogfood packaging skips notarization but retains signing"
 
+# Exercise clone success and fallback through the production copy call,
+# independently of the host filesystem. The signed bytes and original path
+# must remain intact, and the two files must not be hard links.
+mkdir -p "$TMP_DIR/copy-fixture"
+cat > "$TMP_DIR/copy-fixture/cp" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = -c ]; then
+  echo clone-attempt >> "$CMUX_COPY_LOG"
+  shift
+  [ "$CMUX_CLONE_OK" = true ] || exit 1
+else
+  echo regular-copy >> "$CMUX_COPY_LOG"
+fi
+exec /bin/cp "$@"
+EOF
+chmod +x "$TMP_DIR/copy-fixture/cp"
+for clone_ok in true false; do
+  copy_log="$TMP_DIR/copy-$clone_ok.log"
+  rm -f "$FAST_DMG" "$FAST_IMMUTABLE"
+  PATH="$TMP_DIR/copy-fixture:$PATH" CMUX_COPY_LOG="$copy_log" CMUX_CLONE_OK="$clone_ok" \
+    CMUX_SKIP_NOTARIZATION=true run_helper "$APP" "$FAST_DMG" "$FAST_IMMUTABLE"
+  grep -Fxq clone-attempt "$copy_log"
+  if [ "$clone_ok" = false ]; then grep -Fxq regular-copy "$copy_log"; fi
+  cmp -s "$FAST_DMG" "$FAST_IMMUTABLE"
+  [ ! "$FAST_DMG" -ef "$FAST_IMMUTABLE" ]
+done
+echo "PASS: signed DMG staging prefers a clone and retains the ordinary copy fallback"
+
+
 # release.yml's thin variants submit the DMG around the stapled app without a
 # wait (CMUX_STAPLED_DMG_HANDOFF_FILE); finish-stapled-app-dmgs.sh then waits
 # for every handed-off submission at once and finishes them.

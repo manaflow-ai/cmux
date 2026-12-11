@@ -104,12 +104,76 @@ class Scope(unittest.TestCase):
         self.assertEqual(lint.scope([".github/workflows/callee.yml"], [head, base]),
                          [".github/workflows/callee.yml", ".github/workflows/old.yml"])
 
+    def test_changed_caller_paths_make_head_only_scope_equivalent(self):
+        callee = ".github/workflows/callee.yml"
+        unchanged = ".github/workflows/unchanged.yml"
+        modified = ".github/workflows/modified.yml"
+        deleted = ".github/workflows/deleted caller.yml"
+        call = "jobs:\n  a:\n    uses: ./.github/workflows/callee.yml\n"
+        head = self.tree({callee: "on: workflow_call\n", unchanged: call, modified: "on: push\n"})
+        base = self.tree({callee: "on: workflow_call\n", unchanged: call, modified: call, deleted: call})
+        changed = [callee, modified, deleted]
+        self.assertEqual(lint.scope(changed, [head]), lint.scope(changed, [head, base]))
+        self.assertEqual(lint.scope(changed, [head]), sorted([callee, unchanged, modified, deleted]))
+
     def test_the_lint_config_or_a_local_action_reaches_every_workflow(self) -> None:
         self.assertIsNone(lint.scope([".github/actionlint.yaml"], []))
         self.assertIsNone(lint.scope([".github/actions/r2-cache/action.yml", ".github/workflows/a.yml"], []))
 
     def test_no_workflow_changed_lints_nothing(self) -> None:
         self.assertEqual(lint.scope([".github/live-runner-labels.txt", ".github/workflows/sub/x.yml"], []), [])
+
+
+class LintWork(unittest.TestCase):
+    def test_unrelated_github_change_needs_neither_archive_nor_lint(self):
+        from unittest.mock import patch
+
+        with patch.object(lint, "changed_paths", return_value=[".github/README.md"]), \
+             patch.object(lint, "base_tree") as archive, patch.object(lint, "findings") as findings:
+            self.assertEqual(lint.main(["--actionlint", "fake"]), 0)
+            archive.assert_not_called()
+            findings.assert_not_called()
+
+    def test_clean_head_needs_no_base_lint_even_in_all_mode(self):
+        from unittest.mock import patch
+
+        for args in ([], ["--all"]):
+            with self.subTest(args=args), \
+                 patch.object(lint, "changed_paths", return_value=[".github/workflows/a.yml"]), \
+                 patch.object(lint, "head_scope_complete", return_value=True), \
+                 patch.object(lint, "base_tree", return_value=True) as archive, \
+                 patch.object(lint, "findings", return_value=[]) as findings:
+                self.assertEqual(lint.main(["--actionlint", "fake", *args]), 0)
+                archive.assert_not_called()
+                findings.assert_called_once()
+                self.assertEqual(findings.call_args.args[1], lint.ROOT)
+
+    def test_incomplete_head_scope_reads_both_trees_before_lint(self):
+        from unittest.mock import patch
+
+        calls = []
+        with patch.object(lint, "changed_paths", return_value=[".github/workflows/a.yml"]), \
+             patch.object(lint, "head_scope_complete", return_value=False), \
+             patch.object(lint, "base_tree", side_effect=lambda *a: calls.append("archive") or True), \
+             patch.object(lint, "findings", side_effect=lambda *a: calls.append("lint") or []):
+            self.assertEqual(lint.main(["--actionlint", "fake"]), 0)
+            self.assertEqual(calls, ["archive", "lint"])
+
+    def test_dirty_head_still_compares_base_multiplicity(self):
+        from unittest.mock import patch
+
+        old = finding(".github/workflows/a.yml", 1, "expression", "m")
+        new = finding(".github/workflows/a.yml", 2, "expression", "m")
+        for head, base, expected in (([old], [old], 0), ([old, new], [old], 1), ([new], [], 1)):
+            with self.subTest(head=head, base=base), \
+                 patch.object(lint, "changed_paths", return_value=[".github/workflows/a.yml"]), \
+                 patch.object(lint, "head_scope_complete", return_value=True), \
+                 patch.object(lint, "base_tree", return_value=True) as archive, \
+                 patch.object(lint, "findings", side_effect=[head, base]) as findings:
+                self.assertEqual(lint.main(["--actionlint", "fake"]), expected)
+                archive.assert_called_once()
+                self.assertEqual(findings.call_count, 2)
+                self.assertNotEqual(findings.call_args_list[0].args[1], findings.call_args_list[1].args[1])
 
 
 def actionlint() -> str | None:

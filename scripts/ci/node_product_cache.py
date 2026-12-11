@@ -1148,12 +1148,35 @@ def seed(
         return {"status": "cache-error", "error": type(error).__name__}
 
 
+def materialize_nightly(store: Store | None, identity: Identity, destination: Path) -> bool:
+    """Read an exact Nightly object without claiming a fill or waiting for a peer.
+
+    Keep the existing per-key lock through verification and the independent
+    clone/copy. Reclaim cannot remove the entry while this copy is in progress.
+    No lease is needed after materialization: the destination is independent.
+    """
+    if store is None:
+        return False
+    try:
+        with store.lock(identity.key(), blocking=False):
+            validated = _validate_entry_locked(store, identity)
+            if validated is None:
+                return False
+            _, obj = validated
+            _materialize(obj, destination)
+            _state_update_locked(store, identity.key(), consumer_hit_count=1)
+            return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def seed_nightly(
     store: Store | None,
     identity: Identity,
     archive: Path,
     *,
     budget: int = DEFAULT_BUDGET_BYTES,
+    source_class: str = "producer-local",
 ) -> dict:
     """Publish a nightly handoff archive for the LAN helper.
 
@@ -1165,6 +1188,8 @@ def seed_nightly(
     """
     if store is None:
         return {"status": "disabled"}
+    if source_class not in SOURCE_CLASSES:
+        return {"status": "cache-error", "error": "invalid-source"}
     key = identity.key()
     try:
         with store.lock(key):
@@ -1172,7 +1197,7 @@ def seed_nightly(
                 store,
                 identity,
                 archive,
-                "producer-local",
+                source_class,
                 None,
                 validate_receipts=False,
             )

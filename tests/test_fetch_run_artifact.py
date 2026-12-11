@@ -4,7 +4,7 @@
 Run 41478567483: signer-dmg-image's two 5-minute download-artifact attempts both ran out on a
 nightly Mac and that tip never published. The ranged fetch drops a range that stalls and asks
 for the rest again, checks the zip digest, keeps the token off the blob host, and leaves the
-destination empty on failure so download-artifact takes over.
+destination untouched on failure so download-artifact can take over.
 """
 from __future__ import annotations
 
@@ -173,10 +173,12 @@ class FetchRunArtifact(unittest.TestCase):
         self.assertEqual(len(resumed), 1, fake.blob_requests)
         self.assertGreaterEqual(fake.url_mints, 2)
 
-    def test_a_digest_mismatch_fails_and_leaves_nothing_for_download_artifact_to_trip_on(self):
+    def test_a_digest_mismatch_fails_and_preserves_other_producers_output(self):
         fake = self.fake(digest="sha256:" + "0" * 64)
         with self.assertRaises(fra.Failed):
             self.run_fetch(fake)
+        self.assertFalse((self.tmp / "signer-app").exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
         dest = self.tmp / "out"
         dest.mkdir()
         (dest / "partial").write_bytes(b"x")
@@ -187,7 +189,7 @@ class FetchRunArtifact(unittest.TestCase):
         self.addCleanup(os.environ.pop, "ACTIONS_RESULTS_URL", None)
         rc = fra.main(["--name", "art", "--dest", str(dest), "--stall", "1"])  # an http signed URL is refused
         self.assertEqual(rc, 1)
-        self.assertFalse(dest.exists())
+        self.assertEqual((dest / "partial").read_bytes(), b"x")
 
     def test_a_range_that_never_finishes_fails_instead_of_hanging(self):
         # The failure names the stalled range (its tries ran out), not the join's
@@ -545,6 +547,112 @@ class RangedRetryBudget(unittest.TestCase):
                                return_value=(200, b'{"signed_url":"https://example.invalid/blob"}', {})) as request:
             self.assertEqual(api.blob_url(artifact, timeout=0.5), "https://example.invalid/blob")
         self.assertEqual(request.call_args.args[1], 0.5)
+
+
+class OrphanSafety(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_orphaned_main_does_not_delete_fallback_destination(self):
+        # Run 48783133945 attempt 2 (job 150086964868): actions/github-script timed out at 5 min,
+        # leaving fetch_run_artifact.py running until its scaled budget expired; its error handler
+        # then called shutil.rmtree(dest) and wiped final-dmg/ extracted by actions/download-artifact.
+        dest = self.tmp / "final-dmg"
+        dest.mkdir()
+        dmg = dest / "cmux-rc-macos-x86_64.dmg"
+        dmg.write_bytes(b"fallback-dmg")
+
+        ppid = [4242]
+
+        def orphaned_fetch(*_args, **_kwargs):
+            ppid[0] = 1
+            raise fra.Failed("deadline passed")
+
+        os.environ["ACTIONS_RUNTIME_TOKEN"], os.environ["ACTIONS_RESULTS_URL"] = TOKEN, "https://example.invalid/"
+        self.addCleanup(os.environ.pop, "ACTIONS_RUNTIME_TOKEN", None)
+        self.addCleanup(os.environ.pop, "ACTIONS_RESULTS_URL", None)
+        with mock.patch.object(fra.os, "getppid", side_effect=lambda: ppid[0]), \
+             mock.patch.object(fra, "fetch", side_effect=orphaned_fetch):
+            rc = fra.main(["--name", "art", "--dest", str(dest)])
+        self.assertEqual(rc, 1)
+        self.assertEqual(dmg.read_bytes(), b"fallback-dmg")
+
+    def test_orphaned_fetch_never_overwrites_destination_and_cleans_staging(self):
+        dest = self.tmp / "final-dmg"
+        dmg = dest / "cmux-rc-macos-x86_64.dmg"
+
+        blob = make_zip({"cmux-rc-macos-x86_64.dmg": b"stale-ranged"})
+        api = mock.Mock()
+        api.artifact.return_value = {"id": 99, "name": "art", "run": "r", "job": "j",
+                                     "digest": "sha256:" + hashlib.sha256(blob).hexdigest()}
+        api.blob_url.return_value = "https://example.invalid/blob"
+
+        ppid = [4242]
+
+        class WriteAndOrphan:
+            def __init__(self, _api, _artifact, _url, out: Path, _total: int, **_kwargs):
+                self.out = out
+                self.total = len(blob)
+                self.ranges = [(0, len(blob) - 1)]
+                self.retries = 0
+
+            def run(self) -> None:
+                self.out.write_bytes(blob)
+                dest.mkdir()
+                dmg.write_bytes(b"fallback-dmg")
+                ppid[0] = 1
+
+        with mock.patch.object(fra.os, "getppid", side_effect=lambda: ppid[0]), \
+             mock.patch.object(fra, "blob_size", return_value=len(blob)), \
+             mock.patch.object(fra, "Ranged", WriteAndOrphan):
+            with self.assertRaisesRegex(fra.Failed, "parent process exited"):
+                fra.fetch(api, "art", dest, parts=1, stall=1.0, attempts=1, budget=30.0, parent_pid=4242)
+        self.assertEqual(dmg.read_bytes(), b"fallback-dmg")
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["final-dmg"])
+
+    def test_orphaned_ranged_part_stops_immediately_without_retrying(self):
+        api = mock.Mock()
+        ranged = fra.Ranged(api, {"id": 7}, "https://example.invalid/blob", self.tmp / "out.zip", 16,
+                            parts=1, stall=1.0, attempts=3, deadline=time.monotonic() + 60.0, parent_pid=4242)
+        with mock.patch.object(fra.os, "getppid", return_value=1), \
+             mock.patch.object(fra.deadline_http, "stream") as stream:
+            ranged.part(-1, 0, 15)
+        stream.assert_not_called()
+        api.blob_url.assert_not_called()
+        self.assertEqual(ranged.retries, 0)
+        self.assertEqual(ranged.errors, ["range 0-15 stopped at byte 0"])
+
+
+    def test_competing_destination_survives_even_when_parent_is_alive(self):
+        dest = self.tmp / "final-dmg"
+        blob = make_zip({"cmux-rc-macos-x86_64.dmg": b"ranged"})
+        api = mock.Mock()
+        api.artifact.return_value = {"id": 99, "digest": "sha256:" + hashlib.sha256(blob).hexdigest()}
+        api.blob_url.return_value = "https://example.invalid/blob"
+
+        class Writer:
+            def __init__(self, _api, _artifact, _url, out, _total, **_kwargs):
+                self.out = out
+
+            def run(self):
+                self.out.write_bytes(blob)
+
+        real_extract = fra.extract
+
+        def extract_with_competitor(archive, staging):
+            names = real_extract(archive, staging)
+            dest.mkdir()
+            (dest / "fallback.dmg").write_bytes(b"fallback")
+            return names
+
+        with mock.patch.object(fra, "blob_size", return_value=len(blob)), \
+             mock.patch.object(fra, "Ranged", Writer), \
+             mock.patch.object(fra, "extract", side_effect=extract_with_competitor):
+            with self.assertRaises(OSError):
+                fra.fetch(api, "art", dest, parts=1, stall=1, attempts=1, budget=30)
+        self.assertEqual((dest / "fallback.dmg").read_bytes(), b"fallback")
+        self.assertEqual([p.name for p in self.tmp.iterdir()], ["final-dmg"])
 
 
 if __name__ == "__main__":

@@ -373,6 +373,27 @@ class CanonicalRootMaterializationTests(unittest.TestCase):
         self.assertEqual(copied.read_text(), "keep")
         self.assertEqual(copied.stat().st_mtime, 1_600_000_000)
 
+
+    def test_verified_cross_volume_sync_repairs_equal_size_and_mtime(self):
+        env = {"CMUX_CI_CANONICAL_SYNC": "1", "CMUX_CI_CANONICAL_VERIFY_CONTENT": "1"}
+        first = self.run_script(extra_env=env)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        source = self.workspace / "sub" / "keep.txt"
+        target = self.root / "src" / "sub" / "keep.txt"
+        stamp = source.stat()
+        target.write_text("stale"[:stamp.st_size])
+        os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertEqual(target.stat().st_size, stamp.st_size)
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        repaired = self.run_script(extra_env=env)
+        self.assertEqual(repaired.returncode, 0, repaired.stderr)
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(target.stat().st_mtime_ns, stamp.st_mtime_ns)
+        inode = target.stat().st_ino
+        unchanged = self.run_script(extra_env=env)
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr)
+        self.assertEqual(target.stat().st_ino, inode)
+
     def test_a_root_on_another_volume_is_synced_in_place_exactly(self):
         # The NIGHTLY publisher's workspace sits on its own volume: no clone there, and copying the whole tree each
         # run took 110 s. CMUX_CI_CANONICAL_SYNC=1 takes the cross-volume path on one volume.

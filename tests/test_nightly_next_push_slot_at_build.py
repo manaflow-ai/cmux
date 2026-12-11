@@ -494,8 +494,14 @@ got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, ask
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted after 29 min in the group, with nightly-next not moved, builds its commit, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
-if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
+fresh_calls: list[str] = []
+if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1,
+                 calls=fresh_calls) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")
+if any("/heads/feat-cmux-next" in call for call in fresh_calls):
+    failures.append(f"a fresh admission must not read the unused feature tip: {fresh_calls!r}")
+if sum("/heads/feat-cmux-next" in call for call in slot_calls) != 1:
+    failures.append(f"a stale admission must still read the feature tip once: {slot_calls!r}")
 if leave_in_slot([OLD_HEAD], OLD_HEAD, asked_min_ago=30) != ("superseded=false", ""):
     failures.append("a run at nightly-next's head with nothing newer on feat-cmux-next keeps the slot")
 if leave_in_slot([NEW_HEAD], OLD_HEAD, LOOP_RETRY="1") != ("superseded=true", "LEFT_SLOT=1"):

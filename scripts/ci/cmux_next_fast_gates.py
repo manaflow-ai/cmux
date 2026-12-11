@@ -1118,9 +1118,15 @@ def ts_errors(output: str) -> set[str]:
             if re.search(r"\berror\b", line, re.IGNORECASE)}
 
 
-def ts_typecheck(root: Path, name: str) -> tuple[int, str, float]:
+def ts_typecheck(root: Path, name: str, *, bindings_prepared: bool = False) -> tuple[int, str, float]:
     """(exit code, output, seconds) of NAME's setup and typecheck in ROOT; 127 when ROOT lacks the workspace."""
     directory, setup, command, _ = TS_WORKSPACES[name]
+    # The SDK's successful standalone check already installed this exact checkout.
+    # The frontend still needs the SDK build and its own install and typecheck.
+    if bindings_prepared and name == "cmux-tui-frontends-web":
+        sdk_setup = "cd ../../bindings/typescript && npm ci --no-audit --no-fund && npm run build"
+        setup = tuple("cd ../../bindings/typescript && npm run build" if step == sdk_setup else step
+                      for step in setup)
     cwd = root / directory
     if not (cwd / "package.json").is_file():
         return 127, f"{directory}/package.json is missing\n", 0.0
@@ -1167,9 +1173,41 @@ def ts_judge(name: str, merge: tuple[int, str], base: tuple[int, str] | None) ->
     return "base-red", "red on the base with the same errors (base debt, not this change)"
 
 
-def ts_check(args: argparse.Namespace) -> int:
+def ts_typecheck_many(root: Path, names: list[str]) -> dict[str, tuple[int, str, float]]:
+    """Run independent workspaces concurrently, but never run two npm installs in the SDK directory.
+
+    The frontend imports the local bindings and its setup builds them in place. The standalone
+    SDK check installs there too. npm ci deletes node_modules, so concurrent checks can remove
+    each other's compiler or inputs. This also applies to the separate base checkout.
+    """
     from concurrent.futures import ThreadPoolExecutor
-    names = [n for n in (args.workspaces or "").split(",") if n]
+
+    bindings = "cmux-tui-bindings-ts"
+    frontend = "cmux-tui-frontends-web"
+    requested = list(dict.fromkeys(names))
+    if not requested:
+        return {}
+    groups = [[name] for name in requested]
+    if bindings in requested and frontend in requested:
+        groups = [[name] for name in requested if name not in (bindings, frontend)]
+        groups.insert(0, [bindings, frontend])
+
+    def run(group: list[str]) -> list[tuple[str, tuple[int, str, float]]]:
+        results = []
+        for name in group:
+            if name == frontend and results and results[0][0] == bindings and results[0][1][0] == 0:
+                result = ts_typecheck(root, name, bindings_prepared=True)
+            else:
+                result = ts_typecheck(root, name)
+            results.append((name, result))
+        return results
+
+    with ThreadPoolExecutor(max_workers=min(4, len(groups))) as pool:
+        return {name: result for group in pool.map(run, groups) for name, result in group}
+
+
+def ts_check(args: argparse.Namespace) -> int:
+    names = list(dict.fromkeys(n for n in (args.workspaces or "").split(",") if n))
     unknown = [n for n in names if n not in TS_WORKSPACES]
     if unknown:
         log(f"ts check: unknown workspace(s) {', '.join(unknown)}; known: {', '.join(TS_WORKSPACES)}")
@@ -1178,8 +1216,7 @@ def ts_check(args: argparse.Namespace) -> int:
         log("ts check: no workspace routed")
         return 0
     repo = args.repo.resolve()
-    with ThreadPoolExecutor(max_workers=min(4, len(names))) as pool:
-        merged = dict(zip(names, pool.map(lambda n: ts_typecheck(repo, n), names)))
+    merged = ts_typecheck_many(repo, names)
     # A typecheck the host killed (a tool out of memory beside the others) judged nothing: once more, alone, so it has
     # the runner's memory to itself. One retry bounds the step at twice the workspace's time.
     for name in [n for n in names if ts_killed(*merged[n][:2])]:
@@ -1197,8 +1234,7 @@ def ts_check(args: argparse.Namespace) -> int:
                               capture_output=True, text=True, check=False)
         if made.returncode == 0:
             try:
-                with ThreadPoolExecutor(max_workers=min(4, len(red))) as pool:
-                    based = dict(zip(red, pool.map(lambda n: ts_typecheck(worktree, n), red)))
+                based = ts_typecheck_many(worktree, red)
             finally:
                 # A pool runner keeps its checkout: the base tree (and its installs) goes with this run.
                 subprocess.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(worktree)],

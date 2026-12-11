@@ -3327,6 +3327,11 @@ def step_last_lines(view: FailedView, found: set[tuple[str, str]]) -> set[tuple[
         exits = [n for n, line in enumerate(clean) if PROCESS_EXIT.search(line)]
         if not exits:
             continue
+        # A summary gate's red (SUMMARY_RED) is judged by the failed children it names, never by a line of its own:
+        # its last line is needs_verdict's stderr naming a child (`workflow-guard-tests: failure (route ...)`), which
+        # read as an error line made every Guard status red a routing error (validate_guard_routes).
+        if any(SUMMARY_RED.match(line) for line in clean):
+            continue
         for line in reversed(clean[:exits[-1]]):
             if RUNNER_LINE.match(line) or WARNING.search(line) or BENIGN.match(line):
                 continue

@@ -656,19 +656,24 @@ def _epoch(stamp: object) -> float | None:
         return None
 
 
-def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
-    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
-    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
-    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
-    run with no start time, any unread input, or no check run at all is not green."""
-    if cutoff is None or not isinstance(checks, list) or not isinstance(statuses, list):
+def _land_statuses_green(statuses: list | None) -> bool:
+    """The combined status must prove the land tier and every other context green."""
+    if not isinstance(statuses, list):
         return False
     states: dict[str, str] = {}
     for item in statuses:
         if not isinstance(item, dict):
             return False
         states.setdefault(str(item.get("context") or ""), str(item.get("state") or ""))
-    if states.get(LAND_STATUS) != "success" or any(state != "success" for state in states.values()):
+    return states.get(LAND_STATUS) == "success" and all(state == "success" for state in states.values())
+
+
+def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
+    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
+    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
+    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
+    run with no start time, any unread input, or no check run at all is not green."""
+    if cutoff is None or not isinstance(checks, list) or not _land_statuses_green(statuses):
         return False
     newest: dict[str, tuple[float, int, dict]] = {}
     for run in checks:
@@ -802,8 +807,14 @@ def same_head_facts(event: dict) -> dict:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     cutoff = _epoch(pr.get("updated_at"))
-    statuses = statuses_at(repo, sha, token) if cutoff is not None else None
-    checks = checks_at(repo, sha, token) if statuses is not None else None
+    if cutoff is None:
+        return {"same_head_landed": False}
+    statuses = statuses_at(repo, sha, token)
+    # A red, pending or unread status already rules out reuse. Avoid up to
+    # CHECK_PAGES additional REST reads whose result cannot change that verdict.
+    if not _land_statuses_green(statuses):
+        return {"same_head_landed": False}
+    checks = checks_at(repo, sha, token)
     return {"same_head_landed": head_green_before(checks, statuses, cutoff)}
 
 

@@ -128,6 +128,46 @@ class DetectorUnits(unittest.TestCase):
         self.assertTrue(admits("paths-ignore", ["docs/**"], "src/x.py"))
         self.assertTrue(admits("paths", ["**/*.py"], "a.py"))
 
+    def test_ordered_filters_match_the_forward_reference(self):
+        from itertools import product
+
+        patterns = ["**", "!**", "src/**", "!src/**", "src/*.py", "!src/*.py",
+                    "src/a.py", "**/*.md", "a[bc].py", "a[.py", ""]
+        paths = ["", "src/a.py", "src/a/b.py", "src/a.md", "ab.py", "a[.py", "outside.txt"]
+        for count in range(4):
+            for ordered in product(patterns, repeat=count):
+                for path in paths:
+                    matched = False
+                    for pattern in ordered:
+                        negated = pattern.startswith("!")
+                        if detector.glob_regex(pattern[1:] if negated else pattern).match(path):
+                            matched = not negated
+                    self.assertEqual(detector.admits("paths", list(ordered), path), matched)
+                    self.assertEqual(detector.admits("paths-ignore", list(ordered), path), not matched)
+
+    def test_compiled_filter_reuses_order_but_not_mutated_patterns(self):
+        detector.compiled_filter.cache_clear()
+        try:
+            patterns = ["src/**", "!src/a.py"]
+            self.assertFalse(detector.admits("paths", patterns, "src/a.py"))
+            self.assertTrue(detector.admits("paths", patterns, "src/b.py"))
+            self.assertEqual(detector.compiled_filter.cache_info().hits, 1)
+            patterns.reverse()
+            self.assertTrue(detector.admits("paths", patterns, "src/a.py"))
+            self.assertEqual(detector.compiled_filter.cache_info().misses, 2)
+        finally:
+            detector.compiled_filter.cache_clear()
+
+    def test_last_matching_pattern_stops_the_scan(self):
+        from unittest.mock import Mock, patch
+
+        earlier, last = Mock(), Mock()
+        last.match.return_value = True
+        with patch.object(detector, "compiled_filter", return_value=((True, last), (False, earlier))):
+            self.assertFalse(detector.admits("paths", ["src/**", "!src/a.py"], "src/a.py"))
+            last.match.assert_called_once_with("src/a.py")
+            earlier.match.assert_not_called()
+
     def test_event_conditions_drop_only_other_events(self):
         self.assertFalse(detector.may_run_for("github.event_name == 'schedule'", "pull_request"))
         self.assertTrue(detector.may_run_for("github.event_name == 'schedule' || inputs.x", "pull_request"))

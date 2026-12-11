@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import github_token_budget_lint as lint  # noqa: E402
-from github_token_polling import Scripts  # noqa: E402
+from github_token_polling import Scripts, _cached_shell_words, shell_words  # noqa: E402
 
 OWN = "${{ github.token }}"
 
@@ -28,6 +28,23 @@ def spends(step: dict, job: dict | None = None, workflow: dict | None = None, sc
 
 
 class StepDetection(unittest.TestCase):
+    def test_shared_shell_lexing_reuses_only_exact_text_and_returns_fresh_lists(self):
+        _cached_shell_words.cache_clear()
+        self.addCleanup(_cached_shell_words.cache_clear)
+        original = 'while true; do gh api x; sleep 1; done'
+        changed = original.replace('gh api x', 'echo x')
+        first = shell_words(original)
+        expected = first[:]
+        first.clear()
+        self.assertEqual(shell_words(original), expected)
+        self.assertEqual(_cached_shell_words.cache_info().hits, 1)
+        self.assertEqual(_cached_shell_words.cache_info().misses, 1)
+        self.assertNotEqual(shell_words(changed), expected)
+        self.assertEqual(_cached_shell_words.cache_info().misses, 2)
+        self.assertEqual(shell_words(original), expected)
+        self.assertTrue(spends({"run": original, "env": {"GH_TOKEN": OWN}}))
+        self.assertFalse(spends({"run": changed, "env": {"GH_TOKEN": OWN}}))
+
     def test_gh_and_curl_with_the_own_token(self):
         self.assertTrue(spends({"run": "gh pr view 1", "env": {"GH_TOKEN": OWN}}))
         self.assertTrue(spends({"run": 'curl -H "Authorization: Bearer $GITHUB_TOKEN" "$GITHUB_API_URL/repos/o/r"',

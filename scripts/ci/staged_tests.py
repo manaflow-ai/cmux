@@ -101,18 +101,31 @@ def gh_json(*args: str):
     return json.loads(p.stdout or "null")
 
 
-def pr_test_versions(repo: str, pr: int) -> tuple[str, dict[str, bytes]]:
-    """(head sha, {"tests/X": bytes at the head}) for each tests/ file pull request PR adds or edits."""
+def pr_test_versions(repo: str, pr: int, infra: Path | None = None) -> tuple[str, dict[str, bytes]]:
+    """(head sha, changed test bytes); with infra, read only guarded tests that differ from its copy."""
     head = gh_json(f"repos/{repo}/pulls/{pr}")["head"]["sha"]
     pages = gh_json("--paginate", "--slurp", f"repos/{repo}/pulls/{pr}/files?per_page=100")
-    files = [f for page in pages for f in page]
     out = {}
-    for f in files:
-        name = f["filename"]
-        if not name.startswith("tests/") or f.get("status") == "removed":
-            continue
-        blob = gh_json(f"repos/{repo}/git/blobs/{f['sha']}")
-        out[name] = base64.b64decode(blob["content"])
+    blobs = {}
+    for page in pages:
+        for f in page:
+            name = f["filename"]
+            if not name.startswith("tests/") or f.get("status") == "removed":
+                continue
+            if infra is not None:
+                guarded = infra / "cmux" / name
+                if not guarded.is_file():
+                    continue
+                # GitHub's changed-file sha identifies the blob, not its raw SHA-1.
+                data = guarded.read_bytes()
+                oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+                if oid == f["sha"]:
+                    continue
+            oid = f["sha"]
+            if oid not in blobs:
+                blob = gh_json(f"repos/{repo}/git/blobs/{oid}")
+                blobs[oid] = base64.b64decode(blob["content"])
+            out[name] = blobs[oid]
     return head, out
 
 
@@ -185,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         done = promote(infra, a.cmux.resolve())
         print(f"staged_tests: promoted {len(done)}: {done}")
         return 0
-    head, versions = pr_test_versions(a.repo, a.pr)
+    head, versions = pr_test_versions(a.repo, a.pr, infra)
     wrote = stage(infra, versions)
     if not wrote:
         print(f"staged_tests: {a.repo}#{a.pr} changes no guarded test to new bytes; nothing to stage")

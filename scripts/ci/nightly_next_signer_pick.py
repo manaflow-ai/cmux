@@ -178,6 +178,13 @@ WAITING = ("queued", "pending", "waiting", "requested")
 # the tie went to the host name, so signer A won and nightly-next-one waited 58 min (15:42Z to 16:39Z) while signer B
 # was free within minutes. Such a host now ranks with the building ones, by the tail's start.
 LONG_TAIL_JOBS = ("sign-live-code-variant",)
+# BUSY_PIN_REFUSED (2026-12-11): step 2 ranked a host whose signer runner was busy as "busy only with a signer tail
+# job" whatever that job was. Run 48818665228's pick (16:28Z) pinned nightly-next-one to signer A,
+# busy since 16:16Z with a job that was no tail: the build sat queued 48 min while 6 other signer carriers were idle
+# (the pin names one runner, so no other carrier can take it). A signer runner whose in_progress job has run longer
+# than BUSY_PIN_MAX_S is no short tail: its host is not ranked, so with no other host the pick is the signer label
+# alone (FALLBACK_PIN: any signer carrier, never a wider set).
+BUSY_PIN_MAX_S = 30 * 60
 # LONG_DRAIN_REFUSED (2026-12-09): a free signer that must drain waits in glaeda's runner hook, which refuses
 # nightly-next-one after NEXT_ONE_DRAIN_WAIT_S (600 s) if an earlier job still runs on the Mac (a guard, kept as is).
 # Run 48365329391's pick took signer A at 17:52Z ("the build first drains" its trusted-main runner), whose
@@ -448,21 +455,39 @@ def dead_pin(job: Mapping[str, Any], runners: Sequence[Mapping[str, Any]]) -> bo
     return not any(label in live for label in pinned)
 
 
+def long_held(online: Sequence[Mapping[str, Any]], jobs: Sequence[Mapping[str, Any]], now: dt.datetime) -> bool:
+    """BUSY_PIN_REFUSED: some in_progress job on one of these signer runners started more than BUSY_PIN_MAX_S ago."""
+    names = {str(r.get("name")) for r in online}
+    for job in jobs:
+        if job.get("status") != "in_progress" or str(job.get("runner_name") or "") not in names:
+            continue
+        if job.get("name") in LONG_TAIL_JOBS:
+            continue  # ranked with the builds by LONG_TAIL_IS_A_BUILD
+        try:
+            started = dt.datetime.fromisoformat(str(job.get("started_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if (now - started).total_seconds() > BUSY_PIN_MAX_S:
+            return True
+    return False
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0, *,
          warm: set[str] | frozenset[str] = frozenset(),
-         long_drains: Mapping[str, str] | None = None) -> tuple[str, str, str]:
+         long_drains: Mapping[str, str] | None = None,
+         now: dt.datetime | None = None) -> tuple[str, str, str]:
     """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs.
     Prefer recent Release receipts among free signers with equal health and drain priority. Earlier pending picks
     each take the host the same pick gives them first, as a waiting claim on it."""
     claimed = []
     for _ in range(pending):
-        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
+        host, pin, _ = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains, now=now)
         if pin == FALLBACK_PIN:
             break
         claimed.append({"name": ONE_JOB, "status": "queued", "runner_name": "", "labels": json.loads(pin)})
     if claimed:
-        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains)
+        host, pin, why = pick(runners, [*holders, *claimed], sick, warm=warm, long_drains=long_drains, now=now)
         return host, pin, f"{why}; after {len(claimed)} earlier pick(s) whose build job is not listed yet"
     by_host = signers(runners)
     order = sorted(by_host, key=lambda host: host in sick)
@@ -509,12 +534,15 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
             if host in warm:
                 note += ", with a recent successful Release build on this host"
             return host, pin_for(runner), f"`{runner}` on {host}: an idle signer with no nightly-next-one for it{note}"
+    now = now or dt.datetime.now(dt.timezone.utc)
     ranked = []
     for host in order:
         if not online[host] or any(job.get("status") in WAITING for job in claims[host]) or len(claims[host]) > 1:
             continue
         runner = str((idle[host] or online[host])[0].get("name"))
         if not claims[host]:
+            if not idle[host] and long_held(online[host], holders, now):
+                continue  # BUSY_PIN_REFUSED: its signer runners are held by a job past a tail's length
             if blocked[host]:
                 ranked.append(((host in sick, 3, "~"), host, runner,
                                f"it must first drain the long build {', '.join(blocked[host])}, past the hook's bound"))

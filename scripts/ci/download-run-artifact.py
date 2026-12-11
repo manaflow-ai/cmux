@@ -26,11 +26,14 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import email.utils
+import errno
 import fnmatch
 import hashlib
 import http.client
 import json
 import os
+import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -85,6 +88,18 @@ retry_deadline: float | None = None
 # end in about 100 s and the fallback starts by then. CMUX_ARTIFACT_RANGE_STALL_SECONDS overrides it.
 RANGE_STALL_SECONDS = float(os.environ.get("CMUX_ARTIFACT_RANGE_STALL_SECONDS") or "30")
 RANGE_DEADLINE_SECONDS = 30 * 60
+PARENT_PID: int | None = None
+
+
+def _parent_gone(parent_pid: int | None = None) -> bool:
+    """Whether the step that spawned this process has exited."""
+    pid = PARENT_PID if parent_pid is None else parent_pid
+    return pid is not None and os.getppid() != pid
+
+
+def _abort_if_orphaned(phase: str, parent_pid: int | None = None) -> None:
+    if _parent_gone(parent_pid):
+        raise SystemExit(f"parent process exited {phase}; aborting")
 
 
 def retry_wait(error: urllib.error.HTTPError, attempt: int, now: float | None = None) -> float:
@@ -182,6 +197,7 @@ def with_retries(call, what: str):
     global retry_deadline
     attempt = 0
     while True:
+        _abort_if_orphaned(f"before {what}")
         attempt += 1
         try:
             return call()
@@ -200,8 +216,10 @@ def with_retries(call, what: str):
                       f"{RETRY_BUDGET_SECONDS:.0f}s retry budget (CMUX_ARTIFACT_RETRY_BUDGET_SECONDS)", file=sys.stderr)
                 explain(error, what)
                 raise
+            _abort_if_orphaned(f"before retrying {what}")
             print(f"{what}: HTTP {error.code}; retrying in {wait:.0f}s (attempt {attempt})", file=sys.stderr)
             sleep(wait)
+            _abort_if_orphaned(f"while waiting to retry {what}")
 
 
 def api_json(path: str, token: str) -> dict:
@@ -288,6 +306,7 @@ class RangeInterrupted(OSError):
 
 
 def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
+    _abort_if_orphaned(f"before range {lo}-{hi}")
     req = urllib.request.Request(url, headers={"Range": f"bytes={lo}-{hi}"})
     offset = lo
     try:
@@ -300,6 +319,7 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
             if resp.headers.get("content-range") != expected:
                 raise OSError(f"range {lo}-{hi}: missing or incorrect Content-Range")
             while offset <= hi:
+                _abort_if_orphaned(f"during range {lo}-{hi}")
                 chunk = resp.read(min(1 << 20, hi + 1 - offset))
                 if not chunk:
                     raise OSError(f"range {lo}-{hi}: short read ending at {offset}")
@@ -307,6 +327,7 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
                     raise OSError(f"range {lo}-{hi}: response exceeds requested interval")
                 view = memoryview(chunk)
                 while view:
+                    _abort_if_orphaned(f"writing range {lo}-{hi}")
                     written = os.pwrite(fd, view, offset)
                     if written <= 0 or written > len(view):
                         raise OSError(f"range {lo}-{hi}: incomplete positional write")
@@ -321,6 +342,7 @@ def fetch_range(url: str, fd: int, lo: int, hi: int, size: int) -> None:
 
 
 def download(artifact: dict, token: str, dest: str, connections: int) -> None:
+    _abort_if_orphaned("before download")
     size = int(artifact["size_in_bytes"])
     url = blob_url(artifact, token)
     part = max(1, -(-size // connections))
@@ -330,6 +352,7 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
         os.ftruncate(fd, size)
         pending = ranges
         for attempt in range(1, 4):
+            _abort_if_orphaned(f"before attempt {attempt}")
             failed = []
             with concurrent.futures.ThreadPoolExecutor(len(pending)) as pool:
                 futures = {pool.submit(fetch_range, url, fd, lo, hi, size): (lo, hi) for lo, hi in pending}
@@ -345,7 +368,9 @@ def download(artifact: dict, token: str, dest: str, connections: int) -> None:
                 return
             pending = failed
             if attempt < 3:
+                _abort_if_orphaned(f"before retry backoff after attempt {attempt}")
                 sleep(2 * attempt)
+                _abort_if_orphaned(f"before refreshing blob URL after attempt {attempt}")
                 # The signed blob URL is short-lived; resolve a fresh one for retries.
                 url = blob_url(artifact, token)
         raise SystemExit(f"{len(pending)} range(s) failed after retries")
@@ -363,13 +388,73 @@ def verify(path: str, artifact: dict) -> None:
     sha = hashlib.sha256()
     with open(path, "rb") as handle:
         for chunk in iter(lambda: handle.read(1 << 20), b""):
+            _abort_if_orphaned("while verifying archive")
             sha.update(chunk)
     if sha.hexdigest() != digest.removeprefix("sha256:"):
         raise SystemExit(f"sha256 {sha.hexdigest()} != recorded {digest}")
     print(f"verified {digest}")
 
 
+def _staging_dir(out_dir: Path) -> tempfile.TemporaryDirectory[str]:
+    parent = out_dir.resolve().parent
+    try:
+        return tempfile.TemporaryDirectory(prefix=f".{out_dir.name}.", dir=parent)
+    except OSError:
+        return tempfile.TemporaryDirectory(prefix=".download-run-artifact.")
+
+
+def _publish_file_exclusive(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+        return
+    except FileExistsError as error:
+        raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+    except OSError as error:
+        if error.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EMLINK):
+            raise
+    mode = stat.S_IMODE(src.lstat().st_mode)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    try:
+        fd = os.open(dst, flags, mode)
+    except FileExistsError as error:
+        raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+    try:
+        with os.fdopen(fd, "wb") as sink, open(src, "rb") as source:
+            shutil.copyfileobj(source, sink, 1 << 20)
+    except BaseException:
+        try:
+            os.unlink(dst)
+        except OSError:
+            pass
+        raise
+
+
+def _publish_extracted(staging: Path, out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for root, dirs, files in os.walk(staging):
+        rel_root = Path(root).relative_to(staging)
+        for name in dirs:
+            _abort_if_orphaned("while publishing extracted directories")
+            (out / rel_root / name).mkdir(parents=True, exist_ok=True)
+        for name in files:
+            _abort_if_orphaned("while publishing extracted files")
+            src = Path(root) / name
+            dst = out / rel_root / name
+            if src.is_symlink():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    os.symlink(os.readlink(src), dst)
+                except FileExistsError as error:
+                    raise SystemExit(f"destination file {dst} already exists; leaving it untouched") from error
+            else:
+                _publish_file_exclusive(src, dst)
+
+
 def main() -> None:
+    global PARENT_PID
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--name")
@@ -385,29 +470,42 @@ def main() -> None:
     if not (token and repo and run_id):
         raise SystemExit("GH_TOKEN, GITHUB_REPOSITORY and GITHUB_RUN_ID (or --run-id) are required")
 
-    if args.name:
-        artifacts = [find_artifact(repo, run_id, args.name, token)]
-    elif args.pattern:
-        artifacts = find_artifacts(repo, run_id, args.pattern, token)
-    else:
-        # One id, or several comma-separated (dsyms-find-attempt.sh's `artifacts` output).
-        artifacts = [find_artifact_by_id(repo, run_id, i.strip(), token) for i in args.artifact_id.split(",") if i.strip()]
-    os.makedirs(args.out, exist_ok=True)
-    for artifact in artifacts:
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = os.path.join(tmp, "artifact.zip")
-            started = time.monotonic()
-            download(artifact, token, archive, max(1, args.connections))
-            elapsed = time.monotonic() - started
-            print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
-            verify(archive, artifact)
+    previous_parent_pid = PARENT_PID
+    PARENT_PID = os.getppid()
+    try:
+        if args.name:
+            artifacts = [find_artifact(repo, run_id, args.name, token)]
+        elif args.pattern:
+            artifacts = find_artifacts(repo, run_id, args.pattern, token)
+        else:
+            # One id, or several comma-separated (dsyms-find-attempt.sh's `artifacts` output).
+            artifacts = [find_artifact_by_id(repo, run_id, i.strip(), token) for i in args.artifact_id.split(",") if i.strip()]
+        _abort_if_orphaned("before creating output directory")
+        os.makedirs(args.out, exist_ok=True)
+        for artifact in artifacts:
+            _abort_if_orphaned(f"before downloading {artifact['name']}")
             # download-artifact puts an artifact-ids download (no name, no merge-multiple) in <path>/<name>/;
             # match it, so the files land where the fallback would put them.
-            out = os.path.join(args.out, artifact["name"]) if args.artifact_id else args.out
-            with zipfile.ZipFile(archive) as bundle:
-                bundle.extractall(out)
-                for info in bundle.infolist():
-                    print(f"extracted {info.filename}")
+            out = Path(os.path.join(args.out, artifact["name"]) if args.artifact_id else args.out)
+            with _staging_dir(Path(args.out)) as tmp:
+                archive = os.path.join(tmp, "artifact.zip")
+                staging = Path(tmp) / "extracted"
+                started = time.monotonic()
+                download(artifact, token, archive, max(1, args.connections))
+                elapsed = time.monotonic() - started
+                print(f"downloaded {artifact['name']} ({artifact['size_in_bytes']} bytes) in {elapsed:.1f}s")
+                verify(archive, artifact)
+                _abort_if_orphaned(f"before extracting {artifact['name']}")
+                staging.mkdir()
+                with zipfile.ZipFile(archive) as bundle:
+                    names = [info.filename for info in bundle.infolist()]
+                    bundle.extractall(staging)
+                _abort_if_orphaned(f"before publishing {artifact['name']}")
+                _publish_extracted(staging, out)
+                for filename in names:
+                    print(f"extracted {filename}")
+    finally:
+        PARENT_PID = previous_parent_pid
 
 
 if __name__ == "__main__":

@@ -146,6 +146,7 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -268,8 +269,9 @@ class Table:
     tools: dict[str, str] = field(default_factory=dict)
 
 
+@lru_cache(maxsize=4096)
 def glob_pattern(glob: str) -> re.Pattern[str]:
-    """A path glob: ** crosses '/', * and ? do not."""
+    """A path glob: ** crosses '/', * and ? do not. Cache only the pure pattern compilation."""
     out: list[str] = []
     i = 0
     while i < len(glob):

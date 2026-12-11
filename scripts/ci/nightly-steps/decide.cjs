@@ -115,7 +115,12 @@ if (rcDryInput && rcDryInput !== 'intel') {
   core.setFailed(`rc_dry is '' or 'intel', not '${rcDryInput}'`);
   return;
 }
-const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/') || rcDryInput === 'intel';
+// Only a version branch, rc/vX.Y.Z (scripts/release/cut-rc.sh refuses any other name), publishes the RC channel. Any
+// other rc/<name> (a test lane such as rc/tui-reuse-x86-64-only, merged up from feat-cmux-next) runs as a dry run,
+// so a green test push can never replace the RC that testers install from files.cmux.com/rc.
+const isRcVersionRef = /^rc\/v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$/.test(requestedRef);
+const isRcDryRun = requestedRef.startsWith('rc-dry/') || (requestedRef.startsWith('rc/') && !isRcVersionRef)
+  || rcDryInput === 'intel';
 const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun; // RC_DRY: an rc dry run by input
 // `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
 // + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow

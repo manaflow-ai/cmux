@@ -108,8 +108,37 @@ for target in x86_64-apple-darwin wasm32-unknown-unknown; do
   mkdir -p "$dir"; touch "$dir/libstd-test.rlib"
 done
 tar -czf "$bucket/$target_key.tar.gz" -C "$TMP/r" .
+# Cold target hit: a preceding native restore must not hide missing metadata
+# or rustup launchers when this is the first toolchain installed on a worker.
+rm -rf "$HOME/.cargo/bin"
 out="$(bash "$SCRIPT" restore rust "$TMP/rust-toolchain.toml")"
 grep -q "restored in" <<<"$out" || fail "targeted Rust bundle not restored: $out"
+[[ "$(cat "$RUSTUP_HOME/update-hashes/$rname")" == hash && -x "$HOME/.cargo/bin/rustup" && -L "$HOME/.cargo/bin/cargo" ]] \
+  || fail "targeted restore did not finish installing its metadata and launcher: $out"
+# Simulate a concurrent installer winning between validation and mv -n.
+mkdir -p "$TMP/race-bin"
+cat > "$TMP/race-bin/mv" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == -T && "$2" == -n ]]; then
+  mkdir -p "$4"
+  printf 'winner\n' > "$4/owner"
+  # Exercise both GNU mv -n conventions regardless of the runner's version.
+  exit "$FAKE_MV_SKIP_STATUS"
+fi
+exec /bin/mv "$@"
+SH
+chmod +x "$TMP/race-bin/mv"
+for skip_status in 0 1; do
+  race_home="$TMP/race-rustup-$skip_status"
+  mkdir -p "$race_home/update-hashes"
+  printf 'winner\n' > "$race_home/update-hashes/$rname"
+  out="$(PATH="$TMP/race-bin:$PATH" RUSTUP_HOME="$race_home" FAKE_MV_SKIP_STATUS="$skip_status" bash "$SCRIPT" restore rust "$TMP/rust-toolchain.toml")"
+  grep -q "another installer populated" <<<"$out" || fail "lost targeted move ($skip_status) was not recognized: $out"
+  [[ "$(cat "$race_home/toolchains/$rname/owner")" == winner && "$(cat "$race_home/update-hashes/$rname")" == winner ]] \
+    || fail "targeted restore overwrote the concurrent installer"
+done
+
 export TOOLCHAIN_R2_RUST_TARGETS="wasm32-unknown-unknown x86_64-apple-darwin"
 AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x CI_CACHE_R2_ENDPOINT=x CI_CACHE_R2_BUCKET=x \
   bash "$SCRIPT" seed rust "$TMP/rust-toolchain.toml" | grep -q "already holds $target_key" \

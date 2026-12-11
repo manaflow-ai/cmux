@@ -160,7 +160,8 @@ fi
 # extra entries removed, so the result is exact), 5 s with nothing changed.
 # CMUX_CI_CANONICAL_SYNC=1 always syncs, 0 never; CMUX_CI_CANONICAL_KEEP names
 # top-level entries the caller owns in the tree (the sync neither copies nor
-# removes them).
+# removes them). CMUX_CI_CANONICAL_VERIFY_CONTENT=1 compares bytes on in-place
+# metadata hits. The clone path and the default in-place path remain unchanged.
 here="$(dirname "${BASH_SOURCE[0]}")"
 sync_in_place=false
 case "${CMUX_CI_CANONICAL_SYNC:-auto}" in
@@ -175,6 +176,7 @@ esac
 synced=false
 if [ "$sync_in_place" = true ]; then
   sync_args=()
+  if [ "${CMUX_CI_CANONICAL_VERIFY_CONTENT:-}" = 1 ]; then sync_args+=(--verify-content); fi
   for name in ${CMUX_CI_CANONICAL_KEEP:-}; do sync_args+=(--keep "$name"); done
   if [ "$move_packages" = true ]; then sync_args+=(--keep .ci-source-packages); fi
   if python3 "$here/sync_tree.py" "$workspace" "$src" ${sync_args[@]+"${sync_args[@]}"}; then

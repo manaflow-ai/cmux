@@ -409,9 +409,9 @@ class GitHub:
     """The real client: gh for the API, git for the revert."""
 
     def __init__(self, repo: str, bot: str, base_dir: str = ".", read_budget_s: float | None = None,
-                 sleep: Callable[[float], None] | None = None):
+                 sleep: Callable[[float], None] | None = None, now: Callable[[], float] | None = None):
         self.repo, self.bot, self.base_dir = repo, bot, base_dir
-        self.read_budget_s, self.sleep = read_budget_s, sleep
+        self.read_budget_s, self.sleep, self.now = read_budget_s, sleep, now
 
     def _gh_once(self, *args: str) -> Any:
         done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
@@ -425,7 +425,7 @@ class GitHub:
         if "-X" in args:
             return self._gh_once(*args)
         return gate_read.read(lambda: self._gh_once(*args), what=f"gh api {args[0] if args else ''}",
-                              budget=self.read_budget_s, sleep=self.sleep,
+                              budget=self.read_budget_s, sleep=self.sleep, now=self.now,
                               retry=(RuntimeError, ValueError, OSError, subprocess.SubprocessError))
 
     def _items(self, route: str) -> list[Mapping[str, Any]]:
