@@ -1970,7 +1970,7 @@ class Worker:
         """serve --follow's warm thread: each WARM_BASE_POLL_S, BASE_BRANCH's tip; a tip not warmed yet is."""
         while not (stop and stop.is_set()):
             try:
-                with self.fetch_lock:
+                with self.fetching(f"ref:{BASE_BRANCH}"):
                     self.fetch_branches(BASE_BRANCH)
                 tip = git(self.clone, "rev-parse", f"refs/remotes/origin/{BASE_BRANCH}")
                 if tip not in self.warm_tips()[:1]:
