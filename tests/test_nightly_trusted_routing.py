@@ -799,7 +799,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertIn(
             "github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || "
             "github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && "
-            "(vars.NIGHTLY_NEXT_ONE_JOB != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
+            "((vars.NIGHTLY_NEXT_ONE_JOB || 'on') != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
             "vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || "
             "format('run-{0}', github.run_id))",
             group,
@@ -819,10 +819,9 @@ class NightlyTrustedRouting(unittest.TestCase):
             return gh_expressions.EXPRESSION.sub(lambda match: str(evaluate(parse_expression(match[1]), context)),
                           DOC['concurrency']['group'])
         self.assertEqual(group('main'), 'nightly-build-nightly-shared-full')
-        # Every nightly-next push shares one group: a waiting push run is replaced by a newer one, so only the
-        # newest head builds (Leo, 2026-11-05: "why do multiple merges even build the nightlies anyway?").
-        self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-push')
-        self.assertEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
+        # Same-host nightly-next runs use a run-scoped group so a publication tail can finish independently.
+        self.assertEqual(group('nightly-next', '39124573091'), 'nightly-build-nightly-next-run-39124573091')
+        self.assertNotEqual(group('nightly-next', '39124573091'), group('nightly-next', '39124573100'))
         self.assertNotEqual(group('main'), group('nightly-next', '39124573091'))
 
     def test_every_nightly_build_has_its_own_slot(self):
@@ -883,17 +882,18 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_take_the_trusted_signer_under_any_mini(self):
-        # #78425 moved the Sparkle delta generation onto the shared nightly-only Mac pool; #78155 ("ci: pin nightly
-        # deltas to trusted signer") put it back on the trusted signer, on the pin pick-nightly-next-signer chose for
-        # this attempt, else the signer label. CI_NIGHTLY_MINI is not read; forks run on hosted macOS.
-        route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
-        for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
-            for owner in ('manaflow-ai', 'fork'):
-                with self.subTest(owner=owner, mini=mini):
-                    expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
-                    self.assertEqual(evaluate(route, {'github.repository_owner': owner,
-                                                     'vars.CI_NIGHTLY_MINI': mini}), expected)
+    def test_keyed_deltas_take_the_signer_under_any_mini(self):
+        # The jobs that hold the Sparkle private key sign on the trusted signer label alone, never the shared
+        # nightly-only pool (#78425 moved them there; this PR put them back). The keyless BinaryDelta prebuild
+        # (build-nightly-deltas) stays on the pool. Forks take hosted macOS.
+        for job in ('nightly-next-deltas', 'generate-nightly-deltas'):
+            route = parse_expression(DOC['jobs'][job]['runs-on'][3:-2].strip())
+            for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
+                for owner in ('manaflow-ai', 'fork'):
+                    with self.subTest(job=job, owner=owner, mini=mini):
+                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        self.assertEqual(evaluate(route, {'github.repository_owner': owner,
+                                                         'vars.CI_NIGHTLY_MINI': mini}), expected)
 
     def test_only_a_build_replaced_before_it_started_goes_unreported(self):
         script = next(step for step in DOC['jobs']['report-nightly-failure']['steps']
