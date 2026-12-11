@@ -5,7 +5,8 @@ import Foundation
 /// workspace name, a path, chat or terminal text, a key or a token: a string is either one of the app's own
 /// constant words squeezed into `[a-z0-9_]` (``code(_:)``), a classified reason (``reason(_:)``) or the
 /// SHA-256 prefix of an id (``hash(_:)``).
-public enum TimelineVocabulary {
+public struct TimelineVocabulary {
+    public init() {}
     /// Word fields of the catalog. A test compares the three sets with the catalog file.
     public static let codeKeys: Set<String> = [
         "side", "area", "name", "launch", "trace", "peer", "mac", "link_id", "outcome", "reason", "error_code",
