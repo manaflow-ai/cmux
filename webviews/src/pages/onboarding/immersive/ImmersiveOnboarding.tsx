@@ -283,7 +283,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
 
 const PRACTICE_SHORTCUTS = [
   { id: "splitRight", keys: "⌘ D", label: "Split Right" },
-  { id: "openBrowser", keys: "⇧ ⌘ L", label: "Open Browser" },
+  { id: "focusLocation", keys: "⌘ L", label: "Focus Search" },
   { id: "splitDown", keys: "⇧ ⌘ D", label: "Split Down" },
   { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
 ] as const;
@@ -453,7 +453,11 @@ function ImmersiveOnboardingPage({
 type SendFn = (action: string, extra?: Record<string, unknown>) => void;
 
 function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const canGoBack = state.stageIndex > 0;
+  const postDemoStages = resolveActiveStages(state).filter(
+    (step) => step.stageIndex !== 0 && step.stageIndex !== 1 && !(Array.isArray(state.agents) && step.stageIndex === 2),
+  );
+  const postDemoIdx = postDemoStages.findIndex((step) => step.stageIndex === state.stageIndex);
+  const canGoBack = postDemoIdx > 0;
   const classicImporting = state.classicImport?.phase === "importing";
   return (
     <div className="imm-left-controls">
@@ -647,7 +651,12 @@ function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
   if (state.stageIndex === 0 || state.stageIndex === 1) return null;
   const classicImporting = state.classicImport?.phase === "importing";
-  const stages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
+  const legacyAgents = Array.isArray(state.agents);
+  const stages = resolveActiveStages(state).filter(
+    (step) =>
+      (state.featureFlags ? true : step.stageIndex !== 0 && step.stageIndex !== 1) &&
+      !(legacyAgents && step.stageIndex === 2),
+  );
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {stages.map((step, idx) => (
@@ -897,11 +906,6 @@ function TourBottomHUD({
             )}
           </Button>
 
-          {isGated && (
-            <Button bare type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
-              Skip step
-            </Button>
-          )}
         </div>
       )}
 
@@ -2050,9 +2054,10 @@ const ONBOARDING_PLANS = [
 ] as const;
 
 function PricingWallStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+  const [featuredPlan, setFeaturedPlan] = useState("next_pro");
   return (
     <div className="imm-card-stage">
-      <div className="imm-glass-card">
+      <div className="imm-glass-card imm-plans-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
           <h1 className="imm-card-title">Choose Your Plan</h1>
@@ -2061,35 +2066,57 @@ function PricingWallStage({ state, send }: { state: ImmersivePayload; send: Send
           </p>
         </div>
 
-        <div className="imm-row-list">
-          {ONBOARDING_PLANS.map((plan) => (
-            <div key={plan.id} className="imm-row">
-              <div className="imm-row-left">
-                <div>
-                  <div className="imm-row-title">
-                    {plan.name} · {plan.price}
-                  </div>
-                  <div className="imm-row-detail">{plan.detail}</div>
+        <div className="imm-plans-grid">
+          {ONBOARDING_PLANS.map((plan) => {
+            const featured = featuredPlan === plan.id;
+            return (
+              <article key={plan.id} className="imm-plan-tier" data-plan={plan.id} data-featured={featured ? "true" : undefined}>
+                <div className="imm-plan-tier-head">
+                  <span className="imm-plan-tier-name">{plan.name.replace("cmux NEXT ", "")}</span>
+                  {plan.id === "next_pro" && <span className="imm-plan-tier-badge">Popular</span>}
                 </div>
-              </div>
-              <Button
-                bare
-                type="button"
-                className="imm-subtle-capsule"
-                aria-label={`Subscribe to ${plan.name}`}
-                onClick={() => send("openBilling", { plan: plan.id })}
-              >
-                Subscribe
-              </Button>
-            </div>
-          ))}
+                <div className="imm-plan-tier-price">
+                  <strong>{plan.price.replace(" / mo", "")}</strong>
+                  <span>/mo</span>
+                </div>
+                <p className="imm-plan-tier-tagline">{plan.detail}</p>
+                <div className="imm-plan-tier-cta">
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-plan-cta-btn"
+                    data-action="subscribe"
+                    data-plan={plan.id}
+                    data-featured={featured ? "true" : "false"}
+                    onMouseEnter={() => setFeaturedPlan(plan.id)}
+                    onClick={() => {
+                      setFeaturedPlan(plan.id);
+                      send("openBilling", { plan: plan.id });
+                    }}
+                  >
+                    Get {plan.name.replace("cmux NEXT ", "")}
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
         </div>
 
-        <div className="imm-perms-actions">
+        <div className="imm-plans-footer">
+          {!state.isSignedInToCmux && (
+            <Button
+              bare
+              type="button"
+              className="imm-quiet-link imm-plans-signin-link"
+              onClick={() => send("cmuxSignIn")}
+            >
+              Already subscribed? Sign in
+            </Button>
+          )}
           <Button
             bare
             type="button"
-            className="imm-primary-full"
+            className="imm-plans-free-btn"
             onMouseEnter={() => send("playCue", { cue: "hover" })}
             onClick={() => send("nextStage")}
           >

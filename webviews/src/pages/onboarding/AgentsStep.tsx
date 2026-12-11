@@ -228,6 +228,7 @@ function RowShell({
         )}
         <span className="onb-slot">
           <Button
+            bare
             variant={look === "compact" ? "ghost" : "subtle"}
             size={look === "cards" ? "md" : "sm"}
             className="onb-capsule"
