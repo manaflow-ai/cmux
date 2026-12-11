@@ -57,8 +57,10 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there.
 # app-pointer-shadow.yml has no overlay job, and adding one would hand the overlay token to one more workflow: its
 # pointer job runs cmux's own copy, as it did before this guard saw it.
+# nightly-sim.yml simulates nightly.yml with the pull request's own scripts/ci (its paths start it on a scripts/ci
+# change, and nightly_timing.py came in with #80330): laying ci-stable over it would check cmux-infra's copy instead.
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
-          "app-pointer-shadow.yml"}
+          "app-pointer-shadow.yml", "nightly-sim.yml"}
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
@@ -85,6 +87,14 @@ def only_called(doc: dict) -> bool:
         return False
     call = on.get("workflow_call") or {}
     return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
+
+
+def own_copy(step: dict) -> bool:
+    """A sparse checkout of a few files into its own nested path (the CI pool mint, #80357, which runs the base's copy
+    on purpose): it leaves the job's tree, and the scripts/ci laid over it, as they were."""
+    w = step.get("with") if isinstance(step.get("with"), dict) else {}
+    return (str(w.get("path", ".")).rstrip("/") not in ("", ".") and bool(w.get("sparse-checkout"))
+            and "github.event.pull_request.base.sha" in str(w.get("ref", "")))
 
 
 def cmux_tree(step: dict) -> bool:
@@ -123,7 +133,7 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
-        checkout_paths, destinations = set(), set()
+        checkout_paths, destinations, own_paths = set(), set(), set()
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
@@ -135,6 +145,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
+                continue
+            if own_copy(step):
+                own_paths.add(str(step["with"]["path"]).rstrip("/") + "/")
                 continue
             if cmux_tree(step):
                 tree, laid = True, False
@@ -152,7 +165,10 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            text = str(step)
+            for own in own_paths:  # a read of the base's own copy (own_copy) is not a read of the tree
+                text = re.sub(re.escape(own) + r"[^\s'\"]*", "", text)
+            if tree and not laid and any(r in text for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
@@ -316,6 +332,38 @@ jobs:
         # the same overlay job in an unscheduled file must still carry overlay_if()
         unscheduled = head.replace("schedule:\n    - cron: '0 * * * *'", "push:")
         self.assertTrue(any("overlay_if" in f for f in findings("w.yml", unscheduled + reader % lay, {"scripts/ci"})))
+
+    def test_a_sparse_mint_checkout_keeps_the_lay_but_a_full_one_does_not(self) -> None:
+        # The CI pool mint (#80357) checks out the base's ci_pool_tokens.py alone into .ci-pool-mint and runs it there:
+        # the job's own tree and its laid scripts/ci are unchanged, so no second lay is due. A full checkout is.
+        wf = """on: push
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+  j:
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          path: .ci-pool-mint
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+      - run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@v7
+      - run: python3 scripts/ci/x.py
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        full = wf.replace("          sparse-checkout: |\n            /scripts/ci/ci_pool_tokens.py\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", full, {"scripts/ci"})))
+        unlaid = wf.replace("      - name: Lay ci-stable scripts/ci (RFD 0284)\n        uses: actions/download-artifact@v7\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", unlaid, {"scripts/ci"})))
+        here = wf.replace("          path: .ci-pool-mint\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", here, {"scripts/ci"})))
+        head = wf.replace("          ref: ${{ github.event.pull_request.base.sha || github.sha }}\n", "")
+        self.assertTrue(any("no lay step" in f for f in findings("w.yml", head, {"scripts/ci"})))
 
     def test_the_overlay_runs_only_when_a_dependent_can(self) -> None:
         wf = """on: pull_request
