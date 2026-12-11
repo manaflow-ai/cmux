@@ -86,7 +86,15 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     // "Close" button finds New Message's own X under the picker.)
                     app.coordinate(withNormalizedOffset: CGVector(dx: 0.094, dy: 0.165)).tap()
                     let bar = composerBar(app)
-                    XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(look): back on New Message\n\(app.debugDescription)")
+                    let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: bar)
+                    if XCTWaiter.wait(for: [back], timeout: 3) != .completed {
+                        // Still up: pull the picker's sheet down by its top edge, as a person closes it.
+                        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+                        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
+                                  withVelocity: .fast, thenHoldForDuration: 0)
+                    }
+                    XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: bar)],
+                                                 timeout: 5) == .completed, "\(look): back on New Message\n\(app.debugDescription)")
                     pause(1.5)
                     attach("\(look)-6-back-from-picker")
                     if keyboard.exists, keyboard.frame.height > 0 {
