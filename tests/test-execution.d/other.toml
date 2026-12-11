@@ -123,6 +123,10 @@ path = "tests/test_base_coalesce_direct_push.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_base_coalesce_failed_lookup.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_base_coalesce_record_dir.py"
 lane = "linux-guard"
 
@@ -479,6 +483,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_gate_read_errors.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_generate_stays_on_signer.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1391,6 +1399,10 @@ reason = "Run by the lane that changes side-instance.sh (kept manual under the 2
 path = "tests/test_sidebar_conformance.py"
 lane = "manual"
 reason = "No workflow step runs it. The pure parts of scripts/cmux-next/sidebar_conformance.py (a lane result's summary, the A/B pass lines); run python3 tests/test_sidebar_conformance.py yourself after changing them (under 1 s, no app, no build)."
+
+[[test]]
+path = "tests/test_sidebar_row_model.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_sidebar_row_oracle.py"

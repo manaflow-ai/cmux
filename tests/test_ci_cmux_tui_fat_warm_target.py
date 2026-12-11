@@ -268,12 +268,12 @@ class ToolchainStamp(unittest.TestCase):
 
     def build_once(self, stamp: str | None) -> Path:
         self.warm("restore", stamp)
-        obj = self.repo / "cmux-tui" / "target" / "release" / "obj.o"
+        obj = self.repo / "cmux-tui" / "target" / "aarch64-apple-darwin" / "release" / "obj.o"
         obj.parent.mkdir(parents=True, exist_ok=True)
         obj.write_text("built\n")
         self.warm("record", stamp)
         (self.repo / "cmux-tui" / "target").unlink()  # the next job checks out fresh
-        return self.disk / "target" / "release" / "obj.o"
+        return self.disk / "target" / "aarch64-apple-darwin" / "release" / "obj.o"
 
     def test_same_stamp_is_a_hit(self) -> None:
         obj = self.build_once("clang 19 / zig 0.17 / sdk 26.5")
