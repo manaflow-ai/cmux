@@ -17,6 +17,10 @@ if [ "${NIGHTLY_TRACK:-}" = rc ]; then
   done
   exit 0
 fi
-[ -f "${CHANNEL_DMG_PREFIX}-arm64.dmg" ] || { echo "missing ${CHANNEL_DMG_PREFIX}-arm64.dmg" >&2; exit 1; }
-[ -f appcast-arm64.xml ] || { echo "missing appcast-arm64.xml" >&2; exit 1; }
+# nightly and nightly-next: the job's one thin variant, arm64 (appcast-arm64.xml), or x86_64 for the Intel NIGHTLY NEXT.
+variant="${NIGHTLY_VARIANT:-arm64}"
+feed=appcast-arm64.xml
+[ "$variant" = arm64 ] || feed="appcast-${variant}.xml"
+[ -f "${CHANNEL_DMG_PREFIX}-${variant}.dmg" ] || { echo "missing ${CHANNEL_DMG_PREFIX}-${variant}.dmg" >&2; exit 1; }
+[ -f "$feed" ] || { echo "missing $feed" >&2; exit 1; }
 exit 0
