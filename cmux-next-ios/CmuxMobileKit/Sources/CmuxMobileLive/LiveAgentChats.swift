@@ -16,8 +16,9 @@ import Foundation
 ///   `cd '<folder>' && clear` typed into it (`changeDirectoryLine`, which refuses a folder
 ///   that could edit the shell line), as Duplicate Workspace and Open Folder do.
 extension LiveWorkspaceCreationBackend: AgentChatsBackend {
-    /// The page size of the Chats list.
-    nonisolated static let chatPageSize = 100
+    /// The first page is the newest dozen. Older pages are larger when explicitly requested.
+    nonisolated static let chatPageSize = 12
+    nonisolated static let laterChatPageSize = 500
 
     public func canListAgentChats(on macID: String) -> Bool {
         canManage(on: macID) && acpmux?.isReady == true
@@ -31,7 +32,8 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             // The channel is coming back: the list says it is reconnecting and asks again.
             throw ConnectionInterrupted()
         }
-        var params: [String: JSONValue] = ["limit": .number(Double(Self.chatPageSize))]
+        let pageSize = cursor == nil ? Self.chatPageSize : Self.laterChatPageSize
+        var params: [String: JSONValue] = ["limit": .number(Double(pageSize))]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {
@@ -288,6 +290,7 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
 
     public func terminalChatListedWhole(on macID: String) -> Bool {
         guard canManage(on: macID), let acpmux else { return false }
+        if acpmux.isReady, !acpmux.listWhole { acpmux.readOlderChats() }
         return acpmux.isReady && acpmux.listWhole
     }
 

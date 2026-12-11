@@ -19,8 +19,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 /// to its newest ``AcpmuxSessionCap/newestRows``; an older one page by page to its end, the rows
 /// past the cap let go as they come.
 extension AcpmuxHub {
-    /// Rows of the watch's first page: more than any first screen shows (Feed, chat lists).
-    nonisolated static let firstPageRows = 100
+    /// Rows of the watch's first page. The newest dozen make the first screen ready quickly.
+    nonisolated static let firstPageRows = 12
     /// Rows of each later page.
     nonisolated static let laterPageRows = 500
     /// Tries of one later page before the rest stops (acpmux paces lists: `list.paced`).
@@ -31,6 +31,20 @@ extension AcpmuxHub {
     nonisolated static let firstPageParams: JSONValue = .object([
         "enabled": .bool(true), "limit": .number(Double(firstPageRows)),
     ])
+
+    /// Starts the deferred older-page read exactly once for the current connection.
+    public func readOlderChats() {
+        olderChatsAsked = true
+        guard isReady, !listWhole, !readingRest, let connection, let cursor = unreadPages else { return }
+        readingRest = true
+        let firstPage = recentPageIDs
+        let timeout = bindRequestTimeout
+        restOfList = Task { [weak self] in
+            await self?.readRest(after: cursor, on: connection, firstPage: firstPage, timeout: timeout)
+            guard let self, self.connection === connection else { return }
+            self.restOfList = nil
+        }
+    }
 
     /// The answer to a ``AcpmuxConnection/submit(_:_:)``ed request, within `timeout`.
     nonisolated static func reply(_ connection: AcpmuxConnection, _ id: Int, _ method: String,
@@ -103,6 +117,7 @@ extension AcpmuxHub {
             do {
                 rows = try AcpmuxConnection.pageRows(reply)
                 next = try AcpmuxConnection.nextCursor(reply)
+                unreadPages = next
             } catch {
                 log.error("acpmux list page unreadable: \(String(describing: error), privacy: .public)")
                 await restStopped(on: connection, listed: listed, firstPage: firstPage, after: pages, timeout: timeout)
@@ -170,6 +185,7 @@ extension AcpmuxHub {
         }
         let whole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
         if listWhole != whole { listWhole = whole }
+        if next == nil { unreadPages = nil }
         readingRest = false
         log.info("acpmux list \(read, privacy: .public), \(self.sessions.count, privacy: .public) sessions held of \(listed.count, privacy: .public) read in \(pages + 1, privacy: .public) pages")
         ConnectivityTelemetry.shared.record(.hub, "list_whole", outcome: .success, fields: [
