@@ -30,7 +30,11 @@ public enum ZeroTrial {
         ("chat.editedCard", "reserved"),
         ("chat.openArrival", "rise"),
         ("chat.openEmpty", "known"),
-        ("chat.discloseRows", "spring"),
+        // `chat.discloseRows` = `spring` left the list on 2026-12-11 (its own switch still picks it): one bench
+        // run with only that switch on ended in UIKit's assertion in `dequeueConfiguredReusableCell` under
+        // `reload()`'s reconfigure, just after a turn ended while "Worked for" lines were being tapped. Seen once
+        // and its cause is not established; it comes back when that is. Still no sample with a fix on, so the
+        // bits below moved once more.
         ("chat.relayoutHold", "reader"),
         ("chat.readerClamp", "live"),
         // Read once a launch. `frame` only pays with `tabs.stillsOnOpen` at `settled` (above).
