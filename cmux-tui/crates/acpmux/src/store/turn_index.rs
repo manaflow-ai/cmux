@@ -421,6 +421,45 @@ impl LocalStore {
         }
     }
 
+    /// Seals the turn index of segment `segment`, which just filled and rotated, from `turns`: the
+    /// openers its appends noted (`segment_writer.rs`) over all `written` bytes of it. Nothing of
+    /// the segment is read. One opened part-written (`turns` is `None`) or changed since is
+    /// scanned as before.
+    pub(super) fn seal_filled_segment_turns(
+        &self,
+        id: &str,
+        segment: u32,
+        written: u64,
+        turns: Option<Vec<TurnEntry>>,
+    ) {
+        let Some(entries) = turns else {
+            return self.index_filled_segment_turns(id, segment);
+        };
+        let path = self.dir(id).join("events").join(format!("{segment:06}.ndjson"));
+        let Ok(stamp) = super::cold_segments::open_segment(&path)
+            .and_then(|file| Ok(Stamp::of_segment(&file)?))
+        else {
+            return;
+        };
+        if stamp.len != written {
+            return self.index_filled_segment_turns(id, segment);
+        }
+        // Without a birth time nothing is kept (`segment_turn_entries`): no index to seal.
+        if stamp.id.2 == 0 {
+            return;
+        }
+        let persisted = match self.write_turn_index_disk(id, segment, &stamp, written, &entries) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::debug!(session = %id, segment, "write turn index failed: {e}");
+                false
+            }
+        };
+        let stamp = Stamp { id: stamp.id, len: written };
+        let sealed = CachedSegment { stamp, covered: written, persisted, entries };
+        self.turn_index.put(id, segment, sealed);
+    }
+
     /// Returns a seek hint for segment `segment` without scanning the segment itself: uses the
     /// in-memory cache or an already-written `.tidx` on disk.
     fn existing_segment_turns(
