@@ -139,7 +139,10 @@ function followReport(arm: string, samples: FollowSample[], watch: WatchResult):
   };
 }
 
+// Keep the browser server's build outputs in step with the test preload before Vite evaluates the pane.
 {
+  const { writeDesignScale } = await import("./pages/gen-design-scale.mjs");
+  writeDesignScale({ log: () => {} });
   const { writeStrings } = await import("./pages/gen-strings.mjs");
   writeStrings({ ifStale: true, bestEffort: true, log: () => {} });
   writeStrings({ only: ["agentPane"] as never[], bestEffort: true, log: () => {} });
