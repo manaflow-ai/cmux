@@ -9,9 +9,10 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()*
 
 export const stripAnsi = (text: string) => text.replace(ANSI, "");
 
-/// The end a long output shows: its last lines, and no more than this many characters of them.
-const TAIL_LINES = 400;
-const TAIL_CHARS = 40_000;
+/// The end of a very long output draws in its scroll box, keeping the first paint bounded while
+/// retaining enough context for the box's 24-line viewport and Find in Chat.
+const TAIL_LINES = 2_000;
+const TAIL_CHARS = 200_000;
 
 /// The end of `text` a closed-up output shows, or undefined when all of it fits.
 export function outputTail(text: string): string | undefined {
@@ -25,9 +26,8 @@ export function outputTail(text: string): string | undefined {
   return start > 0 ? text.slice(start) : undefined;
 }
 
-/// What an opened call shows of `output` (colour codes removed): its end while long, all of it
-/// once the reader asks. Each new `reveal` (Find in Chat revealed the call, and a match may be in
-/// the head) shows all of it too; the reader can still close it up.
+/// What an opened call shows of `output` (colour codes removed): all of it when reasonably sized,
+/// otherwise a bounded tail. A Find reveal still draws all of it.
 export function useOutput(output: string | undefined, reveal = 0) {
   const [all, setAll] = useState(reveal > 0);
   const [revealed, setRevealed] = useState(reveal);
@@ -44,8 +44,5 @@ export function useOutput(output: string | undefined, reveal = 0) {
     tail,
     shown: all || tail === undefined ? text : tail,
     cut: !all && tail !== undefined,
-    long: tail !== undefined,
-    all,
-    toggle: () => setAll((value) => !value),
   };
 }
