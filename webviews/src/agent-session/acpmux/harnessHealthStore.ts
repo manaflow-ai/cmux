@@ -23,7 +23,7 @@ function ensureCrossContextListeners() {
       if ((event.data as { type?: unknown } | undefined)?.type === "changed") notifyLocalListeners();
     });
   }
-  scope.addEventListener?.("storage", (event) => {
+  scope.addEventListener?.("storage", (event: StorageEvent) => {
     if (event.key === storageKey) notifyLocalListeners();
   });
 }
