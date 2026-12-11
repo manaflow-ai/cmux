@@ -54,12 +54,43 @@ def unresolved_environment_jobs(jobs: Mapping[str, Mapping[str, Any]]) -> set[st
     return {name for name, job in jobs.items() if environment_values(job)[1]}
 
 
-def required_checks() -> tuple[str, ...]:
+# The branch this tree is. Each branch's ruleset requires its own status checks, so the routing guards read this
+# branch's set, not main's.
+THIS_BRANCH = "feat-cmux-next"
+# What each branch's `required_status_checks` rule requires. Regenerate an entry with:
+#   gh api repos/manaflow-ai/cmux/rules/branches/BRANCH \
+#     --jq '[.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context] | sort'
+# main's entry is the mirror required-checks-drift.yml keeps honest (scripts/ci/required_status_checks.py).
+# feat-cmux-next requires none: its ruleset's list is [] (2026-12-10), and #49088 deleted the CLA workflows here
+# because they cannot run on this branch.
+FEAT_CMUX_NEXT_REQUIRED: tuple[str, ...] = ()
+
+
+def main_required_checks() -> tuple[str, ...]:
     """The required status contexts on main, from the mirror required-checks-drift.yml keeps honest."""
     # By name (scripts/ci is on sys.path above), as the other tests import it: one module object per file
     # (tests/test_script_module_loads.py).
     import required_status_checks  # noqa: PLC0415
     return tuple(required_status_checks.REQUIRED_CHECKS)
+
+
+def required_checks_by_branch() -> dict[str, tuple[str, ...]]:
+    return {"main": main_required_checks(), "feat-cmux-next": FEAT_CMUX_NEXT_REQUIRED}
+
+
+def reports(texts: Mapping[str, str], context: str) -> bool:
+    """A job in this tree reports `context` by its name as written (a matrix or input name part, which could read
+    as anything, does not count: test_merge_gating_checks_route_through_the_trusted_runner reads the same)."""
+    return bool(merge_gating_jobs(texts, [context], unresolved_name_jobs(texts, [context])))
+
+
+def required_checks(texts: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """This branch's required contexts, plus every context main requires that a job in this tree still reports:
+    a workflow that comes back for a required context is checked again, on any branch (the coordinators' call,
+    2026-12-10). A main context whose every reporter this tree deleted is not a gate here."""
+    texts = workflow_texts() if texts is None else texts
+    own = required_checks_by_branch()[THIS_BRANCH]
+    return tuple(dict.fromkeys((*own, *(c for c in main_required_checks() if reports(texts, c)))))
 
 
 def _needs(job: Mapping[str, Any]) -> list[str]:
