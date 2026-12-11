@@ -36,8 +36,7 @@ struct FirstWorkspaceLaunch {
         guard let workspaceID, services.machines.workspace(id: workspaceID) != nil,
               services.daemon.store.workspaces.needsFirstWorkspace(leftover: leftover + [workspaceID], home: services.home.homeWorkspaceID)
         else { return }
-        // A window restored in a Space on an SSH host waits for its host: This Mac's first workspace never shows there (D3); no window opens only to hold it.
-        if let target = manager.actingWindow(for: workspaceID).flatMap({ manager.registry.value.window($0)?.isOpen == true ? manager.controller(for: $0)?.state : nil }) ?? manager.active?.state, services.remoteSpaces.coordinator.resolution(for: target.profileID).isHost { return }
+        if RemoteSpaceWindows(windows: manager).revealWaitsForHost(workspaceID) { return }
         _ = manager.reveal(workspaceID: workspaceID)
     }
 }

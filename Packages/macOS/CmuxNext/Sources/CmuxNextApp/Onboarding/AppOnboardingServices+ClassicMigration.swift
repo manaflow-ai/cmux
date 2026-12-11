@@ -240,7 +240,7 @@ extension AppOnboardingServices {
         // Set within the run, so whoever awaits the run reads it.
         if mode == .automatic, !outcome.opened.isEmpty { owner.classicImportNotice = ClassicImportStrings.notice(outcome.summary) }
 
-        if let reveal { _ = windows.reveal(workspaceID: reveal) }
+        if let reveal, mode != .automatic || !RemoteSpaceWindows(windows: windows).revealWaitsForHost(reveal) { _ = windows.reveal(workspaceID: reveal) }
         // The New Tab page launch made for an empty tree gives way to classic's workspaces. A first
         // launch that landed on Home (FirstWorkspaceLaunch) made none: Home stays.
         if openedInFirstWindow, let firstWorkspace, let made = store.workspace(id: firstWorkspace), made.kind != "home",

@@ -49,7 +49,7 @@ extension WindowManager {
             // Nothing to show there yet: the window enters the profile with a new workspace on the space's computer
             // (no empty window, REWRITE.md round 1; a Remote Space whose host connects waits for it, `RemoteSpaceWindows`).
             // It is claimed in this turn, so the window waits there for it (#31502) and the switch shows it once mirrored. A host's Space selects nothing meanwhile, so the previous Space's workspace leaves the screen now (D3).
-            state.enterProfile(profile); if services.remoteSpaces.coordinator.resolution(for: profile).isHost { state.shownVia = "space-wait"; state.workspaceID = nil }
+            state.enterProfile(profile); if services.remoteSpaces.coordinator.keepsWindows(in: profile) { state.shownVia = "space-wait"; state.workspaceID = nil }
             recordSaver.stateDidChange(state)
             guard let daemon = services.remoteSpaces.coordinator.daemonOrWait(for: profile, windowID: state.id) else { return }
             services.remoteSpaces.coordinator.firstWorkspaces.start(space: profile, windowID: state.id, on: daemon, reason: "entered") { key in var spawn = WorkspaceSpawn(newTabPage: opensNewTabPage); spawn.key = key; return startWorkspace(spawn, on: daemon, into: state.id) }

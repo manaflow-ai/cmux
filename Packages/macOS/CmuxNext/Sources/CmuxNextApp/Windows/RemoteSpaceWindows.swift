@@ -28,6 +28,20 @@ struct RemoteSpaceWindows {
         first.start(space: space, windowID: windowState.id, on: daemon, reason: "host ready") { key in var spawn = WorkspaceSpawn(profile: space, newTabPage: false); spawn.key = key; return windows.startWorkspace(spawn, on: daemon, into: windowState.id) }
     }
 
+    /// Whether a launch leaves `workspaceID` unrevealed: the window `WindowManager.reveal(workspaceID:)` would show it in
+    /// keeps to its SSH host's Space (D3, ``RemoteSpaceCoordinator/keepsWindows(in:)``). It stays in its own Space's sidebar.
+    func revealWaitsForHost(_ workspaceID: String) -> Bool {
+        let target = windows.actingWindow(for: workspaceID).flatMap { windows.registry.value.window($0)?.isOpen == true ? windows.controller(for: $0)?.state : nil } ?? windows.active?.state
+        return target.map { landingWaitsForHost(in: $0) } ?? false
+    }
+
+    /// Whether the relaunch's landing leaves `state`'s window as restored: it keeps to its SSH host's Space (D3) and that
+    /// Space does not show `workspaceID` (nil: This Mac's Home or first workspace, which it never shows).
+    func landingWaitsForHost(in state: WindowState, showing workspaceID: String? = nil) -> Bool {
+        guard windows.services.remoteSpaces.coordinator.keepsWindows(in: state.profileID) else { return false }
+        return workspaceID.map { WindowProfiles.visible([$0], profile: state.profileID, machines: windows.services.machines).isEmpty } ?? true
+    }
+
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,
     /// after the person bound that space to a remote computer. One still on its way (Create pressed while its create ran: only its claim
     /// exists, made quiet at Create) closes once listed; the wait ends then, or at the next change of This Mac's list once its create failed.

@@ -83,9 +83,9 @@ extension WindowManager {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
             var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, registry: registry, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
-            // A window waiting for the workspace it just created in a new
-            // or empty room keeps that room (asked only when the room shows nothing).
-            if visible.isEmpty, !claims.pending.values.contains(window.id),
+            // A window waiting for the workspace it just created in a new or empty room keeps that room (asked only when the room
+            // shows nothing), and so does one in a Space on an SSH host: it always waits there (D3, at launch too; the host's first workspace comes).
+            if visible.isEmpty, !claims.pending.values.contains(window.id), !services.remoteSpaces.coordinator.keepsWindows(in: state.profileID),
                let fallback = WindowProfiles.fallback(for: state, members: members(), machines: machines) {
                 state.enterProfile(fallback)
                 visible = WindowProfiles.shown(members(), profile: fallback, machines: machines, registry: registry)
