@@ -133,9 +133,10 @@ extension PaneController {
         // Nothing opens in Home's dock: without a placement of the caller's, the tab moves beside it.
         let then = then ?? HomeDockOpens.placing(pane, services: services, focus: true, then: nil)
         let handle = pane.handle
-        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine in its folder, or the named one (cx-2s5t).
-        if fromSelectedTab, text == nil, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd) {
+        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine in its folder, or the named one (cx-2s5t);
+        // also a command typed into a new terminal with no folder of its own (a config command, the phone's Run): it runs there (D3).
+        if fromSelectedTab || (text != nil && cwd == nil), page == nil, program == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }

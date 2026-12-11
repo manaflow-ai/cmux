@@ -266,8 +266,8 @@ extension WorkspaceContentController: DividerWorkspace {
             guard PaneBrowserTabOpener(controller: pane).opensInSplit else { return RefusalStrings.dividerBrowser }
             // A tab the CLI, MCP or a script opens is an agent's, as TabLifecycle.newBrowser marks it (plans/cmux-next/browser.md).
             let agentDriven = [.cli, .mcp, .script].contains(origin)
-            pane.newBrowserTab(split: BrowserTabSplitRequest(direction: horizontal ? .right : .down, insertion: insertion,
-                                                             agentDriven: agentDriven) { _ in })
+            let split = BrowserTabSplitRequest(direction: horizontal ? .right : .down, insertion: insertion, agentDriven: agentDriven) { _ in }
+            if !pane.services.remoteTerminals.openBrowser(nil, engine: nil, besides: pane.selectedTab, in: pane, split: split) { pane.newBrowserTab(split: split) } // D3
         case .newTabPage: NewTabPage.split(pane, edge: horizontal ? .right : .bottom, insertion: insertion)
         case .agentChat: // the sizing shows with its pane, goes with a refusal (as a New Tab page split's)
             let sizing = layoutModel.showSplitSizing(insertion.sizing), model = layoutModel

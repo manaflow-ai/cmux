@@ -85,8 +85,9 @@ enum PaneHandlers {
         let splitDirection: SplitDirection = (direction == .down || direction == .up) ? .down : .right
         if !page, CloudChatFocus.openOnCloud(.terminal, pane: pane, invocation: invocation, namesPlace: insertion != nil,
                                              cwd: invocation["cwd"]?.stringValue, split: splitDirection, services: ctx.services) { return }
-        // From another machine's terminal in a mixed workspace: a terminal on that machine in its folder (remote-spaces-DESIGN.md D3).
-        if !page, insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: besides ?? controller?.selectedTab, in: pane, home: ctx.services.daemon(for: pane),
+        // From another machine's terminal in a mixed workspace: a terminal on that machine in its folder (remote-spaces-DESIGN.md D3); a
+        // divider's Insert New too, split beside the pane there (that computer's split does not wrap the divider's two panes).
+        if !page, ctx.services.remoteTerminals.openTerminal(besides: besides ?? controller?.selectedTab, in: pane, home: ctx.services.daemon(for: pane),
                                                                                cwd: invocation["cwd"]?.stringValue, edge: edge(direction)) { return }
         // The pane's own daemon: a CLI run can target a pane of a machine
         // other than the active window's.
