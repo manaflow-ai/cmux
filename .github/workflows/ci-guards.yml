@@ -2400,6 +2400,7 @@ jobs:
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
           python3 tests/test_ci_linux_controller_jobs_oidc.py
+          python3 tests/test_ci_netem_route_owned.py
           python3 tests/test_ci_no_bare_shallow_fetch.py
           python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
@@ -2411,6 +2412,7 @@ jobs:
           python3 tests/test_ci_pr_router_fix_title_edit.py
           python3 tests/test_ci_pr_swift_test_compile.py
           python3 tests/test_ci_push_runs_coalesce.py
+          python3 tests/test_ci_r2_artifact_download_outage.py
           python3 tests/test_ci_ref_writes_are_checked.py
           python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
           python3 tests/test_ci_runs_on_label_sets.py
@@ -2439,6 +2441,7 @@ jobs:
           python3 tests/test_github_refs_wasm_cache.py
           python3 tests/test_github_refs_wasm_sparse.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_new_red_only.py
           python3 tests/test_nightly_admission_stops_when_published.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
@@ -2455,6 +2458,7 @@ jobs:
           python3 tests/test_nightly_prebuild_sticky_builder.py
           python3 tests/test_nightly_publish_gates.py
           python3 tests/test_nightly_rc_dry_publishes_nothing.py
+          python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
           python3 tests/test_nightly_sparse_checkout_scripts.py
           python3 tests/test_nightly_steps_before_warm_checkout.py

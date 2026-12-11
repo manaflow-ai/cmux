@@ -216,10 +216,6 @@ path = "tests/test_ci_checkout_widens_sparse.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_sparse_checkout_cone_paths.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_classify_failures.py"
 lane = "linux-guard"
 
@@ -840,6 +836,10 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_needs_skip_propagation.py yourself after changing the workflow or script it reads."
 
 [[test]]
+path = "tests/test_ci_netem_route_owned.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
@@ -1258,6 +1258,10 @@ path = "tests/test_ci_r2_artifact.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_r2_artifact_download_outage.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_r2_cache_census.py"
 lane = "linux-guard"
 
@@ -1583,6 +1587,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_sparse_cargo_path_deps.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_sparse_checkout_cone_paths.py"
 lane = "linux-guard"
 
 [[test]]

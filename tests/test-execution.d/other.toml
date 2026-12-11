@@ -948,6 +948,10 @@ path = "tests/test_network_allowlist.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_new_red_only.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_new_tab_split_acceptance.py"
 lane = "linux-guard"
 
