@@ -2669,6 +2669,11 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // The daemon wire primitives have no local dependencies; Daemon re-exports them.
+        .target(
+            name: "CmuxNextDaemonWire",
+            swiftSettings: daemonSwiftSettings
+        ),
         .target(
             name: "CmuxNextDaemon",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -2676,6 +2681,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // and the launch rules (cmux-daemon-launch-core).
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
+                "CmuxNextDaemonWire",
                 "CmuxNextWakeups",
             ],
             swiftSettings: daemonSwiftSettings,
