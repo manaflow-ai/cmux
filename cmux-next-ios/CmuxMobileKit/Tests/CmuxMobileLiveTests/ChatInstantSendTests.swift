@@ -162,16 +162,7 @@ import Testing
         #expect(mac.prompts.first?.resend == false)
 
         // The Mac's record arrives: one turn, the Mac's, where the shown one was, in one change.
-        var changes: [[String]] = []
-        func watch() {
-            withObservationTracking { _ = store.turns } onChange: {
-                Task { @MainActor in
-                    changes.append(store.turns.map(\.id))
-                    watch()
-                }
-            }
-        }
-        watch()
+        let watcher = TurnWatcher(store)
         deliver(mac, source)
         await settle { store.turns.first?.id == "t1" }
         for _ in 0..<200 { await Task.yield() }
@@ -179,6 +170,7 @@ import Testing
         #expect(store.turns.map(\.prompt) == ["fix the build"])
         #expect(store.turns.first?.promptID == promptID)
         #expect(store.isReplayed("t1"), "the record replaces it in place: no second animation")
+        let changes = watcher.changes
         #expect(!changes.contains { $0.isEmpty }, "never a change with the message gone: \(changes)")
         #expect(!changes.contains { $0.count > 1 }, "never a change with it twice: \(changes)")
         #expect(source.shown.isEmpty)
@@ -295,5 +287,27 @@ import Testing
         #expect(mac.prompts.dropFirst().allSatisfy(\.resend))
         #expect(source.shown.isEmpty)
         #expect(store.returnedDraft == nil)
+    }
+}
+
+/// Every state of a store's turns after a change to them (their ids), for as long as it lives.
+@MainActor
+private final class TurnWatcher {
+    private let store: AgentChatStore
+    private(set) var changes: [[String]] = []
+
+    init(_ store: AgentChatStore) {
+        self.store = store
+        watch()
+    }
+
+    private func watch() {
+        withObservationTracking { _ = store.turns } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                self.changes.append(self.store.turns.map(\.id))
+                self.watch()
+            }
+        }
     }
 }

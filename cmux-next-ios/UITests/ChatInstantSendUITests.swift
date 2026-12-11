@@ -140,9 +140,14 @@ final class ChatInstantSendUITests: XCTestCase {
         pause(0.8)
     }
 
+    /// The chat's composer field. A chat with turns opens with the composer as one line
+    /// (`agentChat.composer.collapsed`): `focus` opens it.
     @MainActor private func composer(_ app: XCUIApplication) -> XCUIElement {
         let field = app.textViews["chat.composer.field"]
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "the chat's composer\n\(app.debugDescription)")
+        let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+        let deadline = Date().addingTimeInterval(30)
+        while Date() < deadline, !field.exists, !collapsed.exists { pause(0.25) }
+        XCTAssertTrue(field.exists || collapsed.exists, "the chat's composer\n\(app.debugDescription)")
         pause(1.0)
         return field
     }
