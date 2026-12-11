@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48802933637",
+  "recorded_at": "2026-12-11T14:57:48Z",
+  "reason": "cmux-tui 23f09e176f1f changes the image's cmux-tui (pinned aec04372a904)",
+  "dry_run": false,
+  "cmux_tui": "23f09e176f1f2a4aa0e1cfffa59515fead742ab7",
+  "fixes": [
+    {
+      "sha": "23f09e176f1f2a4aa0e1cfffa59515fead742ab7",
+      "mergedAt": "2026-12-11T13:37:48Z",
+      "subject": "test(acpmux): duress b kills the source once the move is Waiting, not 2 s after vm new (#80465)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T14:57:48Z",
+    "snapshot_id": "sh-7eeb42b3e6eb44ab9f697f62a30ff2e0",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48802933637): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "11fc76f62c2537b66aae00e517ecf56287e1e50d",
+    "image": "cloud-native-auto-23f09e17-48802933637-1",
+    "revision": "ci-48802933637-1",
+    "at": "2026-12-11T14:57:48Z"
+  },
+  "rolled_back": false
+}
