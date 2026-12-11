@@ -207,8 +207,6 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'admit'}),
     'nightly-next-release-follow.yml': ('nightly release follow-up uses the first-attempt nightly secret JIT label and the retry secret JIT label literally so a stuck first VM can be retried on the general secret VM',
      {'follow'}),
-    'cmux-tui-linux-bench.yml': ('the default-branch dispatch stub (cmux#80270): one echo that points at feat-cmux-next, with no checkout and no secret, on the hosted label',
-     {'redirect'}),
 }
 
 
