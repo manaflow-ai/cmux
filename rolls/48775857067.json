@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48775857067",
+  "recorded_at": "2026-12-11T12:09:47Z",
+  "reason": "cmux-tui 8fc1d5b041b3 changes the image's cmux-tui (pinned 5a42b3dc7291)",
+  "dry_run": false,
+  "cmux_tui": "8fc1d5b041b381abec68e24616356df0d0b63dec",
+  "fixes": [
+    {
+      "sha": "8fc1d5b041b381abec68e24616356df0d0b63dec",
+      "mergedAt": "2026-12-11T02:27:15-08:00",
+      "subject": "feat: add phone link doctor (#70797)"
+    },
+    {
+      "sha": "8412b51ec0f9dd31ec232921495a5a8de2363e28",
+      "mergedAt": "2026-12-11T09:55:24+00:00",
+      "subject": "acpmux socket probe: bound its connect (static checks base red: rs-network-no-timeout) (#80291)"
+    },
+    {
+      "sha": "96407f6ad9edefd3db48e6addc20b738d2a3c04e",
+      "mergedAt": "2026-12-11T01:51:32-08:00",
+      "subject": "acpmux: Antigravity chats left in auto resume in Full access (turbo) (#72016)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T12:09:47Z",
+    "snapshot_id": "sh-cc801ed3191f40bd983427c7514147f7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48775857067): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "191eb2158e6a63a9b2e11ba807ca229f77d529b9",
+    "image": "cloud-native-auto-8fc1d5b0-48775857067-1",
+    "revision": "ci-48775857067-1",
+    "at": "2026-12-11T12:09:47Z"
+  },
+  "rolled_back": false
+}
