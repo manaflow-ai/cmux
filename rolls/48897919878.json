@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48897919878",
+  "recorded_at": "2026-12-11T23:37:53Z",
+  "reason": "cmux-tui 7fb87d9e54ff changes the image's cmux-tui (pinned ffe30b8d9568)",
+  "dry_run": false,
+  "cmux_tui": "7fb87d9e54ffeaa429efb1cd0799305ef333a810",
+  "fixes": [
+    {
+      "sha": "540d90c703b554ed3a88c609b1744a2d232a8215",
+      "mergedAt": "2026-12-11T22:58:24Z",
+      "subject": "cmux-tui: dev builds compile proc macros and build scripts at opt-level 0 (#70150)"
+    },
+    {
+      "sha": "4bdaef0e78c4f18e337eea92626022b4a0bb0466",
+      "mergedAt": "2026-12-11T22:57:52Z",
+      "subject": "acpmux v2 9a: measure the startup listener at god size (#80679)"
+    },
+    {
+      "sha": "e9a296527c0c351c8962634ee0774e5b155df402",
+      "mergedAt": "2026-12-11T22:44:24Z",
+      "subject": "acpmux hub carrier: a relay with a fallback gets 2 s to take the socket (#80966)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T23:37:53Z",
+    "snapshot_id": "sh-8a6c44754db54862a01024cb1f2951ef",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48897919878): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "1f9f9d7d7f6f24062a3560707304236c290afd81",
+    "image": "cloud-native-auto-7fb87d9e-48897919878-1",
+    "revision": "ci-48897919878-1",
+    "at": "2026-12-11T23:37:53Z"
+  },
+  "rolled_back": false
+}
