@@ -674,16 +674,10 @@ jobs:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
-      - &drop-mirror-borrowing-git-store
-        name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
+      # Runs before the git store is dropped: safe_storage_keys.py fetches HEAD_SHA and PUBLISHED_SHA into
+      # $GITHUB_WORKSPACE/.git (run 48810249363 failed "not a git repository" with the drop first).
       - name: Refuse an update that could drop saved cookies or passwords
         id: saved-data
         if: ${{ !cancelled() && github.ref == 'refs/heads/nightly-next' && steps.decide.outputs.should_build == 'true' }}
@@ -693,6 +687,14 @@ jobs:
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
           FEEDS: ${{ steps.decide.outputs.feeds }}
         run: python3 scripts/cmux-next/safe_storage_keys.py nightly
+      - &drop-mirror-borrowing-git-store
+        name: Drop the mirror-borrowing git store
+        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        if: always() && steps.mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-25-promote-nightly-next.md
   promote-nightly-next:
