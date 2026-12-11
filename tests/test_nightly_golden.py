@@ -220,11 +220,9 @@ class MoveGoldenTest(unittest.TestCase):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
                 mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
-                                  side_effect=lambda cmd, **kw: subprocess.CompletedProcess(
-                                      cmd, 0, "true\n" if "--is-shallow-repository" in cmd else "", "")) as run:
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
-        probe, fetch, push = [c.args[0] for c in run.call_args_list]
-        self.assertEqual(probe, ["git", "rev-parse", "--is-shallow-repository"])
+        fetch, push = [c.args[0] for c in run.call_args_list]
         # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
         self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
         cmd, kw = push, run.call_args.kwargs
@@ -251,8 +249,7 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 128, "", "fatal: 503")) as run:
             self.assertFalse(golden.push_ref("o/r", self.B, self.A))
-            # a failed fetch never pushes the whole tree
-            self.assertFalse(any(c.args[0][1] == "push" for c in run.call_args_list))
+            self.assertEqual(run.call_count, 1)  # a failed fetch never pushes the whole tree
         with mock.patch.object(golden.subprocess, "run") as run:
             self.assertFalse(golden.push_ref("o/r", self.B, ""))
             run.assert_not_called()
