@@ -456,6 +456,13 @@ def classify_range(repo, base, head):
         return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
                               errors="replace").stdout
     files = parse_name_status(git("diff", "--name-status", "--no-renames", base, head))
+    # Path rules already decide iOS, test and resource Swift files; a deletion alone
+    # needs no diff either. Avoid hydrating their blobs in partial clones unless a
+    # Swift body or the FFI manifest checksum line actually needs inspection.
+    if not any(path.endswith(".swift") and status != "D" and (
+        (status == "M" and path == FFI_MANIFEST) or not any(rule[0].search(path) for rule in PATH_RULES)
+    ) for status, path in files):
+        return classify(files, {})
     swift = [p for s, p in files if p.endswith(".swift") and s != "D"]
     diffs = parse_diff(git("diff", "-U0", "--no-renames", base, head, "--", *swift), numbered=True) if swift else {}
     changed = {p for s, p in files if s == "M" and p in diffs}

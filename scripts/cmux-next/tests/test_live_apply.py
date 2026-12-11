@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -274,6 +275,32 @@ class ScopeTests(unittest.TestCase):
             git("add", "-A")
             git("commit", "-qm", "change")
             return live_apply.classify_range(repo, "HEAD~1", "HEAD")
+
+    def test_path_only_ranges_do_not_hydrate_swift_blobs(self):
+        cases = [
+            ("cmuxTests/ViewTests.swift", "struct T {}\n", "struct T { var x = 1 }\n", "no-app"),
+            ("cmux-next-ios/App/Root.swift", "struct V {}\n", "struct V { var x = 1 }\n", "ios-only"),
+            ("Packages/Shared/CmuxKit/Package.swift", "// old\n", "// new\n", "rebuild"),
+            (VIEW, "struct V {}\n", None, "swift-live"),
+        ]
+        for path, before, after, expected in cases:
+            with self.subTest(path=path):
+                with mock.patch.object(live_apply.subprocess, "run", wraps=subprocess.run) as run:
+                    result = self.range_verdict([(path, before, after)])
+                self.assertEqual(result["verdict"], expected)
+                diff_calls = [call.args[0] for call in run.call_args_list if "diff" in call.args[0]]
+                self.assertEqual(len(diff_calls), 1)
+                self.assertIn("--name-status", diff_calls[0])
+                self.assertFalse(any("cat-file" in call.args[0] or "grep" in call.args[0]
+                                     for call in run.call_args_list))
+
+    def test_path_only_shortcut_keeps_ffi_checksum_inspection(self):
+        manifest = live_apply.FFI_MANIFEST
+        old = "// app-ffi-pin-checksum: " + "a" * 64 + "\n"
+        new = "// app-ffi-pin-checksum: " + "b" * 64 + "\n"
+        self.assertEqual(self.range_verdict([(manifest, old, new)])["verdict"], "no-app")
+        self.assertEqual(self.range_verdict([(manifest, old, new + "// ordinary edit\n")])["verdict"],
+                         "rebuild")
 
     def test_a_type_declared_in_a_function_body_is_the_functions_code(self):
         before = "struct V {\n    func load() {\n        let x = 1\n    }\n}\n"
