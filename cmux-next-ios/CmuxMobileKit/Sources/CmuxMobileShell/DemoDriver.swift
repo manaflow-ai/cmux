@@ -532,6 +532,19 @@ struct DemoDriver {
             model.hideKeyboard()
             await pause(1.5)
         }
+        // Dismissed as the show begins (a tap on the field, then at once away): scheduled from the
+        // show's own will-change, so a busy main thread after it cannot push the dismiss past the
+        // window in which iOS 27.2 reverses the show outside any animation.
+        for delay in [0.0, 0.02, 0.05] {
+            await settle(shown: false)
+            wills.after(next: delay) {
+                KeyboardPinTrace.note("dismiss")
+                model.hideKeyboard()
+            }
+            toggle("show")
+            await pause(1.5)
+            wills.cancel()
+        }
         await settle(shown: false)
         // Three presses in a row.
         for _ in 0..<2 {
@@ -1505,15 +1518,33 @@ struct DemoDriver {
 }
 
 /// Counts the keyboard's will-change notifications (the toggle demo times its second press from one).
+@MainActor
 private final class KeyboardWillCounter: NSObject {
     private(set) var count = 0
+    private var pending: (delay: Double, action: @MainActor @Sendable () -> Void)?
 
     override init() {
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(will), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
-    @objc private func will() { count += 1 }
+    /// Runs `action` once, `delay` seconds after the next will-change is posted.
+    func after(next delay: Double, _ action: @escaping @MainActor @Sendable () -> Void) {
+        pending = (delay, action)
+    }
+
+    func cancel() { pending = nil }
+
+    @objc private func will() {
+        count += 1
+        guard let next = pending else { return }
+        pending = nil
+        let action = next.action
+        DispatchQueue.main.asyncAfter(deadline: .now() + next.delay) {
+            // main-proof: the main queue runs it
+            MainActor.assumeIsolated { action() }
+        }
+    }
 
     func stop() { NotificationCenter.default.removeObserver(self) }
 }
