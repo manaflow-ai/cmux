@@ -685,6 +685,17 @@ struct Display {
     primary: bool,
     #[serde(default, rename = "type")]
     kind: serde_json::Value,
+    #[serde(default)]
+    unique_id: Option<String>,
+}
+
+/// The display a person sees: its size in points, as turned, and its id for `devicectl`'s screenshot (which
+/// otherwise captures the primary display: on a foldable that is the outer one, dark while the phone is open).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LitDisplay {
+    pub width: f64,
+    pub height: f64,
+    pub id: Option<String>,
 }
 
 fn one_f64() -> f64 {
@@ -694,6 +705,11 @@ fn one_f64() -> f64 {
 /// The screen in points, current orientation, from `devicectl device info displays --json-output`: the lit
 /// integrated display (a foldable has two and lights one), else the primary one.
 pub fn display_points(output: &str) -> Option<(f64, f64)> {
+    lit_display(output).map(|d| (d.width, d.height))
+}
+
+/// The lit integrated display of `devicectl device info displays` output, else the primary one.
+pub fn lit_display(output: &str) -> Option<LitDisplay> {
     let file: DisplaysFile = serde_json::from_str(output).ok()?;
     let integrated = |d: &&Display| d.kind.get("integrated").is_some();
     let displays = &file.result.displays;
@@ -705,7 +721,8 @@ pub fn display_points(output: &str) -> Option<(f64, f64)> {
     let scale = if display.point_scale > 0.0 { display.point_scale } else { 1.0 };
     let (width, height) = (display.bounds.1.0 / scale, display.bounds.1.1 / scale);
     let turned = matches!(display.current_orientation.as_str(), "rot90" | "rot270");
-    Some(if turned { (height, width) } else { (width, height) })
+    let (width, height) = if turned { (height, width) } else { (width, height) };
+    Some(LitDisplay { width, height, id: display.unique_id.clone() })
 }
 
 #[cfg(test)]

@@ -304,8 +304,11 @@ fn display_points_pick_the_lit_integrated_display_and_its_orientation() {
     // A foldable: the outer display is primary and dark, the inner one is lit and turned.
     let foldable = r#"{"result":{"displays":[
         {"backlightState":"off","bounds":[[0,0],[1080,2424]],"currentOrientation":"rot0","pointScale":3,"primary":true,"type":{"integrated":{}}},
-        {"backlightState":"activeOn","bounds":[[0,0],[2007,2853]],"currentOrientation":"rot90","pointScale":3,"primary":false,"type":{"integrated":{}}},
+        {"backlightState":"activeOn","bounds":[[0,0],[2007,2853]],"currentOrientation":"rot90","pointScale":3,"primary":false,"type":{"integrated":{}},"uniqueId":"123-456-789"},
         {"backlightState":"off","bounds":[[0,0],[2881,4096]],"currentOrientation":"rot0","pointScale":1,"primary":false,"type":{"wireless":{}}}]}}"#;
     assert_eq!(display_points(foldable), Some((951.0, 669.0)));
+    // The screenshot names the lit display: devicectl's default (the primary) is the dark outer one.
+    assert_eq!(lit_display(foldable).and_then(|d| d.id), Some("123-456-789".to_string()));
+    assert_eq!(lit_display(phone).and_then(|d| d.id), None);
     assert_eq!(display_points("not json"), None);
 }

@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import Foundation
+public import Foundation
 import os
 
 private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone.bluetooth")
@@ -60,22 +60,29 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
                 logger.info("capture device gave no frame, using devicectl: \(String(describing: error), privacy: .public)")
             }
         }
-        let result = try await runner.run(["devicectl", "device", "capture", "screenshot", "--device", udid,
-                                           "--destination", file.path, "--quiet"], stdin: nil, deadline: .seconds(60))
+        // A foldable's primary display is the outer one, dark while it is open: name the lit one.
+        let display = try await litDisplay(udid).display
+        let named = display.map { ["--display-unique-id", $0] } ?? []
+        let result = try await runner.run(["devicectl", "device", "capture", "screenshot", "--device", udid] + named
+                                          + ["--destination", file.path, "--quiet"], stdin: nil, deadline: .seconds(60))
         guard result.status == 0 else {
             throw PhoneError.commandFailed(command: "devicectl screenshot", status: result.status, stderr: result.stderr)
         }
     }
 
     public func screenPoints(_ udid: String) async throws -> PhonePoint {
+        let size = try await litDisplay(udid)
+        return PhonePoint(x: size.width, y: size.height)
+    }
+
+    private func litDisplay(_ udid: String) async throws -> ScreenSize {
         let result = try await runner.run(["devicectl", "device", "info", "displays", "--device", udid, "--json-output", "-",
                                            "--quiet"], stdin: nil, deadline: .seconds(20))
         guard result.status == 0 else {
             throw PhoneError.commandFailed(command: "devicectl displays", status: result.status, stderr: result.stderr)
         }
-        let size = try PhoneRules.reply(ScreenSize.self, "bluetooth_display_points", ["output": PhoneRules.text(result.stdout)],
-                                        what: "the iPhone's screen size")
-        return PhonePoint(x: size.width, y: size.height)
+        return try PhoneRules.reply(ScreenSize.self, "bluetooth_display_points", ["output": PhoneRules.text(result.stdout)],
+                                    what: "the iPhone's screen size")
     }
 
     public func send(_ input: PhoneInput, to udid: String) async throws {
@@ -155,6 +162,8 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     private struct ScreenSize: Decodable {
         let width: Double
         let height: Double
+        /// The lit display's id, when devicectl names one.
+        let display: String?
     }
 
     private struct Plan: Decodable {

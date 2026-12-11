@@ -348,12 +348,12 @@ fn answer(request: Request) -> Value {
                 }
             }
         }
-        Request::BluetoothDisplayPoints { output } => {
-            match bluetooth_hid::display_points(&output) {
-                Some((width, height)) => json!({ "width": width, "height": height }),
-                None => unreadable("devicectl's display list"),
+        Request::BluetoothDisplayPoints { output } => match bluetooth_hid::lit_display(&output) {
+            Some(display) => {
+                json!({ "width": display.width, "height": display.height, "display": display.id })
             }
-        }
+            None => unreadable("devicectl's display list"),
+        },
         Request::BluetoothHidFit { x, y } => json!({
             "pointer": bluetooth_hid::PointerMode {
                 x: bluetooth_hid::fit_axis(&x),
