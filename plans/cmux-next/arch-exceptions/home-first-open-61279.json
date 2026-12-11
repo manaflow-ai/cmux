@@ -1,0 +1,11 @@
+{
+  "date": "2026-11-29",
+  "row": "app_lines",
+  "allow": 3,
+  "why": "cmux#61279 (Home first open: snapshot.get and actions wait out Home's first dock move, so no caller is handed the pane it retires). The logic is in CmuxNextHomeEngine: HomeDockSettle (owned by WindowHomes.settle) and HomeDockMoveEnd. The App keeps call sites only, +3 net: Handlers/HomeDockOpens.swift +3 (`import CmuxNextHomeEngine`; `let moveEnd = HomeDockMoveEnd.awaited(in: services.registry)`; `moveEnd?.finish()` on the no-controller path, the one exit with no closure to carry it); Control/ControlSnapshotPublisher.swift +1 net, the isSettling publish (`topology.isSettling = ...`: CmuxNextControl cannot see CmuxNextHomeEngine, so ControlTopology cannot read the settle itself without a new package dependency); Home/HomeService+Workspace.swift -1 net (the settle's begin and end, which its ensure owns); AppDelegate.swift 0 (the launch arm).",
+  "author": "in-tree pages agent (claude opus)",
+  "owner": "in-tree pages agent (claude opus); the lines go when HomeService and the snapshot publisher leave CmuxNextApp",
+  "receipt": "Review (claude opus subagent reviewer, not the author): SHIP at 16c7ff99a3d6e461a518ebbe9b7e352765195074",
+  "expiry": "2026-12-29",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

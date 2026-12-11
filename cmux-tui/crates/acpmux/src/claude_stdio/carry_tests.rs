@@ -1,5 +1,5 @@
 //! A turn ends when Claude Code ends it (`carry.rs`; Leo, 2026-10-29: "you clearly just ended
-//! some fucking turns, and it still fucking shows this."). A steer Claude Code reads after its
+//! some turns, and it still shows this."). A steer Claude Code reads after its
 //! turn ended runs in the next turn, whose prompt (`_meta.carried`) the hub sends then; one it
 //! reads during its turn stays in that turn.
 
@@ -44,7 +44,7 @@ fn answer(msgs: &[Message], want: i64) -> Option<Value> {
 async fn lines(t: &Translator, m: &Message) -> Vec<Value> {
     match t.outbound(m).await {
         Outbound::Lines(lines) => lines,
-        Outbound::Reply(r) => panic!("answered at once: {r:?}"),
+        Outbound::Reply(r) | Outbound::LinesThenReply(_, r) => panic!("answered at once: {r:?}"),
     }
 }
 

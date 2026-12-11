@@ -33,6 +33,8 @@
   const maxSnippetNodes = 512;
   const maxSelectionRecoveryAttempts = 8;
   const maxAnnotationReferences = 8;
+  // The elements one region selects at most (a box over a whole page holds a few big containers).
+  const maxRegionElements = 24;
   const mutationEmissionInterval = 100;
   const redactedValue = "<redacted>";
   const sensitiveNamePattern = /(?:^|[-_:])(api[-_]?key|auth|authorization|credential|csrf|password|passwd|secret|session|token)(?:$|[-_:])/i;
@@ -67,12 +69,8 @@
   const selectedReferences = [];
   // Each selection gets a stable palette color by position, shared between
   // its page outline and its composer pill so users can match them.
-  const selectionPalette = [
-    "#0A84FF", "#AF52DE", "#FF9F0A", "#30D158",
-    "#FF375F", "#64D2FF", "#FFD60A", "#5E5CE6",
-    "#66D4CF", "#FF7F50", "#DA8FFF", "#B0D63F",
-    "#FF5AC8", "#A2845E",
-  ];
+  // Annotate Page is one blue (Lucas, 2026-12-04: "use blue colour pen"): hover, picks, regions and ink.
+  const selectionPalette = ["#0A84FF"];
   const selectionColor = (index) => selectionPalette[((index % selectionPalette.length) + selectionPalette.length) % selectionPalette.length];
   // Colors stick to a selection for its lifetime (assigned at pick time);
   // removals must not recolor the surviving pills/outlines.
@@ -107,11 +105,93 @@
   let suppressClicksUntil = 0;
   // Exclusive interaction modes: "select" picks elements, "draw" captures
   // freehand regions. Never both at once.
+  // The dock's mode: `select` (click an element; drag a region), `region` (drag a box), `draw`
+  // (a freehand stroke) or `erase` (click a pick to take it away). It stays until the next choice.
   let interactionMode = "select";
+  const interactionModes = ["select", "region", "draw", "erase"];
+  // The right-click menu's element, while the menu is open.
+  let menuTarget = null;
+  // A short word on the hover badge ("Copied") until `badgeFlashUntil`.
+  let badgeFlash = null;
+  let badgeFlashUntil = 0;
+
+  // Comments (cmux-next; David Beyer 2026-11-20: "I like the way Codex does it ... if I wanna do a
+  // lot of them, this would be visually messy"). A click opens one small comment bubble under the
+  // element, with no buttons: Return adds the pick with its comment, Shift-Return is a new line,
+  // Escape drops it. An added pick keeps a numbered pin; clicking it again edits its comment, and
+  // Delete on an emptied comment removes it. Only added picks are in snapshots, so the chat gets
+  // one card per pick, once, with its comment.
+  const maxCommentCharacters = 2000;
+  // The bubble's words, in the app's language (`configure`); English until then.
+  let strings = {
+    placeholder: "Add a comment", add: "Return to add", save: "Return to save",
+    send: "Command-Return to send to agent", sending: "Sending…", sent: "Sent", answered: "Agent replied",
+    failed: "Not answered", resolve: "Resolve", addButton: "Add", delete: "Delete", cancel: "Cancel",
+    saveButton: "Save", select: "Select", region: "Region", draw: "Draw", erase: "Erase", done: "Done",
+    comment: "Comment", copy: "Copy", copyHTML: "Copy HTML", copySelector: "Copy Selector",
+    selectParent: "Select Parent", copied: "Copied", sendButton: "Send", sendTo: "Send to", move: "Move",
+  };
+  // The number each pick's marker shows, by its selector: its number in the agent chat's annotations
+  // (`setPinNumbers`), so a marker and the chat's chip agree. A pick the chat has not echoed yet
+  // shows its place among the page's picks.
+  let pinNumbers = new Map();
+  // Comment threads (diff-comments-threads-v1): when the workspace's agent chat keeps them, Command-Return
+  // in a bubble adds the pick and asks the app to send it to the agent at once
+  // (`send_requested`), and the pick's thread card next to its pin shows "Sent", then the agent's
+  // reply, with Resolve (`thread_resolve`). Both are posted only for a real key or click. Off, the
+  // pick goes to the chat composer as a chip, as before.
+  let sendAvailable = false;
+  // Send (Lucas, 2026-12-06: "we'll have a send button, which is Cmd Enter as a shortcut to send, and
+  // we'll also have a caret which allows us to decide where to send it to"): picks wait on the page
+  // until Send, then all go to one target. The app gives the targets (`setSendTargets`): the chat its
+  // routing picks (`sendDefault`), each visible chat and terminal of the workspace, and Chief.
+  // `sendTarget` is the one picked from the caret's menu, until design mode ends.
+  let sendTargets = [];
+  let sendDefault = null;
+  let sendTarget = null;
+  // The target menu's highlighted row (keyboard or pointer), -1 for none.
+  let targetActive = -1;
+  // A target list that came while the menu was open: applied when it closes, so no row moves under the
+  // pointer (Lucas, 2026-12-06: "sometimes there's also a jitter when opening it").
+  let pendingTargets = null;
+  // The dock's count in words (`configure`): `{sample: "{n} annotation(s)"}` per plural sample, read by
+  // the language's plural rule; English until then.
+  let countForms = null;
+  let countLocale = null;
+  const countLabel = (count) => {
+    if (countForms) {
+      try {
+        const rules = new Intl.PluralRules(countLocale || undefined);
+        const kind = rules.select(count);
+        const sample = Object.keys(countForms).find((key) => rules.select(Number(key)) === kind);
+        if (sample) return countForms[sample].replace("{n}", String(count));
+      } catch (_) {}
+    }
+    return `${count} ${count === 1 ? "annotation" : "annotations"}`;
+  };
+  // Asks the app for the targets at most once a second (the pointer coming to the dock asks too).
+  let targetsAskedAt = 0;
+  const askTargets = () => {
+    const now = Date.now();
+    if (now - targetsAskedAt < 1000) return;
+    targetsAskedAt = now;
+    try { handler?.postMessage({ type: "send_targets_requested" }); } catch (_) {}
+  };
+  // The dock where it was dragged (`{x, y}`, its top-left corner in the viewport), null for its home.
+  let dockPosition = null;
+  const maxReplyCharacters = 8000;
+  // The pick whose bubble is open: `{ reference, isNew }`, or null.
+  let draft = null;
   // The native composer card's viewport rect. The webview's tracking area
   // still receives mouse moves over the card (tracking ignores z-order), so
   // the runtime must treat that region as hover-dead itself.
   let composerFrame = null;
+  // What the page world read about an element (React's fiber is invisible from this world): asked
+  // per element through `cmux-annotate-probe` (BrowserDesignModeScript.pageProbe), kept per element.
+  const pageContext = new WeakMap();
+  // The elements ↑ walked up from, the first one the pointer's own: the hover stays on the walked-up
+  // element while the pointer stays inside that first one.
+  let hoverTrail = [];
 
   const number = (value) => {
     const parsed = Number.parseFloat(String(value || "0"));
@@ -566,12 +646,46 @@
     return null;
   };
 
+  // The page's own words, bounded: `{components, file, line}` from the probe.
+  const boundedPageContext = (value) => {
+    if (!value || typeof value !== "object") return null;
+    const components = (Array.isArray(value.components) ? value.components : [])
+      .filter((name) => typeof name === "string" && name.length > 0)
+      .slice(0, 4)
+      .map((name) => bounded(name, 160));
+    const line = Number(value.line);
+    const sourceLocation = typeof value.file === "string" && value.file && Number.isInteger(line) && line > 0
+      ? { file: bounded(value.file, 512), line, column: null }
+      : null;
+    return components.length || sourceLocation ? { components, sourceLocation } : null;
+  };
+
+  // Asks the page world's probe about `element`: it answers synchronously in the element's
+  // `data-cmux-annotate` attribute, which this world reads and takes away. Nil without a probe
+  // (not a React page, or a page that answers nothing).
+  const pageContextFor = (element) => {
+    if (!element || element.nodeType !== 1) return null;
+    if (pageContext.has(element)) return pageContext.get(element);
+    let value = null;
+    try {
+      element.removeAttribute("data-cmux-annotate");
+      element.dispatchEvent(new CustomEvent("cmux-annotate-probe"));
+      const raw = element.getAttribute("data-cmux-annotate");
+      element.removeAttribute("data-cmux-annotate");
+      value = boundedPageContext(raw ? JSON.parse(raw) : null);
+    } catch (_) {}
+    pageContext.set(element, value);
+    return value;
+  };
+
   const baselineFor = (element) => {
     const selectors = selectorsFor(element);
     if (!selectors.length) return null;
     const react = reactContextFor(element);
     const explicit = explicitMetadataFor(element);
-    const components = react?.components || [];
+    // What the page world read, where React's fiber is (this world cannot see it).
+    const grab = pageContextFor(element);
+    const components = react?.components?.length ? react.components : [...(grab?.components || [])];
     if (explicit?.component && !components.includes(explicit.component)) components.unshift(explicit.component);
     return {
       selector: selectors[0],
@@ -584,7 +698,7 @@
       computed_styles: computedStylesFor(element),
       react_components: components,
       react_prop_keys: react?.propKeys || [],
-      source_location: explicit?.sourceLocation || react?.sourceLocation || null,
+      source_location: explicit?.sourceLocation || grab?.sourceLocation || react?.sourceLocation || null,
     };
   };
 
@@ -675,18 +789,56 @@
     };
   };
 
+  // The inner scroll containers that hold a viewport point, innermost first. A page that scrolls in an
+  // element (an app shell's main pane) leaves the window's scroll at 0, so a region also follows these.
+  const scrollersAt = (x, y) => {
+    const scrollers = [];
+    let node = elementUnderPoint(x, y);
+    while (node && node.nodeType === 1) {
+      if (node !== document.scrollingElement && node !== document.documentElement) {
+        const style = getComputedStyle(node);
+        const scrolls = (overflow, size, client) => /(auto|scroll|overlay)/.test(overflow) && size > client;
+        if (scrolls(style.overflowY, node.scrollHeight, node.clientHeight)
+            || scrolls(style.overflowX, node.scrollWidth, node.clientWidth)) scrollers.push(node);
+      }
+      node = node.parentElement || node.getRootNode?.().host || null;
+    }
+    return scrollers;
+  };
+
+  // The page offset of a region: the window's scroll plus each inner scroller's that holds it. Page
+  // points minus this offset are viewport points.
+  const regionScroll = (region) => {
+    let x = globalThis.scrollX || 0;
+    let y = globalThis.scrollY || 0;
+    for (const scroller of region?.scrollers || []) {
+      if (!scroller.isConnected) continue;
+      x += scroller.scrollLeft || 0;
+      y += scroller.scrollTop || 0;
+    }
+    return { x, y };
+  };
+
+  // A region's top-left corner in viewport coordinates.
+  const regionOrigin = (region) => {
+    const scroll = regionScroll(region);
+    return { x: region.pageX - scroll.x, y: region.pageY - scroll.y };
+  };
+
   // Annotation snapshots translate page-anchored regions to current viewport
   // coordinates while keeping a stable identity across scrolling.
   const regionSnapshotFor = (region) => {
-    const x = region.pageX - (globalThis.scrollX || 0);
-    const y = region.pageY - (globalThis.scrollY || 0);
+    const { x, y } = regionOrigin(region);
+    const held = (region.elements || []).filter((element) => element.isConnected);
+    const heldSelectors = held.map((element) => selectorsFor(element)[0]).filter(Boolean);
     return {
       selector: `@annotation(${region.id})`,
-      selectors: [],
+      // The region's own key first, then each element it selects.
+      selectors: heldSelectors.length ? [`@annotation(${region.id})`, ...heldSelectors] : [],
       xpath: "",
       tag_name: "region",
-      dom_snippet: "",
-      text_content: "",
+      dom_snippet: bounded(held.map((element) => boundedSnippet(element)).join("\n"), maxSnippetCharacters),
+      text_content: bounded(held.map((element) => boundedTextValue(element)).filter(Boolean).join("\n"), maxTextCharacters),
       text_editable: false,
       bounds: { x, y, width: region.width, height: region.height },
       viewport: {
@@ -699,17 +851,41 @@
     };
   };
 
+  // A pick is in snapshots once added (Return in its bubble), numbered as its pin is.
+  const addedReferences = () => selectedReferences.filter((reference) => reference.added !== false);
+  // A region (Region's box, Draw's stroke) is in snapshots once added, as a pick is: its bubble
+  // opens when its capture completes (Lucas, 2026-12-04: "doesn't show anywhere to comment").
+  const addedRegions = () => regionReferences.filter((region) => region.added !== false);
+  const isRegion = (reference) => regionReferences.includes(reference);
+
+  // The number a pick's pin shows: its place among added picks, or the next one for a new pick
+  // whose bubble is still open.
+  const pickNumber = (reference) => {
+    const picks = addedReferences().length;
+    if (isRegion(reference)) {
+      const index = addedRegions().indexOf(reference);
+      return picks + (index >= 0 ? index + 1 : addedRegions().length + 1);
+    }
+    const index = addedReferences().indexOf(reference);
+    return index >= 0 ? index + 1 : picks + addedRegions().length + 1;
+  };
+
   const selectionSnapshots = () => {
-    const elementItems = selectedReferences
-      .map((reference) => {
+    const elementItems = addedReferences()
+      .map((reference, index) => {
         const item = selectionSnapshotFor(reference);
-        if (item) item.color = selectionColor(reference.colorIndex || 0);
+        if (!item) return null;
+        item.color = selectionColor(reference.colorIndex || 0);
+        item.number = index + 1;
+        item.comment = reference.comment || "";
         return item;
       })
       .filter(Boolean);
-    const regionItems = regionReferences.map((region) => {
+    const regionItems = addedRegions().map((region, index) => {
       const item = regionSnapshotFor(region);
       item.color = selectionColor(region.colorIndex || 0);
+      item.number = elementItems.length + index + 1;
+      item.comment = region.comment || "";
       return item;
     });
     return elementItems.concat(regionItems);
@@ -758,6 +934,8 @@
 
   const emit = () => {
     const value = snapshot();
+    // The dock's count moves with every snapshot the chat gets.
+    refreshDock();
     lastMutationEmissionSignature = presentationSignature(value);
     return postSnapshot(value);
   };
@@ -1095,10 +1273,221 @@
       pointerEvents: "none",
     });
     const strokePath = annotationPolyline();
-    strokePath.setAttribute("stroke", "rgb(229, 83, 75)");
+    strokePath.setAttribute("stroke", "rgb(10, 132, 255)");
     strokeSvg.append(strokePath);
 
+    // The pins and the comment bubble: styled in the closed root, so the page's CSS never reaches them.
+    const style = document.createElement("style");
+    style.textContent = bubbleStyles;
+    const pinLayer = document.createElement("div");
+    Object.assign(pinLayer.style, { position: "fixed", inset: "0", pointerEvents: "none" });
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.setAttribute("data-cmux-bubble", "");
+    bubble.setAttribute("role", "dialog");
+    const bubbleHead = document.createElement("div");
+    bubbleHead.className = "head";
+    const bubbleNumber = document.createElement("span");
+    bubbleNumber.className = "num";
+    const bubbleWhat = document.createElement("span");
+    bubbleWhat.className = "what";
+    bubbleHead.append(bubbleNumber, bubbleWhat);
+    const field = document.createElement("textarea");
+    field.rows = 1;
+    field.spellcheck = true;
+    field.setAttribute("aria-label", strings.placeholder);
+    const bubbleHint = document.createElement("div");
+    bubbleHint.className = "hint";
+    bubbleHint.setAttribute("aria-hidden", "true");
+    // The agent chat's comment editor (webviews annotations/AnnotationOverlay.tsx): a new pick's 44 px
+    // pill with its round Add button; an added pick's editor with Delete, Cancel and Save under it.
+    const bubbleButton = (className, icon, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = className;
+      if (icon) button.innerHTML = icon;
+      // The field keeps focus; the press acts on release, as the chat's buttons do.
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (draft) act();
+      });
+      return button;
+    };
+    const icon = (paths) => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">${paths
+      .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.875" stroke-linecap="round" stroke-linejoin="round"></path>`)
+      .join("")}</svg>`;
+    const shared = (paths) => `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false">${paths
+      .map((d) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path>`)
+      .join("")}</svg>`;
+    const bubbleSubmit = bubbleButton("submit", icon(["M5.25 12.169L9.638 16.557L18.75 7.444"]), () => finishDraft(true));
+    const bubbleFooter = document.createElement("div");
+    bubbleFooter.className = "footer";
+    const bubbleDelete = bubbleButton("delete", icon([
+      "M4 7L20 7M9.5 7L9.5 5C9.5 4.172 10.172 3.5 11 3.5L13 3.5C13.828 3.5 14.5 4.172 14.5 5L14.5 7",
+      "M6 7L6.85 19.1C6.903 19.889 7.559 20.502 8.35 20.5L15.65 20.5C16.441 20.502 17.097 19.889 17.15 19.1L18 7",
+      "M10 10.5L10 16.5M14 10.5L14 16.5",
+    ]), () => removeDraftPick());
+    const bubbleSpacer = document.createElement("span");
+    bubbleSpacer.className = "spacer";
+    const bubbleCancel = bubbleButton("cancel", "", () => finishDraft(false));
+    const bubbleSave = bubbleButton("save", "", () => finishDraft(true));
+    bubbleFooter.append(bubbleDelete, bubbleSpacer, bubbleCancel, bubbleSave);
+    bubble.append(bubbleHead, field, bubbleHint, bubbleSubmit, bubbleFooter);
+    const threadLayer = document.createElement("div");
+    Object.assign(threadLayer.style, { position: "fixed", inset: "0", pointerEvents: "none" });
+
+    // The dock (Lucas, 2026-12-04, the lab's "icon dock"): the four modes, the count of picks, Done.
+    const dockIcons = {
+      select: icon(["M6.5 4.5L18 11.2L12.6 12.6L10.2 18L6.5 4.5Z"]),
+      region: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><rect x="4.5" y="5.5" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.875" stroke-dasharray="3 2.6"></rect></svg>`,
+      draw: icon(["M4.5 17.5C7 13.5 9 17 11 14S12.5 7 15 6S19 7.5 18.5 10"]),
+      erase: icon(["M9 19.5H19.5", "M4.9 14.6L12.6 6.9C13.4 6.1 14.6 6.1 15.4 6.9L17.6 9.1C18.4 9.9 18.4 11.1 17.6 11.9L10.9 18.6H8.4L4.9 15.1C4.7 14.9 4.7 14.7 4.9 14.6Z"]),
+      done: icon(["M7 7L17 17", "M17 7L7 17"]),
+      grip: `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><g fill="currentColor"><circle cx="9" cy="6" r="1.6"></circle><circle cx="15" cy="6" r="1.6"></circle><circle cx="9" cy="12" r="1.6"></circle><circle cx="15" cy="12" r="1.6"></circle><circle cx="9" cy="18" r="1.6"></circle><circle cx="15" cy="18" r="1.6"></circle></g></svg>`,
+      caretUp: icon(["M8 14L12 10L16 14"]),
+      caretDown: icon(["M8 10L12 14L16 10"]),
+      check: icon(["M5.5 12.5L10 17L18.5 7.5"]),
+      // The menu rows' icons: the shared set's line icons (webviews cmuxIcons.json agent.chat,
+      // tab.terminal, agent.chief), as the markdown viewer's send menu draws them.
+      chat: shared(["M8 16.5L6.5 16.5C4.843 16.5 3.5 15.157 3.5 13.5L3.5 7.5C3.5 5.843 4.843 4.5 6.5 4.5L17.5 4.5C19.157 4.5 20.5 5.843 20.5 7.5L20.5 13.5C20.5 15.157 19.157 16.5 17.5 16.5L12 16.5L8 19.5Z", "M9.5 9L9.5 10.5M14.5 9L14.5 10.5"]),
+      terminal: shared(["M4.5 6L10.5 12L4.5 18M13 18L19.5 18"]),
+      chief: shared(["M4.5 16.5L3.5 6.5L8 10.5L12 4.5L16 10.5L20.5 6.5L19.5 16.5Z", "M5 19.5L19 19.5"]),
+    };
+    const dock = document.createElement("div");
+    dock.className = "dock";
+    dock.setAttribute("role", "toolbar");
+    const dockSlide = document.createElement("span");
+    dockSlide.className = "slide";
+    dock.append(dockSlide);
+    let tipTimer = 0;
+    let tipCool = 0;
+    const dockButton = (name, key, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.innerHTML = `${dockIcons[name]}<span class="tip"><span class="tip-text"></span><kbd>${key}</kbd></span>`;
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        act();
+      });
+      // The first tooltip waits; while one shows, the next one opens at once.
+      button.addEventListener("pointerenter", () => {
+        clearTimeout(tipTimer);
+        clearTimeout(tipCool);
+        const open = () => {
+          for (const other of dock.querySelectorAll("button[data-tip-open]")) other.removeAttribute("data-tip-open");
+          button.setAttribute("data-tip-open", "");
+        };
+        if (dock.hasAttribute("data-instant")) open();
+        else tipTimer = setTimeout(() => { open(); dock.setAttribute("data-instant", ""); }, 500);
+      });
+      button.addEventListener("pointerleave", () => {
+        clearTimeout(tipTimer);
+        button.removeAttribute("data-tip-open");
+        tipCool = setTimeout(() => dock.removeAttribute("data-instant"), 300);
+      });
+      return button;
+    };
+    const dockButtons = new Map();
+    for (const [mode, key] of [["select", "V"], ["region", "R"], ["draw", "D"], ["erase", "E"]]) {
+      const button = dockButton(mode, key, () => setInteractionMode(mode));
+      button.setAttribute("aria-pressed", "false");
+      dockButtons.set(mode, button);
+      dock.append(button);
+    }
+    const dockSeparator = document.createElement("span");
+    dockSeparator.className = "sep";
+    const dockCount = document.createElement("span");
+    dockCount.className = "count";
+    const dockClose = dockButton("done", "esc", () => {
+      try { handler?.postMessage({ type: "exit_requested" }); } catch (_) {}
+    });
+    // The handle moves the dock; a double click puts it back at the bottom's middle.
+    const dockGrip = document.createElement("button");
+    dockGrip.type = "button";
+    dockGrip.className = "grip";
+    dockGrip.innerHTML = dockIcons.grip;
+    dockGrip.addEventListener("pointerdown", startDockDrag);
+    dockGrip.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+    dockGrip.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); });
+    dockGrip.addEventListener("dblclick", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      dockPosition = null;
+      placeDock();
+    });
+    dock.insertBefore(dockGrip, dockSlide);
+    // Send and its caret: one blue pill, split by a hairline.
+    const dockSendGroup = document.createElement("span");
+    dockSendGroup.className = "sendgroup";
+    const dockSend = dockButton("done", "⌘↩", () => sendAll());
+    dockSend.className = "send";
+    dockSend.firstChild.replaceWith(document.createElement("span"));
+    dockSend.firstChild.className = "send-label";
+    // The keys after the word, quieter, as the markdown viewer's Send; its tip keeps only the target.
+    const dockSendKey = document.createElement("kbd");
+    dockSendKey.className = "send-key";
+    dockSendKey.setAttribute("aria-hidden", "true");
+    dockSendKey.textContent = "⌘↩";
+    dockSend.firstChild.after(dockSendKey);
+    dockSend.querySelector(".tip kbd")?.remove();
+    const dockCaret = dockButton("caretUp", "⌥↩", () => (targetMenuOpen() ? closeTargetMenu() : openTargetMenu(false)));
+    dockCaret.className = "caret";
+    dockCaret.setAttribute("aria-haspopup", "menu");
+    dockSendGroup.append(dockSend, dockCaret);
+    dock.append(dockSeparator, dockCount, dockSendGroup, dockClose);
+    // The caret's menu: where Send goes.
+    const targetMenu = document.createElement("div");
+    targetMenu.className = "menu targets";
+    targetMenu.setAttribute("role", "menu");
+    targetMenu.addEventListener("pointerleave", () => setTargetActive(-1));
+    // The dock and its send menu sit on the screen, not on the page: this layer follows the visual
+    // viewport (placeScreenLayer), so a pinch zoom never scales them or moves them off screen.
+    const screenLayer = document.createElement("div");
+    screenLayer.className = "screen";
+    screenLayer.append(targetMenu, dock);
+    dock.addEventListener("pointerenter", () => askTargets());
+
+    // The right-click menu (react-grab's rows).
+    const menu = document.createElement("div");
+    menu.className = "menu";
+    menu.setAttribute("role", "menu");
+    const menuHead = document.createElement("div");
+    menuHead.className = "menu-head";
+    menu.append(menuHead);
+    const menuButtons = new Map();
+    for (const [action, key] of [["comment", "↵"], ["copy", "C"], ["html", ""], ["selector", ""], ["-", ""], ["parent", "↑"]]) {
+      if (action === "-") {
+        menu.append(document.createElement("hr"));
+        continue;
+      }
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.append(document.createElement("span"));
+      if (key) {
+        const shortcut = document.createElement("kbd");
+        shortcut.textContent = key;
+        button.append(shortcut);
+      }
+      button.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("mousedown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        runMenuAction(action);
+      });
+      menuButtons.set(action, button);
+      menu.append(button);
+    }
+
     shadow.append(
+      style,
       shield,
       regionInkSvg,
       selectionLayer,
@@ -1109,14 +1498,203 @@
       padding,
       content,
       badge,
+      pinLayer,
+      threadLayer,
+      bubble,
+      menu,
+      screenLayer,
     );
     document.documentElement.appendChild(overlayHost);
     overlay = {
-      shield, selectionLayer, selectionOutlines: [], regionOutlines: [], marqueeBox,
+      shadow, shield, selectionLayer, selectionOutlines: [], regionOutlines: [], marqueeBox,
       regionInkSvg, regionInkPaths: [], strokeSvg, strokePath,
       margin, border, padding, content, badge,
+      pinLayer, pins: [], threadLayer, threadCards: [], bubble, bubbleNumber, bubbleWhat, field, bubbleHint,
+      bubbleSubmit, bubbleDelete, bubbleCancel, bubbleSave,
+      dock, dockSlide, dockButtons, dockCount, dockClose, menu, menuHead, menuButtons, boxOutlines: [],
+      dockGrip, dockSendGroup, dockSend, dockCaret, targetMenu, dockIcons, screenLayer,
     };
+    placeScreenLayer();
+    // The slide starts under Select without sliding there.
+    dockSlide.style.transition = "none";
+    refreshDock();
+    void dock.offsetWidth;
+    dockSlide.style.transition = "";
   };
+
+  // The bubble and pins are the agent chat's comment editor and markers (webviews
+  // annotations/annotations.css, measured in the app): a 294 px editor, 22 px corner, its field 16 px
+  // in with one 24 px line of 13 px text; the 25 px blue teardrop marker. On a web page the editor's
+  // fill is near solid (0.97, not the chat's 0.88), blurs what is under it and casts a soft shadow, as
+  // no app surface is beneath it and page text showed through.
+  const bubbleStyles = `
+    .bubble { position: fixed; display: none; box-sizing: border-box; width: 294px; max-width: calc(100vw - 16px);
+      padding: 0; border-radius: 22px; background: rgba(254, 255, 255, 0.97); color: rgb(0, 0, 0);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 13px/24px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: auto; text-align: left; transform-origin: var(--origin, top left); }
+    .bubble[data-open] { display: block; animation: cmux-bubble-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+    @keyframes cmux-bubble-in { from { opacity: 0; transform: translateY(var(--from, -4px)) scale(0.96); } to { opacity: 1; transform: none; } }
+    @keyframes cmux-bubble-fade { from { opacity: 0; } to { opacity: 1; } }
+    .head, .hint { display: none; }
+    textarea { display: block; box-sizing: border-box; width: calc(100% - 60px); height: 24px; max-height: 128px;
+      margin: 10px 44px 10px 16px; padding: 0; border: 0; outline: none; resize: none; overflow-y: auto;
+      background: transparent; color: inherit; font: inherit; }
+    .bubble[data-mode="edit"] textarea { width: calc(100% - 32px); margin-right: 16px; }
+    textarea::placeholder { color: rgb(97, 97, 97); }
+    .bubble button { box-sizing: border-box; margin: 0; font: inherit; cursor: default; }
+    .bubble button svg { display: block; }
+    .submit { position: absolute; right: 8px; bottom: 8px; display: flex; width: 28px; height: 28px; align-items: center;
+      justify-content: center; padding: 0; border: 0; border-radius: 50%; background: rgb(0, 0, 0); color: rgb(254, 255, 255); }
+    .bubble[data-mode="edit"] .submit { display: none; }
+    .footer { display: none; align-items: flex-start; gap: 8px; padding: 0 12px 16px 8px; }
+    .bubble[data-mode="edit"] .footer { display: flex; }
+    .spacer { flex: 1; }
+    .delete { display: flex; width: 28px; height: 28px; align-items: center; justify-content: center; padding: 0; border: 0;
+      border-radius: 50%; background: transparent; color: rgb(97, 97, 97); }
+    .cancel, .save { height: 28px; padding: 0 8px; border-radius: 999px; font-size: 13px; line-height: 26px; }
+    .cancel { border: 1px solid rgba(0, 0, 0, 0.14); background: transparent; color: rgb(0, 0, 0); }
+    .save { border: 1px solid transparent; background: rgb(0, 0, 0); color: rgb(254, 255, 255); }
+    .delete:hover, .cancel:hover { background: rgba(0, 0, 0, 0.08); }
+    .delete:hover { color: rgb(0, 0, 0); }
+    .submit:hover, .save:hover { background: rgba(0, 0, 0, 0.8); }
+    .pin { position: fixed; display: none; box-sizing: border-box; width: 25px; height: 25px; padding: 0;
+      border-radius: 50% 50% 50% 4px; background: rgb(2, 133, 255); outline: 1px solid rgb(255, 255, 255); color: rgb(255, 255, 255);
+      font: 700 11px/25px -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro", sans-serif; text-align: center;
+      font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; pointer-events: none;
+      transform-origin: bottom left; animation: cmux-pin-in 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+    .pin[data-draft] { opacity: 0.85; }
+    .thread { position: fixed; display: none; box-sizing: border-box; width: 264px; max-width: calc(100vw - 16px);
+      max-height: 220px; overflow-y: auto; padding: 7px 10px 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.98);
+      color: rgba(0, 0, 0, 0.88); border: 0.5px solid rgba(0, 0, 0, 0.14);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 1px 4px rgba(0, 0, 0, 0.08);
+      font: 12px/17px -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: auto; text-align: left; animation: cmux-bubble-fade 120ms ease-out; }
+    .thread .state { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 16px; font-weight: 600;
+      color: rgba(0, 0, 0, 0.5); }
+    .thread[data-state="sending"] .state::before, .thread[data-state="sent"] .state::before { content: ""; width: 6px; height: 6px;
+      border-radius: 3px; background: rgb(10, 132, 255); animation: cmux-thread-pulse 1.2s ease-in-out infinite; }
+    @keyframes cmux-thread-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+    .thread .reply { margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .thread .reply:empty { display: none; }
+    .thread .resolve { display: none; margin-top: 6px; padding: 2px 8px; border: 0.5px solid rgba(0, 0, 0, 0.2); border-radius: 6px;
+      background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer; }
+    .thread[data-state="sent"] .resolve, .thread[data-state="answered"] .resolve, .thread[data-state="failed"] .resolve { display: inline-block; }
+    @keyframes cmux-pin-in { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+    .screen { position: fixed; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; transform: scale(1);
+      pointer-events: none; }
+    .screen > * { pointer-events: auto; }
+    .dock { position: fixed; left: 50%; bottom: 16px; display: flex; box-sizing: border-box; height: 40px; padding: 4px; gap: 2px;
+      align-items: center; border-radius: 20px; background: rgba(254, 255, 255, 0.97); color: rgba(0, 0, 0, 0.72);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 12px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: default; user-select: none; -webkit-user-select: none; transform: translateX(-50%);
+      animation: cmux-dock-in 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+    @keyframes cmux-dock-in { from { opacity: 0; transform: translate(-50%, 8px) scale(0.97); } to { opacity: 1; transform: translateX(-50%); } }
+    .dock button { position: relative; z-index: 1; display: flex; box-sizing: border-box; width: 32px; height: 32px; margin: 0; padding: 0;
+      align-items: center; justify-content: center; border: 0; border-radius: 16px; background: transparent; color: inherit;
+      font: inherit; cursor: default; transition: color 150ms ease, background-color 150ms ease, scale 150ms ease-out; }
+    .dock button svg { display: block; }
+    .dock button:active { scale: 0.96; }
+    .dock button[aria-pressed="true"] { color: rgb(255, 255, 255); }
+    @media (hover: hover) and (pointer: fine) {
+      .dock button:not([aria-pressed="true"]):hover { background: rgba(0, 0, 0, 0.06); color: rgb(0, 0, 0); }
+    }
+    .dock .slide { position: absolute; z-index: 0; left: 0; top: 4px; width: 32px; height: 32px; border-radius: 16px;
+      background: rgb(10, 132, 255); will-change: transform; transition: transform 200ms cubic-bezier(0.645, 0.045, 0.355, 1); }
+    .dock .sep { width: 1px; height: 16px; margin: 0 4px; background: rgba(0, 0, 0, 0.14); }
+    .dock .count { padding: 0 8px 0 4px; font-weight: 600; line-height: 32px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .dock .count[data-zero] { opacity: 0.45; }
+    .dock[data-moved] { bottom: auto; transform: none; animation: none; }
+    .dock .grip { width: 20px; border-radius: 10px; opacity: 0.55; cursor: grab; }
+    .dock .grip:active { scale: none; cursor: grabbing; }
+    .dock[data-dragging] .grip { cursor: grabbing; }
+    .dock .sendgroup { display: flex; height: 32px; margin-inline-start: 2px; border-radius: 16px; background: rgb(10, 132, 255);
+      color: rgb(255, 255, 255); transition: opacity 150ms ease; }
+    .dock .sendgroup[data-off] { opacity: 0.4; }
+    .dock .sendgroup button { color: rgb(255, 255, 255); }
+    .dock .send { width: auto; gap: 8px; padding: 0 12px 0 16px; border-radius: 16px 0 0 16px; font-size: 13px; font-weight: 500; line-height: 32px; }
+    .dock .send-key { font: inherit; opacity: 0.6; }
+    .dock .caret { width: 26px; border-radius: 0 16px 16px 0; box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.28); }
+    @media (hover: hover) and (pointer: fine) {
+      .dock .sendgroup button:hover, .dock .caret[aria-expanded="true"] { background: rgba(255, 255, 255, 0.14); color: rgb(255, 255, 255); }
+    }
+    .dock[data-below] .tip { bottom: auto; top: calc(100% + 10px); transform-origin: top center; }
+    .dock[data-menu] .tip, .dock[data-dragging] .tip { opacity: 0; }
+    /* The send menu, as the markdown viewer's (the shared menu grid): the 14 px icon 15 in from the
+       menu's edge, the name 6 after it, the check at the trailing edge; one neutral fill at a time: the
+       row under the pointer or keys, else the target Send goes to now. */
+    .targets { min-width: 220px; max-width: 300px; }
+    .targets .menu-head { padding: 4px 10px 6px; }
+    .targets button { gap: 6px; padding: 0 10px; }
+    .targets button:hover, .targets button[data-active] { background: rgba(0, 0, 0, 0.08); color: inherit; }
+    .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(0, 0, 0, 0.08); }
+    .targets .ico { display: flex; flex: none; color: rgba(0, 0, 0, 0.55); }
+    .targets .ico svg, .targets .check svg { width: 14px; height: 14px; }
+    .targets .name { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .targets .check { display: flex; width: 14px; flex: none; margin-left: auto; padding-left: 10px; box-sizing: content-box; }
+    .tip { position: absolute; left: 50%; bottom: calc(100% + 10px); display: flex; gap: 6px; align-items: center; padding: 4px 8px;
+      border-radius: 8px; background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255); white-space: nowrap; pointer-events: none;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2); opacity: 0; transform: translateX(-50%) scale(0.97); transform-origin: bottom center;
+      transition: opacity 125ms ease-out, transform 125ms ease-out; }
+    .tip kbd { font: inherit; opacity: 0.55; text-transform: uppercase; }
+    .dock button[data-tip-open] .tip { opacity: 1; transform: translateX(-50%); }
+    .dock[data-instant] .tip { transition-duration: 0ms; }
+    .menu { position: fixed; display: none; box-sizing: border-box; min-width: 200px; max-width: 280px; padding: 5px; border-radius: 12px;
+      background: rgba(254, 255, 255, 0.97); color: rgb(0, 0, 0);
+      -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 12px 32px rgba(0, 0, 0, 0.16);
+      font: 13px/16px -apple-system, BlinkMacSystemFont, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      pointer-events: auto; cursor: default; user-select: none; -webkit-user-select: none; transform-origin: var(--origin, left top); }
+    .menu[data-open] { animation: cmux-menu-in 150ms ease-out; }
+    @keyframes cmux-menu-in { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: none; } }
+    .menu-head { padding: 4px 9px 6px; font-size: 11px; color: rgba(0, 0, 0, 0.5); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu button { display: flex; box-sizing: border-box; width: 100%; height: 24px; margin: 0; padding: 0 9px; gap: 16px; align-items: center;
+      border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: default; }
+    .menu button:hover { background: rgb(10, 132, 255); color: rgb(255, 255, 255); }
+    .menu button kbd { margin-left: auto; font: inherit; opacity: 0.5; }
+    .menu button:hover kbd { opacity: 0.85; }
+    .menu hr { height: 1px; margin: 4px 8px; border: 0; background: rgba(0, 0, 0, 0.1); }
+    @media (prefers-color-scheme: dark) {
+      .dock, .menu { background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.5); }
+      .dock { color: rgba(255, 255, 255, 0.75); }
+      .dock .sep { background: rgba(255, 255, 255, 0.16); }
+      .menu-head { color: rgba(255, 255, 255, 0.5); }
+      .menu hr { background: rgba(255, 255, 255, 0.12); }
+      .targets button:hover, .targets button[data-active],
+      .targets:not(:has(button[data-active], button:hover)) button[aria-checked="true"] { background: rgba(255, 255, 255, 0.1); }
+      .targets .ico { color: rgba(255, 255, 255, 0.6); }
+      .tip { background: rgba(60, 60, 64, 0.98); }
+    }
+    @media (prefers-color-scheme: dark) and (hover: hover) and (pointer: fine) {
+      .dock button:not([aria-pressed="true"]):hover { background: rgba(255, 255, 255, 0.08); color: rgb(255, 255, 255); }
+    }
+    @media (prefers-color-scheme: dark) {
+      .bubble { background: rgba(30, 30, 30, 0.97); color: rgb(255, 255, 255);
+        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.5); }
+      textarea::placeholder { color: rgb(170, 170, 170); }
+      .submit, .save { background: rgb(255, 255, 255); color: rgb(30, 30, 30); }
+      .submit:hover, .save:hover { background: rgba(255, 255, 255, 0.8); }
+      .delete { color: rgb(170, 170, 170); }
+      .cancel { border-color: rgba(255, 255, 255, 0.14); color: rgb(255, 255, 255); }
+      .delete:hover, .cancel:hover { background: rgba(255, 255, 255, 0.08); }
+      .delete:hover { color: rgb(255, 255, 255); }
+      .thread { background: rgba(40, 40, 43, 0.98); color: rgba(255, 255, 255, 0.92); border-color: rgba(255, 255, 255, 0.16); }
+      .thread .state { color: rgba(255, 255, 255, 0.55); }
+      .thread .resolve { border-color: rgba(255, 255, 255, 0.24); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .bubble[data-open] { animation: cmux-bubble-fade 120ms ease-out; }
+      .pin { animation: none; }
+      .thread, .thread .state::before { animation: none; }
+      .dock, .menu[data-open] { animation: none; }
+      .dock .slide, .dock button, .tip, .dock .sendgroup { transition: none; }
+      .dock button:active { scale: none; }
+    }
+  `;
 
   const hideOverlay = () => {
     if (!overlay) return;
@@ -1128,6 +1706,13 @@
     }
     for (const outline of overlay.selectionOutlines) outline.style.display = "none";
     for (const outline of overlay.regionOutlines) outline.style.display = "none";
+    for (const outline of overlay.boxOutlines) outline.style.display = "none";
+    for (const pin of overlay.pins) pin.style.display = "none";
+    for (const card of overlay.threadCards) card.style.display = "none";
+    overlay.bubble.style.display = "none";
+    overlay.dock.style.display = "none";
+    overlay.menu.style.display = "none";
+    overlay.targetMenu.style.display = "none";
     overlay.shield.style.display = enabled && !captureHidden ? "block" : "none";
   };
 
@@ -1192,10 +1777,139 @@
       place(outline, element.getBoundingClientRect());
     }
     refreshRegionOutlines();
+    refreshPins();
+    positionBubble();
+  };
+
+  // One numbered pin on each pick's top-left corner, kept inside the viewport.
+  const refreshPins = () => {
+    if (!overlay) return;
+    // Picks first, then regions: a region's pin sits on its box's top-left corner, as a pick's does.
+    const marked = [...selectedReferences, ...regionReferences];
+    while (overlay.pins.length < marked.length) {
+      const pin = document.createElement("div");
+      pin.className = "pin";
+      pin.setAttribute("data-cmux-pin", "");
+      overlay.pins.push(pin);
+      overlay.pinLayer.append(pin);
+    }
+    for (let index = 0; index < overlay.pins.length; index += 1) {
+      const pin = overlay.pins[index];
+      const reference = marked[index];
+      const region = reference && index >= selectedReferences.length ? reference : null;
+      const element = reference && !region && referenceElement(reference, false);
+      if (!element && !region) {
+        pin.style.display = "none";
+        continue;
+      }
+      const rect = region
+        ? (({ x, y }) => ({ left: x, top: y }))(regionOrigin(region))
+        : element.getBoundingClientRect();
+      const key = region ? `@annotation(${region.id})` : reference.baseline?.selector;
+      const chatNumber = reference.added === false ? undefined : pinNumbers.get(key);
+      pin.textContent = String(chatNumber ?? pickNumber(reference));
+      pin.toggleAttribute("data-draft", reference.added === false);
+      pin.style.display = "block";
+      // The chat's marker: its pointed corner on the element's top-left corner, inside the viewport.
+      pin.style.left = `${Math.max(4, Math.min(rect.left, (globalThis.innerWidth || 0) - 29))}px`;
+      pin.style.top = `${Math.max(4, Math.min(rect.top - 25, (globalThis.innerHeight || 0) - 29))}px`;
+    }
+    refreshThreads();
+  };
+
+  // A pick's thread card (`setThread`): beside its pin, inside the viewport.
+  const threadCard = () => {
+    const card = document.createElement("div");
+    card.className = "thread";
+    card.setAttribute("data-cmux-thread", "");
+    card.setAttribute("role", "status");
+    const state = document.createElement("div");
+    state.className = "state";
+    const reply = document.createElement("div");
+    reply.className = "reply";
+    const resolve = document.createElement("button");
+    resolve.className = "resolve";
+    resolve.type = "button";
+    resolve.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.isTrusted || !card.cmuxSelector) return;
+      try { handler?.postMessage({ type: "thread_resolve", selector: card.cmuxSelector }); } catch (_) {}
+    });
+    card.append(state, reply, resolve);
+    card.cmuxParts = { state, reply, resolve };
+    return card;
+  };
+
+  const refreshThreads = () => {
+    if (!overlay) return;
+    while (overlay.threadCards.length < selectedReferences.length) {
+      const card = threadCard();
+      overlay.threadCards.push(card);
+      overlay.threadLayer.append(card);
+    }
+    const viewWidth = globalThis.innerWidth || 0;
+    const viewHeight = globalThis.innerHeight || 0;
+    for (let index = 0; index < overlay.threadCards.length; index += 1) {
+      const card = overlay.threadCards[index];
+      const reference = selectedReferences[index];
+      const thread = reference?.thread;
+      const element = thread && referenceElement(reference, false);
+      if (!element) {
+        card.style.display = "none";
+        card.cmuxSelector = null;
+        continue;
+      }
+      const parts = card.cmuxParts;
+      card.cmuxSelector = reference.baseline?.selector || null;
+      card.setAttribute("data-state", thread.state);
+      parts.state.textContent = strings[thread.state] || strings.sent;
+      if (parts.reply.textContent !== thread.reply) parts.reply.textContent = thread.reply;
+      parts.resolve.textContent = strings.resolve;
+      card.style.display = "block";
+      const rect = element.getBoundingClientRect();
+      const width = card.offsetWidth || 264;
+      const height = card.offsetHeight || 40;
+      card.style.left = `${Math.max(8, Math.min(rect.left + 16, viewWidth - width - 8))}px`;
+      card.style.top = `${Math.max(8, Math.min(rect.top - 9, viewHeight - height - 8))}px`;
+    }
+  };
+
+  // The open bubble under its element (above when there is no room below), inside the viewport.
+  const positionBubble = () => {
+    if (!overlay) return;
+    const region = draft && isRegion(draft.reference) ? draft.reference : null;
+    const element = draft && !region && referenceElement(draft.reference, false);
+    if (!element && !region) {
+      overlay.bubble.style.display = "none";
+      return;
+    }
+    overlay.bubble.style.display = "";
+    const rect = region
+      ? {
+        left: regionOrigin(region).x,
+        top: regionOrigin(region).y,
+        bottom: regionOrigin(region).y + region.height,
+      }
+      : element.getBoundingClientRect();
+    const width = overlay.bubble.offsetWidth || 294;
+    const height = overlay.bubble.offsetHeight || 44;
+    const viewWidth = globalThis.innerWidth || 0;
+    const viewHeight = globalThis.innerHeight || 0;
+    const below = rect.bottom + 8;
+    const fitsBelow = below + height <= viewHeight - 8;
+    const top = fitsBelow ? below : Math.max(8, rect.top - 8 - height);
+    // The comment's words start where the element starts (the field's 16 px inset), as the chat's do.
+    const left = Math.max(8, Math.min(rect.left - 16, viewWidth - width - 8));
+    overlay.bubble.style.left = `${left}px`;
+    overlay.bubble.style.top = `${Math.max(8, Math.min(top, viewHeight - height - 8))}px`;
+    overlay.bubble.style.setProperty("--from", fitsBelow ? "-4px" : "4px");
+    overlay.bubble.style.setProperty("--origin", fitsBelow ? "top left" : "bottom left");
   };
 
   const refreshRegionOutlines = () => {
     if (!overlay) return;
+    drawBoxOutlines(regionReferences.flatMap((region) => region.elements || []));
     while (overlay.regionOutlines.length < regionReferences.length) {
       const outline = annotationOutline();
       overlay.regionOutlines.push(outline);
@@ -1210,13 +1924,15 @@
       }
       const tint = selectionColor(region.colorIndex || 0);
       const isHovered = hoveredSelectionIndex === selectedReferences.length + index;
-      outline.style.borderColor = tint;
+      // A box is the marquee it was drawn as; a freehand stroke gets the rounder dashed box around it.
+      outline.style.borderRadius = region.box ? "3px" : "14px";
+      outline.style.backgroundColor = region.box ? colorWithAlpha(tint, 0.07) : "transparent";
+      outline.style.borderColor = region.box ? colorWithAlpha(tint, 0.85) : tint;
       outline.style.boxShadow = isHovered
         ? `0 0 0 4px ${colorWithAlpha(tint, 0.55)}`
         : "none";
       place(outline, {
-        x: region.pageX - (globalThis.scrollX || 0),
-        y: region.pageY - (globalThis.scrollY || 0),
+        ...regionOrigin(region),
         width: region.width,
         height: region.height,
       });
@@ -1226,22 +1942,21 @@
       overlay.regionInkPaths.push(path);
       overlay.regionInkSvg.append(path);
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
     let hasVisibleInk = false;
     for (let index = 0; index < overlay.regionInkPaths.length; index += 1) {
       const path = overlay.regionInkPaths[index];
       const region = regionReferences[index];
-      if (!region || region.pagePoints.length < 2) {
+      if (!region || region.box || region.pagePoints.length < 2) {
         path.style.display = "none";
         path.setAttribute("points", "");
         continue;
       }
       path.setAttribute("stroke", selectionColor(region.colorIndex || 0));
+      const scroll = regionScroll(region);
       path.setAttribute(
         "points",
         region.pagePoints
-          .map((point) => `${point.x - scrollX},${point.y - scrollY}`)
+          .map((point) => `${point.x - scroll.x},${point.y - scroll.y}`)
           .join(" "),
       );
       path.style.display = "";
@@ -1252,11 +1967,10 @@
 
   const annotationInkPoints = () => {
     if (!pendingAnnotation) return marqueePoints;
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    const scroll = regionScroll(pendingAnnotation);
     return pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
+      x: point.x - scroll.x,
+      y: point.y - scroll.y,
     }));
   };
 
@@ -1274,7 +1988,16 @@
       "points",
       points.map((point) => `${point.x},${point.y}`).join(" "),
     );
-    overlay.strokeSvg.style.display = points.length > 1 ? "block" : "none";
+    // A box (Region, Select's drag) shows as the dashed marquee around its held elements, as the
+    // lab (Lucas, 2026-12-04: "i want it to look like this instead"); Draw keeps its stroke.
+    const box = pendingAnnotation ? pendingAnnotation.box === true : pendingPointer?.box === true;
+    if (box && points.length > 1) {
+      const bounds = boundsForPoints(points);
+      place(overlay.marqueeBox, bounds);
+      overlay.marqueeBox.style.display = "block";
+    }
+    overlay.strokeSvg.style.display = points.length > 1 && !box ? "block" : "none";
+    drawBoxOutlines(pendingAnnotation ? pendingAnnotation.elements || [] : boxElements);
     overlay.shield.style.display = enabled ? "block" : "none";
   };
 
@@ -1292,7 +2015,7 @@
     tag_name: selectedBaseline?.tag_name || (regionReferences.length ? "region" : null),
     selection_count: selectedReferences.length + regionReferences.length,
     selectors: selectedReferences.map((reference) => reference.baseline?.selector).filter(Boolean)
-      .concat(regionReferences.map((region) => regionSnapshotFor(region).selector)),
+      .concat(addedRegions().map((region) => regionSnapshotFor(region).selector)),
     hovered_selector: displaySelectorFor(hoveredElement),
     can_copy: Boolean(selectedReferences.length && selectedBaseline) || regionReferences.length > 0,
     focused: false,
@@ -1307,6 +2030,9 @@
       return;
     }
     createOverlay();
+    overlay.dock.style.display = "flex";
+    if (menuTarget) overlay.menu.style.display = "block";
+    refreshDock();
     if (["drawing", "ink_only", "capturing"].includes(annotationPhase)) {
       showAnnotationInkOnly();
       return;
@@ -1314,7 +2040,16 @@
     if (hoveredElement && !hoveredElement.isConnected) hoveredElement = null;
     const selected = resolveSelectedElement();
     refreshSelectedOutlines();
-    const element = hoveredElement?.isConnected ? hoveredElement : selected;
+    if (interactionMode === "erase") {
+      const rect = eraseRectFor(hoveredSelectionIndex);
+      if (!rect) return void hideHoverFeedback();
+      overlay.content.style.background = "rgba(229, 83, 75, 0.13)";
+      overlay.content.style.outline = "1.5px solid rgb(229, 83, 75)";
+      overlay.badge.style.display = "none";
+      place(overlay.content, rect);
+      return;
+    }
+    const element = hoveredElement?.isConnected ? hoveredElement : (interactionMode === "select" ? selected : null);
     if (!element) {
       // No hover/active element: hide only the hover feedback. Selection and
       // region outlines must stay visible (a freshly drawn region would
@@ -1340,11 +2075,14 @@
   };
 
   const positionHoverBadge = (element, rect, selected) => {
-    if (element === selected) {
+    const flash = badgeFlash && now() < badgeFlashUntil ? badgeFlash : null;
+    if (element === selected && !flash) {
       overlay.badge.style.display = "none";
       return;
     }
-    overlay.badge.textContent = truncateMiddle(xpathFor(element));
+    const component = pageContextFor(element)?.components?.[0];
+    overlay.badge.textContent = flash
+      || truncateMiddle(elementLabel(element) + (component ? ` · ${component}` : ""), 64);
     overlay.badge.style.display = "block";
     const badgeRect = overlay.badge.getBoundingClientRect();
     const badgeWidth = badgeRect.width || 120;
@@ -1510,6 +2248,7 @@
   const resetPendingAnnotation = (notifyNative) => {
     const id = pendingAnnotation?.id || pendingPointer?.annotationID || null;
     pendingAnnotation = null;
+    boxElements = [];
     pendingPointer = null;
     marqueeActive = false;
     marqueePoints = [];
@@ -1528,6 +2267,7 @@
 
   const clearSelection = () => {
     resetPendingAnnotation(true);
+    draft = null;
     if (!selectedReferences.length && !regionReferences.length) return snapshot();
     restoreAll();
     selectedReferences.length = 0;
@@ -1565,6 +2305,13 @@
     if (reference === activeReference && edits.size) restoreAll();
     selectedReferences.splice(index, 1);
     hoveredSelectionIndex = null;
+    if (draft?.reference === reference) {
+      draft = null;
+      if (overlay) {
+        overlay.bubble.removeAttribute("data-open");
+        overlay.bubble.style.display = "none";
+      }
+    }
     if (reference === activeReference) {
       setActiveReference(selectedReferences[selectedReferences.length - 1]);
       selectionIdentityNeedsRefresh = false;
@@ -1572,7 +2319,8 @@
       cancelSelectionRecovery();
     }
     revision += 1;
-    scheduleOverlayRefresh();
+    // At once: the other pins renumber in the same frame the chat's chips do.
+    refreshOverlay();
     return emit();
   };
 
@@ -1588,7 +2336,9 @@
     return regionIndex >= 0 ? selectedReferences.length + regionIndex : -1;
   };
 
-  const selectElement = (element, stack = false) => {
+  // `draft`: a new pick starts as a draft (not added, no comment), so the snapshot this sends
+  // leaves it out and the chat gets it only on Return.
+  const selectElement = (element, stack = false, draft = false) => {
     if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
     annotationPhase = "idle";
     cancelSelectionRecovery();
@@ -1622,6 +2372,7 @@
         baseline: validatedBaseline,
         identity: identityFor(element),
         colorIndex: colorSequence++,
+        ...(draft ? { added: false, comment: "" } : {}),
       };
     }
     selectedReferences.push(reference);
@@ -1635,8 +2386,234 @@
     return emit();
   };
 
+  // A short name for an element: its tag and its id or first class (`h1#title`, `p.lede`).
+  const elementLabel = (element) => {
+    const tag = element?.localName || "element";
+    if (element?.id && element.id.length <= 40) return `${tag}#${element.id}`;
+    const first = typeof element?.className === "string" ? element.className.trim().split(/\s+/)[0] : "";
+    return first && first.length <= 40 ? `${tag}.${first}` : tag;
+  };
+
+  // Whether a pointer event is over a pick's thread card: it belongs to the card (its reply's text,
+  // Resolve), never to picking or to the page.
+  const overThread = (event) => Boolean(overlay?.threadCards.some((card) => {
+    if (card.style.display === "none") return false;
+    const rect = card.getBoundingClientRect();
+    return rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  }));
+
+  const bubbleFocused = () => Boolean(draft && overlay && overlay.shadow.activeElement === overlay.field);
+
+  // Whether a pointer event is over the open bubble: it then belongs to the bubble (caret, text
+  // selection), never to picking or to the page.
+  const overBubble = (event) => {
+    if (overThread(event)) return true;
+    if (!draft || !overlay || overlay.bubble.style.display === "none") return false;
+    const rect = overlay.bubble.getBoundingClientRect();
+    return rect.width > 0 && event.clientX >= rect.left && event.clientX <= rect.right
+      && event.clientY >= rect.top && event.clientY <= rect.bottom;
+  };
+
+  const fitField = () => {
+    if (!overlay) return;
+    const field = overlay.field;
+    field.style.height = "auto";
+    field.style.height = `${Math.min(128, Math.max(24, field.scrollHeight || 24))}px`;
+  };
+
+  // Opens `reference`'s bubble: a new pick (not added until Return) or an added one to edit.
+  const openDraft = (reference, isNew) => {
+    createOverlay();
+    draft = { reference, isNew };
+    const element = referenceElement(reference, false);
+    const tint = selectionColor(reference.colorIndex || 0);
+    overlay.bubbleNumber.textContent = String(pickNumber(reference));
+    overlay.bubbleNumber.style.background = tint;
+    overlay.bubbleNumber.style.color = contrastingTextColor(tint);
+    if (isRegion(reference)) {
+      // A region names what its box holds (`Region · h2, p, ul`), or only its mode.
+      const held = (reference.elements || []).map(elementLabel);
+      overlay.bubbleWhat.textContent = held.length
+        ? `${reference.box ? strings.region : strings.draw} · ${truncateMiddle(held.join(", "), 56)}`
+        : (reference.box ? strings.region : strings.draw);
+    } else {
+      const words = (element?.textContent || "").replace(/\s+/g, " ").trim();
+      overlay.bubbleWhat.textContent = words
+        ? `${elementLabel(element)} · ${truncateMiddle(words, 56)}`
+        : elementLabel(element);
+    }
+    overlay.field.value = reference.comment || "";
+    overlay.field.placeholder = strings.placeholder;
+    overlay.field.setAttribute("aria-label", strings.placeholder);
+    overlay.bubbleHint.textContent = (isNew ? strings.add : strings.save) + (sendAvailable ? ` · ${strings.send}` : "");
+    overlay.bubble.setAttribute("data-mode", isNew ? "create" : "edit");
+    overlay.bubbleSubmit.setAttribute("aria-label", strings.addButton);
+    overlay.bubbleSubmit.title = strings.addButton;
+    overlay.bubbleDelete.setAttribute("aria-label", strings.delete);
+    overlay.bubbleDelete.title = strings.delete;
+    overlay.bubbleCancel.textContent = strings.cancel;
+    overlay.bubbleSave.textContent = strings.saveButton;
+    overlay.bubble.removeAttribute("data-open");
+    // Restart the enter animation for each bubble, also when it moves from one pick to the next.
+    void overlay.bubble.offsetWidth;
+    overlay.bubble.setAttribute("data-open", "");
+    hoveredElement = null;
+    refreshOverlay();
+    fitField();
+    try { overlay.field.focus({ preventScroll: true }); } catch (_) { overlay.field.focus(); }
+    const end = overlay.field.value.length;
+    try { overlay.field.setSelectionRange(end, end); } catch (_) {}
+  };
+
+  // Closes the open bubble. `keep`: the pick is added (or its edit saved) with the typed comment;
+  // otherwise a new pick is dropped and an added one keeps its old comment.
+  const finishDraft = (keep) => {
+    if (!draft || !overlay) return snapshot();
+    const { reference, isNew } = draft;
+    const comment = bounded(overlay.field.value.trim(), maxCommentCharacters);
+    draft = null;
+    overlay.bubble.removeAttribute("data-open");
+    overlay.bubble.style.display = "none";
+    try { overlay.field.blur(); } catch (_) {}
+    if (keep) {
+      reference.comment = comment;
+      reference.added = true;
+    } else if (isNew && isRegion(reference)) {
+      regionReferences.splice(regionReferences.indexOf(reference), 1);
+      hoveredSelectionIndex = null;
+      revision += 1;
+      refreshOverlay();
+      return emit();
+    } else if (isNew) {
+      const index = selectedReferences.indexOf(reference);
+      if (index >= 0) return removeSelectionAt(index);
+    } else {
+      refreshOverlay();
+      return snapshot();
+    }
+    revision += 1;
+    refreshOverlay();
+    return emit();
+  };
+
+  // A click on `element`: it first settles the open bubble (a typed comment, or an edit, is kept;
+  // an empty new pick is dropped), then opens the bubble for the element: its own when it is
+  // already a pick, else a new pick's. `extend` (Shift-click) selects several elements: the open
+  // bubble's pick stays, also with no comment, and the element is added at once with its bubble
+  // open for an optional comment; a Shift-click on a pick takes it out.
+  const pickElement = (element, extend = false) => {
+    if (!element || element === overlayHost || overlayHost?.contains(element)) return snapshot();
+    if (extend) return extendSelection(element);
+    if (draft) {
+      if (referenceElement(draft.reference, false) === element) {
+        try { overlay.field.focus({ preventScroll: true }); } catch (_) {}
+        return snapshot();
+      }
+      finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+    }
+    const existing = selectedReferences.find((reference) => reference.element === element && reference.added !== false);
+    if (existing) {
+      openDraft(existing, false);
+      return snapshot();
+    }
+    const before = selectedReferences.length;
+    selectElement(element, true, true);
+    const reference = selectedReferences[selectedReferences.length - 1];
+    if (!reference || reference.element !== element) return snapshot();
+    if (selectedReferences.length > before) {
+      reference.added = false;
+      reference.comment = "";
+    }
+    openDraft(reference, reference.added === false);
+    return snapshot();
+  };
+
+  const extendSelection = (element) => {
+    if (draft) {
+      // A Shift-click on the open bubble's own pick takes it out, its typing too; on another
+      // element, the open bubble's pick stays, also with no comment.
+      if (referenceElement(draft.reference, false) === element) {
+        return draft.isNew ? finishDraft(false) : removeSelectionAt(selectedReferences.indexOf(draft.reference));
+      }
+      finishDraft(true);
+    }
+    // A pick whose element the page drew again is the same pick: matched by selector too.
+    const selector = selectorsFor(element)[0];
+    const index = selectedReferences.findIndex((reference) => reference.added !== false
+      && (reference.element === element || (selector && reference.baseline?.selector === selector)));
+    if (index >= 0) return removeSelectionAt(index);
+    selectElement(element, true, false);
+    const reference = selectedReferences[selectedReferences.length - 1];
+    if (!reference || reference.element !== element) return snapshot();
+    openDraft(reference, false);
+    return snapshot();
+  };
+
+  // Keys while the bubble has focus: Return adds, Shift-Return is a new line, Escape cancels,
+  // Delete on an emptied comment removes an added pick. None reaches the page.
+  const onBubbleKey = (event) => {
+    event.stopImmediatePropagation();
+    const composing = event.isComposing || event.keyCode === 229;
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey && !composing) {
+      // Command-Return: adds the pick, then asks the app to send it to the agent as a thread. Only a
+      // real key sends; without threads it adds the pick as Return does.
+      event.preventDefault();
+      const reference = draft.reference;
+      finishDraft(true);
+      const selector = reference.baseline?.selector;
+      if (sendAvailable && event.isTrusted && selector && reference.added) {
+        try { handler?.postMessage({ type: "send_requested", selector }); } catch (_) {}
+      } else if (event.isTrusted) {
+        // Without threads, Command-Return keeps this comment and sends every pick (Send).
+        sendAll();
+      }
+    } else if (event.key === "Enter" && !event.shiftKey && !composing) {
+      event.preventDefault();
+      finishDraft(true);
+    } else if (event.key === "Escape" && !composing) {
+      event.preventDefault();
+      finishDraft(false);
+    } else if ((event.key === "Backspace" || event.key === "Delete") && !draft.isNew && overlay.field.value === "") {
+      event.preventDefault();
+      removeDraftPick();
+    }
+  };
+
+  // Delete in an added pick's editor (or Delete on its emptied comment): the pick leaves the page,
+  // and its annotation the chat.
+  const removeDraftPick = () => {
+    if (!draft || !overlay) return;
+    const region = isRegion(draft.reference) ? draft.reference : null;
+    const index = selectedReferences.indexOf(draft.reference);
+    draft = null;
+    overlay.bubble.removeAttribute("data-open");
+    overlay.bubble.style.display = "none";
+    if (region) {
+      regionReferences.splice(regionReferences.indexOf(region), 1);
+      revision += 1;
+      emit();
+    } else if (index >= 0) removeSelectionAt(index);
+    refreshOverlay();
+  };
+
+  // Text events from the bubble stop at the document: the page never sees what is typed in it.
+  const onBubbleText = (event) => {
+    if (!enabled || !bubbleFocused()) return;
+    event.stopImmediatePropagation();
+    if (event.type === "input") fitField();
+  };
+
   const onPointerMove = (event) => {
     if (!enabled || captureHidden || pendingAnnotation) return;
+    if (menuTarget) return;
+    if (overChrome(event)) {
+      if (hoveredElement) {
+        hoveredElement = null;
+        scheduleOverlayRefresh();
+      }
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
@@ -1662,10 +2639,8 @@
       if (marqueeActive || Math.hypot(dx, dy) > marqueeThresholdPixels) {
         if (!marqueeActive) {
           if (!pendingPointer.annotationID) {
-            interactionMode = "draw";
             pendingPointer.annotationID = String(++annotationSequence);
             annotationPhase = "drawing";
-            try { handler?.postMessage({ type: "interaction_mode_changed", mode: "draw" }); } catch (_) {}
             try {
               handler?.postMessage({ type: "annotation_drawing", id: pendingPointer.annotationID });
             } catch (_) {}
@@ -1674,14 +2649,38 @@
         }
         marqueeActive = true;
         hoveredElement = null;
-        marqueePoints.push({ x: event.clientX, y: event.clientY });
+        hoverTrail = [];
+        // A box (Select's drag, Region) is drawn as its outline; Draw keeps every point of the stroke.
+        marqueePoints = pendingPointer.box
+          ? boxPoints(pendingPointer, { x: event.clientX, y: event.clientY })
+          : [...marqueePoints, { x: event.clientX, y: event.clientY }];
+        if (pendingPointer.box) boxElements = elementsInBox(boxOf(marqueePoints));
         updateMarqueeBox();
         return;
       }
     }
-    if (interactionMode === "draw") return;
+    if (interactionMode === "erase") {
+      const index = eraseIndexAt(event.clientX, event.clientY);
+      if (index !== hoveredSelectionIndex) {
+        hoveredSelectionIndex = index;
+        scheduleOverlayRefresh();
+      }
+      return;
+    }
+    if (interactionMode !== "select") {
+      if (hoveredElement) {
+        hoveredElement = null;
+        scheduleOverlayRefresh();
+      }
+      return;
+    }
     const candidate = elementUnderPoint(event.clientX, event.clientY);
-    if (!candidate || candidate === hoveredElement) return;
+    if (!candidate) return;
+    if (hoverTrail.length) {
+      if (hoverTrail[0].isConnected && hoverTrail[0].contains(candidate)) return;
+      hoverTrail = [];
+    }
+    if (candidate === hoveredElement) return;
     hoveredElement = candidate;
     scheduleOverlayRefresh();
   };
@@ -1704,12 +2703,10 @@
 
   const annotationCaptureDescriptor = (id) => {
     if (!pendingAnnotation || pendingAnnotation.id !== String(id || "")) return null;
+    // The native capture checks the window's scroll; inner scrollers only move the stroke.
     const scrollX = globalThis.scrollX || 0;
     const scrollY = globalThis.scrollY || 0;
-    const viewportPoints = pendingAnnotation.pagePoints.map((point) => ({
-      x: point.x - scrollX,
-      y: point.y - scrollY,
-    }));
+    const viewportPoints = annotationInkPoints();
     return {
       id: pendingAnnotation.id,
       stroke_bounds: boundsForPoints(viewportPoints),
@@ -1748,16 +2745,678 @@
     scheduleOverlayRefresh();
   };
 
+  const now = () => globalThis.performance?.now?.() || Date.now();
+
+  // The elements a box (viewport `{left, top, right, bottom}`) holds whole, by their box or by what
+  // they show (`inkRect`): the outermost ones, so a held list stands for its items; visible, not
+  // empty layers, at most `maxRegionElements`. A subtree that does not meet the box is skipped.
+  const elementsInBox = (box) => {
+    const found = [];
+    const visit = (element) => {
+      if (found.length >= maxRegionElements || element === overlayHost) return;
+      const rect = element.getBoundingClientRect();
+      const sized = rect.width > 0 && rect.height > 0;
+      if (sized && (rect.right < box.left || rect.left > box.right || rect.bottom < box.top || rect.top > box.bottom)) return;
+      const holds = (part) => part.left >= box.left - 1 && part.right <= box.right + 1
+        && part.top >= box.top - 1 && part.bottom <= box.bottom + 1;
+      // A box that misses the element's own box can still hold all it shows.
+      const whole = sized && (holds(rect) || (shownElement(element) && (() => {
+        const ink = inkRect(element);
+        return Boolean(ink) && holds(ink);
+      })()));
+      if (whole && shownElement(element) && (element.children.length || !paintsNothing(element))) {
+        found.push(element);
+        return;
+      }
+      for (const child of element.children) visit(child);
+    };
+    for (const child of document.body?.children || []) visit(child);
+    return found;
+  };
+
+  const boxOf = (points) => {
+    const bounds = boundsForPoints(points);
+    return { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height };
+  };
+
+  // The elements a box being dragged selects, outlined as it grows (Lucas, 2026-12-04: "selection is
+  // still not working for region (nothing shows as selected)").
+  let boxElements = [];
+
+  // Outlines every element `elements` holds (a dragged box's, each region's), in the pick's blue.
+  const drawBoxOutlines = (elements) => {
+    if (!overlay) return;
+    const shown = elements.filter((element) => element?.isConnected);
+    while (overlay.boxOutlines.length < shown.length) {
+      const outline = selectedOutline();
+      outline.style.background = "rgba(10, 132, 255, 0.08)";
+      overlay.boxOutlines.push(outline);
+      overlay.selectionLayer.append(outline);
+    }
+    overlay.boxOutlines.forEach((outline, index) => {
+      const element = shown[index];
+      if (!element) return void (outline.style.display = "none");
+      const rect = inkRect(element) || element.getBoundingClientRect();
+      const pad = 3;
+      place(outline, { x: rect.x - pad, y: rect.y - pad, width: rect.width + pad * 2, height: rect.height + pad * 2 });
+    });
+  };
+
+  const insideRect = (rect, x, y) => Boolean(rect && rect.width > 0
+    && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+
+  // Whether a pointer event is over cmux's own controls (the bubble, a thread card, the dock, the
+  // menu): it belongs to them, never to picking or to the page.
+  const overChrome = (event) => {
+    if (overBubble(event)) return true;
+    if (!overlay) return false;
+    if (insideRect(overlay.dock.getBoundingClientRect(), event.clientX, event.clientY)) return true;
+    if (targetMenuOpen() && insideRect(overlay.targetMenu.getBoundingClientRect(), event.clientX, event.clientY)) return true;
+    return Boolean(menuTarget) && insideRect(overlay.menu.getBoundingClientRect(), event.clientX, event.clientY);
+  };
+
+  // A box dragged from `start` to `end`, as the closed outline its ink draws.
+  const boxPoints = (start, end) => [
+    { x: start.x, y: start.y }, { x: end.x, y: start.y }, { x: end.x, y: end.y }, { x: start.x, y: end.y },
+    { x: start.x, y: start.y },
+  ];
+
+  // The pick Erase takes at a point, as its snapshot index (regions after elements): a pin first,
+  // then a region, then a picked element; -1 for none.
+  const eraseIndexAt = (x, y) => {
+    if (!overlay) return -1;
+    for (let index = selectedReferences.length - 1; index >= 0; index -= 1) {
+      const pin = overlay.pins[index];
+      if (pin && pin.style.display !== "none" && insideRect(pin.getBoundingClientRect(), x, y)) return index;
+    }
+    for (let index = regionReferences.length - 1; index >= 0; index -= 1) {
+      const region = regionReferences[index];
+      const origin = regionOrigin(region);
+      const rect = { left: origin.x, top: origin.y, width: region.width, height: region.height };
+      rect.right = rect.left + rect.width;
+      rect.bottom = rect.top + rect.height;
+      if (insideRect(rect, x, y)) return selectedReferences.length + index;
+    }
+    for (let index = selectedReferences.length - 1; index >= 0; index -= 1) {
+      const element = referenceElement(selectedReferences[index], false);
+      if (element && insideRect(element.getBoundingClientRect(), x, y)) return index;
+    }
+    return -1;
+  };
+
+  // The viewport rect Erase outlines for the pick at snapshot `index`; nil for none.
+  const eraseRectFor = (index) => {
+    if (!Number.isInteger(index) || index < 0) return null;
+    if (index < selectedReferences.length) {
+      const rect = referenceElement(selectedReferences[index], false)?.getBoundingClientRect();
+      return rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null;
+    }
+    const region = regionReferences[index - selectedReferences.length];
+    return region ? {
+      ...regionOrigin(region),
+      width: region.width, height: region.height,
+    } : null;
+  };
+
+  const setInteractionMode = (value) => {
+    const mode = interactionModes.includes(value) ? value : "select";
+    if (mode === interactionMode) return;
+    resetPendingAnnotation(true);
+    closeMenu();
+    if (draft) finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+    interactionMode = mode;
+    pendingPointer = null;
+    marqueeActive = false;
+    marqueePoints = [];
+    hoveredElement = null;
+    hoverTrail = [];
+    hoveredSelectionIndex = null;
+    if (overlay) {
+      overlay.marqueeBox.style.display = "none";
+      overlay.strokeSvg.style.display = "none";
+      overlay.strokePath.setAttribute("points", "");
+    }
+    refreshDock();
+    scheduleOverlayRefresh();
+  };
+
+  // What Copy puts on the clipboard: the element's name, selector, components and source, then its
+  // markup (bounded and redacted as the chat's card); Copy HTML only the markup; Copy Selector the selector.
+  const copyText = (element, kind) => {
+    const selector = selectorsFor(element)[0] || element.localName;
+    if (kind === "selector") return selector;
+    const snippet = boundedSnippet(element);
+    if (kind === "html") return snippet;
+    const context = pageContextFor(element);
+    const lines = [`${elementLabel(element)} (${selector})`];
+    if (context?.components?.length) lines.push(`in ${context.components.join(" < ")}`);
+    if (context?.sourceLocation) lines.push(`at ${context.sourceLocation.file}:${context.sourceLocation.line}`);
+    return `${lines.join("\n")}\n\n${snippet}`;
+  };
+
+  const writeClipboard = async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+    if (!overlay) return false;
+    const field = document.createElement("textarea");
+    field.value = text;
+    Object.assign(field.style, { position: "fixed", left: "-9999px", top: "0", opacity: "0" });
+    overlay.shadow.append(field);
+    field.select();
+    let copied = false;
+    try { copied = document.execCommand("copy"); } catch (_) {}
+    field.remove();
+    return copied;
+  };
+
+  const copyElement = (element, kind) => {
+    void writeClipboard(copyText(element, kind)).then((copied) => {
+      if (!copied) return;
+      hoveredElement = element;
+      badgeFlash = strings.copied;
+      badgeFlashUntil = now() + 900;
+      refreshOverlay();
+      setTimeout(() => {
+        if (now() >= badgeFlashUntil) badgeFlash = null;
+        scheduleOverlayRefresh();
+      }, 920);
+    });
+  };
+
+  // Right click in Select: react-grab's menu for the element there (Comment, Copy, Copy HTML, Copy
+  // Selector, Select Parent). The page's own menu never opens while design mode is on.
+  const onContextMenu = (event) => {
+    if (!enabled || captureHidden) return;
+    if (overChrome(event)) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+    if (draft || pendingAnnotation || interactionMode !== "select") return;
+    const target = targetAt(event.clientX, event.clientY);
+    if (!target) return;
+    hoveredElement = target;
+    openMenu(target, event.clientX, event.clientY);
+  };
+
+  const openMenu = (element, x, y) => {
+    createOverlay();
+    menuTarget = element;
+    const component = pageContextFor(element)?.components?.[0];
+    overlay.menuHead.textContent = truncateMiddle(elementLabel(element) + (component ? ` · ${component}` : ""), 48);
+    for (const [action, button] of overlay.menuButtons) {
+      button.firstChild.textContent = {
+        comment: strings.comment, copy: strings.copy, html: strings.copyHTML, selector: strings.copySelector,
+        parent: strings.selectParent,
+      }[action];
+    }
+    overlay.menu.style.display = "block";
+    overlay.menu.removeAttribute("data-open");
+    void overlay.menu.offsetWidth;
+    overlay.menu.setAttribute("data-open", "");
+    const rect = overlay.menu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, (globalThis.innerWidth || 0) - rect.width - 8));
+    const top = Math.max(8, Math.min(y, (globalThis.innerHeight || 0) - rect.height - 8));
+    overlay.menu.style.left = `${left}px`;
+    overlay.menu.style.top = `${top}px`;
+    overlay.menu.style.setProperty("--origin", `${x <= left + 1 ? "left" : "right"} ${y <= top + 1 ? "top" : "bottom"}`);
+    scheduleOverlayRefresh();
+  };
+
+  const closeMenu = () => {
+    if (!menuTarget) return;
+    menuTarget = null;
+    if (overlay) {
+      overlay.menu.removeAttribute("data-open");
+      overlay.menu.style.display = "none";
+    }
+  };
+
+  const runMenuAction = (action) => {
+    const element = menuTarget;
+    closeMenu();
+    if (!element?.isConnected) return;
+    if (action === "comment") return void pickElement(element);
+    if (action === "parent") {
+      hoveredElement = element;
+      hoverTrail = hoverTrail.length && hoverTrail[0].contains(element) ? hoverTrail : [];
+      walkHover(true);
+      return;
+    }
+    copyElement(element, action);
+  };
+
+  // Takes the app's list (`setSendTargets`): the same list again changes nothing, so nothing redraws.
+  const applySendTargets = (value) => {
+    const list = Array.isArray(value?.targets) ? value.targets : [];
+    const next = list
+      .filter((target) => target && typeof target.id === "string" && target.id)
+      .slice(0, 24)
+      .map((target) => ({
+        id: target.id,
+        name: truncateMiddle(String(target.name || ""), 48),
+        kind: ["chat", "terminal", "chief"].includes(target.kind) ? target.kind : "chat",
+      }));
+    const fallback = typeof value?.default === "string" ? value.default : null;
+    if (fallback === sendDefault && JSON.stringify(next) === JSON.stringify(sendTargets)) return sendTargets.length;
+    sendTargets = next;
+    sendDefault = fallback;
+    if (sendTarget && !sendTargets.some((target) => target.id === sendTarget)) sendTarget = null;
+    refreshDock();
+    renderTargetMenu();
+    return sendTargets.length;
+  };
+
+  // ---- Send ----
+
+  // Where Send goes now: the target picked from the menu while the app still lists it, else the default.
+  const currentTarget = () =>
+    sendTargets.find((target) => target.id === sendTarget) || sendTargets.find((target) => target.id === sendDefault) || null;
+
+  // Sends every added pick (a region too) to the current target: an open bubble keeps its comment
+  // first. The app delivers and answers `sendFinished`; the picks leave the page only then. Only a
+  // pane the person picked is named: the app refuses it when it is gone, else uses its default.
+  const sendAll = () => {
+    if (draft) finishDraft(true);
+    closeTargetMenu();
+    if (!addedReferences().length && !addedRegions().length) return;
+    const picked = sendTargets.find((target) => target.id === sendTarget);
+    try { handler?.postMessage({ type: "send_all", target: picked ? picked.id : null }); } catch (_) {}
+  };
+
+  const targetMenuOpen = () => Boolean(overlay) && overlay.targetMenu.style.display === "block";
+
+  // The caret's menu: the targets, the current one checked, the default tagged, Chief last after a
+  // line. It opens over the dock, or under it when the dock is in the top half.
+  const openTargetMenu = (fromKeyboard) => {
+    createOverlay();
+    // The list was asked for when the pointer came to the dock; only a menu with none asks now.
+    if (!sendTargets.length) askTargets();
+    overlay.targetMenu.style.display = "block";
+    overlay.targetMenu.removeAttribute("data-open");
+    void overlay.targetMenu.offsetWidth;
+    overlay.targetMenu.setAttribute("data-open", "");
+    overlay.dockCaret.setAttribute("aria-expanded", "true");
+    overlay.dock.setAttribute("data-menu", "");
+    renderTargetMenu();
+    const current = currentTarget();
+    setTargetActive(fromKeyboard && current ? sendTargets.indexOf(current) : -1);
+  };
+
+  const closeTargetMenu = () => {
+    if (!targetMenuOpen()) return;
+    overlay.targetMenu.removeAttribute("data-open");
+    overlay.targetMenu.style.display = "none";
+    overlay.dockCaret.setAttribute("aria-expanded", "false");
+    overlay.dock.removeAttribute("data-menu");
+    targetActive = -1;
+    if (pendingTargets) {
+      const next = pendingTargets;
+      pendingTargets = null;
+      applySendTargets(next);
+    }
+  };
+
+  const renderTargetMenu = () => {
+    if (!targetMenuOpen()) return;
+    const menu = overlay.targetMenu;
+    menu.textContent = "";
+    const head = document.createElement("div");
+    head.className = "menu-head";
+    head.textContent = strings.sendTo;
+    menu.append(head);
+    const current = currentTarget();
+    sendTargets.forEach((target, index) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      row.setAttribute("aria-checked", String(target === current));
+      row.dataset.index = String(index);
+      const part = (className, value, html) => {
+        const span = document.createElement("span");
+        span.className = className;
+        if (html) span.innerHTML = value; else span.textContent = value;
+        row.append(span);
+      };
+      // Lucas, 2026-12-06: the tab's name close to its icon, the check at the right, nothing else there.
+      part("ico", overlay.dockIcons[target.kind] || overlay.dockIcons.chat, true);
+      part("name", target.name || "");
+      part("check", target === current ? overlay.dockIcons.check : "", true);
+      row.addEventListener("pointerdown", (event) => { event.preventDefault(); event.stopPropagation(); });
+      row.addEventListener("pointerenter", () => setTargetActive(index));
+      row.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        chooseTarget(index);
+      });
+      menu.append(row);
+    });
+    placeTargetMenu();
+  };
+
+  const placeTargetMenu = () => {
+    const menu = overlay.targetMenu;
+    const box = overlay.dockCaret.getBoundingClientRect();
+    const near = toScreen(box.left, box.top), far = toScreen(box.right, box.bottom);
+    const width = menu.offsetWidth, height = menu.offsetHeight;
+    const below = overlay.dock.hasAttribute("data-below");
+    const left = Math.max(8, Math.min(far.x + 4 - width, screenSize().width - width - 8));
+    const top = below ? far.y + 10 : near.y - height - 10;
+    menu.style.left = `${left}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+    menu.style.setProperty("--origin", `right ${below ? "top" : "bottom"}`);
+  };
+
+  const setTargetActive = (index) => {
+    targetActive = index;
+    for (const row of overlay.targetMenu.querySelectorAll("button")) {
+      row.toggleAttribute("data-active", Number(row.dataset.index) === index);
+    }
+  };
+
+  const chooseTarget = (index) => {
+    const target = sendTargets[index];
+    if (!target) return;
+    sendTarget = target.id === sendDefault ? null : target.id;
+    closeTargetMenu();
+    refreshDock();
+  };
+
+  // Send's keys: Command-Return sends, Option-Return opens the menu; in the menu ↑ ↓ move, Return or
+  // a digit picks, Escape closes. Only a real key counts: a page's own key events never send or pick.
+  // True when the key was Send's.
+  const onSendKey = (event) => {
+    const composing = event.isComposing || event.keyCode === 229;
+    if (composing || !event.isTrusted) return false;
+    if (targetMenuOpen()) {
+      const count = sendTargets.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (!count) return true;
+        const step = event.key === "ArrowDown" ? 1 : count - 1;
+        setTargetActive(targetActive < 0 ? (event.key === "ArrowDown" ? 0 : count - 1) : (targetActive + step) % count);
+        return true;
+      }
+      if (event.key === "Enter" && !event.metaKey && !event.altKey) {
+        if (targetActive >= 0) chooseTarget(targetActive); else closeTargetMenu();
+        return true;
+      }
+      if (/^[1-9]$/.test(event.key) && Number(event.key) <= count) return chooseTarget(Number(event.key) - 1), true;
+      if (event.key === "Escape") return closeTargetMenu(), true;
+    }
+    if (event.key !== "Enter" || event.shiftKey || editableTarget()) return false;
+    if ((event.metaKey || event.ctrlKey) && !event.altKey) return sendAll(), true;
+    if (event.altKey && !event.metaKey && !event.ctrlKey) {
+      if (targetMenuOpen()) closeTargetMenu(); else openTargetMenu(true);
+      return true;
+    }
+    return false;
+  };
+
+  // ---- The dock's place ----
+
+  // The screen layer covers the visual viewport at its scale undone. Inside it, `position: fixed`
+  // is relative to the layer (its transform makes it their containing block), so the dock keeps its
+  // size and its place on the screen through a pinch zoom.
+  const placeScreenLayer = () => {
+    if (!overlay) return;
+    const layer = overlay.screenLayer;
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return;
+    layer.style.left = `${viewport.offsetLeft}px`;
+    layer.style.top = `${viewport.offsetTop}px`;
+    layer.style.width = `${viewport.width * viewport.scale}px`;
+    layer.style.height = `${viewport.height * viewport.scale}px`;
+    layer.style.transform = `scale(${1 / viewport.scale})`;
+  };
+
+  // The screen layer's size, and a page point (clientX/Y, layout viewport) in its coordinates.
+  const screenSize = () => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { width: globalThis.innerWidth || 0, height: globalThis.innerHeight || 0 };
+    return { width: viewport.width * viewport.scale, height: viewport.height * viewport.scale };
+  };
+  const toScreen = (x, y) => {
+    const viewport = globalThis.visualViewport;
+    if (!viewport || !(viewport.scale > 0)) return { x, y };
+    return { x: (x - viewport.offsetLeft) * viewport.scale, y: (y - viewport.offsetTop) * viewport.scale };
+  };
+
+  const onVisualViewportChange = () => {
+    placeScreenLayer();
+    if (dockPosition) placeDock();
+    if (targetMenuOpen()) placeTargetMenu();
+  };
+
+  // Puts the dock at `dockPosition` (kept inside the viewport), or back at its home; `data-below`
+  // says it is in the top half, so its tips and menu open under it.
+  const placeDock = () => {
+    if (!overlay) return;
+    const dock = overlay.dock;
+    if (!dockPosition) {
+      dock.removeAttribute("data-moved");
+      dock.removeAttribute("data-below");
+      dock.style.left = "";
+      dock.style.top = "";
+      return;
+    }
+    const width = dock.offsetWidth, height = dock.offsetHeight;
+    const screen = screenSize();
+    const x = Math.max(8, Math.min(dockPosition.x, screen.width - width - 8));
+    const y = Math.max(8, Math.min(dockPosition.y, screen.height - height - 8));
+    dock.setAttribute("data-moved", "");
+    dock.style.left = `${x}px`;
+    dock.style.top = `${y}px`;
+    const below = y + height / 2 < screen.height / 2;
+    dock.toggleAttribute("data-below", below);
+    overlay.dockCaret.firstChild.outerHTML = below ? overlay.dockIcons.caretDown : overlay.dockIcons.caretUp;
+  };
+
+  const startDockDrag = (event) => {
+    if (event.button !== 0 || !overlay) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closeTargetMenu();
+    const dock = overlay.dock, grip = overlay.dockGrip;
+    const rect = dock.getBoundingClientRect();
+    const start = toScreen(event.clientX, event.clientY), corner = toScreen(rect.left, rect.top);
+    const offset = { x: start.x - corner.x, y: start.y - corner.y };
+    try { grip.setPointerCapture(event.pointerId); } catch (_) {}
+    dock.setAttribute("data-dragging", "");
+    const move = (next) => {
+      next.preventDefault();
+      next.stopPropagation();
+      const point = toScreen(next.clientX, next.clientY);
+      dockPosition = { x: point.x - offset.x, y: point.y - offset.y };
+      placeDock();
+    };
+    const end = () => {
+      dock.removeAttribute("data-dragging");
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", end);
+      grip.removeEventListener("pointercancel", end);
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", end);
+    grip.addEventListener("pointercancel", end);
+  };
+
+  // The dock: its mode buttons pressed for `interactionMode`, the blue slide under the pressed one,
+  // and the count of picks the chat has.
+  const refreshDock = () => {
+    if (!overlay) return;
+    for (const [mode, button] of overlay.dockButtons) {
+      const pressed = mode === interactionMode;
+      button.setAttribute("aria-pressed", String(pressed));
+      if (pressed) overlay.dockSlide.style.transform = `translateX(${button.offsetLeft}px)`;
+    }
+    const labels = { select: strings.select, region: strings.region, draw: strings.draw, erase: strings.erase };
+    for (const [mode, button] of overlay.dockButtons) {
+      button.setAttribute("aria-label", labels[mode]);
+      button.querySelector(".tip-text").textContent = labels[mode];
+    }
+    overlay.dockClose.setAttribute("aria-label", strings.done);
+    overlay.dockClose.querySelector(".tip-text").textContent = strings.done;
+    const count = addedReferences().length + addedRegions().length;
+    overlay.dockCount.textContent = countLabel(count);
+    overlay.dockCount.toggleAttribute("data-zero", count === 0);
+    overlay.dockSendGroup.toggleAttribute("data-off", count === 0);
+    overlay.dockSend.firstChild.textContent = strings.sendButton;
+    const target = currentTarget();
+    const sendTip = target ? `${strings.sendTo} ${target.name}` : strings.sendButton;
+    overlay.dockSend.setAttribute("aria-label", sendTip);
+    overlay.dockSend.querySelector(".tip-text").textContent = sendTip;
+    overlay.dockCaret.setAttribute("aria-label", strings.sendTo);
+    overlay.dockCaret.querySelector(".tip-text").textContent = strings.sendTo;
+    overlay.dockGrip.setAttribute("aria-label", strings.move);
+    overlay.dockGrip.title = strings.move;
+    if (dockPosition) placeDock();
+    overlay.shield.style.cursor = interactionMode === "select" ? "default" : interactionMode === "erase" ? "pointer" : "crosshair";
+  };
+
+  const pointInBoxes = (element, x, y) => {
+    for (const rect of element.getClientRects()) {
+      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) return true;
+    }
+    return false;
+  };
+
+  const shownElement = (element) => {
+    const style = getComputedStyle(element);
+    return style.display !== "none" && style.visibility === "visible" && style.opacity !== "0";
+  };
+
+  const transparentColor = (value) => !value || value === "transparent" || /^rgba\(.*,\s*0\)$/.test(value);
+  const noneValue = (value) => !value || value === "none";
+  const replacedElements = new Set(["img", "svg", "video", "canvas", "picture", "iframe", "input", "textarea",
+    "select", "button", "object", "embed"]);
+
+  // An element that draws nothing of its own: no text, no fill, no border, no shadow, not media.
+  // A transparent layer over the page (a full-screen wrapper, a click catcher) is no pick.
+  const paintsNothing = (element) => {
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE && node.nodeValue.trim()) return false;
+    }
+    return !drawsBox(element);
+  };
+
+  // An element whose own box shows: media, a fill, a border or a shadow.
+  const drawsBox = (element) => {
+    if (replacedElements.has(element.localName)) return true;
+    const style = getComputedStyle(element);
+    return !(transparentColor(style.backgroundColor) && noneValue(style.backgroundImage) && noneValue(style.boxShadow)
+      && !(parseFloat(style.borderTopWidth) || parseFloat(style.borderRightWidth)
+        || parseFloat(style.borderBottomWidth) || parseFloat(style.borderLeftWidth)));
+  };
+
+  // What an element shows on screen, in viewport coordinates: its box when the box draws, else the
+  // union of its text and its children's ink. A full-width row of short text is as wide as its text,
+  // so a box drawn around the text holds the row. Null when it shows nothing.
+  const inkRect = (element, depth = 0) => {
+    const rect = element.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0) && !element.children.length) return null;
+    if (depth > 6 || drawsBox(element)) return rect.width > 0 && rect.height > 0 ? rect : null;
+    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    const add = (part) => {
+      if (!part || !(part.width > 0 && part.height > 0)) return;
+      left = Math.min(left, part.left); top = Math.min(top, part.top);
+      right = Math.max(right, part.right); bottom = Math.max(bottom, part.bottom);
+    };
+    for (const node of element.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!node.nodeValue.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        add(typeof range.getBoundingClientRect === "function" ? range.getBoundingClientRect() : rect);
+      } else if (node.nodeType === Node.ELEMENT_NODE && node !== overlayHost && shownElement(node)) {
+        add(inkRect(node, depth + 1));
+      }
+    }
+    return left === Infinity ? null : { left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top };
+  };
+
+  // The deepest element under the point inside `element`: children the page's hit test skips
+  // (`pointer-events: none` icons and labels, a link's inner span) still get the outline. An SVG
+  // is one pick, and an empty decorative layer is skipped.
+  const deepestAt = (element, x, y) => {
+    let node = element;
+    for (let depth = 0; depth < 48 && node.localName !== "svg"; depth += 1) {
+      const children = node.localName === "slot" ? node.assignedElements()
+        : (node.shadowRoot?.children.length ? node.shadowRoot.children : node.children);
+      let next = null;
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = children[index];
+        if (child === overlayHost || !pointInBoxes(child, x, y) || !shownElement(child)) continue;
+        if (!child.children.length && getComputedStyle(child).pointerEvents === "none" && paintsNothing(child)) continue;
+        next = child;
+        break;
+      }
+      if (!next) return node;
+      node = next;
+    }
+    return node;
+  };
+
+  // The element to outline at a viewport point: every element there in paint order, the first that
+  // draws something (a transparent layer on top passes the point on), then its deepest child there.
   const elementUnderPoint = (x, y) => {
     const shield = overlay?.shield;
     shield?.style.setProperty("pointer-events", "none", "important");
     overlayHost?.style.setProperty("pointer-events", "none", "important");
+    let stack = [];
     try {
-      const candidate = document.elementFromPoint(x, y);
-      return candidate === overlayHost || overlayHost?.contains(candidate) ? null : candidate;
+      stack = document.elementsFromPoint(x, y);
+    } catch (_) {
+      const top = document.elementFromPoint(x, y);
+      stack = top ? [top] : [];
     } finally {
-      overlayHost?.style.setProperty("pointer-events", "auto", "important");
       shield?.style.setProperty("pointer-events", "auto", "important");
+      overlayHost?.style.setProperty("pointer-events", "auto", "important");
+    }
+    const outside = stack.filter((element) => element !== overlayHost && !overlayHost?.contains(element));
+    const candidates = outside.filter((element) => element !== document.documentElement && element !== document.body);
+    for (let index = 0; index < candidates.length; index += 1) {
+      const candidate = candidates[index];
+      const deepest = deepestAt(candidate, x, y);
+      if (deepest !== candidate || index === candidates.length - 1 || !paintsNothing(candidate)) return deepest;
+    }
+    return outside[0] || null;
+  };
+
+  // The pick at a point: the hovered element when ↑ walked up to it from the element there.
+  const targetAt = (x, y) => {
+    const candidate = elementUnderPoint(x, y);
+    return hoverTrail.length && candidate && hoveredElement?.contains(candidate) ? hoveredElement : candidate;
+  };
+
+  // ↑ outlines the hovered element's parent, ↓ goes back down the same way.
+  const walkHover = (up) => {
+    if (!hoveredElement?.isConnected || interactionMode !== "select") return false;
+    if (up) {
+      const parent = hoveredElement.parentElement;
+      if (!parent || parent === document.body || parent === document.documentElement) return true;
+      hoverTrail.push(hoveredElement);
+      hoveredElement = parent;
+    } else {
+      if (!hoverTrail.length) return true;
+      hoveredElement = hoverTrail.pop();
+    }
+    scheduleOverlayRefresh();
+    return true;
+  };
+
+  let wheelWalk = 0;
+  const onWheel = (event) => {
+    if (!enabled || captureHidden || !event.altKey || !hoveredElement || overChrome(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    wheelWalk += event.deltaY;
+    while (Math.abs(wheelWalk) >= 40) {
+      walkHover(wheelWalk < 0);
+      wheelWalk -= Math.sign(wheelWalk) * 40;
     }
   };
 
@@ -1767,16 +3426,37 @@
   // a standalone synthetic click still selects (fallback for tests/automation).
   const onPointerDown = (event) => {
     if (!enabled || captureHidden || pendingAnnotation) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
+    if (targetMenuOpen()) {
+      closeTargetMenu();
+      suppressClicksUntil = now() + 500;
+      return;
+    }
+    if (menuTarget) {
+      closeMenu();
+      suppressClicksUntil = now() + 500;
+      scheduleOverlayRefresh();
+      return;
+    }
+    if (interactionMode === "erase") {
+      suppressClicksUntil = now() + 500;
+      const index = eraseIndexAt(event.clientX, event.clientY);
+      if (index >= 0) removeSelectionAt(index);
+      hoveredSelectionIndex = eraseIndexAt(event.clientX, event.clientY);
+      scheduleOverlayRefresh();
+      return;
+    }
     const annotationID = interactionMode === "draw" ? String(++annotationSequence) : null;
     pendingPointer = {
       x: event.clientX,
       y: event.clientY,
       shift: event.shiftKey === true,
       annotationID,
+      box: interactionMode !== "draw",
     };
     marqueeActive = false;
     if (annotationID) {
@@ -1789,6 +3469,7 @@
 
   const onPointerUp = (event) => {
     if (!enabled || captureHidden || pendingAnnotation) return;
+    if (overChrome(event) && !pendingPointer) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
@@ -1802,12 +3483,16 @@
       overlay.marqueeBox.style.display = "none";
     }
     if (wasMarquee) {
-      marqueePoints.push({ x: event.clientX, y: event.clientY });
+      marqueePoints = armed.box
+        ? boxPoints(armed, { x: event.clientX, y: event.clientY })
+        : [...marqueePoints, { x: event.clientX, y: event.clientY }];
       updateMarqueeBox();
       const bounds = marqueeBounds();
-      finalizeRegion(bounds, armed.annotationID);
+      finalizeRegion(bounds, armed.annotationID, armed.box === true);
       return;
     }
+    // Region needs a drag; a tap there is a no-op.
+    if (interactionMode === "region") return;
     // Draw mode never element-selects; a tap there is a no-op.
     if (interactionMode === "draw") {
       marqueePoints = [];
@@ -1819,13 +3504,13 @@
       try { handler?.postMessage({ type: "annotation_cancelled", id: armed.annotationID }); } catch (_) {}
       return;
     }
-    // Clicks always stack: every picked element becomes another prompt
-    // token; tokens are removed in the composer (backspace or click-out).
-    const candidate = elementUnderPoint(armed.x, armed.y);
-    if (candidate) selectElement(candidate, true);
+    // Clicks always stack: every click opens a comment bubble for its element
+    // (pickElement); an added pick leaves through its bubble or the chat.
+    const candidate = targetAt(armed.x, armed.y);
+    if (candidate) pickElement(candidate, armed.shift);
   };
 
-  const finalizeRegion = (rect, id) => {
+  const finalizeRegion = (rect, id, box = false) => {
     // Accept deliberate strokes in any direction, including horizontal or
     // vertical marks whose bounding box has a zero-sized minor axis.
     if (!id || Math.max(rect.width, rect.height) < 8) {
@@ -1838,13 +3523,19 @@
       try { handler?.postMessage({ type: "annotation_cancelled", id }); } catch (_) {}
       return;
     }
-    const scrollX = globalThis.scrollX || 0;
-    const scrollY = globalThis.scrollY || 0;
+    // The region moves with every scroller under its center, the window's and an inner pane's.
+    const center = boundsForPoints(marqueePoints);
+    const scrollers = scrollersAt(center.x + center.width / 2, center.y + center.height / 2);
+    const scroll = regionScroll({ scrollers });
     pendingAnnotation = {
       id,
-      pagePoints: marqueePoints.map((point) => ({ x: point.x + scrollX, y: point.y + scrollY })),
+      scrollers,
+      pagePoints: marqueePoints.map((point) => ({ x: point.x + scroll.x, y: point.y + scroll.y })),
       colorIndex: colorSequence,
+      box,
+      elements: box ? elementsInBox(boxOf(marqueePoints)) : [],
     };
+    boxElements = [];
     marqueePoints = [];
     annotationPhase = "ink_only";
     hoveredElement = null;
@@ -1855,38 +3546,79 @@
 
   const onClickFallback = (event) => {
     if (!enabled || captureHidden) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
     if (event.button !== 0) return;
     if ((globalThis.performance?.now?.() || 0) < suppressClicksUntil) return;
-    if (interactionMode === "draw") return;
-    const candidate = elementUnderPoint(event.clientX, event.clientY);
-    if (candidate) selectElement(candidate, true);
+    if (interactionMode !== "select") return;
+    const candidate = targetAt(event.clientX, event.clientY);
+    if (candidate) pickElement(candidate, event.shiftKey === true);
   };
 
   const blockPageGesture = (event) => {
     if (!enabled || captureHidden) return;
+    if (overChrome(event)) return;
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
   };
 
+  const editableTarget = () => {
+    const active = document.activeElement;
+    return Boolean(active && (active.isContentEditable || ["input", "textarea", "select"].includes(active.localName)));
+  };
+
+  // The dock's and the hover's keys: V, R, D, E pick a mode; ↑ and ↓ walk the hover; Return comments
+  // on the hovered element; C copies it. A page field with focus keeps its typing.
+  const onShortcutKey = (event) => {
+    if (event.metaKey || event.ctrlKey || editableTarget()) return false;
+    const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    const modes = { v: "select", r: "region", d: "draw", e: "erase" };
+    if (!event.altKey && modes[key]) return setInteractionMode(modes[key]), true;
+    if (key === "ArrowUp" || key === "ArrowDown") return walkHover(key === "ArrowUp");
+    if (interactionMode !== "select" || !hoveredElement?.isConnected || event.altKey) return false;
+    if (key === "Enter") return pickElement(hoveredElement), true;
+    if (key === "c") return copyElement(hoveredElement, "copy"), true;
+    return false;
+  };
+
   const onKeyDown = (event) => {
-    if (!enabled || captureHidden || event.key !== "Escape") return;
+    if (!enabled || captureHidden) return;
+    if (bubbleFocused()) return onBubbleKey(event);
+    if (onSendKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (event.key !== "Escape") {
+      if (!draft && onShortcutKey(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     event.stopImmediatePropagation();
-    if (pendingAnnotation || pendingPointer?.annotationID || selectedBaseline || regionReferences.length) {
-      // First Escape resets the whole prompt: selections here, and the
-      // composer clears its typed text on this message.
-      clearSelection();
-      handler?.postMessage({ type: "prompt_reset" });
+    if (menuTarget) return void closeMenu();
+    if (pendingAnnotation || pendingPointer?.annotationID) {
+      resetPendingAnnotation(true);
       return;
     }
-    // Escape with nothing selected exits design mode entirely.
+    // An open bubble without focus (the page took it): Escape closes it as it would inside.
+    if (draft) {
+      finishDraft(false);
+      return;
+    }
+    // Escape with no bubble open leaves design mode; added picks stay in the chat's composer.
     handler?.postMessage({ type: "exit_requested" });
   };
+
+  const bubbleTextEvents = ["keyup", "keypress", "beforeinput", "input", "compositionstart", "compositionend", "paste", "copy", "cut"];
 
   const installListeners = () => {
     document.addEventListener("pointermove", onPointerMove, true);
@@ -1899,13 +3631,19 @@
     overlay?.shield.addEventListener("pointerdown", onPointerDown, true);
     overlay?.shield.addEventListener("pointerup", onPointerUp, true);
     overlay?.shield.addEventListener("click", onClickFallback, true);
-    for (const name of ["mousedown", "mouseup", "dblclick", "contextmenu"]) {
+    for (const name of ["mousedown", "mouseup", "dblclick"]) {
       document.addEventListener(name, blockPageGesture, true);
       overlay?.shield.addEventListener(name, blockPageGesture, true);
     }
+    document.addEventListener("contextmenu", onContextMenu, true);
+    overlay?.shield.addEventListener("contextmenu", onContextMenu, true);
+    globalThis.addEventListener("wheel", onWheel, { capture: true, passive: false });
     document.addEventListener("keydown", onKeyDown, true);
+    for (const name of bubbleTextEvents) document.addEventListener(name, onBubbleText, true);
     globalThis.addEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.addEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.addEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.addEventListener("scroll", onVisualViewportChange);
     observer = new MutationObserver(onMutations);
     observer.observe(document.documentElement, {
       childList: true,
@@ -1927,16 +3665,22 @@
     overlay?.shield.removeEventListener("pointerdown", onPointerDown, true);
     overlay?.shield.removeEventListener("pointerup", onPointerUp, true);
     overlay?.shield.removeEventListener("click", onClickFallback, true);
-    for (const name of ["mousedown", "mouseup", "dblclick", "contextmenu"]) {
+    for (const name of ["mousedown", "mouseup", "dblclick"]) {
       document.removeEventListener(name, blockPageGesture, true);
       overlay?.shield.removeEventListener(name, blockPageGesture, true);
     }
+    document.removeEventListener("contextmenu", onContextMenu, true);
+    overlay?.shield.removeEventListener("contextmenu", onContextMenu, true);
+    globalThis.removeEventListener("wheel", onWheel, { capture: true });
     pendingPointer = null;
     marqueeActive = false;
     marqueePoints = [];
     document.removeEventListener("keydown", onKeyDown, true);
+    for (const name of bubbleTextEvents) document.removeEventListener(name, onBubbleText, true);
     globalThis.removeEventListener("scroll", scheduleOverlayRefresh, true);
     globalThis.removeEventListener("resize", scheduleOverlayRefresh, true);
+    globalThis.visualViewport?.removeEventListener("resize", onVisualViewportChange);
+    globalThis.visualViewport?.removeEventListener("scroll", onVisualViewportChange);
     observer?.disconnect();
     observer = null;
     if (overlayFrame) cancelAnimationFrame(overlayFrame);
@@ -1960,12 +3704,14 @@
     destroy() {
       if (enabled || selectedReferences.length || regionReferences.length || edits.size || overlayHost) revision += 1;
       enabled = false;
+      sendTarget = null;
       removeListeners();
       restoreAll();
       selectedReferences.length = 0;
       regionReferences.length = 0;
       pendingAnnotation = null;
       annotationPhase = "idle";
+      draft = null;
       setActiveReference(null);
       selectionIdentityNeedsRefresh = false;
       selectionRecoveryAttemptsRemaining = 0;
@@ -1988,6 +3734,56 @@
 
     clearSelection() {
       return clearSelection();
+    },
+
+    // The bubble's, thread cards', dock's and menu's words in the app's language: `{placeholder, add,
+    // save, send, sending, sent, answered, failed, resolve, addButton, delete, cancel, saveButton, select,
+    // region, draw, erase, done, comment, copy, copyHTML, copySelector, selectParent, copied}`.
+    configure(words) {
+      for (const key of ["placeholder", "add", "save", "send", "sending", "sent", "answered", "failed", "resolve",
+        "addButton", "delete", "cancel", "saveButton", "select", "region", "draw", "erase", "done", "comment", "copy",
+        "copyHTML", "copySelector", "selectParent", "copied", "sendButton", "sendTo", "move"]) {
+        if (typeof words?.[key] === "string" && words[key]) strings[key] = bounded(words[key], 120);
+      }
+      // The count's words per plural sample (`{"1": "{n} annotation", "2": "{n} annotations"}`).
+      const forms = words?.countForms;
+      if (forms && typeof forms === "object") {
+        const kept = Object.entries(forms)
+          .filter(([key, value]) => /^[0-9]+$/.test(key) && typeof value === "string" && value.includes("{n}"))
+          .slice(0, 12)
+          .map(([key, value]) => [key, bounded(value, 120)]);
+        if (kept.length) countForms = Object.fromEntries(kept);
+      }
+      if (typeof words?.countLocale === "string" && /^[A-Za-z0-9_-]+$/.test(words.countLocale)) {
+        countLocale = words.countLocale.replaceAll("_", "-").slice(0, 32);
+      }
+      refreshDock();
+      return snapshot();
+    },
+
+    // The agent chat's number for each pick, `{selector: number}` (the chat's annotations chip).
+    setPinNumbers(numbers) {
+      pinNumbers = new Map(
+        Object.entries(numbers && typeof numbers === "object" ? numbers : {})
+          .filter(([key, value]) => typeof key === "string" && Number.isInteger(value) && value > 0 && value < 10000)
+          .slice(0, 500),
+      );
+      refreshPins();
+      return true;
+    },
+
+    // The open bubble's text, as typed (automation and captures; a person types into the field).
+    draft(text) {
+      if (!draft || !overlay) return snapshot();
+      overlay.field.value = bounded(String(text ?? ""), maxCommentCharacters);
+      fitField();
+      positionBubble();
+      return snapshot();
+    },
+
+    // Return in the open bubble: adds the pick with its comment.
+    commit() {
+      return finishDraft(true);
     },
 
     setComposerFrame(x, y, width, height) {
@@ -2056,23 +3852,9 @@
       return snapshot();
     },
 
+    // The dock's mode: `select`, `region`, `draw` or `erase` (anything else is `select`).
     setMode(value) {
-      const mode = value === "draw" ? "draw" : "select";
-      if (mode !== interactionMode) {
-        resetPendingAnnotation(true);
-        interactionMode = mode;
-        pendingPointer = null;
-        marqueeActive = false;
-        marqueePoints = [];
-        hoveredElement = null;
-        hoveredSelectionIndex = null;
-        if (overlay) {
-          overlay.marqueeBox.style.display = "none";
-          overlay.strokeSvg.style.display = "none";
-          overlay.strokePath.setAttribute("points", "");
-        }
-        scheduleOverlayRefresh();
-      }
+      setInteractionMode(value);
       return snapshot();
     },
 
@@ -2086,6 +3868,76 @@
 
     removeSelection(selection) {
       return removeSelectionAt(selectionIndex(selection));
+    },
+
+    // Where Send can go: `{targets: [{id, name, kind}], default}`, kind `chat`, `terminal` or
+    // `chief`. A picked target the list no longer has falls back to the default.
+    setSendTargets(value) {
+      // An open menu keeps its rows: the list waits for it to close.
+      if (targetMenuOpen() && sendTargets.length) {
+        pendingTargets = value;
+        return sendTargets.length;
+      }
+      return applySendTargets(value);
+    },
+
+    // The app delivered (`ok`) the picks a `send_all` asked for: the ones at `selectors` leave the
+    // page; a pick added while the send ran stays for the next Send.
+    sendFinished(ok, selectors) {
+      if (ok !== true) return snapshot();
+      if (!Array.isArray(selectors)) return clearSelection();
+      for (const selector of selectors) {
+        if (typeof selector === "string") removeSelectionAt(selectionIndex(selector));
+      }
+      return snapshot();
+    },
+
+    // Whether Command-Return sends a pick to the agent as a comment thread (the app's chat keeps them).
+    setSendAvailable(available) {
+      sendAvailable = available === true;
+      if (draft && overlay) {
+        overlay.bubbleHint.textContent = (draft.isNew ? strings.add : strings.save) + (sendAvailable ? ` · ${strings.send}` : "");
+      }
+      return sendAvailable;
+    },
+
+    // The thread of the pick at `selection` (its selector): `{state, reply}` with state `sending`,
+    // `sent`, `answered` or `failed`, shown in a card beside its pin; null takes the card away.
+    // False when no pick has that selector.
+    setThread(selection, value) {
+      const index = selectionIndex(selection);
+      const reference = Number.isInteger(index) && index >= 0 ? selectedReferences[index] : null;
+      if (!reference) return false;
+      const states = ["sending", "sent", "answered", "failed"];
+      reference.thread = value && states.includes(value.state)
+        ? { state: value.state, reply: bounded(String(value.reply ?? ""), maxReplyCharacters) }
+        : null;
+      refreshOverlay();
+      return true;
+    },
+
+    // A kept comment thread put back on its element (the selector it was picked at): an added pick
+    // with `comment` and the thread card `value`, as when it was sent. False when no element has
+    // that selector any more (the page changed), so the app knows the thread has no place here.
+    restoreThread(selector, comment, value) {
+      selector = String(selector || "");
+      let element = null;
+      try { element = document.querySelector(selector); } catch (_) {}
+      if (!element || element === overlayHost || overlayHost?.contains(element)) return false;
+      let reference = selectedReferences.find((candidate) => candidate.baseline?.selector === selector);
+      if (!reference) {
+        const baseline = baselineFor(element);
+        // Another selector now names the element: its card would not be the thread's.
+        if (!baseline || baseline.selector !== selector) return false;
+        reference = { element, baseline, identity: identityFor(element), colorIndex: colorSequence++ };
+        selectedReferences.push(reference);
+      }
+      reference.comment = bounded(String(comment ?? "").trim(), maxCommentCharacters);
+      reference.added = true;
+      api.setThread(selector, value);
+      revision += 1;
+      emit();
+      return true;
     },
 
     applyStyle(property, value) {
@@ -2180,14 +4032,21 @@
           || descriptor.viewport.height !== expectedViewportHeight) {
         return null;
       }
+      // `x`, `y` are viewport points; the window's scroll matched, inner scrollers add theirs.
+      const scroll = regionScroll(pendingAnnotation);
       regionReferences.push({
         id: pendingAnnotation.id,
-        pageX: x + expectedScrollX,
-        pageY: y + expectedScrollY,
+        scrollers: pendingAnnotation.scrollers || [],
+        pageX: x + scroll.x,
+        pageY: y + scroll.y,
         width,
         height,
         pagePoints: pendingAnnotation.pagePoints.map((point) => ({ ...point })),
         colorIndex: pendingAnnotation.colorIndex,
+        box: pendingAnnotation.box === true,
+        elements: [...(pendingAnnotation.elements || [])],
+        added: false,
+        comment: "",
       });
       // Keep the prompt and overlay bounded during a long drawing session.
       if (regionReferences.length > maxAnnotationReferences) {
@@ -2206,6 +4065,9 @@
       // Reconcile it directly so a frame request paused during WebKit's
       // snapshot cannot strand the outline behind an outstanding frame token.
       refreshOverlay();
+      // The region waits for its comment, as a pick does: Return adds it to the chat.
+      if (draft) finishDraft(!draft.isNew || overlay.field.value.trim().length > 0);
+      openDraft(regionReferences[regionReferences.length - 1], true);
       return emit();
     },
 

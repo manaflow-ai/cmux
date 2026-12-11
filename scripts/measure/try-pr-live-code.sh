@@ -9,7 +9,8 @@
 # has, must take the dev build. Then the side instances are removed.
 #   scripts/measure/try-pr-live-code.sh OUT     (OUT: logs, before.png, after.png, result.json)
 set -euo pipefail
-out="$(mkdir -p "${1:?usage: try-pr-live-code.sh OUT}" && cd "$1" && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
+out="$(measure_out_dir try-pr-live-code.sh "${1:-}")" || exit 2
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 for sub in ghostty ghostty-next; do
   [ -e "$sub/.git" ] || git submodule update --init --depth 1 "$sub"
@@ -70,31 +71,23 @@ try="$fx/checkout/scripts/cmux-next/try-pr.sh"
 side="$fx/checkout/scripts/cmux-next/side-instance.sh"
 # The copy draws its own main window (debug.window_snapshot, as live-code-app.py does): a fleet Mac's step
 # has no Screen Recording grant, so screencapture fails there with "could not create image from display".
-# lsof does not show the copy's control socket, so every cmux control socket is asked system.identify, and
-# the one whose pid is the copy's recorded pid answers. copy_rpc METHOD PARAMS prints its reply as JSON,
-# and exits 2 when the reply is an error.
+# Use the named side socket and validate the copy's recorded pid. copy_rpc METHOD PARAMS prints JSON.
 copy_rpc() {
-  python3 - "$CMUX_SIDE_ROOT/pr-1/pid" "$1" "$2" <<'PY'
-import glob, json, os, sys, time
+  python3 - "$CMUX_SIDE_ROOT/pr-1/pid" "$1" "$2" "$("$side" socket pr-1)" <<'SOCKET_PY'
+import json, os, sys, time
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts", "cmux-next"))
-from bench_launch import account_home, rpc_at
+from bench_launch import control_socket_for_pid, rpc_at
 pid, method, params = int(open(sys.argv[1]).read().strip()), sys.argv[2], json.loads(sys.argv[3])
-# A step has its own HOME; the copy, opened through Launch Services, keeps the account's.
-homes = dict.fromkeys([account_home(), os.path.expanduser("~")])
-seen = {}
 deadline = time.time() + 30
 while time.time() < deadline:
-    socks = sorted(set(glob.glob("/tmp/cmux-*.sock")).union(*(glob.glob(os.path.join(h, ".local/state/cmux/*.sock")) for h in homes)))
-    for sock in socks:
-        reply = rpc_at(sock, "system.identify", timeout=5)
-        seen[sock] = reply.get("pid") if isinstance(reply, dict) else None
-        if seen[sock] == pid:
-            reply = rpc_at(sock, method, params, timeout=60)
-            print(json.dumps(reply))
-            sys.exit(2 if isinstance(reply, dict) and "error" in reply else 0)
+    sock = control_socket_for_pid(pid, sys.argv[4])
+    if sock:
+        reply = rpc_at(sock, method, params, timeout=60)
+        print(json.dumps(reply))
+        sys.exit(2 if isinstance(reply, dict) and "error" in reply else 0)
     time.sleep(1)
-sys.exit(f"try-pr-live-code: no control socket answers as the copy (pid {pid}); sockets and their pids: {seen}")
-PY
+sys.exit(f"try-pr-live-code: no control socket answers as the copy (pid {pid}); named socket: {sys.argv[4]}")
+SOCKET_PY
 }
 # The copy starts with fresh settings, so it may open on something other than Home; Home is what the
 # patch paints. While the app still starts, home.show can be refused, so it is asked again for up to
@@ -115,25 +108,43 @@ capture() {
   copy_rpc debug.window_list '{}' >"$out/$1-windows.json" || true
   [[ -f "$out/$1.png" ]] || { echo "try-pr-live-code: the copy wrote no $1 still: $(cat "$out/$1-snapshot.json")" >&2; exit 1; }
 }
+# capture_settled NAME [UNLIKE.png]: a still once the window stopped changing: captures until two in a row
+# are the same image (and, given UNLIKE, not that image: the applied patch repainted), up to 15 s; a window
+# that never holds still keeps its last capture, with a note.
+capture_settled() {
+  local previous="" now unlike=""
+  [[ -n "${2:-}" ]] && unlike="$(cksum <"$2")"
+  for _ in $(seq 1 75); do
+    capture "$1"
+    now="$(cksum <"$out/$1.png")"
+    [[ "$now" == "$previous" && "$now" != "$unlike" ]] && return 0
+    previous="$now"
+    sleep 0.2
+  done
+  echo "try-pr-live-code: note: the copy's window still changed after 15 s; the $1 still is its last capture" >&2
+}
 cleanup() { "$try" 1 --stop >"$out/stop.log" 2>&1 || true; }
 trap cleanup EXIT
 # The copy as try-pr.sh makes it (same app, label and --live-code), open in front, then captured.
 "$side" make pr-1 --from "$app" --label "cmux PR #1" --live-code >"$out/make.log" 2>&1
-"$side" launch pr-1 --front >"$out/launch.log" 2>&1
+"$side" launch pr-1 --front -- --skip-onboarding >"$out/launch.log" 2>&1
 live="$CMUX_SIDE_ROOT/pr-1/live-code"
 for _ in $(seq 1 300); do grep -q 'live code: watching' "$live/live-code.log" 2>/dev/null && break; sleep 0.2; done
 grep -q 'live code: watching' "$live/live-code.log" || { echo "try-pr-live-code: the copy never watched $live" >&2; exit 1; }
 show_home
-sleep 3
-capture before
+capture_settled before
 start="$(python3 -c 'import time; print(time.time())')"
 set +e
 "$try" 1 --from "$app" --live-code "$log" --front --no-build >"$out/try-pr.log" 2>&1
 code=$?
 set -e
 end="$(python3 -c 'import time; print(time.time())')"
-sleep 2
-capture after
+# Once the copy logged "applied", the still must differ from before (the patch repainted Home).
+if grep -q 'live code: applied' "$out/try-pr.log"; then
+  capture_settled after "$out/before.png"
+else
+  capture_settled after
+fi
 # PR 2: its patch needs the newer base's method, so it must not apply.
 start2="$(python3 -c 'import time; print(time.time())')"
 set +e

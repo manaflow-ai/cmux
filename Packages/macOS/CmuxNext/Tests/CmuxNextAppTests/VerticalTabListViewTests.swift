@@ -80,6 +80,52 @@ import Testing
         #expect(harness.intents == [.toggleAudioMute(TabID("t2"))])
     }
 
+    @Test(arguments: [TabStatus.none, .needsInput, .success, .failure])
+    func theHoverCloseReplacesThePaintedStatus(_ status: TabStatus) throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        let id = TabID("t1")
+        let index = try #require(harness.model.tabs.firstIndex { $0.id == id })
+        let list = harness.list
+        let row = try #require(list.listLayout.rows.first { $0.kind == .tab(id) })
+        let point = list.convert(try harness.point(row.kind), from: nil)
+        let frame = list.viewRect(row.frame)
+
+        // Compare the row with and without the mark under the same pointer. This catches a
+        // dot that moves to the favicon corner as well as one that paints behind the cross.
+        func image(marked: Bool) throws -> Data {
+            harness.model.tabs[index].isUnread = marked && status == .none
+            harness.model.tabs[index].status = marked ? status : .none
+            list.needsDisplay = true
+            list.displayIfNeeded()
+            let rep = try #require(list.bitmapImageRepForCachingDisplay(in: frame))
+            list.cacheDisplay(in: frame, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
+        for selected in [false, true] {
+            harness.model.selectedID = selected ? id : TabID("t0")
+            list.clearHover()
+            let resting = try image(marked: true)
+            let restingWithoutMark = try image(marked: false)
+            #expect(resting != restingWithoutMark)
+            list.updateHover(at: point)
+            try #require(list.closeFrame(row) != nil)
+            let hovered = try image(marked: true)
+            let hoveredWithoutMark = try image(marked: false)
+            #expect(hovered == hoveredWithoutMark)
+            list.clearHover()
+            let restored = try image(marked: true)
+            #expect(resting == restored)
+        }
+        harness.model.tabs[index].isClosable = false
+        list.updateHover(at: point)
+        #expect(list.closeFrame(row) == nil)
+        let protected = try image(marked: true)
+        let protectedWithoutMark = try image(marked: false)
+        #expect(protected != protectedWithoutMark)
+    }
+
     @Test func theHeaderCollapsesItsGroupAndNewTabOpensOne() throws {
         let harness = Harness()
         defer { harness.window.closeAfterTest() }
@@ -112,5 +158,42 @@ import Testing
         #expect(harness.list.reservedWidth == VerticalTabListView.collapsedWidth, "hover never changes the reserved width")
         harness.list.endHoverExpansion()
         #expect(changes == [true, false])
+    }
+
+    @Test func reorderingPlaysHapticOnEffectiveSlotChangesOnly() throws {
+        let harness = Harness()
+        defer { harness.window.closeAfterTest() }
+        var clicks = 0
+        harness.list.performReorderHaptic = { _ in clicks += 1 }
+        let row0 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t0")) })
+        let row1 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t1")) })
+        let row2 = try #require(harness.list.listLayout.rows.first { $0.kind == .tab(TabID("t2")) })
+        func winPoint(y: CGFloat) -> CGPoint {
+            harness.list.convert(CGPoint(x: 20, y: y), to: nil)
+        }
+        // Start dragging t0 near its top and cross its own midline: still no-op, zero clicks.
+        let start = winPoint(y: row0.frame.minY + 4)
+        harness.list.mouseDown(with: try harness.event(.leftMouseDown, at: start))
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.maxY - 2)))
+        #expect(clicks == 0, "crossing dragged tab's own midline should not click")
+        // Cross past t1's midline: snaps after t1 -> 1 click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row1.frame.maxY - 2)))
+        #expect(clicks == 1)
+        // Small move within the same drop slot -> still 1 click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row2.frame.minY + 2)))
+        #expect(clicks == 1)
+        // Cross past t2's midline -> 2 clicks.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row2.frame.maxY - 2)))
+        #expect(clicks == 2)
+        // Drag back up to home above t1 -> clicks when passing t2 and when snapping back home.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row1.frame.maxY - 2)))
+        #expect(clicks == 3)
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.maxY - 2)))
+        #expect(clicks == 4)
+        // Crossing own midline again at home -> no extra click.
+        harness.list.mouseDragged(with: try harness.event(.leftMouseDragged, at: winPoint(y: row0.frame.minY + 4)))
+        #expect(clicks == 4)
+        harness.list.mouseUp(with: try harness.event(.leftMouseUp, at: winPoint(y: row0.frame.minY + 4)))
+        #expect(clicks == 4)
     }
 }

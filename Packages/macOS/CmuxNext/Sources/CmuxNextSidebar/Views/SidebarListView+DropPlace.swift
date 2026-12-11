@@ -47,6 +47,8 @@ extension SidebarListViewComponents {
     private func shownSiblings(of target: SidebarDocTarget) -> [String]? {
         guard let doc = model.docDrag else { return nil }
         if target.parent == nil, let block = blocks?.sections[target.section] {
+            // A band cut into runs (`SidebarBandRuns`) lists its items and its groups in the document's order.
+            if let band = blocks?.bands[target.section] { return band.sequence.filter { !LayoutItemID($0).isTransient } }
             // A block draws its section's items (its groups list as rows after them, in no order shared with them).
             return block.items.filter { !$0.id.isTransient }.map(\.id.rawValue)
         }
@@ -71,14 +73,16 @@ extension SidebarListViewComponents {
 
     /// The base y whose hit puts a block drag's items back at their own place in `source`'s section, or nil when no
     /// probe at the edges of their vacated slot does (a section that refuses them, a slot gone from the base).
-    func originHit(_ geometry: SidebarDragGeometry, source: (section: String, item: LayoutItemID), items: [String], x: CGFloat) -> CGFloat? {
-        guard let all = blocks?.sections[source.section]?.items.map(\.id.rawValue), let first = items.first,
-              let start = all.firstIndex(of: first), let row = displayed.row(for: .block(source.section)),
+    func originHit(_ geometry: SidebarDocDragGeometry, source: (section: String, item: LayoutItemID), items: [String], x: CGFloat) -> CGFloat? {
+        // The block that draws them: the section's, or their run's in a band cut into runs (`SidebarBandRuns`).
+        guard let first = items.first, let block = blocks?.key(of: first, section: source.section),
+              let all = blocks?.sections[block]?.items.map(\.id.rawValue),
+              let start = all.firstIndex(of: first), let row = displayed.row(for: .block(block)),
               let frame = drag?.restFrame else { return nil }
         // The slot's top edge is where the next item starts in the base; just above it is the previous item's lower half.
         for y in [frame.minY - 0.5, frame.minY + 0.5] where y >= row.y {
             guard let hit = geometry.hit(CGPoint(x: x, y: y)), let target = hit.target, hit.slot.section == source.section,
-                  blockIndex(target, section: source.section, moving: items) == start else { continue }
+                  blockGap(target, section: source.section, moving: items) == SidebarBlockGap(section: block, index: start) else { continue }
             return y
         }
         return nil

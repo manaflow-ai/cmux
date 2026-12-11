@@ -1,6 +1,7 @@
 import AppKit
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextSidebar
 import CmuxNextTabs
 import CmuxNextTestSupport
@@ -11,11 +12,15 @@ import Testing
 /// can't drag from this top area at all").
 @Suite(.closesItsWindows)
 @MainActor struct EmptyWorkspaceTitlebarDragTests {
-    @Test func emptyWorkspaceShowsTheBuiltInWordmark() throws {
+    /// A blank page: no wordmark and no title (Lucas 2026-11-28); only a failed first tab's reason.
+    @Test func theEmptyWorkspaceIsBlankUntilItsFirstTabFails() throws {
         let empty = EmptyWorkspaceView()
         let stack = try #require(empty.subviews.first as? NSStackView)
-        #expect(stack.arrangedSubviews.first?.accessibilityLabel() == "cmux")
-        #expect((stack.arrangedSubviews.first as? NSTextField)?.stringValue == CmuxWordmarkLabel.wordmark)
+        #expect(stack.arrangedSubviews.allSatisfy { $0.isHidden }, "the empty page draws nothing")
+        empty.failure = "refused"
+        let shown = stack.arrangedSubviews.filter { !$0.isHidden }
+        #expect(shown.count == 1)
+        #expect((shown.first as? NSTextField)?.stringValue.contains("refused") == true)
     }
 
     @Test func aPressInTheEmptyWorkspacesTopRowMovesTheWindow() throws {

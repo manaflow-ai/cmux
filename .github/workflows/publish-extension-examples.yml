@@ -1,0 +1,110 @@
+# Publishes the built example extensions to the `extension-examples` branch, so each one installs
+# from its GitHub folder link (`cmux ext add https://github.com/manaflow-ai/cmux/tree/extension-examples/examples/extensions/<name>`).
+# `cmux ext add` never builds a fetched extension, and the SDK examples' dist/ is build output that
+# feat-cmux-next never commits (scripts/ci/generated-files.json), so their folders there cannot install.
+# One run: build every example (examples/extensions/build.ts), lay them out with their built scripts
+# and check each runtime.main is there (examples/extensions/publish.ts), then add one commit on top of
+# the branch when the tree changed (a plain push; the branch holds only this tree, never a merge).
+# A push to feat-cmux-next that changes the examples or what they bundle runs it; a lane can dispatch it:
+#   gh workflow run publish-extension-examples.yml --repo manaflow-ai/cmux --ref feat-cmux-next
+# Bun is pinned to the version the app platform gate packs the examples with.
+
+name: publish extension examples
+
+on:
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - examples/extensions/**
+      - cmux-tui/crates/cmux-extension-sdk/typescript/**
+      - cmux-tui/crates/cmux-app-host/js/**
+      - cmux-tui/crates/cmux-app-host/generated/**
+      - cmux-tui/crates/cmux-app-host/tools/pack.ts
+      - .github/workflows/publish-extension-examples.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time, in push order: each adds its commit on top of the last.
+concurrency:
+  group: publish-extension-examples
+  cancel-in-progress: false
+
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: publish-extension-examples
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  publish:
+    name: publish extension examples
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+          no-cache: true
+      - name: Build and lay out the examples
+        run: |
+          bun examples/extensions/build.ts --check
+          bun examples/extensions/publish.ts "$RUNNER_TEMP/extension-examples"
+      - name: Commit to the extension-examples branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OUT: ${{ runner.temp }}/extension-examples
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # The token goes through the environment of the two calls that need it (fetch, push), never a
+          # command line other processes can read.
+          authed() {
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+              GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git "$@"
+          }
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          cd "$OUT"
+          git init -q
+          # The branch's last commit is this commit's parent; the first publish starts the branch.
+          if authed fetch -q --depth 1 "$remote" refs/heads/extension-examples; then
+            git update-ref HEAD FETCH_HEAD
+          fi
+          git add -A
+          if git rev-parse -q --verify HEAD >/dev/null && git diff --cached --quiet HEAD; then
+            echo "extension-examples already holds this tree"
+            exit 0
+          fi
+          git commit -q -m "Examples built from $GITHUB_SHA" -m "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # What the branch will hold, read back from the commit: every example's script is in it.
+          view="$(mktemp -d)"
+          git archive HEAD | tar -x -C "$view"
+          bun "$GITHUB_WORKSPACE/examples/extensions/publish.ts" --check "$view/examples/extensions"
+          authed push -q "$remote" HEAD:refs/heads/extension-examples
+          echo "published $(git rev-parse HEAD) from $GITHUB_SHA"
