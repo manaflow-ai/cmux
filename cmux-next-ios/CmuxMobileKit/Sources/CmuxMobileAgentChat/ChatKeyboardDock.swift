@@ -1058,7 +1058,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
         }
         // The stack's own spring landed: its bottom is where it rests now (if nothing else moves it).
-        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
+        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 {
+            // It writes the surface's resting stack, which SwiftUI observes: after the update
+            // this report runs in (`DrawnHeightReport`), still before the next frame is drawn.
+            DrawnHeightReport.afterUpdate { [weak self] in self?.externalMetricsChanged() }
+        }
     }
 
     /// The external stack is at its resting place: the keyboard is down and not moving, the composer

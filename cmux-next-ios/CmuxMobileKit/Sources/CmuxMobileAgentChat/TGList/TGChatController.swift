@@ -351,7 +351,11 @@ final class TGChatController: UIViewController, ChatTranscriptScrolling, UIGestu
         dockHeightConstraint?.constant = height
         view.setNeedsLayout()
         UIView.performWithoutAnimation { updateInsets() }
-        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 { externalMetricsChanged() }
+        if placement == .external, let target = surface.stackHeight, abs(target - height) < 0.5 {
+            // It writes the surface's resting stack, which SwiftUI observes: after the update
+            // this report runs in (`DrawnHeightReport`), still before the next frame is drawn.
+            DrawnHeightReport.afterUpdate { [weak self] in self?.externalMetricsChanged() }
+        }
     }
 
     // MARK: The external stack (a workspace tab's composer)
