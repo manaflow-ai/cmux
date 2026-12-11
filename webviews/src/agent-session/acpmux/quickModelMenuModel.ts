@@ -591,43 +591,46 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
   const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
-  useEffect(() => {
-    if (!open || !accounts) return;
-    if (sessionId) {
-      let live = true;
-      setFailed(false);
-      accounts.list(sessionId).then(
-        (next) => live && setList(next),
-        () => live && setFailed(true),
-      );
-      return () => {
-        live = false;
-      };
-    }
-    if (family && accounts.listFamily) {
-      let live = true;
-      setFailed(false);
-      accounts.listFamily(family).then(
-        (next) => live && setList(next),
-        () => live && setFailed(true),
-      );
-      return () => {
-        live = false;
-      };
-    }
-    return undefined;
-  }, [open, sessionId, family, accounts, reloadTick]);
-  const reload = () => setReloadTick((tick) => tick + 1);
   // The chat/family the latest pick was for: a late answer for another chat changes nothing here.
   const pickFor = useRef(scopeKey);
-  // Another chat's or family's accounts never show for this one.
+  // Reset before starting a read for the new scope, so it captures the new epoch.
   useEffect(() => {
     pickFor.current = scopeKey;
     pickEpoch.current++;
     setList(undefined);
+    setFailed(false);
     setSwitchFailed(false);
     setPicked(false);
   }, [scopeKey]);
+  useEffect(() => {
+    if (!open || !accounts || !scopeKey) return;
+    const read = sessionId
+      ? () => accounts.list(sessionId)
+      : family && accounts.listFamily
+        ? () => accounts.listFamily!(family)
+        : undefined;
+    if (!read) return;
+    let live = true;
+    const epoch = pickEpoch.current;
+    const current = () => live && pickFor.current === scopeKey && pickEpoch.current === epoch;
+    setFailed(false);
+    const refresh = () => {
+      if (!current()) return;
+      void read().then(
+        (next) => current() && setList(next),
+        () => current() && setFailed(true),
+      );
+    };
+    // A pre-pick list reply cannot overwrite the newer optimistic route. A
+    // refresh requested during a switch reads only after that mutation settles.
+    const pending = pendingPicks.current.get(scopeKey);
+    if (pending) void pending.then(refresh, refresh);
+    else refresh();
+    return () => {
+      live = false;
+    };
+  }, [open, sessionId, family, scopeKey, accounts, reloadTick]);
+  const reload = () => setReloadTick((tick) => tick + 1);
   const pick = async (routeId: string | null): Promise<boolean | undefined> => {
     if (!accounts || !scopeKey) return false;
     const forScope = scopeKey;
