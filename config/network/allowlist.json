@@ -474,6 +474,23 @@
    "purpose": "cmux Cloud API: machines, accounts, sign-in"
   },
   {
+   "host": "account-api.cmux.dev",
+   "category": "backend",
+   "builds": [
+    "release",
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "HTTPS (TLS)"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "cmux account API: deleting a cmux account from the app"
+  },
+  {
    "host": "vm.cmux.dev",
    "category": "backend",
    "builds": [
@@ -720,6 +737,22 @@
    ],
    "ips": "cloudflare",
    "purpose": "cmux Cloud API on staging"
+  },
+  {
+   "host": "account-api-staging.cmux.dev",
+   "category": "backend",
+   "builds": [
+    "dev"
+   ],
+   "named_in": "code",
+   "ports": [
+    {
+     "port": "tcp/443",
+     "use": "HTTPS (TLS)"
+    }
+   ],
+   "ips": "dns",
+   "purpose": "cmux account API on staging: account deletion in staging builds"
   },
   {
    "host": "vm-staging.cmux.dev",

@@ -4,6 +4,8 @@
     "cmux-tui/crates/acpmux/tests/remote_sandbox_mach_lookup.rs": {"count": 2, "reason": "safe: the remote sandbox mach-lookup test probes that a keychain query reaches securityd; it reads no fleet sudo item"},
     "scripts/cmux-next/check-keychain-no-prompt.py": {"count": 1, "reason": "safe: the keychain no-prompt ratchet names SecItemCopyMatching as a pattern to find; it reads no keychain item"},
     "scripts/cmux-next/tests/test_check_keychain_no_prompt.py": {"count": 3, "reason": "safe: test fixture strings naming SecItemCopyMatching for the keychain no-prompt ratchet; it reads no keychain item"},
+    "cmux-tui/crates/acpmux/sandbox/remote-chain.sb": {"count": 1, "reason": "safe: a sandbox profile comment naming SecItemCopyMatching (the keychain lookup its Mach denial covers); it reads no keychain item"},
+    "cmux-tui/crates/acpmux/tests/remote_sandbox_mach_lookup.rs": {"count": 2, "reason": "safe: the remote-chain sandbox test declares and calls SecItemCopyMatching with only kSecClass (no service) under sandbox-exec to prove the lookup is denied at once; it reads no item, never the fleet sudo one"},
     "cmux-tui/crates/cmux-tui/src/cli/vault.rs": {"count": 1, "reason": "safe: reads its own named item (not the fleet sudo item): this device's vault key (service from cloud_secret::service())"},
     "cmux-tui/crates/cmux-tui/src/cli/key_broker.rs": {"count": 1, "reason": "safe: reads its own named item (not the fleet sudo item): a key provider's bootstrap token (service cmux-key-provider)"},
     "plans/cmux-next/swift-logic-classes.tsv": {"count": 4, "reason": "safe: plan table rows that name SecItemCopyMatching in prose; it reads no keychain item"},

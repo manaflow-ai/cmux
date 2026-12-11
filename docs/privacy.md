@@ -319,6 +319,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `www.notion.so` | connects | the Notion integration, only when an agent uses it in your signed-in browser | the requests your signed-in browser makes for the agent's task, with that site's cookies | only when an agent uses that integration in your signed-in browser | don't give an agent the integration, or sign out of the site in cmux's browser |
 
 <!-- egress-hosts:end -->
+| `turn.cloudflare.com` | connects | Cloudflare's TURN relay for the iPhone link when no direct path works; the iPhone also names it in the message when a network blocks every path to your Mac | the iPhone link's encrypted session traffic, relayed | only when no direct path between your iPhone and Mac works | use a network where the iPhone reaches your Mac directly |
 
 ### Pages the app opens when you ask
 
@@ -445,6 +446,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
+| `time.is` | opens | a public page the daemon's stress tool opens in a browser tab, only when a developer runs it |
+| `doc.rust-lang.org` | opens | a public page the daemon's stress tool opens in a browser tab, only when a developer runs it |
+| `www.bbc.com` | opens | a public page the daemon's stress tool opens in a browser tab, only when a developer runs it |
+| `en.m.wikipedia.org` | opens | a page the iPhone tab-history demo screen loads; only in development builds |
 
 ### Names the app never contacts
 
@@ -535,6 +540,20 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `api.perplexity.ai` | identifier | the host a Cloud chat's `PERPLEXITY_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 | `api.together.xyz` | identifier | the host a Cloud chat's `TOGETHER_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 | `api.vercel.com` | identifier | the host a Cloud chat's `VERCEL_TOKEN` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `1password.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `appstoreconnect.apple.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `atlassian.net` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `cloudflare.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `dashboard.stripe.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `netlify.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `portal.azure.com` | identifier | a site whose page is your signed-in session on the Mac, so the iPhone shows it streamed from the Mac; the list is only compared, never fetched |
+| `ac.jp` | identifier | a public suffix, so sites under it are told apart |
+| `go.jp` | identifier | a public suffix, so sites under it are told apart |
+| `govt.nz` | identifier | a public suffix, so sites under it are told apart |
+| `ltd.uk` | identifier | a public suffix, so sites under it are told apart |
+| `me.uk` | identifier | a public suffix, so sites under it are told apart |
+| `plc.uk` | identifier | a public suffix, so sites under it are told apart |
+| `trycloudflare.com` | identifier | a shared hosting domain, so sites under it are told apart |
 
 ### Samples and placeholders
 
@@ -599,3 +618,5 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cmux-debug-cli.sh` | not-a-host | a file name |
 | `libopenh264-2.6.0-linux-arm64.8.so` | not-a-host | a file name |
 | `libopenh264-2.6.0-linux64.8.so` | not-a-host | a file name |
+| `release.sh` | not-a-host | a script file name in a sample Codex transcript the iPhone stress screen replays |
+| `sparkles.tv` | not-a-host | a symbol or icon name |
