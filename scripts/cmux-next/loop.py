@@ -80,6 +80,48 @@ import time
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
+
+# A slot Mac's own sizing: `loop setup --size lean` writes these into HOST_ENV on the slot Mac, and every loop run there
+# (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
+# environment variable still wins. A lean slot is for a Mac with a small disk: it shares the fleet mirror's objects,
+# caps the CAS and cargo target small, keeps no DerivedData snapshot, and lets keep-warm build down to a 20 GiB floor.
+# It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
+# a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
+HOST_ENV = Path.home() / ".config/cmux-loop/env"
+SIZES = {
+    "full": {},
+    "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
+             "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
+}
+
+
+def read_host_env(path: Path = HOST_ENV) -> dict[str, str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key.strip().startswith("LOOP_"):
+            out[key.strip()] = value.strip()
+    return out
+
+
+def write_host_env(size: str, path: Path = HOST_ENV) -> None:
+    """Record SIZE's knobs for every later loop run on this Mac (none for full: the file goes)."""
+    knobs = SIZES[size]
+    if not knobs:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# loop setup --size {size}\n" + "".join(f"{k}={v}\n" for k, v in sorted(knobs.items())),
+                    encoding="utf-8")
+
+
+for _key, _value in read_host_env().items():
+    os.environ.setdefault(_key, _value)
+
 REMOTE_SCRIPT = "~/.cache/cmux-loop/loop.py"
 # The fleet toolchain store holds the node and bun the webviews build needs; launchd and ssh shells lack it, so a
 # slot build failed "the webviews app build needs node 22.18 or newer on PATH (found: none)" (2026-12-08).
@@ -92,8 +134,14 @@ ORIGIN = "https://github.com/manaflow-ai/cmux.git"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=auto",
             "-o", "ControlPath=~/.ssh/cm-loop-%C", "-o", "ControlPersist=120"]
 # Paths whose changes never reach the running app.
-INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
+# Paths no slot build reads. Leo, 2026-12-11: "for the dev loop still needs to go faster, changes need to reflect in
+# <5min". Of a day's agent pushes that took the full rebuild rung, most carried webviews' tests and benches, ci/ config
+# or the iOS packages beside their real edit; none of those is in the macOS app, so each turned a seconds-long live
+# patch into a 400-2000 s rebuild.
+INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/", "webviews/test/",
+                  "webviews/bench/", "ci/", "Packages/iOS/")
 INERT_SUFFIXES = (".md",)
+INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
                "Info.plist")
@@ -104,12 +152,17 @@ EXIT_LEASED = 5
 EXIT_BUSY = 6
 # A push by the lease's own holder waits this long for that lease's setup or an earlier push to let go of the slot.
 HOLDER_WAIT_S = 1800
-MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
+MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
 # webviews/ files the dev server hot reloads; package and build config need its restart, so they rebuild.
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
+# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
+# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
+# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
+# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
 
 
 def log(msg: str) -> None:
@@ -494,6 +547,7 @@ def cmd_pick(args) -> int:
 def cmd_setup(args) -> int:
     op = ["setup", "--slot", args.slot, "--cores", str(args.cores), "--ram-gb", str(args.ram_gb),
           "--placement", args.placement, "--build", args.build] + (["--track", args.track] if args.track else [])
+    op += ["--size", args.size] if args.size else []
     if args.branch:
         op += ["--branch", args.branch]
     remember_host(args.host)
@@ -906,10 +960,15 @@ esac
 extra=(-jobs "${{LOOP_JOBS:-{cores}}}")
 cas={shlex.quote(cas)}
 script={shlex.quote(str(p['checkout']))}/scripts/ci/fleet-compilation-cache.sh
+# The DerivedData this build uses is the one mapped to /^dd: the debug seat (reload.sh -derivedDataPath dd-debug)
+# was keyed by its absolute path while the map named the live seat, so a moved seat missed its own entries.
+dd={shlex.quote(str(p['dd']))}
+prev=
+for a in "$@"; do [[ "$prev" == -derivedDataPath ]] && dd="$a"; prev="$a"; done
 if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
-    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA="$dd" "$script" 2>/dev/null)
   # One Swift file per job wherever the cache is on: Xcode 27.2 crashes replaying a cached batch job's diagnostics
   # (cmux#77461). Here, not only from the checkout's fleet-compilation-cache.sh, which may predate the macros.
   extra+=('SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
@@ -1003,15 +1062,19 @@ def ensure_checkout(p, branch: str | None) -> None:
     co = p["checkout"]
     if not (co / ".git").exists():
         co.parent.mkdir(parents=True, exist_ok=True)
+        lean = os.environ.get("LOOP_CLONE") == "shared"
         if Path(FLEET_MIRROR).is_dir():
-            log(f"clone from the fleet mirror {FLEET_MIRROR}")
-            run(["git", "clone", "--reference", FLEET_MIRROR, "--dissociate", "--no-checkout",
+            # A lean slot keeps the mirror as its alternate (no copy of the 7 GB of objects); a full one dissociates.
+            log(f"clone from the fleet mirror {FLEET_MIRROR}" + (", sharing its objects" if lean else ""))
+            run(["git", "clone", "--reference", FLEET_MIRROR, *([] if lean else ["--dissociate"]), "--no-checkout",
                  "--branch", "feat-cmux-next", FLEET_MIRROR, str(co)], timeout=1800)
             git(p, "remote", "set-url", "origin", ORIGIN)
         else:
             log("no fleet mirror here: a blobless clone from GitHub")
-            run(["git", "clone", "--filter=blob:none", "--no-checkout", "--branch", "feat-cmux-next", ORIGIN, str(co)],
-                timeout=3600)
+            # HTTP/1.1: an HTTP/2 stream cancelled mid-pack ("curl 92 ... CANCEL") failed the clone and the checkout's
+            # blob fetch alike; kept in the clone's config.
+            run(["git", "-c", "http.version=HTTP/1.1", "clone", "--filter=blob:none", "--no-checkout",
+                 "--config", "http.version=HTTP/1.1", "--branch", "feat-cmux-next", ORIGIN, str(co)], timeout=3600)
         git(p, "config", "receive.denyCurrentBranch", "ignore")
     if branch:
         run(["git", "-C", str(co), "fetch", "--no-recurse-submodules", "origin", f"+{branch}:refs/remotes/origin/{branch}"],
@@ -1025,14 +1088,69 @@ def checkout_sha(p, sha: str) -> None:
     sync_submodules(p)
 
 
+SUBMODULES = ("ghostty", "ghostty-next", "homebrew-cmux")
+
+
+def submodule_pins(p) -> dict[str, str]:
+    """The commit HEAD pins for each submodule it has (an older commit may lack ghostty-next)."""
+    pins = {}
+    for name in SUBMODULES:
+        pin = git(p, "rev-parse", "--verify", "--quiet", f"HEAD:{name}", check=False)
+        if re.fullmatch(r"[0-9a-f]{40}", pin):
+            pins[name] = pin
+    return pins
+
+
+def stale_submodules(p) -> list[str]:
+    """Submodules whose checkout is not the commit HEAD pins: not checked out, or left at an older commit."""
+    stale = []
+    for name, pin in submodule_pins(p).items():
+        sub = p["checkout"] / name
+        # No .git of its own: rev-parse would answer for the superproject.
+        have = ""
+        if (sub / ".git").exists():
+            have = run(["git", "-C", str(sub), "rev-parse", "HEAD"], check=False).stdout.strip()
+        if have != pin:
+            stale.append(name)
+    return stale
+
+
+def has_commit(repo: Path, sha: str) -> bool:
+    return run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
+
+
 def sync_submodules(p) -> None:
+    """Check out the submodules at HEAD's pins, from the host's fleet mirror when it has the pin.
+
+    A mirror that lacks the pin is fetched from upstream first: a slot host outside the build fleet keeps a mirror
+    nobody refreshes (one's ghostty-next.git stopped at 2026-12-05), the update failed quietly, ghostty-next stayed
+    at the old commit, libghostty-vt came from the cache under the old tree's key, and every push failed with
+    error[E0425] GHOSTTY_TERMINAL_OPT_RESIZE_ANCHORS_FRAME_BOTTOM (2026-12-10). A submodule still off its pin after the
+    update is an error naming it, never a build against the wrong source."""
     co = p["checkout"]
-    for name in ("ghostty", "ghostty-next", "homebrew-cmux"):
+    for name, pin in submodule_pins(p).items():
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
-        if mirror.is_dir():
+        upstream = git(p, "config", "-f", ".gitmodules", f"submodule.{name}.url", check=False)
+        if mirror.is_dir() and not has_commit(mirror, pin) and upstream:
+            run(["git", "-C", str(mirror), "fetch", "--quiet", "--no-tags", upstream, pin], check=False, timeout=1200)
+            if has_commit(mirror, pin):
+                run(["git", "-C", str(mirror), "update-ref", f"refs/pins/{pin}", pin], check=False)
+        if mirror.is_dir() and has_commit(mirror, pin):
             git(p, "config", f"submodule.{name}.url", str(mirror), check=False)
-    run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
-        check=False, timeout=1200)
+        elif upstream:
+            git(p, "config", f"submodule.{name}.url", upstream, check=False)
+    res = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
+              check=False, timeout=1200)
+    if res.returncode != 0:
+        # A Mac's fleet submodule mirror can lag the pinned commit ("not our ref"): the slot's ghostty-next stayed
+        # empty and its cargo build failed on a missing build.zig. Fall back to the URLs in .gitmodules.
+        log(f"submodules from the fleet mirror failed ({(res.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
+        git(p, "submodule", "sync", "--quiet", check=False)
+        res = run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
+                  check=False, timeout=1800)
+    if stale := stale_submodules(p):
+        tail = ((res.stderr or "") + (res.stdout or ""))[-1500:]
+        raise RuntimeError(f"submodule(s) {', '.join(stale)} not at the commit HEAD pins after the update: {tail}")
 
 
 def changed_files(p, old: str, new: str) -> list[tuple[str, str]]:
@@ -1053,12 +1171,20 @@ def live_swift_module(path: str) -> bool:
     return at < len(parts) - 1 and parts[at].startswith("CmuxNext")
 
 
+def inert(path: str) -> bool:
+    return path.startswith(INERT_PREFIXES) or path.endswith(INERT_SUFFIXES) or path in INERT_FILES
+
+
 def classify(rows: list[tuple[str, str]]) -> str:
-    live = [r for r in rows if not (r[1].startswith(INERT_PREFIXES) or r[1].endswith(INERT_SUFFIXES))]
+    live = [r for r in rows if not inert(r[1])]
     if not live:
         return "none"
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
+    # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
+    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+           for s, f in live):
+        return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
         return "rust-swap"
@@ -1202,8 +1328,14 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
-# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+# touch_live_units' times, one line per marked build, newest last: budget_profile never drops an entry written at or
+# after the oldest kept line, so the units of the last LIVE_BUILDS cargo builds survive, not only the last one's. A
+# slot alternates trees (keep-warm's tip, then a pushed PR on an older base, then the tip again): with one mark, the
+# push's build left the tip's units unmarked and the next build's budget dropped them (a warm Mac 2026-12-10:
+# 'cargo try over 12 GiB: 380 least recently written entries', 12.0 GiB, then 202 crates recompiled, aws-lc-sys and
+# bindgen among them; cargo 632 s for a push whose own Rust was unchanged).
 LIVE_STAMP = ".loop-live-units"
+LIVE_BUILDS = max(1, int(os.environ.get("LOOP_LIVE_BUILDS", "3")))
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
@@ -1240,7 +1372,8 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                 except OSError:
                     pass
     try:
-        (prof / LIVE_STAMP).write_text(f"{now}\n")
+        marks = [*live_marks(prof), now][-LIVE_BUILDS:]
+        (prof / LIVE_STAMP).write_text("".join(f"{m}\n" for m in marks))
     except OSError:
         pass
     return touched
@@ -1292,12 +1425,26 @@ def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[
     return res, marks
 
 
-def live_since(prof: Path) -> float | None:
-    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+def live_marks(prof: Path) -> list[float]:
+    """touch_live_units' kept marks, oldest first (a one-line stamp from before LIVE_BUILDS reads as one mark)."""
     try:
-        return float((prof / LIVE_STAMP).read_text().strip())
-    except (OSError, ValueError):
-        return None
+        text = (prof / LIVE_STAMP).read_text()
+    except OSError:
+        return []
+    marks = []
+    for line in text.split():
+        try:
+            marks.append(float(line))
+        except ValueError:
+            continue
+    return sorted(marks)[-LIVE_BUILDS:]
+
+
+def live_since(prof: Path) -> float | None:
+    """The oldest kept mark of the last LIVE_BUILDS marked builds: every unit one of them used was written at or
+    after it. None before the first marked build."""
+    marks = live_marks(prof)
+    return marks[0] if marks else None
 
 
 CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
@@ -1721,6 +1868,13 @@ def descendants(root: int) -> list[int]:
 def remote_setup(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
+    if getattr(args, "size", None):
+        write_host_env(args.size)
+        os.environ.update(SIZES[args.size])
+        apply_size_bounds()
+        state["size"] = args.size
+        if args.size == "lean":
+            args.build = "live"  # one DerivedData seat: the one Swift edits patch
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
                  checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
                  track=getattr(args, "track", None) or state.get("track") or "latest-ish")
@@ -1924,16 +2078,17 @@ def remote_apply(args) -> int:
                 log(f"slot-{args.slot}: {', '.join(project_files[:3])} changed: rebuilding incrementally")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
-            old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
+            old_pins = git(p, "ls-tree", "HEAD", *SUBMODULES, check=False)
             git(p, "checkout", "--force", "--quiet", "--detach", sha)
-            if git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False) != old_pins:
+            # Also when the pins are unchanged but a checkout is off them (an earlier sync that failed).
+            if git(p, "ls-tree", "HEAD", *SUBMODULES, check=False) != old_pins or stale_submodules(p):
                 sync_submodules(p)
             state.update(sha=sha, branch=args.branch or state.get("branch"))
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
-            if rung == "swift-live" and state.get("build") != "live":
+            if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
                 # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
@@ -1944,6 +2099,9 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            web_after = rung == "swift-web-live"
+            if web_after:
+                rung = "swift-live"
             if rung == "swift-live":
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
@@ -1955,7 +2113,10 @@ def remote_apply(args) -> int:
                 else:
                     out["fallback"] = res["why"][-600:]
                     rung = out["rung"] = "rebuild"
-            elif rung == "rust-swap":
+                if web_after and rung == "swift-live":
+                    rung = "web-live"
+                    out["rung"] = "swift-web-live"
+            if rung == "rust-swap":
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -1979,6 +2140,8 @@ def remote_apply(args) -> int:
                     res = web_reload(p, state, files)
                     phases["web"] = res["seconds"]
                     state["web_sha"] = sha
+                    if web_after:
+                        rung = "swift-web-live"
             if rung == "rebuild":
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
@@ -2027,7 +2190,7 @@ def remote_apply(args) -> int:
 # scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
 # unknown while slots patched (2026-12-10).
 UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
-UI_LEDGER_RUNGS = ("swift-live", "web-live")
+UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
 def ui_ledger(seconds: float, source: str) -> None:
@@ -2088,6 +2251,17 @@ TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
+
+
+def apply_size_bounds() -> None:
+    """Re-read the disk bounds after setup --size changed the environment in this same run."""
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
+    DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
+    CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
+    CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
+    SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
+    PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
 def free_gb(path: Path | None = None) -> float:
@@ -2221,7 +2395,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    app execs) are never touched, nor any unit the last LIVE_BUILDS builds used (touch_live_units' LIVE_STAMP): one build's live
     set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
     units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
@@ -2278,7 +2452,7 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         aside.rmdir()
     if total - freed > cap:
         log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
-            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
+            f"{LIVE_BUILDS} builds' own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 
@@ -2433,7 +2607,8 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
-    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
+    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority, only while
+    the Mac is otherwise idle (1-minute load under START_BELOW_RATIO per core) and at most once per --gap seconds."""
     try:
         os.setpgid(0, 0)  # its own process group, so a lease can stop this build and every compiler under it
     except OSError:
@@ -2442,6 +2617,7 @@ def remote_keep_warm(args) -> int:
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
+    cpu = host_capacity()["cpu"]
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2474,6 +2650,16 @@ def remote_keep_warm(args) -> int:
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
+        if not cpu["startable"]:
+            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
+            continue
+        kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
+        if not forced and time.time() - kept < args.gap:
+            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
+                                                    f"(every {args.gap // 60} min at most)"})
             continue
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
@@ -2529,6 +2715,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
     os.environ.pop("LOOP_BACKGROUND", None)
+    if state.get("build") != "live":
+        # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock
+        # (four such pushes 443-2153 s, 2026-12-10). The idle refresh, which rebuilds anyway, switches it instead.
+        state["build"] = "live"
+        save_state(p, state)
     res = remote_apply(argparse.Namespace(slot=slot, sha=sha, fetch=None, want_sha=None, branch=BASE_BRANCH,
                                           rebuild=True, background=False, json=True, allow_clean=True,
                                           owner=owner, lease=None, holder=None))
@@ -2546,6 +2737,13 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
+        # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
+        # tick (remote_keep_warm) instead of building beside CI, NIGHTLY or another slot's push.
+        cpu = host_capacity()["cpu"]
+        if not cpu["startable"]:
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on "
+                              f"{cpu['cores']} cores; keep-warm moves it to the base when the Mac is idle"}))
+            return 0
     out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
                        owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
@@ -2993,6 +3191,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="debug: the incremental Debug build (default); live: the live code build Swift patches go into")
     s.add_argument("--track", choices=["latest-ish", "tip"], default=None,
                    help="what keep-warm moves an idle slot to: latest-ish (default, published daemons) or the tip itself")
+    s.add_argument("--size", choices=sorted(SIZES), default=None,
+                   help="lean: a small-disk Mac (shared-object clone, small caps, the 20 GiB floor), kept for every later "
+                        "loop run there; full: the default bounds (default: what the Mac already has)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_setup)
 
@@ -3072,10 +3273,12 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--placement", default="parked")
     s.add_argument("--build", default="debug")
     s.add_argument("--track", default=None)
+    s.add_argument("--size", choices=sorted(SIZES), default=None)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
     s.add_argument("--idle-after", type=int, default=600)
+    s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("apply")
