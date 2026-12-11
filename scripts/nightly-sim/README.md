@@ -66,14 +66,19 @@ A scenario may set `workflow` to a YAML path relative to the scenario file. With
 `.github/workflows/nightly.yml` is used. It then names `runs` (event, sha, `at` minute, inputs, run_id, per-run
 `steps`/`jobs`/`missing_files`), `state`
 (`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
-`vars`, `runners.labels` (globs; absent: every label is live), `runners.hosts` (host objects with `name`,
-`served_labels`, and `vcpu_fits`), `controller_key_labels` (the labels used when a rendered workflow/job `runs-on`
-value is empty), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or name": {"outcome", "exit", "outputs",
-"env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs` states, `why_contains`; `violations`).
-A job's `runs-on` takes precedence over the workflow-level `runs-on`. Both values use `expr.py`. When `runners.hosts`
-is present, every requested label must be in one host's `served_labels` and that host's `vcpu_fits` must accept the
-job's requested vCPU count. The legacy `runners.labels` form remains glob matching, and omitting `runners` keeps every
-label live. A numeric `vcpu_fits` is a host capacity, while a boolean is a direct fit result.
+`vars`, `runners.labels` (globs; absent: every label is live), `runners.hosts` (a list or name-keyed map of host
+objects with `name`, `served_labels`, and `vcpu_fits` or `ncpu`), `controller_key_labels` (the labels used when a
+rendered workflow/job `runs-on` value is empty), optional per-job `controller.key_labels` (or `runners.key_labels`,
+`{"JOB": [labels]}`) for recorded-job label fallback, `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or name":
+{"outcome", "exit", "outputs", "env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs` states,
+`why_contains`; `violations`). A job's `runs-on` takes precedence over the workflow-level `runs-on`. Both values use
+`expr.py`; an empty or unrenderable value falls back to recorded/job labels, then controller key labels, and an
+unrenderable one with neither to `cmux-linux` (the job's `why` names the fallback). When `runners.hosts` is present,
+every requested label must be served by one host, and that host's `vcpu_fits` (or `ncpu`) must accept the job's
+requested vCPU count: `cmux-linux-Nvcpu`, `cmux-owned-build-x64-Nvcpu`, `cmux-need-Nc`, the `cmux-s/m/l/xl/2xl`
+aliases, or any `-Nvcpu` label. A host serving `cmux-linux` serves its `cmux-linux-Nvcpu` sizes. The legacy
+`runners.labels` form remains glob matching, and omitting `runners` keeps every label live. A numeric `vcpu_fits` is
+a host capacity, while a boolean is a direct fit result.
 
 ## Invariants
 
