@@ -33,10 +33,13 @@ export function DownloadButton({
   size = "default",
   location = "hero",
   className,
+  macHref: macHrefOverride,
 }: {
   size?: "default" | "sm";
   location?: string;
   className?: string;
+  /** Where the Mac download goes instead of classic cmux's (the cmux NEXT page passes its own build). */
+  macHref?: string;
 }) {
   const t = useTranslations("common");
   const tp = useTranslations("platforms");
@@ -62,7 +65,10 @@ export function DownloadButton({
   // straight at the asset there so it still works as a retry; everywhere else
   // it navigates same-tab to the confirmation page (no popup, no new tab).
   const onConfirmationPage = pathname === DOWNLOAD_CONFIRMATION_PATH;
-  const macHref = onConfirmationPage ? DOWNLOAD_URL : DOWNLOAD_CONFIRMATION_HREF;
+  const macHref =
+    macHrefOverride ?? (onConfirmationPage ? DOWNLOAD_URL : DOWNLOAD_CONFIRMATION_HREF);
+  // A direct download (the asset itself, or an override such as an API route) is a plain link.
+  const plainMacLink = onConfirmationPage || macHrefOverride != null;
 
   // Resolve padding from the per-size config; applied inline so odd px render
   // exactly.
@@ -152,7 +158,7 @@ export function DownloadButton({
         }`}
         style={ctaButtonStyle}
       >
-        {onConfirmationPage ? (
+        {plainMacLink ? (
           <a
             href={macHref}
             onClick={captureMac}
@@ -191,7 +197,7 @@ export function DownloadButton({
               <Menu.Popup className="z-[1000] min-w-52 origin-[var(--transform-origin)] rounded-lg border border-border bg-background p-1.5 text-foreground shadow-xl shadow-black/10 outline-none transition duration-150 ease-out data-[ending-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[starting-style]:opacity-0">
                 <Menu.Item
                   render={
-                    onConfirmationPage ? (
+                    plainMacLink ? (
                       // biome-ignore lint/a11y/useAnchorContent: Base UI injects the Menu.Item children into this anchor.
                       <a href={macHref} />
                     ) : (

@@ -38,6 +38,10 @@ public final class WorkspacesModel<Tab: WorkspaceTabRepresenting>: Observable {
     /// tracked; use `tab(id:)` where a view must update when `tabs` changes.
     public private(set) var tabsById: [UUID: Tab] = [:]
 
+    /// Workspace positions keyed by id for selection-path lookups that would
+    /// otherwise linearly scan the full sidebar on the main actor.
+    public private(set) var tabIndicesById: [UUID: Int] = [:]
+
     /// Named groupings of workspaces shown as collapsible sections in the
     /// sidebar. Group order in this array defines section order. Each member
     /// workspace stores its `groupId` on the workspace itself.
@@ -77,10 +81,19 @@ public final class WorkspacesModel<Tab: WorkspaceTabRepresenting>: Observable {
 
     private var storedTabs: [Tab] = [] {
         willSet {
-            tabsById = Dictionary(
-                newValue.map { ($0.id, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
+            var nextTabsById: [UUID: Tab] = [:]
+            var nextTabIndicesById: [UUID: Int] = [:]
+            nextTabsById.reserveCapacity(newValue.count)
+            nextTabIndicesById.reserveCapacity(newValue.count)
+            for (index, tab) in newValue.enumerated() {
+                // Preserve the first occurrence, matching the legacy index.
+                if nextTabsById[tab.id] == nil {
+                    nextTabsById[tab.id] = tab
+                    nextTabIndicesById[tab.id] = index
+                }
+            }
+            tabsById = nextTabsById
+            tabIndicesById = nextTabIndicesById
             host?.workspaceTabsWillChange(to: newValue)
         }
     }
@@ -111,6 +124,13 @@ public final class WorkspacesModel<Tab: WorkspaceTabRepresenting>: Observable {
     public func tab(id: UUID) -> Tab? {
         observation.access(\.tabs)
         return tabsById[id]
+    }
+
+    /// Returns the current sidebar position for a workspace without scanning
+    /// the workspace array. This read is tracked with `tabs`.
+    public func tabIndex(id: UUID) -> Int? {
+        observation.access(\.tabs)
+        return tabIndicesById[id]
     }
 
     /// Attaches the window-side host. Must be called before the first

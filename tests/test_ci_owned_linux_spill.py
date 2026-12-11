@@ -100,6 +100,10 @@ class Rung(unittest.TestCase):
                       "github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-4x16' }}"
         self.assertFalse(spill.spills_on_rerun(half, "cmux-need-gate"))
         self.assertEqual(spill.unguarded(half), ["cmux-need-gate"])
+        # A Mac pool's need word never spills: Mac jobs do not run on Namespace.
+        mac = ("${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || "
+               "fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-mac15-6c'] || 'blacksmith-6vcpu-macos-15' }}")
+        self.assertEqual(spill.unguarded(mac), [])
         self.assertTrue(spill.spills_on_rerun(spill.rewrite_runs_on(half, SHAPE), "cmux-need-gate"))
 
     def test_a_blacksmith_spill_is_not_a_spill(self) -> None:

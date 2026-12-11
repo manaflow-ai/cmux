@@ -73,6 +73,23 @@ jobs:
           JOB_TOKEN: ${{ github.token }}
         run: python3 -I .job-floor/scripts/ci/job_token_floor.py cmux-tui-channel-heal/heal
 
+      # No GitHub call: the channel files and the checkout's git history only, so it speaks when the floor holds the
+      # two steps below. 2026-12-09 the shared token hour was spent (0 of 5000, floor 1500), the heal ticks held and
+      # stayed green, and the Cloud machine channel sat behind newer cmux-tui builds for about 2 h. Past 90 min of
+      # cmux-tui/ lag (Cloud machine) or 3 h (acpmux) this step goes red.
+      - name: Alarm on a channel behind its branch (no token)
+        if: ${{ !cancelled() }}
+        env:
+          BRANCH: feat-cmux-next
+        run: |
+          set -euo pipefail
+          if ! grep -q -- '--lag-alarm' scripts/ci/cmux_tui_channel_heal.py; then
+            echo "channel-lag-alarm: feat-cmux-next's heal script has no --lag-alarm mode yet; nothing done"
+            exit 0
+          fi
+          git update-ref refs/remotes/origin/feat-cmux-next HEAD
+          python3 scripts/ci/cmux_tui_channel_heal.py --lag-alarm | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Read the channel and act once
         if: steps.job-floor.outputs.held != 'true'
         env:

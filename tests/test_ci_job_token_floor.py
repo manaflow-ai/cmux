@@ -46,6 +46,7 @@ EXEMPT = {
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",
+    "app-quota-reading.yml:read": "reads only GET /rate_limit per App token, which does not count against the hour",
     "ci-token-budget-sampler.yml:sample": "reads only GET /rate_limit, which does not count against the hour; "
                                           "it measures the pool, so a floor would blind it when the pool is dry",
     "ci-hosted-backlog-rescue.yml:backlog": "gated on cmux-bot's floor (app_spend_mark --floor pass); "
@@ -73,6 +74,9 @@ EXEMPT = {
     "nightly-next-canary.yml:verdict": NIGHTLY,
     "nightly-next-canary.yml:failed": NIGHTLY,
     "nightly-next-feed-watch.yml:watch": NIGHTLY,
+    "nightly-next-cmuxd-mirror.yml:mirror": ("github.token only when the newest build's cmuxd-remote set is missing "
+                                             "on the release: one release view and one upload per build; a tick "
+                                             "with all 5 URLs served makes no API call (curl of public URLs only)"),
     "nightly-next-health.yml:start": NIGHTLY,
     "nightly-next-launch-smoke.yml:pick": NIGHTLY,
     "nightly-next-launch-smoke.yml:crashed": NIGHTLY,

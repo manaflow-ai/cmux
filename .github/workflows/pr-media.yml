@@ -62,7 +62,7 @@ jobs:
     # request changes the app and a tour surface (pr_media.py gate); plan runs only then, or when this could not
     # tell (any output but `false`). vars.PR_MEDIA_LINUX_GATE=0 turns it off: plan runs for every CI completion.
     if: ${{ github.repository_owner == 'manaflow-ai' && (vars.PR_MEDIA_LINUX_GATE || '1') != '0' && github.event_name == 'workflow_run' && vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -133,6 +133,8 @@ jobs:
       compile: ${{ steps.plan.outputs.compile }}
       tours: ${{ steps.plan.outputs.tours }}
       run: ${{ steps.plan.outputs.run }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Reads come from the org's route App on its own rate limit when it is
       # configured, as in ci-ui-tests.yml; writes stay on GITHUB_TOKEN.
@@ -253,6 +255,8 @@ jobs:
       fail-fast: false
       matrix:
         tour: ${{ fromJSON(needs.plan.outputs.run) }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Reads come from the org's route App on its own rate limit when it is
       # configured, as in ci-ui-tests.yml; writes stay on GITHUB_TOKEN.
@@ -422,6 +426,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout the publisher from the default branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

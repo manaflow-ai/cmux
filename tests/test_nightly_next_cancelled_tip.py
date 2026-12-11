@@ -231,7 +231,8 @@ class CancelledTip(unittest.TestCase):
         self.assertIn("the client is published now", result.stdout)
         self.assertIn("ended failure (attempt 1); re-ran its failed and cancelled jobs", result.stdout)
 
-    def test_a_failed_tip_whose_client_is_not_published_is_left_alone(self):
+    def test_a_failed_tip_whose_client_is_not_published_is_re_run_on_the_fallback(self):
+        # RFD 0021 option 4: a tree miss takes the fallback in the re-run rather than leaving the tip unbuilt.
         cases = {"no manifest": {}, "another commit's": {"MANIFEST": manifest(commit="0" * 40)},
                  "no Mac client": {"MANIFEST": manifest(sha256="")}, "not JSON": {"MANIFEST": "<html>"}}
         for case, env in cases.items():
@@ -239,8 +240,28 @@ class CancelledTip(unittest.TestCase):
                 result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
                                                 JOBS=page(PICKER, waited()), **env)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse(any(call.startswith("run rerun") or "-X POST" in call for call in calls), calls)
-                self.assertIn("the client is not published yet; not re-run", result.stdout)
+                self.assertEqual(calls[-2:], ["run rerun 46654549333 --failed -R o/r", "attempts=1"])
+                self.assertIn("the re-run takes the tree-miss fallback", result.stdout)
+
+    def test_a_retry_that_yielded_does_not_hide_its_failed_push_sibling(self):
+        # 2026-12-09: retry 48414249604 yielded to push run 48409134344 and ended success; the push run then failed.
+        runs = "48414249604 completed success 1 workflow_dispatch\n48409134344 completed failure 1 push\n"
+        result, calls = self.run_script(runs, NOW="completed failure 1", JOBS=page(PICKER, waited()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("event=push", calls[0])
+        self.assertEqual(calls[-2:], ["run rerun 48409134344 --failed -R o/r", "attempts=1"])
+
+    def test_a_building_loop_retry_of_the_tip_is_left_alone(self):
+        runs = "48422758720 in_progress - 1 workflow_dispatch\n48409134344 completed failure 1 push\n"
+        result, calls = self.run_script(runs, NOW="completed failure 1", JOBS=page(PICKER, waited()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("is building", result.stdout)
+
+    def test_only_loop_retries_is_no_push_run(self):
+        result, calls = self.run_script("48414249604 completed success 1 workflow_dispatch\n")
+        self.assertEqual((result.returncode, len(calls)), (0, 1))
+        self.assertIn("no nightly run yet", result.stdout)
 
     def test_a_tip_that_failed_elsewhere_is_left_alone(self):
         # Only the client wait is retried: any other failed step, or jobs that cannot be read, builds nothing.

@@ -1,0 +1,59 @@
+/* The hero tagline's cycling word (cycling-tagline.tsx). The word box eases to the
+   new word's width, the new word rises in from below and the old one rises out. */
+.cycling-word {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+  /* Words roll in and out inside the line, never over the text above. */
+  clip-path: inset(0 -4px);
+  transition: width 450ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.cycling-word-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cycling-word-in {
+  display: inline-block;
+  animation: cycling-word-in 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.cycling-word-out {
+  position: absolute;
+  left: 0;
+  top: 0;
+  animation: cycling-word-out 450ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes cycling-word-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.55em);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes cycling-word-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-0.55em);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cycling-word {
+    transition: none;
+  }
+  .cycling-word-in {
+    animation: none;
+  }
+  /* Without its fade the outgoing word would sit on the current one. */
+  .cycling-word-out {
+    display: none;
+  }
+}

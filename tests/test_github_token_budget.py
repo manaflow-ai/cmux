@@ -48,10 +48,11 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual([c[0] for c in calls], [["api", "rate_limit"], ["issue", "list"], ["issue", "list"], ["issue", "create"]])
         self.assertEqual({c[1] for c in calls[1:]}, {"bot"})
 
-    def test_an_open_issue_gets_a_comment_at_most_hourly(self):
+    def test_an_open_issue_is_edited_in_place_at_most_hourly(self):
         listed = json.dumps([{"number": 9, "title": budget.TITLE, "state": "OPEN", "updatedAt": "2020-01-01T00:00:00Z"}])
         calls, _ = self.run_main([rate(10), "[]", listed, ""], {"ISSUE_TOKEN": "bot"})
-        self.assertEqual(calls[-1][0], ["issue", "comment"])
+        self.assertEqual(calls[-1][0], ["issue", "edit"])
+        self.assertNotIn(["issue", "comment"], [c[0] for c in calls])
         fresh = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         listed = json.dumps([{"number": 9, "title": budget.TITLE, "state": "OPEN", "updatedAt": fresh}])
         calls, _ = self.run_main([rate(10), listed, listed], {"ISSUE_TOKEN": "bot"})
@@ -76,12 +77,12 @@ class BudgetTests(unittest.TestCase):
             budget.file_issue("o/r", "bot", "t", "u")
         self.assertEqual([c[c.index("--state") + 1] for c in calls[:2]], ["all", "open"])
 
-    def test_an_old_open_alert_hidden_behind_closed_ones_gets_the_comment(self):
+    def test_an_old_open_alert_hidden_behind_closed_ones_gets_the_edit(self):
         closed = json.dumps([{"number": n, "title": budget.TITLE, "state": "CLOSED",
                               "updatedAt": "2020-01-01T00:00:00Z"} for n in range(20, 40)])
         still_open = json.dumps([{"number": 5, "title": budget.TITLE, "state": "OPEN", "updatedAt": "2019-01-01T00:00:00Z"}])
         calls, _ = self.run_main([rate(10), closed, still_open, ""], {"ISSUE_TOKEN": "bot"})
-        self.assertEqual(calls[-1][0], ["issue", "comment"])
+        self.assertEqual(calls[-1][0], ["issue", "edit"])
 
     def test_without_an_issue_token_it_only_warns(self):
         os.environ.pop("ISSUE_TOKEN", None)

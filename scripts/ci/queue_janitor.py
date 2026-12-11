@@ -4500,6 +4500,12 @@ def _cancel_refused(error: RuntimeError) -> bool:
     return "(409)" in str(error)
 
 
+def _rerun_failed_refused(error: Exception) -> bool:
+    """Whether GitHub refused a failed-jobs re-run for a non-rate-limit reason."""
+    text = str(error).lower()
+    return "(403)" in text and "rate limit" not in text
+
+
 def _force_cancel(github: "GitHub", orphan: Orphan, why: str) -> str:
     try:
         github.force_cancel(orphan.run["id"])
@@ -5496,6 +5502,8 @@ def rerun_lost(github: GitHub, decisions: Sequence[LostRerun]) -> tuple[list[dic
         run_id = int(decision.entry["run_id"])
         app_only = bool(decision.entry.get("app_actor") or decision.entry.get("open_head"))
         job_id = decision.entry.get("job_id")
+        rerun_failed_jobs = (not decision.entry.get("jobless")
+                             and not (isinstance(job_id, int) and not isinstance(job_id, bool)))
         try:
             if decision.entry.get("jobless"):
                 # No job to re-run on its own: the whole run, at the attempt's head and event.
@@ -5508,8 +5516,15 @@ def rerun_lost(github: GitHub, decisions: Sequence[LostRerun]) -> tuple[list[dic
                 github.rerun_failed(run_id, app_only=app_only)
                 results[run_id] = f"{RERAN}failed jobs"
         except Exception as error:  # noqa: BLE001 one failed re-run never drops the other entries
-            failures += 1
-            results[run_id] = f"failed: {error!r}"
+            if rerun_failed_jobs and _rerun_failed_refused(error):
+                # GitHub can refuse this idempotent recovery when the run is no longer eligible. Keep it in
+                # the snapshot for the next sweep, but do not turn an expected refusal into a red janitor run.
+                results[run_id] = f"pending: failed-jobs re-run refused ({error!r})"
+                print(f"queue-janitor: failed-jobs re-run of run {run_id} refused; kept pending ({error!r})",
+                      file=sys.stderr)
+            else:
+                failures += 1
+                results[run_id] = f"failed: {error!r}"
             entry = dict(decision.entry)
             if entry.get("jobless"):
                 entry["tries"] = int(entry.get("tries") or 0) + 1

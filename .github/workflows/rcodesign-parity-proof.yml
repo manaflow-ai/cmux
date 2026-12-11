@@ -74,6 +74,8 @@ jobs:
     outputs:
       build_sha: ${{ steps.source.outputs.build_sha }}
       unsigned_sha256: ${{ steps.pack.outputs.sha256 }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       - name: Checkout trusted scripts
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -865,7 +867,7 @@ jobs:
           PY
           )"
           echo "old: $old_url"
-          curl --fail --silent --show-error --location --retry 3 -o old.dmg "$old_url"
+          curl --fail --silent --show-error --location --connect-timeout 20 --max-time 420 --speed-limit 102400 --speed-time 60 --retry 3 --retry-all-errors -o old.dmg "$old_url"
           hdiutil attach -nobrowse -readonly -mountpoint /Volumes/old old.dmg
           ditto "/Volumes/old/$APP_NAME.app" "old/$APP_NAME.app"
           hdiutil detach /Volumes/old

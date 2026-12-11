@@ -35,7 +35,6 @@ KNOWN_DEBT: dict[str, str] = {
     ".github/workflows/namespace-autofix.yml": "not on JOB_END_EPOCH yet",
     "scripts/ci/auto_triage.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/cla_quota_rerun.py": "not on JOB_END_EPOCH yet",
-    "scripts/ci/classic_deploy_guard.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/cloud_overflow_switch.py": "not on JOB_END_EPOCH yet",
     "scripts/ci/gh-spare": "not on JOB_END_EPOCH yet",
     "scripts/ci/github_token_pace.py": "not on JOB_END_EPOCH yet",

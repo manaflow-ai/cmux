@@ -37,6 +37,8 @@ jobs:
       workflow: ${{ steps.pr.outputs.workflow }}
       build_time: ${{ steps.pr.outputs.build_time }}
       digest: ${{ steps.artifact.outputs.digest }}
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
       # Every workflow shares GITHUB_TOKEN's API budget (it ran out on
       # 2026-10-06). The run's pull request and times come from the event, and
@@ -267,6 +269,7 @@ jobs:
       contents: read
       pull-requests: read
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_REPO: ${{ github.repository }}
       PR: ${{ needs.publish.outputs.pr }}
       HEAD_SHA: ${{ needs.publish.outputs.sha }}
@@ -393,6 +396,7 @@ jobs:
       contents: read
       pull-requests: write
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       GH_REPO: ${{ github.repository }}
       PR: ${{ needs.publish.outputs.pr }}
       HEAD_SHA: ${{ needs.publish.outputs.sha }}
