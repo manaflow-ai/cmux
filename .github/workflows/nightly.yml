@@ -167,7 +167,7 @@ on:
 
 concurrency:
   # Why: docs/ci/nightly-workflow-notes.md#note-19
-  group: nightly-build-${{ github.ref_name == 'main' && 'nightly-shared' || github.ref_name }}-${{ inputs.verify_xcode_27_2 && github.run_id || inputs.rc_dry == 'intel' && format('rc-dry-{0}', github.run_id) || github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_ONE_JOB != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || format('run-{0}', github.run_id)) || github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && format('nightly-next-promote-{0}', github.run_id) || github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && 'cache-seed-scheduled' || inputs.seed_only && 'cache-seed-manual' || github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && format('nightly-measure-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.nightly_next_continue_only && format('continue-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && (inputs.notary_test_without_password_import || inputs.notary_test_without_browser_data_import || inputs.notary_probe_production_identity || (inputs.notary_test_import_part || 'none') != 'none') && format('notary-test-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'fast' || 'full') }}
+  group: nightly-build-${{ github.ref_name == 'main' && 'nightly-shared' || github.ref_name }}-${{ inputs.verify_xcode_27_2 && github.run_id || inputs.rc_dry == 'intel' && format('rc-dry-{0}', github.run_id) || github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_ONE_JOB || 'on') != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || format('run-{0}', github.run_id)) || github.event_name == 'workflow_dispatch' && inputs.promote_nightly_next_sha != '' && format('nightly-next-promote-{0}', github.run_id) || github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && 'cache-seed-scheduled' || inputs.seed_only && 'cache-seed-manual' || github.event_name == 'workflow_dispatch' && github.event.inputs.build_only == 'true' && format('nightly-measure-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && inputs.nightly_next_continue_only && format('continue-{0}', github.run_id) || github.event_name == 'workflow_dispatch' && (inputs.notary_test_without_password_import || inputs.notary_test_without_browser_data_import || inputs.notary_probe_production_identity || (inputs.notary_test_import_part || 'none') != 'none') && format('notary-test-{0}', github.run_id) || (github.event_name == 'workflow_dispatch' && github.event.inputs.fast == 'true' && 'fast' || 'full') }}
   cancel-in-progress: false
 
 permissions: {}
@@ -334,9 +334,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
           what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
           missing="$what is missing on GitHub: ci-infra/stable renamed or deleted, or vars.CI_INFRA_PIN not on it"
-          # A pin GitHub says is missing (a hand-set vars.CI_INFRA_PIN naming a cmux-infra commit, never published to
-          # cmux's ci-infra/stable) takes ci-infra/stable, never the in-tree copy: the in-tree scripts/ci lacks the
-          # nightly-steps the workflow calls, and decide died on exit 127 (runs 48611098199, 48612366996, 2026-12-10).
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-pin-missing-takes-stable.md
           unpin() {
             echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
             ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)"
@@ -425,7 +423,9 @@ jobs:
     permissions:
       contents: read
     runs-on: *nightly-control-runner
-    timeout-minutes: 2
+    # Runner setup plus the sparse checkout took 1m46s on an rc/* push (run 48768275204), so a 2-minute job limit
+    # cancelled the whole run before the gate's own check started.
+    timeout-minutes: 10
     steps:
       - *github-token-for-git
       - name: Check out the handoff gate
@@ -494,7 +494,7 @@ jobs:
       channel_upper: ${{ steps.decide.outputs.channel_upper }}
       track: ${{ steps.decide.outputs.track }}
       environment: ${{ steps.decide.outputs.environment }}
-      # rc-dry/<name>: the RC build that signs and publishes nothing (tests/test_nightly_rc_dry_publishes_nothing.py).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-dry-name-the-rc-build.md
       rc_dry_run: ${{ steps.decide.outputs.rc_dry_run }}
       bundle_id: ${{ steps.decide.outputs.bundle_id }}
       app_name: ${{ steps.decide.outputs.app_name }}
@@ -612,9 +612,9 @@ jobs:
           NOTARY_PROBE: ${{ github.event_name == 'workflow_dispatch' && (inputs.notary_probe_production_identity || inputs.notary_probe_nightly_identity) && 'true' || 'false' }}
           NOTARY_PROBE_IDENTITY: ${{ github.event_name == 'workflow_dispatch' && inputs.notary_probe_nightly_identity && (inputs.notary_probe_production_identity && 'both' || 'nightly') || 'production' }}
           UNSIGNED_RUN: ${{ inputs.nightly_next_unsigned_run }}
-          UNSIGNED_ATTEMPT: ${{ inputs.nightly_next_unsigned_attempt }}
-          LOOP_RETRY: ${{ inputs.nightly_next_loop_retry }}
-          NIGHTLY_NEXT_ONE_JOB: ${{ vars.NIGHTLY_NEXT_ONE_JOB || '' }}
+          UNSIGNED_ATTEMPT: &same-unsigned-attempt-74 ${{ inputs.nightly_next_unsigned_attempt }}
+          LOOP_RETRY: &same-loop-retry-47 ${{ inputs.nightly_next_loop_retry }}
+          NIGHTLY_NEXT_ONE_JOB: ${{ vars.NIGHTLY_NEXT_ONE_JOB || 'on' }}
           NIGHTLY_NEXT_SKIP_HOT_APPLY: ${{ vars.NIGHTLY_NEXT_SKIP_HOT_APPLY || '' }}
           CONTINUE_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.nightly_next_continue_only && 'true' || 'false' }}
           REPUBLISH_RUN: ${{ inputs.nightly_next_republish_run }}
@@ -963,7 +963,7 @@ jobs:
           GH_TOKEN_SPARES: ${{ github.token }}
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: '240'
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+          NIGHTLY_COMPILE_ARCHS: &same-nightly-compile-archs-14 ${{ needs.decide.outputs.compile_archs }}
         run: python3 scripts/ci/nightly_ghostty_helper_reuse.py --build-sha "$BUILD_SHA" --archs "$NIGHTLY_COMPILE_ARCHS" --out nightly-helper
 
       - name: Record the reused helper's build commit
@@ -996,8 +996,8 @@ jobs:
     runs-on: ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}
     timeout-minutes: ${{ 30 }}
     env:
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+      NIGHTLY_FAST_BUILD: &same-nightly-fast-build-34 ${{ needs.decide.outputs.fast_build }}
+      NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
     steps:
       - name: Reuse the original helper through build-nightly-app
         if: inputs.nightly_next_unsigned_run != ''
@@ -1027,7 +1027,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-checkout-helper-ref-2.md
       - &select-xcode-sdk-unless-resumed
         name: Select the SDK of the selected Xcode
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: &same-if-3 inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         shell: bash
         run: &select-configured-macos-sdk |
           SDKROOT="$(env -u SDKROOT xcrun --sdk macosx --show-sdk-path)" || SDKROOT=""
@@ -1037,7 +1037,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-ghostty-cli-helper-checkout-helper-ref.md
       - &x2
         name: Install Zig
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-restore-only-no-save-nothing-restored-th-l976.md
       - name: Cache Zig packages
@@ -1050,19 +1050,19 @@ jobs:
 
       - name: Key the Ghostty CLI helper cache
         id: helper-cache-key
-        if: inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
+        if: &same-if-9 inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
         run: bash scripts/ci/nightly-steps/helper-cache-key.sh
 
       - name: Cache the Ghostty CLI helper
         id: helper-cache
-        if: inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
+        if: *same-if-9
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          path: &same-path-59 ~/Library/Caches/cmux/ghostty-cli-helper
           key: ${{ steps.helper-cache-key.outputs.key }}
 
       - name: Build Ghostty CLI helper
-        if: inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
+        if: *same-if-9
         env:
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
@@ -1076,7 +1076,7 @@ jobs:
       - name: Upload Ghostty CLI helper
         id: upload-ghostty-cli-helper
         continue-on-error: true
-        if: inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true'
+        if: *same-if-9
         uses: *a-upload
         with:
           name: cmux-nightly-ghostty-cli-helper
@@ -1237,7 +1237,7 @@ jobs:
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: &same-no-cache-2 ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - &legacy-route-shared-6
@@ -1350,7 +1350,7 @@ jobs:
       dedicated: ${{ steps.pick.outputs.dedicated }}
       trusted: ${{ steps.pick.outputs.trusted }}
       owned: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.owned || '' }}
-      # nightly-next-prebuild's runner: the warm builder label while one of its runners is idle (xl first), else the pool.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-nightly-next-prebuild-s-runner-the.md
       prebuild: ${{ needs.decide.outputs.one_job == 'true' && github.run_attempt == 1 && steps.pick.outputs.owned || '' }}
       helper: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
       blacksmith: ${{ steps.pick.outputs.blacksmith }}
@@ -1494,8 +1494,8 @@ jobs:
     env:
       CMUX_CI_XCODE_APP: ${{ inputs.verify_xcode_27_2 && '/Applications/Xcode_27.2.app' || vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ (inputs.verify_xcode_27_2 || contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27')) && '27' || '26' }}
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+      NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
+      NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
       CHANNEL_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-4.md
       NIGHTLY_PUBLISH_PEERS: resolve-nightly-ghostty-cli-helper build-nightly-ghostty-cli-helper build-nightly-remote-daemon
@@ -1511,7 +1511,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-mint-the-glaeda-read-token-for-the-unsigne.md
       - name: Take a CI pool token over the routing App (resume-read-token)
         id: resume-read-token-pool
-        if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: &same-if-51 inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -1532,7 +1532,7 @@ jobs:
           permission-contents: read
       - name: Routing read token (resume-read-token)
         id: resume-read-token
-        if: inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != ''
+        if: *same-if-51
         env:
           POOL: ${{ steps.resume-read-token-pool.outputs.token }}
           MINT: ${{ steps.resume-read-token-mint.outputs.token }}
@@ -1544,7 +1544,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.resume-read-token.outputs.token || github.token }}
           SOURCE_RUN: ${{ inputs.nightly_next_unsigned_run }}
-          SOURCE_ATTEMPT: ${{ inputs.nightly_next_unsigned_attempt }}
+          SOURCE_ATTEMPT: *same-unsigned-attempt-74
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-1.md
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "1800"
         run: python3 scripts/ci/resume-unsigned-nightly.py restore --run-id "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"
@@ -1689,23 +1689,23 @@ jobs:
 
       - &x8
         name: Checkout build ref
-        if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track != 'nightly-next')
+        if: inputs.nightly_next_unsigned_run == '' && (runner.environment != 'self-hosted' || needs.decide.outputs.track == 'nightly')
         uses: *a-checkout
         with:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
 
-      # The warm checkout's script (scripts/ci/nightly-steps/warm-checkout.sh) at the workflow commit, from the host's mirror first.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-warm-checkout-s-script-scripts.md
       - name: Bring the mirror-checkout action for the warm checkout's script
         id: mirror-action
-        if: &warm-checkout-if inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'nightly-next'
+        if: &warm-checkout-if inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
         continue-on-error: true
         timeout-minutes: 1
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        # Inline, not a scripts/ci file: it runs before any checkout of this job fills the workspace.
+        # Why: docs/ci/nightly-workflow-notes/2026-12-11-inline-not-a-scripts-ci-file.md
         run: |
           set -eo pipefail
           cd "$GITHUB_WORKSPACE"
@@ -1726,7 +1726,7 @@ jobs:
           path: .publish-tooling
           sparse: scripts
       - name: Checkout publication tooling at the workflow commit
-        if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'nightly-next') && steps.mirror-1.outputs.served != 'true'
+        if: (inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly') && steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -1748,7 +1748,7 @@ jobs:
 
       - &x10
         name: Select Xcode
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk-unless-resumed
       - name: Verify Xcode 27.2
@@ -1757,7 +1757,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-retain-unsigned-resume-provenance-retry-3.md
       - &x11
         name: Clear build outputs a persistent runner kept
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         run: scripts/ci/clear-dirs.sh remote-daemon-assets
 
       - name: Wait through GitHub API rate limits in this job's gh calls
@@ -1767,7 +1767,7 @@ jobs:
 
       - &x13
         name: Fetch the Chromium engine
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         env:
           CMUX_CEF_R2_ACCOUNT_ID: ${{ secrets.CMUX_CEF_R2_ACCOUNT_ID }}
           CMUX_CEF_R2_ACCESS_KEY_ID: ${{ secrets.CMUX_CEF_R2_ACCESS_KEY_ID }}
@@ -1779,12 +1779,12 @@ jobs:
       - &x14
         name: Start Release DerivedData empty
         id: release-derived-data
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         env:
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
-          SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
-          EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
-          DECIDE_TRACK: ${{ needs.decide.outputs.track }}
+          SWIFT_IMPORT_FLAGS: &same-swift-import-flags-19 ${{ needs.decide.outputs.swift_import_flags }}
+          EMPTY_BROWSER_SOURCES: &same-empty-browser-sources-28 ${{ needs.decide.outputs.empty_browser_sources }}
+          DECIDE_TRACK: &same-decide-track-4 ${{ needs.decide.outputs.track }}
           DECIDE_CHANNEL: ${{ needs.decide.outputs.channel }}
         run: bash scripts/ci/nightly-steps/app-start-release-derived-data-empty.sh
 
@@ -1796,40 +1796,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SKIP_REASON: ${{ format('{0}', vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE) == '0' && 'vars.CI_NIGHTLY_NEXT_PRODUCT_REUSE is 0' || '' }}
-          CMUX_TUI_TREE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
-          NIGHTLY_PRODUCT_TRACK: ${{ needs.decide.outputs.track }}
+          CMUX_TUI_TREE_KEY: &same-cmux-tui-tree-key-8 ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
+          NIGHTLY_PRODUCT_TRACK: *same-decide-track-4
           NIGHTLY_PRODUCT_CHANNEL: ${{ needs.decide.outputs.channel }}
           NIGHTLY_PRODUCT_BUNDLE_ID: ${{ needs.decide.outputs.bundle_id }}
-          NIGHTLY_PRODUCT_APP_NAME: ${{ needs.decide.outputs.app_name }}
+          NIGHTLY_PRODUCT_APP_NAME: &same-nightly-product-app-name-49 ${{ needs.decide.outputs.app_name }}
           NIGHTLY_PRODUCT_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
-          NIGHTLY_PRODUCT_ENTITLEMENTS: ${{ needs.decide.outputs.entitlements }}
+          NIGHTLY_PRODUCT_ENTITLEMENTS: &same-nightly-product-entitlements-61 ${{ needs.decide.outputs.entitlements }}
           NIGHTLY_PRODUCT_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
           NIGHTLY_PRODUCT_VARIANTS: ${{ needs.decide.outputs.variants }}
-          NIGHTLY_PRODUCT_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+          NIGHTLY_PRODUCT_COMPILE_ARCHS: *same-nightly-compile-archs-14
           NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
-          NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
-          NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
+          NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
         run: scripts/ci/nightly-release-product.sh lookup >> "$GITHUB_OUTPUT"
 
       - &x15
         name: Compute Xcode compilation cache key
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: &same-if-1 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
         id: compilation-cache-key
         env:
-          CACHE_KEY_TRACK: ${{ needs.decide.outputs.track }}
+          CACHE_KEY_TRACK: *same-decide-track-4
         run: bash scripts/ci/nightly-steps/app-compilation-cache-key.sh
 
       - &x16
         name: Restore Xcode compilation cache
         id: compilation-cache-restore
         # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-look-up-the-nightly-app-compiled-on-the-sa-2.md
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track != 'nightly-next' || steps.release-derived-data.outputs.mode == '') && (needs.decide.outputs.cold_cache != 'true')) && !env.LEFT_SLOT
+        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && (needs.decide.outputs.cold_cache != 'true')) && !env.LEFT_SLOT
         uses: ./.github/actions/cache-restore
         with:
-          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          backend: &same-backend-11 ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
           path: build-universal/CompilationCache.noindex
-          key: xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          key: &same-key-25 xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           restore-keys: |
             xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-
 
@@ -1855,7 +1855,7 @@ jobs:
         name: Fetch the resolved cmux-tui tree companions
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
-          CMUX_TUI_TREE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_TREE_TARGET: aarch64-apple-darwin
           PREFETCH_GH_TOKEN: ${{ github.token }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
@@ -1872,16 +1872,16 @@ jobs:
         continue-on-error: true
         env:
           PREFETCH_GH_TOKEN: ${{ github.token }}
-          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
+          CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
         run: bash scripts/ci/nightly-steps/app-prefetch-pending-cmux-tui.sh start
 
       - &x21
         name: Start building in-tree acpmux for the compilation cache
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: &same-if-26 (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
         env:
-          CMUX_NEXT_ACPMUX_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+          CMUX_NEXT_ACPMUX_ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh start
 
       - &x22
@@ -1919,7 +1919,7 @@ jobs:
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-5.md
       - name: Install Zig for fast cmux-tui client
-        if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        if: &same-if-17 inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
         env:
           GHOSTTY_ZIG_SOURCE: ghostty-next
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-install-zig-for-fast-cmux-tui-client-2.md
@@ -1927,7 +1927,7 @@ jobs:
         run: ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig" ./scripts/install-zig-ci.sh
 
       - name: Start building fast arm64 cmux-tui client
-        if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        if: *same-if-17
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: 0.0.0-nightly-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           CMUX_SERVER_RELEASE_KEYS: ${{ vars.CMUX_SERVER_RELEASE_KEYS }}
@@ -1937,13 +1937,13 @@ jobs:
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh start
 
       - name: Cache Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track != 'nightly-next' || steps.release-derived-data.outputs.mode == '')
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '')
         id: swift-packages-restore
         uses: ./.github/actions/cache-restore
         with:
-          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          backend: *same-backend-11
           path: .spm-cache
-          key: spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
+          key: &same-key-43 spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
           restore-keys: spm-
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-sanitize-swift-package-cache.md
@@ -2021,7 +2021,7 @@ jobs:
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-download-the-web-bundles-built-beside-the-.md
       - name: Download the web bundles built beside the app (cmux-next)
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
+        if: &same-if-27 (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
         continue-on-error: true
         uses: *a-download
         with:
@@ -2039,17 +2039,17 @@ jobs:
 
       - &x32
         name: Finish fetching the Chromium engine
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine
 
       - &x33
         name: Finish building in-tree acpmux for the compilation cache
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && !env.LEFT_SLOT
+        if: *same-if-26
         run: bash scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh join
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-7.md
       - name: Stop when the run can no longer publish (before the compile)
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         env:
           GH_TOKEN: ${{ github.token }}
         run: &check-publish-peers |
@@ -2062,7 +2062,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-golden-shadow-read-token.md
       - name: Take a CI pool token over the routing App (golden-shadow-token)
         id: golden-shadow-token-pool
-        if: ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
+        if: &same-if-21 ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -2082,19 +2082,19 @@ jobs:
           permission-actions: read
       - name: App token (golden-shadow-token)
         id: golden-shadow-token
-        if: ${{ (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT && needs.decide.outputs.track == 'nightly-next' && vars.CMUX_BOT_APP_ID != '' }}
+        if: *same-if-21
         env:
           POOL: ${{ steps.golden-shadow-token-pool.outputs.token }}
           MINT: ${{ steps.golden-shadow-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Build nightly app (Release)
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         env:
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
-          SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
-          EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
-          BUILD_TRACK: ${{ needs.decide.outputs.track }}
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
 
@@ -2136,7 +2136,7 @@ jobs:
         run: python3 scripts/ci/nightly_build_state.py mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
-        if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc')) && steps.nightly-product.outputs.hit != 'true'
+        if: *same-if-27
         continue-on-error: true
         uses: *a-download
         with:
@@ -2161,17 +2161,17 @@ jobs:
         run: bash scripts/ci/nightly-steps/inline-09-prove-the-password-import-read.sh
       - &x40
         name: Bound Xcode compilation cache size
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         id: compilation-cache-bound
         run: bash scripts/ci/nightly-steps/app-bound-compilation-cache.sh
 
       - &x41
         name: Bound the kept Rust target directories (warm nightly-next builder)
-        if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track == 'nightly-next'
+        if: always() && inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted' && needs.decide.outputs.track != 'nightly'
         run: bash scripts/ci/nightly-steps/app-bound-rust-targets.sh
 
       - name: Save Xcode compilation cache
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track != 'nightly-next' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-hit != 'true' && steps.compilation-cache-bound.outputs.save == 'true'
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.compilation-cache-restore.outputs.cache-hit != 'true' && steps.compilation-cache-bound.outputs.save == 'true'
         uses: ./.github/actions/cache-save
         env:
           AWS_ACCESS_KEY_ID: &cache-r2-key-id ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
@@ -2179,12 +2179,12 @@ jobs:
           CI_CACHE_R2_ENDPOINT: &cache-r2-endpoint ${{ (inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND) == 'r2' && format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) || '' }}
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         with:
-          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          backend: *same-backend-11
           path: build-universal/CompilationCache.noindex
-          key: xcode-compilation-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.compilation-cache-key.outputs.toolchain }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          key: *same-key-25
 
       - name: Save Swift packages
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track != 'nightly-next' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
+        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly' || steps.release-derived-data.outputs.mode == '') && steps.swift-packages-restore.outputs.cache-hit != 'true'
         uses: ./.github/actions/cache-save
         env:
           AWS_ACCESS_KEY_ID: *cache-r2-key-id
@@ -2192,16 +2192,16 @@ jobs:
           CI_CACHE_R2_ENDPOINT: *cache-r2-endpoint
           CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
         with:
-          backend: ${{ inputs.cache_backend != 'default' && inputs.cache_backend || vars.CI_CACHE_BACKEND || 'r2' }}
+          backend: *same-backend-11
           path: .spm-cache
-          key: spm-${{ hashFiles('cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'scripts/ci/swiftpm-cache-layout') }}
+          key: *same-key-43
 
       - name: Finish building fast arm64 cmux-tui client
-        if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        if: *same-if-17
         run: bash scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh join
 
       - name: Bundle the fast cmux-tui client
-        if: inputs.nightly_next_unsigned_run == '' && (env.NIGHTLY_FAST_BUILD == 'true')
+        if: *same-if-17
         env:
           CMUX_TUI_BUILD_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         run: bash scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh
@@ -2212,13 +2212,13 @@ jobs:
         id: remote_daemon
         env:
           RESOLVED_DAEMON_BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
-          DAEMON_DECIDE_TRACK: ${{ needs.decide.outputs.track }}
+          DAEMON_DECIDE_TRACK: *same-decide-track-4
           DECIDE_SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
         run: bash scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh
 
       - &x45
         name: Strip unsigned nightly app before transfer
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
       - &x46-mint
@@ -2240,7 +2240,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
-          CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
+          CMUX_TUI_CLIENT_KEY: *same-cmux-tui-tree-key-8
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
           TREE_PENDING: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_pending }}
           TREE_CANDIDATES: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tree_candidates }}
@@ -2254,7 +2254,7 @@ jobs:
 
       - &x47
         name: Report the embedded Chromium engine
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-engine-slices.md
@@ -2263,7 +2263,7 @@ jobs:
         run: bash scripts/cmux-next/require-cef-archs.sh build-universal/Build/Products/Release/cmux.app "$NIGHTLY_COMPILE_ARCHS"
 
       - name: Upload dSYMs to Sentry
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
+        if: &same-if-44 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
         continue-on-error: true
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
@@ -2272,16 +2272,16 @@ jobs:
         run: bash -e scripts/ci/nightly-steps/app-upload-dsyms.sh
 
       - name: Archive unsigned nightly app
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true')
+        if: &same-if-32 inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true')
         run: bash scripts/ci/nightly-steps/app-archive-unsigned.sh
 
       - name: Prove the browser-data import is compiled out (cx-f58x notary test)
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test_browser_data == 'true'
+        if: &same-if-41 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test_browser_data == 'true'
         run: bash scripts/ci/nightly-steps/browser-data-proof-start.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-8.md
       - name: Stop when the run can no longer publish (before the upload)
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true')
+        if: *same-if-32
         env:
           GH_TOKEN: ${{ github.token }}
         run: *check-publish-peers
@@ -2289,7 +2289,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes.md#note-6
       - name: Upload unsigned nightly app
         id: upload-unsigned
-        if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.build_only != 'true')
+        if: *same-if-32
         continue-on-error: true
         timeout-minutes: 10
         env: &artifact-upload-concurrency
@@ -2347,13 +2347,13 @@ jobs:
           overwrite: true
 
       - name: Finish the dSYM upload to Sentry
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
+        if: *same-if-44
         continue-on-error: true
         run: bash -e scripts/ci/nightly-steps/app-finish-dsym-upload.sh
 
       - name: Finish the browser-data import proof
         id: browser-data-proof
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.notary_test_browser_data == 'true'
+        if: *same-if-41
         run: bash scripts/ci/nightly-steps/browser-data-proof-finish.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-pack-the-nightly-app-for-reuse.md
@@ -2426,7 +2426,7 @@ jobs:
 
       - &x51
         name: Set up Go for the SSH daemon assets
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-remote-daemon-checkout-build-ref.md
@@ -2435,10 +2435,10 @@ jobs:
 
       - &x52
         name: Build immutable SSH daemon assets once for every app variant
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         env:
           BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
-          TRACK: ${{ needs.decide.outputs.track }}
+          TRACK: *same-decide-track-4
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
         run: bash scripts/ci/nightly-steps/remote-daemon-build-assets.sh
 
@@ -2446,7 +2446,7 @@ jobs:
         name: Upload SSH daemon assets
         id: upload-ssh-daemon-assets
         continue-on-error: true
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         uses: *a-upload
         with:
           name: cmux-nightly-remote-daemon
@@ -2537,7 +2537,7 @@ jobs:
     needs: decide
     if: needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *')
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-resolve-nightly-cmux-tui-client-comments.md
-    runs-on: &shared-runs-on-3 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: &shared-runs-on-3 ${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && github.repository_owner == 'manaflow-ai' && 'mac-std' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.one_job == 'true' && 'cmux-need-secret-nightly' || 'cmux-need-xl') || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     permissions:
       contents: read
       actions: read
@@ -2561,7 +2561,7 @@ jobs:
       superseded: ${{ steps.superseded.outputs.superseded }}
       daemon_build: ${{ steps.daemon-build.outputs.build }}
     env:
-      GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+      GH_TOKEN_SPARES: &pool-spares-r1 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
     steps:
       - name: Fix this run's build number
         id: daemon-build
@@ -2636,7 +2636,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.nightly_next_unsigned_run }}
-          SOURCE_ATTEMPT: ${{ inputs.nightly_next_unsigned_attempt }}
+          SOURCE_ATTEMPT: *same-unsigned-attempt-74
         run: python3 scripts/ci/resume-unsigned-nightly.py plan --run-id "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT"
 
       - name: Resolve the original cmux-tui tree
@@ -2655,7 +2655,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/cmux-tui-tree-search-commits-300.md
           CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
-          CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
+          CMUX_TUI_TREE_SAME_PATHS: &same-cmux-tui-tree-same-paths-66 .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
         run: bash scripts/ci/nightly-steps/resolve-tree-pending.sh
 
       - name: Resolve cmux-tui client commit
@@ -2664,11 +2664,41 @@ jobs:
         env:
           CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
-          CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
-          TRACK: ${{ needs.decide.outputs.track }}
-          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+          CMUX_TUI_TREE_SAME_PATHS: *same-cmux-tui-tree-same-paths-66
+          TRACK: *same-decide-track-4
+          NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
+
+      # Choose the build commit's compare read rides a CI pool token or the glaeda route App's, as the resume restore
+      # does: the shared token alone spends the run's hourly budget every other job draws on (test_gh_budget_wait).
+      - name: Take a CI pool token over the routing App (choose-read-token)
+        id: choose-read-token-pool
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: *run-pick-pool-token
+      - name: Mint the glaeda read token for the build-commit choice
+        id: choose-read-token-mint
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux') && steps.choose-read-token-pool.outputs.token == '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          permission-contents: read
+      - name: Routing read token (choose-read-token)
+        id: choose-read-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.repository == 'manaflow-ai/cmux'
+        env:
+          POOL: ${{ steps.choose-read-token-pool.outputs.token }}
+          MINT: ${{ steps.choose-read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Choose the build commit
         id: build
@@ -2678,11 +2708,11 @@ jobs:
           BEHIND: ${{ steps.resolve.outputs.behind }}
           BEHIND_HOURS: ${{ steps.resolve.outputs.behind_hours }}
           TREE_FROM: ${{ steps.resolve.outputs.tree_from }}
-          PUBLISHED_SHA: ${{ needs.decide.outputs.published_sha }}
+          PUBLISHED_SHA: &same-published-sha-57 ${{ needs.decide.outputs.published_sha }}
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
-          GH_TOKEN: ${{ github.token }}  # compare: is the build commit an ancestor of the published source
+          GH_TOKEN: ${{ steps.choose-read-token.outputs.token || github.token }}  # compare: is the build commit an ancestor of the published source
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-why-a-one-job-nightly-nightly-next-one-c-l2627.md
       - name: Pack the build source for later jobs
@@ -2749,17 +2779,17 @@ jobs:
         continue-on-error: true
         env:
           BUILD_SHA: ${{ steps.build.outputs.build_sha }}
-          ARCHS: ${{ needs.decide.outputs.compile_archs }}
+          ARCHS: *same-nightly-compile-archs-14
         run: bash scripts/ci/nightly-steps/chief-input-key.sh
       # Why: docs/ci/nightly-workflow-notes.md#note-16
       - name: Leave the build slot to a newer nightly-next push
         id: superseded
-        if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
+        if: &same-if-54 github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
         env:
           GH_TOKEN: ${{ github.token }}
           TIP_SHA: ${{ needs.decide.outputs.head_sha }}
           REPOSITORY: ${{ github.repository }}
-          LOOP_RETRY: ${{ inputs.nightly_next_loop_retry }}
+          LOOP_RETRY: *same-loop-retry-47
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
         run: bash scripts/ci/nightly-steps/resolve-leave-build-slot.sh
       # Why: docs/ci/nightly-workflow-notes/drop-mirror-borrowing-git-store.md
@@ -2797,7 +2827,7 @@ jobs:
       - &setup-pinned-bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: *same-no-cache-2
           bun-version: "1.4.4"
       - *restore-pinned-node
 
@@ -2985,12 +3015,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.decide.outputs.variants) }}
-    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
+        variant: &same-variant-33 ${{ fromJSON(needs.decide.outputs.variants) }}
+    continue-on-error: &same-continue-on-error-20 ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      TRACK: ${{ needs.decide.outputs.track }}
+      NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
+      TRACK: *same-decide-track-4
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       PREPARE_FALLBACK: ${{ github.job == 'prepare-nightly-variant' && 'true' || 'false' }}
     steps:
@@ -3118,13 +3148,13 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes.md#note-40
       - &prove-the-browser-data-import
         name: Prove the browser-data import is compiled out (cx-f58x notary test)
-        if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.notary_test_browser_data == 'true') && (needs.build-nightly-app.outputs.browser_data_proven != 'true') }}
+        if: &same-if-18 ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.notary_test_browser_data == 'true') && (needs.build-nightly-app.outputs.browser_data_proven != 'true') }}
         run: bash scripts/ci/nightly-steps/browser-data-proof-start.sh
 
 
       - &inject-universal-ghostty-cli-he
         name: Inject universal Ghostty CLI helper
-        if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && !env.LEFT_SLOT
+        if: &same-if-29 (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/prepare-inject-ghostty-cli-helper.sh
 
 
@@ -3138,7 +3168,7 @@ jobs:
         name: Require the cmux-tui client build-nightly-app bundled
         if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.fast_build != 'true') }}
         env:
-          CMUX_TUI_CLIENT_COMMIT: ${{ needs.build-nightly-app.outputs.cmux_tui_commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
+          CMUX_TUI_CLIENT_COMMIT: &same-cmux-tui-client-commit-56 ${{ needs.build-nightly-app.outputs.cmux_tui_commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
         run: bash scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh
 
 
@@ -3151,7 +3181,7 @@ jobs:
 
       - &verify-shipped-libintl-has-its
         name: Verify shipped libintl has its source
-        if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && !env.LEFT_SLOT
+        if: *same-if-29
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/prepare-verify-libintl-source.sh
@@ -3159,7 +3189,7 @@ jobs:
 
       - &verify-nightly-binary-archs
         name: Verify nightly binary architectures
-        if: (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && !env.LEFT_SLOT
+        if: *same-if-29
         run: bash scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh
 
       - &package-prepared-app-for-signi
@@ -3177,7 +3207,7 @@ jobs:
 
       - &finish-the-browser-data-import
         name: Finish the browser-data import proof
-        if: ${{ (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (needs.decide.outputs.notary_test_browser_data == 'true') && (needs.build-nightly-app.outputs.browser_data_proven != 'true') }}
+        if: *same-if-18
         run: bash scripts/ci/nightly-steps/browser-data-proof-finish.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-prepare-nightly-variant-primary-3.md
@@ -3190,7 +3220,7 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-${{ needs.decide.outputs.channel }}-prepared-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
-          path: prepared-app-handoff/cmux-prepared-app.tar.gz
+          path: &same-path-50 prepared-app-handoff/cmux-prepared-app.tar.gz
           compression-level: 0
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -3202,7 +3232,7 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-${{ needs.decide.outputs.channel }}-prepared-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
-          path: prepared-app-handoff/cmux-prepared-app.tar.gz
+          path: *same-path-50
           compression-level: 0
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -3223,11 +3253,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.decide.outputs.variants) }}
+        variant: *same-variant-33
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      TRACK: ${{ needs.decide.outputs.track }}
+      NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
+      TRACK: *same-decide-track-4
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       PREPARE_FALLBACK: 'true'
     steps:
@@ -3345,25 +3375,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.decide.outputs.variants) }}
-    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
+        variant: *same-variant-33
+    continue-on-error: *same-continue-on-error-20
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
+      NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
+      NIGHTLY_BUILD: &same-nightly-build-42 ${{ needs.build-nightly-app.outputs.daemon_build }}
       NIGHTLY_MARKETING_VERSION: ${{ needs.build-nightly-app.outputs.daemon_version }}
-      BUNDLE_REMOTE_DAEMON_ASSETS: ${{ needs.decide.outputs.fast_build == 'true' || needs.decide.outputs.should_publish != 'true' }}
+      BUNDLE_REMOTE_DAEMON_ASSETS: &same-bundle-remote-daemon-assets-24 ${{ needs.decide.outputs.fast_build == 'true' || needs.decide.outputs.should_publish != 'true' }}
       CHANNEL: ${{ needs.decide.outputs.channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
+      TRACK: *same-decide-track-4
       CHANNEL_BUNDLE_ID: ${{ needs.decide.outputs.bundle_id }}
-      CHANNEL_APP_NAME: ${{ needs.decide.outputs.app_name }}
+      CHANNEL_APP_NAME: *same-nightly-product-app-name-49
       CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      CHANNEL_DMG_PREFIX: &same-channel-dmg-prefix-10 ${{ needs.decide.outputs.dmg_prefix }}
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
-      CHANNEL_ENTITLEMENTS: ${{ needs.decide.outputs.entitlements }}
+      CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
@@ -3517,9 +3547,9 @@ jobs:
         if: needs.decide.outputs.notary_probe != 'true' && !env.LEFT_SLOT
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-restore-pinned-node-22-23-4-from-7.md
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
+          NIGHTLY_SPARKLE_KEY: &same-nightly-sparkle-key-73 ${{ vars.NIGHTLY_SPARKLE_KEY }}
           CHANNEL: ${{ needs.decide.outputs.channel }}
-          TRACK: ${{ needs.decide.outputs.track }}
+          TRACK: *same-decide-track-4
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
@@ -3665,6 +3695,7 @@ jobs:
 
 
       - name: Start the signed-app checks (they run during notarization)
+        id: start-signed-app-checks
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' || env.TRACK == 'rc' }}
           PACKAGE_HANDOFF: ${{ needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' }}
@@ -3719,7 +3750,7 @@ jobs:
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
-        if: always() && !env.LEFT_SLOT
+        if: always() && steps.start-signed-app-checks.outcome == 'success' && !env.LEFT_SLOT
         timeout-minutes: 15
         run: s=scripts/ci/nightly-steps/sign-finish-signed-app-checks.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
@@ -3786,9 +3817,9 @@ jobs:
           SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           BUILD_SHORT_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
-          TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
-          BEHIND: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind }}
-          BEHIND_HOURS: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind_hours }}
+          TIP_SHA: &same-tip-sha-12 ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
+          BEHIND: &same-behind-55 ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind }}
+          BEHIND_HOURS: &same-behind-hours-48 ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind_hours }}
         run: s=scripts/ci/nightly-steps/prepare-notarization-recovery.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
 
@@ -3850,15 +3881,15 @@ jobs:
         name: Generate Sparkle appcasts (nightly)
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env:
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
+          NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
           CHANNEL: ${{ needs.decide.outputs.channel }}
-          TRACK: ${{ needs.decide.outputs.track }}
+          TRACK: *same-decide-track-4
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.decide.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-5.md
           SPARKLE_CHANNEL: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
-          NIGHTLY_NEXT_DELTAS_AFTER_FEED: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
+          NIGHTLY_NEXT_DELTAS_AFTER_FEED: &same-nightly-next-deltas-after-feed-58 ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
         run: |
           set -euo pipefail
           SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
@@ -3943,8 +3974,8 @@ jobs:
         if: always() && needs.decide.outputs.notary_test == 'true' && steps.notarize-nightly.outcome != 'skipped'
         env:
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
-          SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
-          EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NOTARY_PROBE: ${{ needs.decide.outputs.notary_probe }}
           NOTARIZE_OUTCOME: ${{ steps.notarize-nightly.outcome }}
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
@@ -3987,7 +4018,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-signed-nightly-1.md
     needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, build-sign-notarize-nightly]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-verify-signed-nightly-comments.md
-    if: "!cancelled() && needs.build-sign-notarize-nightly.result == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+    if: &same-if-31 "!cancelled() && needs.build-sign-notarize-nightly.result == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
     permissions:
       contents: read
       actions: read
@@ -3997,22 +4028,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.decide.outputs.variants) }}
-    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
+        variant: *same-variant-33
+    continue-on-error: *same-continue-on-error-20
     env:
       STAPLED_APP_FALLBACK_ID: ${{ needs.build-sign-notarize-nightly.outputs.stapled_app_fallback_id }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
-      BUNDLE_REMOTE_DAEMON_ASSETS: ${{ needs.decide.outputs.fast_build == 'true' || needs.decide.outputs.should_publish != 'true' }}
+      NIGHTLY_BUILD: *same-nightly-build-42
+      BUNDLE_REMOTE_DAEMON_ASSETS: *same-bundle-remote-daemon-assets-24
       CHANNEL: ${{ needs.decide.outputs.channel }}
       SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      TRACK: *same-decide-track-4
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_APP_PATH: signed/${{ needs.decide.outputs.app_name }}.app
-      CHANNEL_ENTITLEMENTS: ${{ needs.decide.outputs.entitlements }}
+      CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *github-token-for-git
@@ -4079,8 +4110,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         run: bash -e scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh
 
-      # Per-variant proof that every step above passed. Optional variants can
-      # fail without failing the matrix job, so publication reads this receipt.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-variant-success-receipt.md
       - name: Record the verified variant
         if: success() && !env.LEFT_SLOT
         run: |
@@ -4102,7 +4132,7 @@ jobs:
     name: Verify final nightly DMG (${{ matrix.variant }})
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-1.md
     needs: [decide, build-nightly-app, resolve-nightly-cmux-tui-client, build-sign-notarize-nightly]
-    if: "!cancelled() && needs.build-sign-notarize-nightly.result == 'success' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+    if: *same-if-31
     permissions:
       contents: read
     outputs:
@@ -4113,16 +4143,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.decide.outputs.variants) }}
-    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
+        variant: *same-variant-33
+    continue-on-error: *same-continue-on-error-20
     env:
       STAPLED_APP_FALLBACK_ID: ${{ needs.build-sign-notarize-nightly.outputs.stapled_app_fallback_id }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      TRACK: *same-decide-track-4
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
     steps:
       - *github-token-for-git
       - *nightly-source-download-first
@@ -4169,7 +4199,7 @@ jobs:
       - name: Verify final DMG artifact
         if: *shared-if-12
         env:
-          NIGHTLY_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
+          NIGHTLY_BUILD: *same-nightly-build-42
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-2.md
@@ -4194,7 +4224,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         env:
-          BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
+          BUDGET_VARIANT: &same-budget-variant-75 ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
 
@@ -4287,7 +4317,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
-          REQUIRED: ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
+          REQUIRED: &same-required-52 ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
         run: bash scripts/ci/nightly-steps/recover-list-newer-pending.sh
 
   recover-nightly-next-notarization:
@@ -4314,8 +4344,8 @@ jobs:
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       CHANNEL: ${{ needs.decide.outputs.channel }}
       SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      TRACK: *same-decide-track-4
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
     steps:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-recover-nightly-next-notarization-2.md
@@ -4367,7 +4397,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATES: ${{ needs.find-nightly-next-recovery.outputs.candidates }}
-          REQUIRED: ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
+          REQUIRED: *same-required-52
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
@@ -4425,7 +4455,7 @@ jobs:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
     steps:
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-verify-recovered-nightly-next-1.md
       - *github-token-for-git
@@ -4508,7 +4538,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ needs.decide.outputs.republish_run }}
           SOURCE_ATTEMPT: ${{ needs.decide.outputs.republish_attempt }}
-          CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+          CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
         run: python3 -I scripts/ci/republish-verified-nightly.py --run-id "$SOURCE_RUN" --attempt "$SOURCE_ATTEMPT" --out "$RUNNER_TEMP/republished"
 
       - name: Upload the republished variant
@@ -4710,7 +4740,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
+          no-cache: *same-no-cache-2
           bun-version: "1.4.4"
 
       - *legacy-route-shared-6
@@ -4738,7 +4768,7 @@ jobs:
       - name: Build the DEV app
         id: build
         env:
-          CMUX_TUI_TREE_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
+          CMUX_TUI_TREE_KEY: *same-cmux-tui-tree-key-8
         run: bash scripts/ci/nightly-steps/visual-gate-build-dev-app.sh
 
       - name: Capture the states
@@ -4919,8 +4949,8 @@ jobs:
       - name: Wait for the build commit's tree-commit marker
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
-          INSTALLED: ${{ needs.build-nightly-app.outputs.cmux_tui_commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
+          KEY: *same-cmux-tui-tree-key-8
+          INSTALLED: *same-cmux-tui-client-commit-56
           INSTALLED_KEY: ${{ needs.build-nightly-app.outputs.cmux_tui_key }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
 
@@ -4979,7 +5009,7 @@ jobs:
       contents: read
       actions: read # this run's jobs and the handed-over DMG
     steps: &macos-matrix-leg-steps
-      # No live-ref step: the matrix legs never ran the cmux-infra overlay; adding a token-based overlay is its own change.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-no-live-ref-step-the-matrix.md
       - *github-token-for-git
       - uses: *a-checkout
         with:
@@ -5009,7 +5039,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DMG_ARTIFACT: own=macos-matrix-dmg-${{ github.run_attempt }},recovered=macos-matrix-dmg-recovered-${{ github.run_attempt }}
-          PRODUCERS: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
+          PRODUCERS: &same-producers-46 ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
           # Advisory legs still need to report a verdict after the producer exits.
           NIGHTLY_MATRIX_WAITER_JOB: ${{ vars.MACOS_MATRIX_BLOCKS && needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
           # Why: docs/ci/nightly-workflow-notes/nightly-matrix-dmg-wait-minutes-10.md
@@ -5079,7 +5109,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          PRODUCERS: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
+          PRODUCERS: *same-producers-46
           OWN: macos-matrix-dmg-${{ github.run_attempt }}
           RECOVERED: macos-matrix-dmg-recovered-${{ github.run_attempt }}
         run: python3 -I .publish-tooling/scripts/ci/macos_matrix_gate.py await-artifact --name "$OWN" --name "$RECOVERED" --producers "$PRODUCERS" --wait-minutes 240
@@ -5200,18 +5230,18 @@ jobs:
       build: ${{ steps.source.outputs.build }}
       build_sha: ${{ steps.source.outputs.build_sha }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-7.md
-      already_published: ${{ steps.recheck.outputs.already_published == 'true' || steps.gate.outputs.refused == 'true' }}
+      already_published: &same-already-published-65 ${{ steps.recheck.outputs.already_published == 'true' || steps.gate.outputs.refused == 'true' }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-2.md
       refused: ${{ steps.gate.outputs.refused == 'true' || steps.recheck.outputs.superseded == 'true' || steps.upload_next_appcasts.outputs.publication_refused == 'true' }}
       refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-6.md
-      variant_pattern: ${{ steps.source.outputs.variant_pattern }}
-      tested_pattern: ${{ steps.source.outputs.tested_pattern }}
+      variant_pattern: &same-variant-pattern-53 ${{ steps.source.outputs.variant_pattern }}
+      tested_pattern: &same-tested-pattern-76 ${{ steps.source.outputs.tested_pattern }}
       source_archive: ${{ steps.source.outputs.source_archive }}
-      tip_sha: ${{ steps.source.outputs.tip_sha }}
-      behind: ${{ steps.source.outputs.behind }}
-      behind_hours: ${{ steps.source.outputs.behind_hours }}
-      downloads: ${{ steps.notes.outputs.downloads }}
+      tip_sha: &same-tip-sha-68 ${{ steps.source.outputs.tip_sha }}
+      behind: &same-behind-69 ${{ steps.source.outputs.behind }}
+      behind_hours: &same-behind-hours-60 ${{ steps.source.outputs.behind_hours }}
+      downloads: &same-downloads-67 ${{ steps.notes.outputs.downloads }}
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-5.md
@@ -5222,10 +5252,10 @@ jobs:
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
-      NIGHTLY_TRACK: ${{ needs.decide.outputs.track }}
+      NIGHTLY_TRACK: *same-decide-track-4
       CHANNEL: ${{ needs.decide.outputs.channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      TRACK: *same-decide-track-4
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
@@ -5246,11 +5276,11 @@ jobs:
           OWN_DMG_VERIFIED: ${{ needs.verify-final-dmg-nightly.result }}
           OWN_TREE: ${{ (needs.resolve-nightly-cmux-tui-client.outputs.tree_pending != 'true' && inputs.nightly_next_unsigned_run == '' || needs.await-nightly-tree-marker.result == 'success') && 'ok' || 'unmarked' }}
           RECOVERED_VERIFIED: ${{ needs.verify-recovered-nightly-next.result }}
-          OWN_BUILD: ${{ needs.build-nightly-app.outputs.daemon_build }}
+          OWN_BUILD: *same-nightly-build-42
           OWN_BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          OWN_TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
-          OWN_BEHIND: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind }}
-          OWN_BEHIND_HOURS: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind_hours }}
+          OWN_TIP_SHA: *same-tip-sha-12
+          OWN_BEHIND: *same-behind-55
+          OWN_BEHIND_HOURS: *same-behind-hours-48
           RECOVERED: ${{ needs.recover-nightly-next-notarization.outputs.accepted }}
           RECOVERED_RUN_ID: ${{ needs.recover-nightly-next-notarization.outputs.run_id }}
           RECOVERED_BUILD: ${{ needs.recover-nightly-next-notarization.outputs.build }}
@@ -5339,15 +5369,15 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
-          VARIANT_PATTERN: ${{ steps.source.outputs.variant_pattern }}
+          GH_TOKEN_SPARES: &pool-spares-5 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          VARIANT_PATTERN: *same-variant-pattern-53
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --pattern "$VARIANT_PATTERN" --out nightly-out --connections 32
 
       - name: Download nightly variant artifacts
         if: steps.variants-parallel.outcome != 'success'
         uses: *a-download
         with:
-          pattern: ${{ steps.source.outputs.variant_pattern }}
+          pattern: *same-variant-pattern-53
           path: nightly-out
           merge-multiple: true
 
@@ -5355,7 +5385,7 @@ jobs:
       - name: Download verified DMG digests
         uses: *a-download
         with:
-          pattern: ${{ steps.source.outputs.tested_pattern }}
+          pattern: *same-tested-pattern-76
           path: tested
           merge-multiple: true
 
@@ -5445,11 +5475,11 @@ jobs:
 
       - &x83
         name: Verify SSH daemon assets survived artifact transfer
-        if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
+        if: &same-if-22 steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/inline-19-verify-ssh-daemon-assets-survi.sh
       - &x84
         name: Assemble legacy nightly names
-        if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
+        if: *same-if-22
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-assemble-legacy-names.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-publish-nightly-private-names-token.md
@@ -5468,7 +5498,7 @@ jobs:
           permission-contents: read
       - &private-names-fetch
         name: Fetch the private-names checker for the notes
-        if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
+        if: *same-if-22
         env:
           PRIVATE_NAMES_TOKEN: ${{ steps.names-token.outputs.token }}
         run: f=.publish-tooling/scripts/ci/nightly-steps/fetch-private-names.sh; [ -f $f ] || f=${f#.publish-tooling/}; [ ! -f $f ] || bash $f
@@ -5480,7 +5510,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES_HEAD: ${{ steps.source.outputs.build_sha }}
-          PUBLISHED_SHA: ${{ needs.decide.outputs.published_sha }}
+          PUBLISHED_SHA: *same-published-sha-57
           NOTES_BRANCH: ${{ needs.decide.outputs.track == 'nightly-next' && 'feat-cmux-next' || github.ref_name }}
           NOTES_APP_NAME: ${{ needs.decide.outputs.track == 'nightly-next' && 'cmux NIGHTLY' || needs.decide.outputs.app_name }}
           NOTES_BUNDLE_ID: ${{ needs.decide.outputs.track == 'nightly-next' && 'com.cmuxterm.app.nightly' || needs.decide.outputs.bundle_id }}
@@ -5558,7 +5588,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          REQUIRED: ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
+          REQUIRED: *same-required-52
           SOURCE: ${{ steps.source.outputs.source }}
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-27-publish-nightly-8.md
@@ -5602,20 +5632,20 @@ jobs:
         id: publish_metadata
         if: *shared-if-4
         env:
-          GH_TOKEN: ${{ (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token || github.token }}
+          GH_TOKEN: &same-gh-token-38 ${{ (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token || github.token }}
           GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
-          UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
+          UPLOADED_ASSETS: &same-uploaded-assets-45 ${{ steps.publish_assets.outputs.asset_names }}
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           RELEASE_NAME: ${{ needs.decide.outputs.release_name }}
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           BUILD_SHORT_SHA: ${{ steps.source.outputs.build_short_sha }}
           CHANNEL: ${{ needs.decide.outputs.channel }}
           REF_NAME: ${{ github.ref_name }}
-          TIP_SHA: ${{ steps.source.outputs.tip_sha }}
-          BEHIND: ${{ steps.source.outputs.behind }}
-          BEHIND_HOURS: ${{ steps.source.outputs.behind_hours }}
-          DOWNLOADS: ${{ steps.notes.outputs.downloads }}
+          TIP_SHA: *same-tip-sha-68
+          BEHIND: *same-behind-69
+          BEHIND_HOURS: *same-behind-hours-60
+          DOWNLOADS: *same-downloads-67
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-release-metadata.sh
 
       - name: Upload nightly appcasts to R2
@@ -5731,14 +5761,14 @@ jobs:
 
       - &x95
         name: Hand the published feed to the GitHub release job
-        if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_current == 'true' && !env.LEFT_SLOT
+        if: &same-if-13 needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_current == 'true' && !env.LEFT_SLOT
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-next-hand-feed.sh
 
       - &x96
         name: Upload the published feed for the GitHub release job
         id: upload-the-published-feed-for-the-github-release
         continue-on-error: true
-        if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_current == 'true' && !env.LEFT_SLOT
+        if: *same-if-13
         uses: *a-upload
         with:
           name: nightly-next-github-${{ github.run_id }}-${{ github.run_attempt }}
@@ -5760,20 +5790,20 @@ jobs:
       - name: Record verified nightly publication
         if: *shared-if-4
         env:
-          GH_TOKEN: ${{ (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && steps.release-tag-token.outputs.token || github.token }}
+          GH_TOKEN: *same-gh-token-38
           GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
-          UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
+          UPLOADED_ASSETS: *same-uploaded-assets-45
           RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
           RELEASE_NAME: ${{ needs.decide.outputs.release_name }}
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           BUILD_SHORT_SHA: ${{ steps.source.outputs.build_short_sha }}
           CHANNEL: ${{ needs.decide.outputs.channel }}
           REF_NAME: ${{ github.ref_name }}
-          TIP_SHA: ${{ steps.source.outputs.tip_sha }}
-          BEHIND: ${{ steps.source.outputs.behind }}
-          BEHIND_HOURS: ${{ steps.source.outputs.behind_hours }}
-          DOWNLOADS: ${{ steps.notes.outputs.downloads }}
+          TIP_SHA: *same-tip-sha-68
+          BEHIND: *same-behind-69
+          BEHIND_HOURS: *same-behind-hours-60
+          DOWNLOADS: *same-downloads-67
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-record-verified.sh
 
       - name: Move channel release tag to built commit
@@ -5781,7 +5811,7 @@ jobs:
         if: *shared-if-4
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.release-tag-token.outputs.token }}
+          GH_TOKEN: &same-gh-token-71 ${{ steps.release-tag-token.outputs.token }}
           GITHUB_TOKEN: ''
           SOURCE_BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           ALLOW_NON_DESCENDANT_FLAG: ${{ needs.decide.outputs.release_tag != 'nightly' && '--allow-non-descendant' || '' }}
@@ -5832,12 +5862,12 @@ jobs:
     timeout-minutes: 240
     outputs:
       release_id: ${{ steps.publish_assets.outputs.release_id }}
-      asset_names: ${{ steps.publish_assets.outputs.asset_names }}
+      asset_names: *same-uploaded-assets-45
       newest: ${{ steps.order.outputs.newest }}
     env:
       NIGHTLY_FEEDS: ${{ needs.published-build.outputs.feeds }}
       CHANNEL: ${{ needs.published-build.outputs.channel }}
-      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      CHANNEL_DMG_PREFIX: &same-channel-dmg-prefix-30 ${{ needs.published-build.outputs.dmg_prefix }}
       CHANNEL_RELEASE_TAG: ${{ needs.published-build.outputs.release_tag }}
       NIGHTLY_BUILD: ${{ needs.published-build.outputs.publish_build }}
       PUBLISH_TOOLING: *pub-tooling
@@ -5862,7 +5892,7 @@ jobs:
           path: ${{ runner.temp }}/nightly-scripts
       - name: Unpack this run's scripts/ci
         id: run-scripts
-        if: steps.run-scripts-get.outcome == 'success'
+        if: &same-if-39 steps.run-scripts-get.outcome == 'success'
         continue-on-error: true
         env:
           SCRIPTS_DIR: .publish-tooling
@@ -5871,7 +5901,7 @@ jobs:
           echo "github.com git fetches this job: 0 (scripts/ci from this run's artifact)"; echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
-        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        if: &same-if-15 runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -5890,7 +5920,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/pub-tooling-checkout-2.md
       - &pub-tooling-checkout
         name: Checkout publication tooling at the workflow commit
-        if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+        if: &same-if-70 steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -5909,8 +5939,8 @@ jobs:
       - name: Download nightly variant artifacts
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: &same-run-id-5 ${{ needs.published-build.outputs.source_run || github.run_id }}
+          github-token: &same-github-token-6 ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
           pattern: ${{ needs.published-build.outputs.publish_variant_pattern }}
           path: nightly-out
           merge-multiple: true
@@ -5918,8 +5948,8 @@ jobs:
       - name: Download verified DMG digests
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           pattern: ${{ needs.published-build.outputs.publish_tested_pattern }}
           path: tested
           merge-multiple: true
@@ -5928,16 +5958,16 @@ jobs:
         if: needs.published-build.outputs.publish_source == 'own'
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           name: cmux-nightly-remote-daemon
           path: nightly-out
 
       - name: Download the published feed
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           # Why: docs/ci/nightly-workflow-notes/nightly-next-github-needs-published-build-output.md
           name: nightly-next-github-${{ needs.published-build.outputs.source_run || github.run_id }}-${{ needs.published-build.outputs.publish_attempt || needs.published-build.outputs.source_attempt || github.run_attempt }}
           path: next-github
@@ -5963,8 +5993,8 @@ jobs:
         if: needs.published-build.outputs.publish_source_archive == 'true' && needs.published-build.outputs.publish_source == 'own'
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           name: cmux-next-source-archive
           path: source-archive
 
@@ -6042,9 +6072,9 @@ jobs:
         if: steps.publish_names.outputs.newest == 'true'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.release-tag-token.outputs.token }}
+          GH_TOKEN: *same-gh-token-71
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
-          UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
+          UPLOADED_ASSETS: *same-uploaded-assets-45
           RELEASE_NAME: ${{ needs.published-build.outputs.release_name }}
           BUILD_SHA: ${{ needs.published-build.outputs.publish_build_sha }}
           REF_NAME: ${{ github.ref_name }}
@@ -6058,7 +6088,7 @@ jobs:
         if: steps.publish_names.outputs.newest == 'true'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ steps.release-tag-token.outputs.token }}
+          GH_TOKEN: *same-gh-token-71
           GITHUB_TOKEN: ''
           BUILD_SHA: ${{ needs.published-build.outputs.publish_build_sha }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/github-names-move-tag.sh
@@ -6090,14 +6120,14 @@ jobs:
       - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
-        if: steps.run-scripts-get.outcome == 'success'
+        if: *same-if-39
         continue-on-error: true
         env:
           SCRIPTS_DIR: .publish-tooling
         run: *nightly-scripts-unpack
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
-        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        if: *same-if-15
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -6126,7 +6156,7 @@ jobs:
         timeout-minutes: 65
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "3600"
           DSYMS_ARTIFACT: ${{ steps.producer.outputs.artifact }}
           DSYMS_RUN: ${{ steps.producer.outputs.run }}
@@ -6187,7 +6217,7 @@ jobs:
         id: producer
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           DSYMS_NAMES: nightly-next-dsyms nightly-next-cmux-tui-dsyms
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-find-attempt.sh
 
@@ -6200,7 +6230,7 @@ jobs:
         timeout-minutes: 48
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           CMUX_ARTIFACT_RETRY_BUDGET_SECONDS: "2700"
           DSYMS_ARTIFACTS: ${{ steps.producer.outputs.artifacts }}
           DSYMS_RUN: ${{ steps.producer.outputs.run }}
@@ -6228,7 +6258,7 @@ jobs:
       name: ci-routing-agent
       deployment: false
     needs: [published-build]
-    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
+    if: &same-if-7 always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
     permissions:
       contents: read
       actions: read
@@ -6237,19 +6267,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
+        variant: &same-variant-63 ${{ fromJSON(needs.published-build.outputs.variants) }}
     timeout-minutes: 80
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
-      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      NIGHTLY_BUILD: &same-nightly-build-16 ${{ needs.published-build.outputs.daemon_build }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
       CHANNEL_RELEASE_TAG: ${{ needs.published-build.outputs.release_tag }}
       NIGHTLY_DELTAS_PREBUILD_ONLY: 1
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-deltas-comments.md
-      NIGHTLY_DELTAS_NEAREST_SHIPPED: ${{ needs.published-build.outputs.track == 'nightly-next' && 'true' || '' }}
+      NIGHTLY_DELTAS_NEAREST_SHIPPED: &same-nightly-deltas-nearest-shipped-77 ${{ needs.published-build.outputs.track == 'nightly-next' && 'true' || '' }}
       SPARKLE_DELTA_JOBS: 2
     steps:
-      # No live-ref step: the delta job runs on the shared pool with no repository secrets since #78425.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-no-live-ref-step-the-delta.md
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-build-nightly-deltas-1.md
       - *github-token-for-git
       - uses: *a-checkout
@@ -6272,19 +6302,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: ${{ github.token }}
-          SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
+          SOURCE_RUN: *same-run-id-5
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out "$RUNNER_TEMP/nightly-delta/input" --connections 32
 
       - name: Wait for API budget before the variant download action
-        if: steps.variant-parallel.outcome != 'success'
+        if: &same-if-72 steps.variant-parallel.outcome != 'success'
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --reserve 100
 
       - name: Download published variant
-        if: steps.variant-parallel.outcome != 'success'
+        if: *same-if-72
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           name: cmux-nightly-variant-${{ matrix.variant }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-download-published-variant.md
           path: ${{ runner.temp }}/nightly-delta/input
@@ -6315,7 +6345,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-1.md
     environment: ${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}
     needs: [published-build, build-nightly-deltas]
-    if: always() && needs.published-build.outputs.should_publish == 'true' && needs.published-build.outputs.fast_build != 'true' && needs.published-build.outputs.publish_result == 'success' && needs.published-build.outputs.publish_source != 'recovered' && needs.published-build.outputs.publish_refused != 'true' && vars.NIGHTLY_DELTAS != 'off' && needs.published-build.outputs.run_tail == 'true'
+    if: *same-if-7
     permissions:
       contents: read
       actions: read
@@ -6325,17 +6355,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
+        variant: *same-variant-63
     timeout-minutes: ${{ 105 }}
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
+      NIGHTLY_BUILD: *same-nightly-build-16
       CHANNEL: ${{ needs.published-build.outputs.channel }}
-      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
       CHANNEL_RELEASE_TAG: ${{ needs.published-build.outputs.release_tag }}
-      NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
+      NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
       TRACK: ${{ needs.published-build.outputs.track }}
-      NIGHTLY_DELTAS_NEAREST_SHIPPED: ${{ needs.published-build.outputs.track == 'nightly-next' && 'true' || '' }}
+      NIGHTLY_DELTAS_NEAREST_SHIPPED: *same-nightly-deltas-nearest-shipped-77
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
@@ -6407,16 +6437,16 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
-          SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
+          GH_TOKEN_SPARES: *pool-spares-5
+          SOURCE_RUN: *same-run-id-5
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-delta/input --connections 32
 
       - name: Download published variant
-        if: steps.variant-parallel.outcome != 'success'
+        if: *same-if-72
         uses: *a-download
         with:
-          run-id: ${{ needs.published-build.outputs.source_run || github.run_id }}
-          github-token: ${{ needs.published-build.outputs.cross_run == 'true' && github.token || '' }}
+          run-id: *same-run-id-5
+          github-token: *same-github-token-6
           name: cmux-nightly-variant-${{ matrix.variant }}
           path: nightly-delta/input
 
@@ -6475,8 +6505,8 @@ jobs:
     env:
       CHANNEL_RELEASE_TAG: ${{ needs.published-build.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
-      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      NIGHTLY_BUILD: *same-nightly-build-16
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
     steps:
       - *clean-owned-workdir
       - *forget-kept-sparse-mode
@@ -6748,12 +6778,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: ${{ fromJSON(needs.published-build.outputs.variants) }}
+        variant: *same-variant-63
     timeout-minutes: 60
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
-      CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
+      NIGHTLY_BUILD: *same-nightly-build-16
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
     steps:
       - *hold-the-whole-mac
       - *forget-kept-sparse-mode
@@ -6772,7 +6802,7 @@ jobs:
         timeout-minutes: 10
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ needs.published-build.outputs.source_run || github.run_id }}
+          SOURCE_RUN: *same-run-id-5
         run: python3 .publish-tooling/scripts/ci/download-run-artifact.py --name "cmux-nightly-variant-$NIGHTLY_VARIANT" --run-id "$SOURCE_RUN" --out nightly-pkg/input --connections 32
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-pkg-comments.md
       - name: Import signing cert for the .pkg
@@ -6828,16 +6858,16 @@ jobs:
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
       webview_red: ${{ vars.NIGHTLY_COMPONENT_GATES == 'block' && steps.webview-checks.outcome == 'failure' }}
       compile_red: ${{ steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure' || steps.chief-bundle.outcome == 'failure' }}
-      already_published: ${{ steps.recheck.outputs.already_published == 'true' || steps.gate.outputs.refused == 'true' }}
+      already_published: *same-already-published-65
       refused: ${{ steps.gate.outputs.refused == 'true' || steps.recheck.outputs.superseded == 'true' || steps.upload_next_appcasts.outputs.publication_refused == 'true' }}
       refusal_reason: ${{ steps.gate.outputs.refusal_reason }}
-      variant_pattern: ${{ steps.source.outputs.variant_pattern }}
-      tested_pattern: ${{ steps.source.outputs.tested_pattern }}
+      variant_pattern: *same-variant-pattern-53
+      tested_pattern: *same-tested-pattern-76
       source_archive: ${{ steps.source.outputs.source_archive }}
-      tip_sha: ${{ steps.source.outputs.tip_sha }}
-      behind: ${{ steps.source.outputs.behind }}
-      behind_hours: ${{ steps.source.outputs.behind_hours }}
-      downloads: ${{ steps.notes.outputs.downloads }}
+      tip_sha: *same-tip-sha-68
+      behind: *same-behind-69
+      behind_hours: *same-behind-hours-60
+      downloads: *same-downloads-67
       published_sha: ${{ steps.notes.outputs.published_sha }}
       feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}
       feed_check: ${{ steps.feedcheck.outcome }}
@@ -6860,24 +6890,24 @@ jobs:
       ZIG_DOWNLOAD_BUDGET_SECONDS: "1800"
       ZIG_DOWNLOAD_ATTEMPTS: "8"
       CMUX_CI_FLEET_CACHE_OFF: "1"
-      NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
-      NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
+      NIGHTLY_FAST_BUILD: *same-nightly-fast-build-34
+      NIGHTLY_COMPILE_ARCHS: *same-nightly-compile-archs-14
       CHANNEL_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
       NIGHTLY_VARIANT: arm64
-      BUNDLE_REMOTE_DAEMON_ASSETS: ${{ needs.decide.outputs.fast_build == 'true' || needs.decide.outputs.should_publish != 'true' }}
+      BUNDLE_REMOTE_DAEMON_ASSETS: *same-bundle-remote-daemon-assets-24
       CHANNEL: ${{ needs.decide.outputs.channel }}
       SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
+      TRACK: *same-decide-track-4
       CHANNEL_BUNDLE_ID: ${{ needs.decide.outputs.bundle_id }}
-      CHANNEL_APP_NAME: ${{ needs.decide.outputs.app_name }}
+      CHANNEL_APP_NAME: *same-nightly-product-app-name-49
       CHANNEL_URL_SCHEME: ${{ needs.decide.outputs.url_scheme }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
-      CHANNEL_ENTITLEMENTS: ${{ needs.decide.outputs.entitlements }}
+      CHANNEL_ENTITLEMENTS: *same-nightly-product-entitlements-61
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
       NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
-      NIGHTLY_TRACK: ${{ needs.decide.outputs.track }}
+      NIGHTLY_TRACK: *same-decide-track-4
       PUBLISH_TOOLING: *pub-tooling
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
@@ -6979,14 +7009,14 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
-        if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
+        if: *same-if-54
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
+          GH_TOKEN_SPARES: *pool-spares-r1
+          TIP_SHA: *same-tip-sha-12
           BUILD_SHA: ${{ github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.force != 'true' && inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-cmux-tui-client.outputs.build_sha || '' }}
           REPOSITORY: ${{ github.repository }}
-          LOOP_RETRY: ${{ inputs.nightly_next_loop_retry }}
+          LOOP_RETRY: *same-loop-retry-47
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
           IN_SLOT: 1
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
@@ -6997,9 +7027,9 @@ jobs:
         env:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-single-arm64-producer.md
           VARIANTS: '["arm64"]'
-          APP_NAME: ${{ needs.decide.outputs.app_name }}
+          APP_NAME: *same-nightly-product-app-name-49
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
-      # The parse reads no build output: it runs beside the compile and is joined before the first signing secret.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-parse-reads-no-build-output.md
       - name: Start the bash 3.2 parse of the signing and notarize scripts
         if: ${{ !env.LEFT_SLOT }}
         shell: bash
@@ -7027,29 +7057,29 @@ jobs:
       - &one-zig-kept
         name: Read whether the kept Zig package cache is complete
         id: zig-kept
-        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
+        if: *same-if-3
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
       - name: Cache Zig packages
-        if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *zig-cache
       - &one-helper-key
         name: Key the Ghostty CLI helper cache
         id: helper-cache-key
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: &same-if-35 steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
         run: bash scripts/ci/nightly-steps/helper-cache-key.sh
       - name: Cache the Ghostty CLI helper
         id: helper-cache
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *same-if-35
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          path: *same-path-59
           key: ${{ steps.helper-cache-key.outputs.key }}
       - &one-helper-build
         name: Build Ghostty CLI helper
-        if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT && !env.NIGHTLY_LOCAL_HELPER_HIT
+        if: *same-if-35
         env:
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
@@ -7057,7 +7087,7 @@ jobs:
       - *x4
       - &pb3
         name: Mark the kept Zig package cache complete
-        if: success() && inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
+        if: success() && inputs.nightly_next_unsigned_run == '' && ((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT
         continue-on-error: true
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh mark
@@ -7078,7 +7108,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
@@ -7096,12 +7126,12 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes.md#note-15
       - &one-compile-deps
         name: Install compilation dependencies
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         run: bash scripts/ci/nightly-steps/one-job-compile-deps.sh
       # Why: docs/ci/nightly-workflow-notes.md#note-17
       - &pb4
         name: Start the third-party notices (they need no build output)
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
+        if: &same-if-62 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
         env:
           CMUX_NOTICES_ALLOW_CARGO: "1"
         run: bash scripts/ci/nightly-steps/app-third-party-notices.sh start
@@ -7128,14 +7158,14 @@ jobs:
       - &one-release-build
         name: Build nightly app (Release)
         id: app-release-build
-        if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
+        if: *same-if-1
         timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
           IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
-          SWIFT_IMPORT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
-          EMPTY_BROWSER_SOURCES: ${{ needs.decide.outputs.empty_browser_sources }}
-          BUILD_TRACK: ${{ needs.decide.outputs.track }}
+          SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
+          EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
+          BUILD_TRACK: *same-decide-track-4
           DECIDE_COLD_CACHE_DISABLE: ${{ needs.decide.outputs.cold_cache == 'true' && '1' || '' }}
         run: bash scripts/ci/nightly-steps/app-build-release.sh
       - name: "Shadow: capture the fresh unsigned Release manifest"
@@ -7154,7 +7184,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes.md#note-17
       - &pb5
         name: Finish the third-party notices
-        if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && !env.LEFT_SLOT
+        if: *same-if-62
         continue-on-error: true
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" notices
       - *x38
@@ -7180,7 +7210,7 @@ jobs:
       - name: Require the cmux-tui client build-nightly-app bundled
         if: ${{ !env.LEFT_SLOT }}
         env:
-          CMUX_TUI_CLIENT_COMMIT: ${{ steps.install_client.outputs.commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
+          CMUX_TUI_CLIENT_COMMIT: &same-cmux-tui-client-commit-64 ${{ steps.install_client.outputs.commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
         run: bash scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh
       - name: Thin bundle to the variant architecture
         if: ${{ !env.LEFT_SLOT }}
@@ -7189,17 +7219,17 @@ jobs:
       - *verify-nightly-binary-archs
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-package-unsigned-app-for-signer-shadow.md
       - name: Package unsigned app for signer shadow
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        if: &same-if-40 vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/prepare-package-app.sh
       - name: Record unsigned app digest for signer shadow
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        if: *same-if-40
         env:
           PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
           NIGHTLY_SHOULD_PUBLISH: "true"
         run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
       # Why: .github/actions/nightly-sign-shadow/action.yml (RFD 0265: the fleet's sign workers sign a copy)
       - name: Sign a copy on the fleet's sign workers (shadow)
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        if: *same-if-40
         continue-on-error: true
         timeout-minutes: 5
         uses: ./.github/actions/nightly-sign-shadow
@@ -7207,13 +7237,13 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
       - name: Upload unsigned app for signer shadow
-        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        if: *same-if-40
         id: signer-shadow-upload
         continue-on-error: true
         uses: *a-upload
         with:
           name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: prepared-app-handoff/cmux-prepared-app.tar.gz
+          path: *same-path-50
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
@@ -7222,7 +7252,7 @@ jobs:
         uses: *a-upload
         with:
           name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: prepared-app-handoff/cmux-prepared-app.tar.gz
+          path: *same-path-50
           compression-level: 0
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
@@ -7258,6 +7288,7 @@ jobs:
       - *x64
       - *x66
       - name: Start the signed-app checks (they run during notarization)
+        id: start-signed-app-checks
         if: ${{ !env.LEFT_SLOT }}
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' }}
@@ -7273,19 +7304,19 @@ jobs:
         env: {GH_TOKEN: "${{ github.token }}", GH_BUDGET_WAIT_MAX_SECONDS: "0"}
         run: bash .publish-tooling/scripts/ci/timeout.sh 60 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Start the nearest bases and the notes fetch (no key, no token)
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        if: &same-if-36 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           NOTES_HEAD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          PUBLISHED_SHA: ${{ needs.decide.outputs.published_sha }}
+          PUBLISHED_SHA: *same-published-sha-57
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" bases-start
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-one-overlap-keyless-deltas.md
       - name: Start the nearest deltas and the notes fetch (no key, no token)
-        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
+        if: *same-if-36
         env:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           NOTES_HEAD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          PUBLISHED_SHA: ${{ needs.decide.outputs.published_sha }}
+          PUBLISHED_SHA: *same-published-sha-57
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-start
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-1.md
       - name: Notarize app ticket through final DMG
@@ -7312,7 +7343,7 @@ jobs:
       - name: Point the verify steps at the restored signed app
         if: ${{ !env.LEFT_SLOT }}
         env:
-          APP_NAME: ${{ needs.decide.outputs.app_name }}
+          APP_NAME: *same-nightly-product-app-name-49
           FALLBACK: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" signed
       - *x73
@@ -7342,7 +7373,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         continue-on-error: true
         env:
-          BUDGET_VARIANT: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
+          BUDGET_VARIANT: *same-budget-variant-75
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" size-budget -- bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
       - name: Launch smoke from a fresh home
@@ -7352,7 +7383,7 @@ jobs:
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:
-          NIGHTLY_NEXT_DELTAS_AFTER_FEED: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
+          NIGHTLY_NEXT_DELTAS_AFTER_FEED: *same-nightly-next-deltas-after-feed-58
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" deltas-join
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md
       - name: Wait for the macOS matrix job's verdict
@@ -7372,8 +7403,8 @@ jobs:
         if: needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
-          INSTALLED: ${{ steps.install_client.outputs.commit || needs.resolve-nightly-cmux-tui-client.outputs.commit }}
+          KEY: *same-cmux-tui-tree-key-8
+          INSTALLED: *same-cmux-tui-client-commit-64
           INSTALLED_KEY: ${{ steps.install_client.outputs.key }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/await-tree-marker.sh
       - name: Select the build to publish
@@ -7381,9 +7412,9 @@ jobs:
         id: source
         env:
           BUILD_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
-          TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
-          BEHIND: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind }}
-          BEHIND_HOURS: ${{ needs.resolve-nightly-cmux-tui-client.outputs.behind_hours }}
+          TIP_SHA: *same-tip-sha-12
+          BEHIND: *same-behind-55
+          BEHIND_HOURS: *same-behind-hours-48
           CEF: ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' }}
           LANGUAGE_PACKS: ${{ (vars.CMUX_NEXT_LANGUAGE_PACKS || '1') != '0' }}
           SOURCE_ARCHIVE: ${{ vars.CMUX_NEXT_PUBLISH_SOURCE_ARCHIVE == '1' }}
@@ -7406,16 +7437,16 @@ jobs:
       - *x88
       - name: Final publication gate
         id: gate
-        if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
+        if: *same-if-22
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: *pool-spares-r1
           WRITER_TOKEN: ${{ steps.writer-token.outputs.token }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          REQUIRED: ${{ vars.NIGHTLY_LEGACY_REQUIRED_COMMITS }}
+          REQUIRED: *same-required-52
           SOURCE: own
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           WEBVIEW_CHECK: ${{ steps.webview-checks.outcome }}
@@ -7425,8 +7456,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-final-gate.sh
       - *x89
       - *x90
-      # The language packs are content addressed and need nothing from the download publish: they upload beside it,
-      # and the step before the feed write joins them (the app's pin never names an unpublished pack).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-language-packs-are-content-addressed.md
       - name: Start the language packs beside the download publish
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
         env:
@@ -7466,7 +7496,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 2
         env:
-          TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
+          TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
       - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
@@ -7632,7 +7662,7 @@ jobs:
       actions: read
     env: *one-env
     steps: &prebuild-steps
-      # The overlay runs once, after the warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); it reads no secret.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-overlay-runs-once-after-the.md
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
@@ -7649,7 +7679,7 @@ jobs:
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          GH_TOKEN_SPARES: *pool-spares-5
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *one-paths
       - *x55
@@ -7662,7 +7692,7 @@ jobs:
       - *one-zig-kept
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-prebuild-zig-packages.md
       - name: Cache Zig packages
-        if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        if: *same-if-23
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *zig-cache
       - *one-helper-key
@@ -7671,7 +7701,7 @@ jobs:
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          path: *same-path-59
           key: ${{ steps.helper-cache-key.outputs.key }}
       - *one-helper-build
       - *x4
@@ -7714,15 +7744,13 @@ jobs:
       - *x44
       - *x45
       - *x46-mint
-      # Ask again before the tree wait: nightly-next-one may have stopped waiting for this prebuild while it
-      # compiled. Run 48351372508 (2026-12-09): its take step gave up at 16:50:44Z, the prebuild still waited
-      # on the cmux-tui tree from 17:05:50Z and was cut by its 45 min limit at 17:32:56Z.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-prebuild-asks-gate-before-tree-wait.md
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-prebuild-regate.md
       - name: Stop when nightly-next-one stopped waiting for this prebuild
         if: ${{ !env.LEFT_SLOT }}
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: *pool-spares-r1
         run: bash scripts/ci/nightly-steps/prebuild-gate.sh
       - *x46
       - name: Pack the prebuilt app
@@ -7743,7 +7771,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-08-nightly-next-build-off-signer.md
-  # The build half of the signer split: docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md
+  # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-build-half-of-the-signer.md
   nightly-next-build:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
@@ -7754,7 +7782,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # The signer admits the archive by this digest, read from GitHub's job outputs, never from the archive.
+    # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-signer-admits-the-archive-by.md
     outputs:
       app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
@@ -7781,7 +7809,7 @@ jobs:
         with: {name: cmux-nightly-tested-arm64, path: tested}
       - name: Rebuild the variant artifact from R2
         env:
-          CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+          CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
           NIGHTLY_BUILD: ${{ needs.nightly-next-one.outputs.build }}
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
@@ -7834,7 +7862,9 @@ jobs:
     environment:
       name: ${{ github.ref == 'refs/heads/nightly-next' && 'artifacts' || '' }}
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || startsWith(needs.place-nightly-next-hedge.outputs.pin, '["glaeda-trusted-next-signing",') && fromJSON(needs.place-nightly-next-hedge.outputs.pin) || 'glaeda-trusted-next-signing' }}
+    # The signers only sign (docs/ci/nightly-workflow-notes/2026-12-09-nightly-next-signer-split.md): the hedge compile
+    # runs on the nightly build pool, beside nightly-next-build, never on a signer, so it needs no whole-Mac signing claim.
+    runs-on: ${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -7842,7 +7872,6 @@ jobs:
       compile: ${{ (steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure') && 'fail' || steps.app-release-build.outcome == 'success' && 'pass' || 'not built' }}
     env: *one-env
     steps:
-      - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *checkout-publication-tooling-a
@@ -7857,7 +7886,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # Why: docs/ci/nightly-workflow-notes/ci-infra-scripts-3.md
       - *ci-infra-scripts
-      # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-claim-like-nightly-next-one.md
       - *claim-publication-mac
       - *one-paths
       - *x10
@@ -7869,7 +7898,7 @@ jobs:
       - *one-zig-kept
       # Why: docs/ci/nightly-workflow-notes/restore-zig-packages.md
       - name: Restore Zig packages
-        if: inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
+        if: *same-if-23
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *zig-cache
       - *one-helper-key
@@ -7878,7 +7907,7 @@ jobs:
         if: steps.reuse.outputs.hit != 'true' && !env.LEFT_SLOT
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
-          path: ~/Library/Caches/cmux/ghostty-cli-helper
+          path: *same-path-59
           key: ${{ steps.helper-cache-key.outputs.key }}
       - *one-helper-build
       - *x4
@@ -7966,8 +7995,8 @@ jobs:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       CHANNEL: ${{ needs.decide.outputs.channel }}
-      TRACK: ${{ needs.decide.outputs.track }}
-      CHANNEL_DMG_PREFIX: ${{ needs.decide.outputs.dmg_prefix }}
+      TRACK: *same-decide-track-4
+      CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       NIGHTLY_VARIANT: arm64
@@ -8008,7 +8037,7 @@ jobs:
       - name: Isolate the downloaded artifact
         id: delta-input
         run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
-      # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-rfd-0265-github-zero-cut-b.md
       - name: Read the build's DMG from R2
         id: r2-dmg
         continue-on-error: true
@@ -8044,7 +8073,7 @@ jobs:
         timeout-minutes: 20
         working-directory: .nightly-next-deltas
         env:
-          NIGHTLY_SPARKLE_KEY: ${{ vars.NIGHTLY_SPARKLE_KEY }}
+          NIGHTLY_SPARKLE_KEY: *same-nightly-sparkle-key-73
           NEXT_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_NEXT_PRIVATE_KEY }}
           SPARKLE_CHANNEL: ${{ vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next' }}
         run: |
@@ -8140,9 +8169,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }}
-          TIP_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
+          TIP_SHA: *same-tip-sha-12
           REPOSITORY: ${{ github.repository }}
-          RETRY: ${{ inputs.nightly_next_loop_retry }}
+          RETRY: *same-loop-retry-47
         run: bash scripts/ci/nightly-steps/slot-left-retry.sh
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-live-code-variant.md
@@ -8175,7 +8204,7 @@ jobs:
       - *select-xcode-sdk
       - name: Build the commit's live code overlay
         env:
-          SWIFT_FLAGS: ${{ needs.decide.outputs.swift_import_flags }}
+          SWIFT_FLAGS: *same-swift-import-flags-19
           CMUX_SWAP_BINARY_ROOT: ${{ runner.temp }}/swap-binary-live-code
         run: bash scripts/ci/nightly-steps/live-code-variant.sh build "$COMMIT" "$RUNNER_TEMP/live-code" "$SWIFT_FLAGS"
       - name: Upload the live code overlay
@@ -8350,7 +8379,7 @@ jobs:
       publish_attempt: ${{ steps.record.outputs.publish_attempt }}
       run_tail: ${{ steps.record.outputs.cross_run == 'true' || steps.record.outputs.track != 'nightly-next' || github.event_name != 'push' && inputs.nightly_next_loop_retry == '' }}
     env:
-      GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+      GH_TOKEN_SPARES: *pool-spares-r1
       SOURCE: ${{ inputs.nightly_next_post_publish }}
       NEEDS: ${{ toJSON(needs) }}
       RUN_ID: ${{ github.run_id }}
@@ -8361,17 +8390,17 @@ jobs:
       - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
-        if: steps.run-scripts-get.outcome == 'success'
+        if: *same-if-39
         continue-on-error: true
         run: *nightly-scripts-unpack
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
-        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        if: *same-if-15
         continue-on-error: true
         timeout-minutes: 1
         run: *nightly-scripts-mirror-run
       # Why: docs/ci/nightly-workflow-notes/steps-run-scripts-outputs-ok-true-steps-mirror-s.md
-      - if: steps.run-scripts.outputs.ok != 'true' && steps.mirror-scripts.outputs.ok != 'true'
+      - if: *same-if-70
         uses: *a-checkout
         with:
           persist-credentials: false
@@ -8401,7 +8430,7 @@ jobs:
       - name: Read the published build
         id: record
         env:
-          RECORD_FILE: ${{ runner.temp }}/published-build/published-build.json
+          RECORD_FILE: &same-record-file-37 ${{ runner.temp }}/published-build/published-build.json
         run: python3 scripts/ci/nightly_published_build.py outputs
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-published-build-read-the-published-build-back-from-the-live-.md
       - name: Read the published build back from the live feed
@@ -8463,7 +8492,7 @@ jobs:
       - name: Record the published build
         if: steps.readback.outputs.published == 'true'
         env:
-          RECORD_FILE: ${{ runner.temp }}/published-build/published-build.json
+          RECORD_FILE: *same-record-file-37
         run: bash scripts/ci/nightly-steps/inline-32-record-the-published-build.sh
       - name: Upload the record
         id: upload-record
@@ -8472,7 +8501,7 @@ jobs:
         uses: *a-upload
         with:
           name: nightly-published-build-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/published-build/published-build.json
+          path: *same-record-file-37
           if-no-files-found: error
           retention-days: 3  # retention-class: report
       - name: Upload the record (retry)
@@ -8480,7 +8509,7 @@ jobs:
         uses: *a-upload
         with:
           name: nightly-published-build-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/published-build/published-build.json
+          path: *same-record-file-37
           if-no-files-found: error
           retention-days: 3  # retention-class: report
           overwrite: true
@@ -8572,7 +8601,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-sign-release-notes-comments.md
       pull-requests: read
     env:
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
+      NIGHTLY_BUILD: *same-nightly-build-16
       NIGHTLY_VERSION: ${{ needs.published-build.outputs.daemon_version }}
       HEAD_SHA: ${{ needs.published-build.outputs.resolve_build_sha }}
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-sign-release-notes-2.md
@@ -8610,7 +8639,7 @@ jobs:
           SPAN_SINCE: ${{ steps.span.outputs.since }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/inline-34-fetch-the-commits-since-the-ne.sh
-      # The private-names steps of publish-nightly, without its recheck gate: this job has no recheck step.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-private-names-steps-of-publish.md
       - name: Mint the private-names read token
         id: names-token
         if: vars.CMUX_BOT_APP_ID != ''
@@ -8815,7 +8844,7 @@ jobs:
     permissions:
       contents: write
     env:
-      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
+      NIGHTLY_BUILD: *same-nightly-build-16
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
@@ -8901,19 +8930,19 @@ jobs:
       SHA: ${{ github.sha }}
       RUN_ID: ${{ github.run_id }}
       RUN_ATTEMPT: ${{ github.run_attempt }}
-      RETRY: ${{ inputs.nightly_next_loop_retry }}
+      RETRY: *same-loop-retry-47
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
-        if: steps.run-scripts-get.outcome == 'success'
+        if: *same-if-39
         continue-on-error: true
         run: *nightly-scripts-unpack
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-retry-nightly-next-1.md
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
-        if: runner.environment == 'self-hosted' && steps.run-scripts.outputs.ok != 'true'
+        if: *same-if-15
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -8934,8 +8963,7 @@ jobs:
           sparse-checkout: scripts/ci
       - *ci-infra-scripts
 
-      # The retry dispatch must use the release App's separate installation quota. The job's github.token
-      # can be exhausted by the failed build before this control step runs (run 48712495851).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-retry-dispatch-release-app.md
       - name: Mint the release App token for retry dispatches
         id: retry-gh-app-token
         continue-on-error: true
@@ -8996,7 +9024,7 @@ jobs:
       - *nightly-scripts-download
       - name: Unpack this run's scripts/ci
         id: run-scripts
-        if: steps.run-scripts-get.outcome == 'success'
+        if: *same-if-39
         continue-on-error: true
         env:
           SCRIPTS_DIR: .publish-tooling
@@ -9010,7 +9038,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
       - *ci-infra-scripts
-      # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-job-token-s-hour-was.md
       - name: Mint the cmux bot App token for the report
         id: report-token
         if: vars.CMUX_BOT_CLIENT_ID != ''
