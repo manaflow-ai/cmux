@@ -1,3 +1,0 @@
-pull-request-reads
-# Private names (#57782): the ops repo's checker reads the pull request's title, body and diff via the
-# API; nothing is checked out, so its red names the pull request's text, never base's tree.

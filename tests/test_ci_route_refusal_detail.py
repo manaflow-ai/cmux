@@ -21,6 +21,8 @@ import urllib.error
 from email.message import Message
 from pathlib import Path
 from unittest import mock
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -176,7 +178,7 @@ class RefusalDetailTests(unittest.TestCase):
         client = pool.GitHub("t", "o/r", retry_cap=5)
         err = io.StringIO()
         with mock.patch.object(pool.deadline_http, "request", side_effect=slow) as opened, \
-                mock.patch.object(pool.time, "sleep", side_effect=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s))), \
+                own_sleep(pool.job_deadline, side_effect=lambda s: (sleeps.append(s), now.__setitem__(0, now[0] + s))), \
                 contextlib.redirect_stderr(err):
             for _ in range(3):
                 with self.assertRaises(urllib.error.HTTPError):

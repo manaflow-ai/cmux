@@ -18,6 +18,8 @@ from unittest import mock
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -870,7 +872,7 @@ class UploadTests(unittest.TestCase):
             return tip
 
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(MODULE.MediaBranch, "fetch", fetch), \
-                mock.patch.object(MODULE.time, "sleep") as slept:
+                own_sleep(MODULE) as slept:
             MODULE.put_file("o/r", "pr-media", "7/mine.png", written(scratch, "mine.png", PNG), "m", checked=True)
         files = origin.files()
         self.assertEqual((files["7/mine.png"], files["7/theirs.png"]), (PNG, b"theirs"))
@@ -1575,7 +1577,7 @@ class PrivacyTests(unittest.TestCase):
         # put_file retries a lost race and a GitHub 5xx; a refusal gets the same
         # answer every time, so it must stop before the first write.
         leak = written(self.scratch, "shot.png", PNG + b"LEAK")
-        with contextlib.redirect_stderr(io.StringIO()), mock.patch("time.sleep") as slept, \
+        with contextlib.redirect_stderr(io.StringIO()), own_sleep(MODULE) as slept, \
                 mock.patch.object(MODULE, "media_branch", side_effect=AssertionError("refused before the branch")), \
                 self.assertRaises(MODULE.PrivacyError):
             MODULE.put_file("o/r", "pr-media", "7/shot.png", leak, "msg")

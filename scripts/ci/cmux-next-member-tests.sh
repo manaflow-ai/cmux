@@ -114,6 +114,9 @@ export CARGO_BUILD_JOBS
 if [[ -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && command -v flock >/dev/null 2>&1; then
   export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core cmux_tui}"
   export CARGO_GROUPS_GIANT_LOCK="$(mktemp -d /tmp/cmux-next-giant.XXXXXX)/giant.lock"
+  # As many giants at once as the cargo jobs, when the memory holds 16 GiB for each (cargo-mem-jobs.sh sized the jobs
+  # by that already): one at a time only where it does not.
+  export CARGO_GROUPS_GIANT_SLOTS="${CARGO_GROUPS_GIANT_SLOTS:-$CARGO_BUILD_JOBS}"
   export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
   export RUSTC_WRAPPER="$repo/scripts/ci/cargo-giant-lock.sh"
   echo "cmux_next_ tests of $member: giants ($CARGO_GROUPS_GIANTS) compile one at a time"
@@ -158,7 +161,7 @@ for attempt in 1 2 3; do
     oom_now=$(oom_kills)
     if [ -z "$oom_before" ] || [ -z "$oom_now" ] || [ "$oom_now" -gt "$oom_before" ]; then
       echo "::warning::cmux_next_ tests of $member: the kernel OOM-killed a rustc (oom_kill ${oom_before:-?} -> ${oom_now:-?}); rerunning once at CARGO_BUILD_JOBS=1, its finished units kept"
-      export CARGO_BUILD_JOBS=1
+      export CARGO_BUILD_JOBS=1 CARGO_GROUPS_GIANT_SLOTS=1
       oom_rerun_done=1
       continue
     fi

@@ -68,8 +68,23 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
   fi
 done
 
-if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$RELEASE_FILE"; then
-  echo "FAIL: release.yml must verify the app binary was built with a macOS 26 SDK" >&2
+# release.yml's build-sign-notarize checks the app against the SDK of the Xcode its
+# "Select Xcode" step chose (scripts/ci/xcode-pins.txt: Xcode 27.2 on macOS 26
+# runners since 2026-11-29), never below SDK 26 (cmux#79805). A literal 26 fails every
+# release built with that pin, as it failed CI's release-build on main (#79526).
+# Until cmux#79805 lands, cmux's release.yml still carries the literal check: either
+# form passes here, and a release.yml with neither fails.
+sign_section="$(job_section "$RELEASE_FILE" "build-sign-notarize")"
+selected_ok=1
+for needle in \
+  'SELECTED_SDK_MAJOR="$(xcrun --sdk macosx --show-sdk-version)"' \
+  'SELECTED_SDK_MAJOR="${SELECTED_SDK_MAJOR%%.*}"' \
+  '(( SELECTED_SDK_MAJOR >= 26 ))' \
+  '[[ "$SDK_VERSION" == "$SELECTED_SDK_MAJOR".* ]]'; do
+  [[ "$sign_section" == *"$needle"* ]] || selected_ok=0
+done
+if [[ "$selected_ok" != 1 && "$sign_section" != *'[[ "$SDK_VERSION" == 26.* ]]'* ]]; then
+  echo "FAIL: release.yml must verify the app SDK is the selected Xcode's SDK major, at least 26" >&2
   exit 1
 fi
 
@@ -79,6 +94,12 @@ if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK
 fi
 if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
   echo "FAIL: CI release-build must require SDK 26 unless it selected Xcode 27" >&2
+  exit 1
+fi
+
+# CI's release-build keeps its own SDK check (#79583 moves it to the selected major).
+if ! grep -Fq '[[ "$SDK_VERSION" == ' "$CI_FILE"; then
+  echo "FAIL: ci-macos.yml must verify the app binary's macOS SDK" >&2
   exit 1
 fi
 

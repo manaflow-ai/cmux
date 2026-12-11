@@ -1,3 +1,0 @@
-product
-# cmux ios verify per iOS PR head (ask-292c9fdd30): dispatches the protected-branch run that posts the
-# ios-flows proof record; cmux/ios-fast (pr-router.yml) is the gate, this job never is.

@@ -12,6 +12,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import nightly_golden as golden  # noqa: E402
+import runpy  # noqa: E402
+own_sleep = runpy.run_path(str(Path(__file__).resolve().parent / "own_clock.py"))["own_sleep"]  # patches one module's time.sleep, never the process-wide one
 
 SWIFT_ERROR = (
     "2026-12-04T03:33:30.1039050Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/"
@@ -138,7 +140,7 @@ class MoveGoldenTest(unittest.TestCase):
                 mock.patch.object(golden, "push_ref", side_effect=push_ref), \
                 mock.patch.object(golden, "gh_json", side_effect=lambda path: {
                     "status": compare if f"/compare/{self.A}...{self.B}" in path else "behind"}), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             ok = golden.move_golden("o/r", self.B)
             self.naps = [c.args[0] for c in nap.call_args_list]
             return ok, writes
@@ -269,7 +271,7 @@ class GhCallTest(unittest.TestCase):
         runs = [self.proc(1, "gh: API rate limit exceeded for installation ID 1. (HTTP 403)"), self.proc(0)]
         with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
                 mock.patch.object(golden, "rate_reset_in", return_value=7), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertTrue(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
         nap.assert_called_once_with(7)
 
@@ -277,7 +279,7 @@ class GhCallTest(unittest.TestCase):
         for error in ("HTTP 422 Validation Failed", "HTTP 403 Resource not accessible by integration"):
             with self.subTest(error=error), \
                     mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, error)) as run, \
-                    mock.patch.object(golden.time, "sleep") as nap:
+                    own_sleep(golden) as nap:
                 self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
                 run.assert_called_once()
                 nap.assert_not_called()
@@ -285,7 +287,7 @@ class GhCallTest(unittest.TestCase):
     def test_the_wait_is_bounded(self):
         with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=10))
         run.assert_called_once()
         nap.assert_not_called()
@@ -296,7 +298,7 @@ class GhCallTest(unittest.TestCase):
         with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=600), \
                 mock.patch.dict(golden.os.environ, {"JOB_END_EPOCH": str(int(golden.time.time()) + 120)}), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=1200))
         run.assert_called_once()
         nap.assert_not_called()
@@ -312,7 +314,7 @@ class GhRunTransientTest(unittest.TestCase):
                 self.proc(1, err="Get \"https://api.github.com/...\": net/http: TLS handshake timeout"),
                 self.proc(0, out='{"object": {"sha": "%s"}}' % ("a" * 40))]
         with mock.patch.object(golden.subprocess, "run", side_effect=runs), \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertEqual(golden.read_golden("o/r"), ("ok", "a" * 40))
         self.assertEqual([c.args[0] for c in nap.call_args_list], list(golden.TRANSIENT_WAITS[:2]))
 
@@ -338,7 +340,7 @@ class GhRunTransientTest(unittest.TestCase):
 
     def test_a_404_is_not_retried(self):
         with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, err="HTTP 404: Not Found")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
+                own_sleep(golden) as nap:
             self.assertEqual(golden.read_golden("o/r"), ("missing", ""))
         self.assertEqual(run.call_count, 1)
         nap.assert_not_called()

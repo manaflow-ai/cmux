@@ -1,3 +1,0 @@
-product
-# Push-only checks that also run, advisory and path-gated, on PRs into feat-cmux-next (#47445): the
-# acpmux simulator sweep, Chief's evals, the mobile FFI, the cmux-next terminal and the Windows RD host.

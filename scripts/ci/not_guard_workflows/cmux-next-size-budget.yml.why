@@ -1,2 +1,0 @@
-own-guard
-# The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.

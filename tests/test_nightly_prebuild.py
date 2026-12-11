@@ -188,8 +188,8 @@ class SignerOnly(unittest.TestCase):
     def test_sign_only_while_the_build_job_runs(self):
         self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "failure")]), REPO, RUN))
         self.assertFalse(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "skipped")]), REPO, RUN))
-        # The compile guest is a producer too: the signer signs its app or fails, never compiles (run 48629897618).
-        self.assertTrue(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
+        # The prebuild guest is the rollback producer: the signer may compile when it is the active producer.
+        self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
         with patch.dict(os.environ, NIGHTLY_NEXT_BUILD_OFF_SIGNER="off"):
             self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
             self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "in_progress")]), REPO, RUN))

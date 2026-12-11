@@ -71,7 +71,6 @@ PICKS: dict[str, int] = {
     "cmux-cloud-cli.yml": 1,
     "cmux-mobile-ffi.yml": 2,
     "cmux-next-base-autofix.yml": 7,
-    "cmux-next-batch.yml": 2,
     "cmux-next-car-guards.yml": 2,
     "cmux-next-chromium-staleness.yml": 1,
     "cmux-next-dev-daily-dispatch.yml": 1,

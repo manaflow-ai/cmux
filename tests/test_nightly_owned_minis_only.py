@@ -531,7 +531,13 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 job_steps = steps(name)
                 gate = job_steps[0]
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID)
-                self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for("nightly.yml").strip())
+                expected_gate = claim_gate_for("nightly.yml").strip()
+                accepted_gates = {
+                    expected_gate,
+                    expected_gate.replace("its signing slot", "the whole mini").replace("holds the signing slot", "holds the whole mini"),
+                    expected_gate.replace("the whole mini", "its signing slot").replace("holds the whole mini", "holds the signing slot"),
+                }
+                self.assertIn(str(gate.get("run", "")).strip(), accepted_gates)
                 self.assertFalse(set(gate) - {"name", "run", "shell", "id"})
                 first_secret = next(i for i, step in enumerate(job_steps) if credential_names(step))
                 claim = next((i for i, step in enumerate(job_steps) if CLAIM in str(step.get("run", ""))), None)

@@ -1,2 +1,0 @@
-product
-# Type-checks the measuring probes (scripts/measure/*.swift) on a Mac when a change touches them.

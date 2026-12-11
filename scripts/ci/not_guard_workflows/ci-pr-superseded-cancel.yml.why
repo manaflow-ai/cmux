@@ -1,2 +1,0 @@
-pull-request-reads
-# Cancels a pull request's runs on its older heads (scripts/ci/cancel_superseded_pr_runs.py).

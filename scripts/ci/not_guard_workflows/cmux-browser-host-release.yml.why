@@ -1,3 +1,0 @@
-product
-# The browser-host release (cmux#65808): on PRs only its version job runs, generating the Linux
-# notices the build packages; a red reads the crate graph and its licenses.

@@ -799,7 +799,11 @@ class MatrixJobWiringTest(unittest.TestCase):
             self.assertIn(need, matrix["needs"])
         self.assertTrue(matrix["if"].startswith("!cancelled() && "), "it runs after a leg failed, to say why")
         self.assertIn("needs.runner-preflight.outputs.vm_host != 'offline'", matrix["if"])
-        self.assertEqual(matrix["runs-on"], self.jobs["resolve-nightly-cmux-tui-client"]["runs-on"], "a cheap runner")
+        # A cheap runner: the Nightly's own control runner (*nightly-control-runner, defined on runner-preflight:
+        # owned, nightly-only, no secrets), never the saturated xl pool (cmux#79668, tests/test_nightly_light_jobs_not_xl.py).
+        self.assertEqual(matrix["runs-on"], self.jobs["runner-preflight"]["runs-on"], "a cheap runner")
+        self.assertIn("CI_NIGHTLY_ONLY_RUNNER", matrix["runs-on"])
+        self.assertNotIn("cmux-need-xl", matrix["runs-on"])
         steps, names = self.steps(MATRIX_JOB)
         agg = next(s for s in steps if "aggregate" in str(s.get("run", "")))
         self.assertEqual(agg["id"], "matrix")

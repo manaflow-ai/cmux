@@ -87,7 +87,6 @@ ALLOWED = frozenset({
     "main_fix_evidence.py:run:popen",
     "measure-r2-artifact-run.py:gh_json:run",
     "measure-r2-artifact-run.py:log_for_job:run",
-    "next_batch.py:freeze_check:run",
     "nightly_builder.py:_heads:run",
     "nightly_builder.py:_notify:run",
     "nightly_next_supersede.py:ls_remote_sha:run",

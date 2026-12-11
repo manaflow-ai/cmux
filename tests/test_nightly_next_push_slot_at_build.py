@@ -168,9 +168,9 @@ if one_concurrency.get("cancel-in-progress") is not False:
 PICK = "needs.pick-nightly-next-signer.outputs"
 for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
     for pick_ctx, want in (({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
-                            "nightly-next-one-push-ultra1"),
+                            "nightly-next-one-push-cloud-mac-1"),
                            ({f"{PICK}.host": "cmux75", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
-                            "nightly-next-one-push-cmux15"),
+                            "nightly-next-one-push-cmux75"),
                            ({f"{PICK}.host": "", f"{PICK}.attempt": "", "github.run_attempt": "1"},
                             "nightly-next-one-push-43608103300"),
                            ({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
