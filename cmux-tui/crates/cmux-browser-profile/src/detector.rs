@@ -27,7 +27,7 @@ pub struct CookieDrop {
 /// `before -> after` is a drop by the thresholds.
 pub fn is_drop(before: u64, after: u64) -> bool {
     let lost = before.saturating_sub(after);
-    lost >= MIN_LOST_ROWS && lost * 100 >= before * MIN_LOST_PERCENT
+    lost >= MIN_LOST_ROWS && lost.saturating_mul(100) >= before.saturating_mul(MIN_LOST_PERCENT)
 }
 
 /// The worst drop (most rows lost) of `counts_now` against `previous`, the stamp read at acquire.
@@ -65,7 +65,7 @@ pub fn check(
                 key_tag_changed: previous.key_tag != to_key_tag,
             })
         })
-        .max_by_key(|d| d.before - d.after)
+        .max_by_key(|d| d.before.saturating_sub(d.after))
 }
 
 #[cfg(test)]

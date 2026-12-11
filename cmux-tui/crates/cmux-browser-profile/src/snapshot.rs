@@ -132,7 +132,7 @@ pub(crate) fn take_at(
         // Not create_dir_all: a folder already there is someone else's and is never removed below.
         match std::fs::create_dir(&target) {
             Ok(()) => break (name, target),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => at += 1,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => at = at.saturating_add(1),
             Err(e) => return Err(e),
         }
     };
@@ -206,7 +206,8 @@ pub fn prune_plan(names: &[String], now: i64) -> Vec<String> {
         .filter(|(index, name)| {
             *index >= KEEP && {
                 let young = *index < KEEP_AT_MOST
-                    && parse_folder_stamp(name).is_some_and(|t| now - t < KEEP_AGE_MS);
+                    && parse_folder_stamp(name)
+                        .is_some_and(|t| now.saturating_sub(t) < KEEP_AGE_MS);
                 !young
             }
         })

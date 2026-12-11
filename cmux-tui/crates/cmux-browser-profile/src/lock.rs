@@ -77,11 +77,11 @@ impl RootLock {
         holder: &Holder,
         timeout: Duration,
     ) -> io::Result<TryLock> {
-        let deadline = Instant::now() + timeout;
+        let start = Instant::now();
         loop {
             match Self::try_acquire(path, holder)? {
                 TryLock::Held(lock) => return Ok(TryLock::Held(lock)),
-                TryLock::Elsewhere(other) if Instant::now() >= deadline => {
+                TryLock::Elsewhere(other) if start.elapsed() >= timeout => {
                     return Ok(TryLock::Elsewhere(other));
                 }
                 TryLock::Elsewhere(_) => std::thread::sleep(Duration::from_millis(25)),

@@ -119,7 +119,7 @@ pub fn quick_check(path: &Path) -> Integrity {
         .prepare("PRAGMA quick_check")
         .and_then(|mut st| st.query_map([], |row| row.get::<_, String>(0))?.collect());
     match rows {
-        Ok(rows) if rows.len() == 1 && rows[0] == "ok" => Integrity::Ok,
+        Ok(rows) if rows.len() == 1 && rows.first().is_some_and(|r| r == "ok") => Integrity::Ok,
         Ok(rows) => Integrity::Corrupt(rows.join("; ")),
         Err(e) => classify(&e),
     }

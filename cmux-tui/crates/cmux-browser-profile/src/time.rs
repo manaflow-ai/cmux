@@ -12,29 +12,41 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// Days since 1970-01-01 to (year, month, day) (Howard Hinnant's civil_from_days).
+/// Days since 1970-01-01 to (year, month, day) (Howard Hinnant's civil_from_days), in saturating arithmetic:
+/// a time this crate writes is a year between 1970 and 9999, far inside every bound.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
+    let z = z.saturating_add(719_468);
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+    let yoe =
+        doe.saturating_sub(doe / 1460).saturating_add(doe / 36_524).saturating_sub(doe / 146_096)
+            / 365;
+    let y = yoe.saturating_add(era.saturating_mul(400));
+    let doy = doe
+        .saturating_sub(yoe.saturating_mul(365).saturating_add(yoe / 4).saturating_sub(yoe / 100));
+    let mp = doy.saturating_mul(5).saturating_add(2) / 153;
+    let d = doy.saturating_sub(mp.saturating_mul(153).saturating_add(2) / 5).saturating_add(1);
+    let m = if mp < 10 { mp.saturating_add(3) } else { mp.saturating_sub(9) };
+    let (d, m) = (u32::try_from(d).unwrap_or(1), u32::try_from(m).unwrap_or(1));
+    (if m <= 2 { y.saturating_add(1) } else { y }, m, d)
 }
 
-/// (year, month, day) to days since 1970-01-01.
+/// (year, month, day) to days since 1970-01-01, saturating.
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
+    let y = if m <= 2 { y.saturating_sub(1) } else { y };
     let era = y.div_euclid(400);
     let yoe = y.rem_euclid(400);
     let m = i64::from(m);
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    let shifted = if m > 2 { m.saturating_sub(3) } else { m.saturating_add(9) };
+    let doy = (shifted.saturating_mul(153).saturating_add(2) / 5)
+        .saturating_add(i64::from(d))
+        .saturating_sub(1);
+    let doe = yoe
+        .saturating_mul(365)
+        .saturating_add(yoe / 4)
+        .saturating_sub(yoe / 100)
+        .saturating_add(doy);
+    era.saturating_mul(146_097).saturating_add(doe).saturating_sub(719_468)
 }
 
 struct Parts {
@@ -83,26 +95,34 @@ fn digits(s: &str) -> Option<i64> {
 
 /// The time in a folder named `<folder_stamp>-...`, or None for a folder this crate did not name.
 pub fn parse_folder_stamp(name: &str) -> Option<i64> {
-    let end = name.find('Z')?;
-    if name.as_bytes().get(end + 1) != Some(&b'-') {
+    // YYYYMMDDTHHMMSS.mmmZ-
+    let b = name.as_bytes();
+    if b.len() < 21
+        || b.get(8) != Some(&b'T')
+        || b.get(15) != Some(&b'.')
+        || b.get(19) != Some(&b'Z')
+        || b.get(20) != Some(&b'-')
+    {
         return None;
     }
-    let s = &name[..end];
-    // YYYYMMDDTHHMMSS.mmm
-    if s.len() != 19 || s.as_bytes()[8] != b'T' || s.as_bytes()[15] != b'.' {
-        return None;
-    }
-    let y = digits(&s[0..4])?;
-    let mo = u32::try_from(digits(&s[4..6])?).ok()?;
-    let d = u32::try_from(digits(&s[6..8])?).ok()?;
-    let h = digits(&s[9..11])?;
-    let mi = digits(&s[11..13])?;
-    let sec = digits(&s[13..15])?;
-    let ms = digits(&s[16..19])?;
+    let field = |from: usize, to: usize| name.get(from..to).and_then(digits);
+    let y = field(0, 4)?;
+    let mo = u32::try_from(field(4, 6)?).ok()?;
+    let d = u32::try_from(field(6, 8)?).ok()?;
+    let h = field(9, 11)?;
+    let mi = field(11, 13)?;
+    let sec = field(13, 15)?;
+    let ms = field(16, 19)?;
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 {
         return None;
     }
-    Some(days_from_civil(y, mo, d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + ms)
+    // Every field is bounded above (four-digit year at most), so the sum fits; checked anyway.
+    days_from_civil(y, mo, d)
+        .checked_mul(86_400_000)?
+        .checked_add(h.checked_mul(3_600_000)?)?
+        .checked_add(mi.checked_mul(60_000)?)?
+        .checked_add(sec.checked_mul(1000)?)?
+        .checked_add(ms)
 }
 
 #[cfg(test)]
