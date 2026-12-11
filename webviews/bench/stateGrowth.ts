@@ -104,6 +104,16 @@ function byteCap(events: EventRecord[], maxBytes: unknown, newestFirst: boolean)
   return newestFirst ? events.slice(events.length - take) : events.slice(0, take);
 }
 
+/// A prompt as acpmux's prompt index sends it (hub/paging.rs `prompt_index_msg`): its ids and the first 240
+/// characters of its text (`PROMPT_INDEX_TEXT_CHARS`).
+function promptIndexMsg(msg: unknown): Record<string, unknown> {
+  const from = (msg ?? {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const key of ["promptId", "steer", "turnId", "continues"]) if (key in from) out[key] = from[key];
+  if (typeof from.text === "string") out.text = Array.from(from.text).slice(0, 240).join("");
+  return out;
+}
+
 export type FakeSession = { summary: Record<string, any>; history: EventRecord[] };
 
 /// A log of `scale`'s shape re-keyed to `sessionId`, records and all (godLog names its session `replay-<scale>`).
@@ -121,6 +131,18 @@ export function rekey(event: EventRecord, sessionId: string): EventRecord {
   const msg = event.msg as Record<string, any>;
   const params = msg?.params ? { ...msg.params, sessionId } : undefined;
   return { ...event, sessionId, msg: params ? { ...msg, params } : msg } as EventRecord;
+}
+
+/// The records a read's `kinds` asks for, as acpmux matches them (hub/paging.rs `matches`): none, `all` or
+/// `transcript` read every record this fake holds (its records are all transcript), `mux` acpmux's own, and any
+/// other name that kind only. A read for one kind (the newest `available_commands_update`, the prompt index's
+/// `user_message`s) that got every record back took chunks for commands and prompts.
+function ofKinds(kinds: unknown): (event: EventRecord) => boolean {
+  if (!Array.isArray(kinds)) return () => true;
+  return (event) =>
+    kinds.some(
+      (kind) => kind === "all" || kind === "transcript" || (kind === "mux" ? event.dir === "mux" : event.kind === kind),
+    );
 }
 
 /// acpmux over a fake socket, holding any number of sessions. The list pages as acpmux pages it (`limit`,
@@ -168,22 +190,31 @@ export class FakeDaemon {
         if (!session) return null;
         const after = typeof params?.afterSeq === "number" ? params.afterSeq : undefined;
         const limit = typeof params?.limit === "number" ? params.limit : 400;
+        const history = session.history.filter(ofKinds(params?.kinds));
         const events =
           after === undefined
-            ? byteCap(session.history.slice(-limit), params?.maxBytes, true)
-            : session.history.filter((e) => e.seq > after);
+            ? byteCap(history.slice(-limit), params?.maxBytes, true)
+            : history.filter((e) => e.seq > after);
         const lastSeq = session.history.at(-1)?.seq ?? 0;
         // Whether older records are left, for an attach that read the newest (one after a seq says nothing).
         if (after !== undefined) return { session: session.summary, lastSeq, events };
-        return { session: session.summary, lastSeq, events, hasMore: events.length < session.history.length };
+        return { session: session.summary, lastSeq, events, hasMore: events.length < history.length };
       }
       case "_acpmux/events": {
         const session = this.sessions.get(params?.sessionId);
-        const history = session?.history ?? [];
+        const history = (session?.history ?? []).filter(ofKinds(params?.kinds));
         const before = params?.beforeSeq ?? Infinity;
         const after = params?.afterSeq ?? 0;
         const limit = typeof params?.limit === "number" ? params.limit : 5000;
         let events = history.filter((event) => event.seq > after && event.seq < before);
+        // The prompt index (hub/paging.rs `prompt_index`): the person's prompts only, each cut to its heads
+        // (`prompt_index_msg`), paged by those cut records' bytes. Paging every record of the chat whole put
+        // 24 pages and 6 MB behind each reopen (1.5 GB over chat-reopen/small's 240), and that run passed
+        // the 30 s test limit on a loaded CI runner.
+        if (params?.promptIndex === true)
+          events = events
+            .filter((event) => event.dir === "mux" && event.kind === "user_message")
+            .map((event) => ({ ...event, msg: promptIndexMsg(event.msg) }));
         const newestFirst = params?.beforeSeq !== undefined;
         let more = events.length > limit;
         events = newestFirst ? events.slice(-limit) : events.slice(0, limit);

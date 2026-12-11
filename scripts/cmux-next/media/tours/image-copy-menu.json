@@ -1,0 +1,128 @@
+{
+  "title": "Copy an image from the chat and paste it back (Leo, 2026-11-27: \"i need to be able to copy images that i pasted\"). Record it with: cmux-ci capture SHA --state tour:image-copy-menu",
+  "env": {"CMUX_IN_TREE_PAGES": "0"},
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "An agent chat in /tmp",
+      "cmux": [
+        "agent",
+        "new-chat",
+        "--cwd",
+        "/tmp"
+      ],
+      "wait": 5,
+      "shot": false,
+      "optional": "agent backend unavailable on this runner"
+    },
+    {
+      "title": "A reply holding a wide, short screenshot",
+      "rpc": {
+        "method": "debug.agent_pane",
+        "params": {
+          "action": "seed_rows",
+          "fixture": "image"
+        }
+      },
+      "wait": 2
+    },
+    {
+      "title": "Right-click the screenshot: Copy Image is the first row",
+      "rpc": {
+        "method": "debug.mouse",
+        "params": {
+          "x": 886,
+          "y": 212,
+          "action": "click",
+          "button": "right"
+        }
+      },
+      "wait": 2,
+      "shot": {
+        "with_popups": true,
+        "name": "image-menu",
+        "dismiss": false
+      }
+    },
+    {
+      "title": "Down: Copy Image is highlighted",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "sequence": [
+            {
+              "key_code": 125,
+              "down": true,
+              "after_ms": 0
+            },
+            {
+              "key_code": 125,
+              "down": false,
+              "after_ms": 40
+            }
+          ]
+        }
+      },
+      "wait": 1,
+      "shot": false
+    },
+    {
+      "title": "Return: choose Copy Image",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "sequence": [
+            {
+              "key_code": 36,
+              "down": true,
+              "after_ms": 0
+            },
+            {
+              "key_code": 36,
+              "down": false,
+              "after_ms": 40
+            }
+          ]
+        }
+      },
+      "wait": 1.5,
+      "shot": false
+    },
+    {
+      "title": "Focus the composer",
+      "rpc": {
+        "method": "debug.mouse",
+        "params": {
+          "x": 850,
+          "y": 652,
+          "action": "click"
+        }
+      },
+      "wait": 0.5,
+      "shot": false
+    },
+    {
+      "title": "Cmd-V in the composer",
+      "rpc": {
+        "method": "debug.key",
+        "params": {
+          "key": "v",
+          "modifiers": [
+            "cmd"
+          ],
+          "target": "page"
+        }
+      },
+      "wait": 2,
+      "shot": false
+    },
+    {
+      "title": "The copied screenshot pasted into the composer as an attachment",
+      "wait": 1
+    }
+  ]
+}

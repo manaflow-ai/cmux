@@ -84,7 +84,7 @@ final class SSHService {
         }
     }
 
-    var sessions: [SSHMachineSession] { machines.ssh }
+    var sessions: [SSHMachineSession] { Array(machines.ssh) }
 
     // MARK: Lifecycle
 
@@ -339,7 +339,7 @@ final class SSHService {
             for await level in ObservationStream({ session.flatMap { machines.compatibility(of: $0.daemon)?.level } }) {
                 guard let session, session.offersInstall, machines.sshSession(session.machineID) === session else { return }
                 guard let level else { continue }
-                if level != .current {
+                if level == .incompatible { // `.limited` (missing optional caps like remote-egress-v1) works as-is
                     session.offersInstall = false
                     self?.offerInstall?(session)
                 }
@@ -457,6 +457,8 @@ final class SSHService {
     }
 
     // MARK: Helpers
+    /// The app's own cmux-tui (`DaemonLauncher`) run with ``environment()``; nil when the bundle has none.
+    static var bundledCLI: HostCLI? { (try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)).map { HostCLI(binary: $0, environment: environment) } }
 
     /// The environment ssh runs with: the app's own process identity (HOME,
     /// USER, SSH_AUTH_SOCK for the user's agent) plus the login shell's
