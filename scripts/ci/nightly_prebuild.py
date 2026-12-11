@@ -828,6 +828,7 @@ def download_until_verified(run_id: str, workdir: Path, size: int | None = None,
     budget = max(float(floor), download_bound(size))
     end = time.monotonic() + budget
     attempt = 0
+    why = "the previous download attempt failed"
     while True:
         attempt += 1
         timeout = budget if attempt == 1 else end - time.monotonic()
