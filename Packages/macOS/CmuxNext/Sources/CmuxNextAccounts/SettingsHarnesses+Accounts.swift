@@ -132,12 +132,24 @@ extension SettingsHarnesses {
         return ("\(family)-\(number)", "\(base) \(number)")
     }
 
-    /// A listed account by the page's `account` id.
-    private func listed(_ params: JSONValue, _ action: String) throws -> SettingsProviderAccount {
-        guard let id = params["account"]?.stringValue, let account = accounts?.first(where: { $0.id == id }) else {
+    /// A listed account by the page's `account` id, refreshing from the daemon first when accounts
+    /// have not been loaded yet or `id` is missing from the cached list.
+    private func listed(_ params: JSONValue, _ action: String, environment: AcpmuxEnvironment) async throws -> SettingsProviderAccount {
+        guard let id = params["account"]?.stringValue, !id.isEmpty else {
+            throw PageError.invalidParams("\(action) needs a listed account")
+        }
+        if accounts == nil || accounts?.contains(where: { $0.id == id }) != true {
+            await readAccounts(environment, generation: generation)
+        }
+        guard let account = accounts?.first(where: { $0.id == id }) else {
             throw PageError.invalidParams("\(action) needs a listed account")
         }
         return account
+    }
+
+    private nonisolated static func isRouteNotFound(_ error: any Error) -> Bool {
+        guard let rpc = error as? AcpmuxRPCError else { return false }
+        return rpc.code == -32002 || rpc.name == "route.not_found" || rpc.name == "not_found"
     }
 
     /// The page's account gestures (Leo, 2026-11-05: "i meant can you do all of htem": Settings gets the
@@ -156,9 +168,14 @@ extension SettingsHarnesses {
         guard let environment = environment() else { throw PageError(code: "cmux.page.unavailable", message: "no acpmux") }
         switch action {
         case "accountEnable":
-            guard let id = params["account"]?.stringValue, accounts?.contains(where: { $0.id == id }) == true,
-                  let on = params["on"]?.boolValue else { throw PageError.invalidParams("accountEnable needs a listed account and on") }
-            _ = try await callAccounts(environment, .accountSet, ["id": id, "enabled": on])
+            guard let on = params["on"]?.boolValue else { throw PageError.invalidParams("accountEnable needs a listed account and on") }
+            let account = try await listed(params, action, environment: environment)
+            do {
+                _ = try await callAccounts(environment, .accountSet, ["id": account.id, "enabled": on])
+            } catch {
+                await refresh()
+                throw error
+            }
         case "accountAdd" where params["family"]?.stringValue == "github":
             // A daemon without `_acpmux/account/sign_in` (the page's in-place card answered no sign-in):
             // gh's own browser login in a terminal tab, as Cloud's GitHub setup types it, instead of
@@ -166,7 +183,13 @@ extension SettingsHarnesses {
             try await typeLine("gh auth login --hostname github.com --git-protocol https --web")
             pendingLogins.insert("github")
         case "accountAdd":
-            guard let family = params["family"]?.stringValue, ["codex", "claude"].contains(family), let accounts else {
+            guard let family = params["family"]?.stringValue, ["codex", "claude"].contains(family) else {
+                throw PageError.invalidParams("accountAdd needs a family with accounts")
+            }
+            if accounts == nil {
+                await readAccounts(environment, generation: generation)
+            }
+            guard let accounts else {
                 throw PageError.invalidParams("accountAdd needs a family with accounts")
             }
             let made = Self.newAccount(family: family, existing: accounts)
@@ -177,9 +200,14 @@ extension SettingsHarnesses {
                 guard !secret.isEmpty, secret.utf8.count <= 4096 else {
                     throw PageError.invalidParams("an API-key account needs a secret reference")
                 }
-                _ = try await callAccounts(environment, .routeAdd, [
-                    "id": made.id, "name": name, "kind": "direct-api-key", "families": [family], "secret": secret,
-                ] as [String: any Sendable])
+                do {
+                    _ = try await callAccounts(environment, .routeAdd, [
+                        "id": made.id, "name": name, "kind": "direct-api-key", "families": [family], "secret": secret,
+                    ] as [String: any Sendable])
+                } catch {
+                    await refresh()
+                    throw error
+                }
             } else {
                 let home = userHome.appending(path: ".cmux/accounts/\(made.id)", directoryHint: .isDirectory).path
                 var route: [String: any Sendable] = [
@@ -188,46 +216,76 @@ extension SettingsHarnesses {
                 // A second ChatGPT login shares the CLI's conversations (route/add `shadow`), so routing can
                 // move a chat onto it; a Claude login is a config folder of its own.
                 if family == "codex" { route["shadow"] = true }
-                _ = try await callAccounts(environment, .routeAdd, route)
-                try await signIn(family: family, home: home, environment: environment)
+                do {
+                    _ = try await callAccounts(environment, .routeAdd, route)
+                } catch {
+                    await refresh()
+                    throw error
+                }
+                do {
+                    try await signIn(family: family, home: home, environment: environment)
+                } catch {
+                    _ = try? await callAccounts(environment, .routeRemove, ["id": made.id])
+                    await refresh()
+                    throw error
+                }
                 pendingLogins.insert(made.id)
             }
         case "accountSignIn":
-            if let id = params["account"]?.stringValue, accounts?.contains(where: { $0.id == id }) != true {
-                await readAccounts(environment, generation: generation)
-            }
-            let account = try listed(params, action)
+            let account = try await listed(params, action, environment: environment)
             // An API-key account has no login to open.
             guard !account.key else { throw PageError.invalidParams("accountSignIn needs an account with a login") }
             try await signIn(family: account.family, home: account.home, environment: environment)
             pendingLogins.insert(account.id)
         case "accountSignOut":
-            let account = try listed(params, action)
+            let account = try await listed(params, action, environment: environment)
             guard !account.key, let line = Self.signOutLine(family: account.family, home: account.home) else {
                 throw PageError.invalidParams("accountSignOut needs an account with a login")
             }
-            try await typeLine(line)
+            do {
+                try await typeLine(line)
+            } catch {
+                await refresh()
+                throw error
+            }
             // The logout runs once the tab opens, after the refresh below: Settings coming forward reads it.
             pendingLogins.insert(account.id)
         case "accountRename":
-            let account = try listed(params, action)
+            let account = try await listed(params, action, environment: environment)
             let name = params["name"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !name.isEmpty, name.count <= 128, account.id != "claude-login" else {
                 throw PageError.invalidParams("accountRename needs a name and an account acpmux keeps a file for")
             }
-            _ = try await callAccounts(environment, .accountSet, ["id": account.id, "name": name])
+            do {
+                _ = try await callAccounts(environment, .accountSet, ["id": account.id, "name": name])
+            } catch {
+                await refresh()
+                throw error
+            }
         case "accountDefault":
-            let account = try listed(params, action)
+            let account = try await listed(params, action, environment: environment)
             // New chats would keep running on an account the person turned off.
             guard account.enabled else { throw PageError.invalidParams("accountDefault needs an enabled account") }
             // The CLI's own login is the family's default with no binding.
             var bind: [String: any Sendable] = ["scope": "family:\(account.family)"]
             if !account.builtin { bind["routeId"] = account.id }
-            _ = try await callAccounts(environment, .routeDefaultSet, bind)
+            do {
+                _ = try await callAccounts(environment, .routeDefaultSet, bind)
+            } catch {
+                await refresh()
+                throw error
+            }
         case "accountRemove":
-            let account = try listed(params, action)
+            let account = try await listed(params, action, environment: environment)
             guard !account.builtin else { throw PageError.invalidParams("the CLI's own login is not removed here") }
-            _ = try await callAccounts(environment, .routeRemove, ["id": account.id])
+            do {
+                _ = try await callAccounts(environment, .routeRemove, ["id": account.id])
+            } catch let error where Self.isRouteNotFound(error) {
+                // Already deleted on the daemon: treat as idempotent success and refresh below.
+            } catch {
+                await refresh()
+                throw error
+            }
         default:
             throw PageError.invalidParams("unknown harnesses action \(action)")
         }
