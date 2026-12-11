@@ -1,5 +1,5 @@
----
-area: Agent chat
----
+title: Send now steers Antigravity chats
+category: fixed
+docs: https://cmux.com/docs/next/agents
 
-Antigravity chats can steer follow-up messages into the running turn without stopping it.
+Follow-up messages can steer into the running Antigravity turn. The agent can keep its current work and read the follow-up at its next execution step.

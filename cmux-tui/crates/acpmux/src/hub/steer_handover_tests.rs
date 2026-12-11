@@ -152,6 +152,47 @@ async fn antigravity_takes_a_steer_into_its_running_turn() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn antigravity_steer_preserves_a_running_tool_call() {
+    let hub = hub_of("antigravity", ANTIGRAVITY_AGENT);
+    let (session, running) = running_turn(&hub, "tool:1500").await;
+    let turn_id = session.turn().unwrap().turn_id;
+    tokio::time::timeout(WAIT, async {
+        while !session.turn().is_some_and(|t| t.doing.tool_in_flight()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let steered = steer(&hub, &session, "also this");
+    let steer_seq = until_written(&hub, &session, "also this").await;
+    let (end_seq, status) = tokio::time::timeout(WAIT, async {
+        loop {
+            let records = hub.events(&session.id, 0, 100_000).unwrap();
+            if let Some(end) = records.iter().find(|r| {
+                r.msg["params"]["update"]["sessionUpdate"] == "tool_call_update"
+            }) {
+                break (end.seq, end.msg["params"]["update"]["status"].clone());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(steer_seq < end_seq, "steer must be handed over during the running tool");
+    assert_eq!(status, "completed");
+    assert_eq!(session.turn().map(|t| t.turn_id), Some(turn_id));
+    assert!(!running.is_finished());
+    assert!(!steered.is_finished());
+
+    let finish = steer(&hub, &session, "finish");
+    for prompt in [running, steered, finish] {
+        let answer = tokio::time::timeout(WAIT, prompt).await.unwrap().unwrap().unwrap();
+        assert_eq!(answer["stopReason"], "end_turn");
+    }
+    assert!(session.turn().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_ends_a_turn_a_steer_took_over() {
     for (kind, name) in [("antigravity", ANTIGRAVITY_AGENT)] {
         let hub = hub_of(kind, name);

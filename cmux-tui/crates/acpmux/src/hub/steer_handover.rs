@@ -52,7 +52,7 @@ impl Style {
         self.answered.notify_waiters();
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, acpmux_tests_hub))]
     fn pending(&self) -> bool {
         !self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
