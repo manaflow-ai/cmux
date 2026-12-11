@@ -5,13 +5,15 @@ public import Foundation
 ///
 /// Simulator: boot, screenshot, video (`.mov`), log stream, open URL,
 /// clipboard, appearance, location, locale, install and launch; with a
-/// ``SimulatorHIDSending`` also touches, typing and hardware buttons. Real
+/// ``SimulatorHIDSending`` also touches, typing and hardware buttons; with a
+/// ``SimulatorAccessibilityReading`` the accessibility tree. Real
 /// device: screenshot and video (`.mp4`); with a ready ``IPhoneDeviceDriver``
 /// also input, the screen size and the accessibility tree (the driver named for
 /// the phone, ``IPhoneDriverRegistry/prefer(_:for:)``, else the first ready one), and its screenshot.
 public struct XcodePhoneBackend: PhoneBackend {
     private let runner: any PhoneCommandRunning
     private let hid: (any SimulatorHIDSending)?
+    private let accessibility: (any SimulatorAccessibilityReading)?
     /// The real-phone drivers, read on every call (a driver registered after launch is used at once).
     private let drivers: IPhoneDriverRegistry
     /// The Xcode every `xcrun` here uses (`DEVELOPER_DIR`); nil: `xcode-select`'s.
@@ -21,19 +23,21 @@ public struct XcodePhoneBackend: PhoneBackend {
     ///   - runner: runs the commands; nil runs them under `xcrun` with `developerDirectory`.
     ///   - developerDirectory: the Xcode to use (``SimulatorKitHID/selectedDeveloperDirectory(environment:)``).
     ///   - hid: the simulator input path; nil leaves touch, keys and buttons off.
+    ///   - accessibility: the simulator accessibility tree; nil leaves `phone ui` off for simulators.
     ///   - drivers: the real-phone drivers (the app's shared registry by default).
     public init(runner: (any PhoneCommandRunning)? = nil, developerDirectory: String? = nil, hid: (any SimulatorHIDSending)? = nil,
-                drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
+                accessibility: (any SimulatorAccessibilityReading)? = nil, drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
         self.runner = runner ?? PhoneProcessRunner(developerDirectory: developerDirectory)
         self.developerDirectory = developerDirectory
         self.hid = hid
+        self.accessibility = accessibility
         self.drivers = drivers
     }
 
     /// The app's backend: input through `simulatorKit`, and every `xcrun` on the Xcode it loaded from. With
     /// `xcode-select`'s choice instead, a Mac that selects the Command Line Tools listed no phones.
     public init(simulatorKit: SimulatorKitHID, drivers: IPhoneDriverRegistry) {
-        self.init(developerDirectory: simulatorKit.developerDirectory, hid: simulatorKit, drivers: drivers)
+        self.init(developerDirectory: simulatorKit.developerDirectory, hid: simulatorKit, accessibility: simulatorKit, drivers: drivers)
     }
 
     public func devices() async throws -> [PhoneDevice] {
@@ -50,8 +54,14 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     public func capabilities(for device: PhoneDevice) -> PhoneCapabilities {
-        PhoneCapabilities(for: device.mode, liveInput: hid != nil,
-                          deviceDriver: device.mode == .device && drivers.hasReadyDriver(device.id.raw))
+        var capabilities = PhoneCapabilities(for: device.mode, liveInput: hid != nil,
+                                             deviceDriver: device.mode == .device && drivers.hasReadyDriver(device.id.raw))
+        // The tree needs the accessibility bridge itself, not only SimulatorKit (cmux-phone-core turns it on with
+        // live input; the bridge is a separate private framework that can be missing on its own).
+        if device.mode == .simulator {
+            if accessibility?.isAccessibilityAvailable == true { capabilities.insert(.accessibility) } else { capabilities.remove(.accessibility) }
+        }
+        return capabilities
     }
 
     /// The driver for real phone `udid`: the one the action named, else the first ready one.
@@ -192,6 +202,22 @@ public struct XcodePhoneBackend: PhoneBackend {
         }
     }
 
+    /// A simulator's tree through CoreSimulator's accessibility bridge; a real phone's through its driver.
+    public func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement {
+        if id.mode == .device { return try await driver(id.raw).accessibilityTree(id.raw) }
+        guard id.mode == .simulator, let accessibility else { throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree") }
+        return try await accessibility.accessibilityTree(of: id.raw)
+    }
+
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        if id.mode == .device { return try await driver(id.raw).accessibilityTree(id.raw).element(at: point) }
+        guard id.mode == .simulator, let accessibility else { throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree") }
+        // The simulator's own hit test answers in one round trip, but it can name the nearest element rather than
+        // one under the point (a large title below an empty bar); then the tree's smallest frame there decides.
+        if let hit = try await accessibility.accessibilityElement(at: point, of: id.raw), hit.frame.contains(point) { return hit }
+        return try await accessibility.accessibilityTree(of: id.raw).element(at: point)
+    }
+
     /// The simulator's current appearance (`simctl ui <udid> appearance` with no value prints it).
     public func appearance(_ id: PhoneDeviceID) async throws -> PhoneAppearance {
         try requireSimulator(id, "appearance")
@@ -206,13 +232,6 @@ public struct XcodePhoneBackend: PhoneBackend {
         guard id.mode == .simulator, let hid else { throw PhoneError.unsupported(mode: id.mode, what: "touch") }
         let size = try await hid.screenSize(of: id.raw)
         return PhonePoint(x: size.width, y: size.height)
-    }
-
-    /// A real phone's tree through its driver; simulators have none here yet (the simulator accessibility helper
-    /// adds it).
-    public func accessibilityTree(_ id: PhoneDeviceID) async throws -> PhoneElement {
-        guard id.mode == .device else { throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree") }
-        return try await driver(id.raw).accessibilityTree(id.raw)
     }
 
     public func logCommand(_ id: PhoneDeviceID) async throws -> [String] {

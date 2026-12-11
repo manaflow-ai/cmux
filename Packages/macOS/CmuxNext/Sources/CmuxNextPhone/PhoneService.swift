@@ -165,6 +165,15 @@ public final class PhoneService {
         return try await backend.accessibilityTree(id)
     }
 
+    /// The element at `point` (tap points), without its children; nil when nothing is there.
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        let device = try await device(id)
+        guard backend.capabilities(for: device).contains(.accessibility) else {
+            throw PhoneError.unsupported(mode: id.mode, what: "the accessibility tree")
+        }
+        return try await backend.accessibilityElement(at: point, of: id)
+    }
+
     /// Saves a PNG of `id`'s screen to `file` (a new scratch file when nil) and returns its path.
     public func screenshot(_ id: PhoneDeviceID, to file: URL? = nil) async throws -> URL {
         let target = file ?? scratch.appendingPathComponent("screenshot-\(UUID().uuidString.prefix(8)).png")

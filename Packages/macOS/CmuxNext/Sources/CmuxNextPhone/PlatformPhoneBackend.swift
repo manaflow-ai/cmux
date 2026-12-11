@@ -58,6 +58,10 @@ public actor PlatformPhoneBackend: PhoneBackend {
         try await route(id).accessibilityTree(id)
     }
 
+    public func accessibilityElement(at point: PhonePoint, of id: PhoneDeviceID) async throws -> PhoneElement? {
+        try await route(id).accessibilityElement(at: point, of: id)
+    }
+
     public func screenPoints(_ id: PhoneDeviceID) async throws -> PhonePoint {
         try await route(id).screenPoints(id)
     }
