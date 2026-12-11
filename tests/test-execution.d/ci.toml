@@ -1243,7 +1243,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_push_workflows_have_pr_path.py"
 lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_push_workflows_have_pr_path.py"
+reason = "Red at feat-cmux-next 2026-12-11 (push workflow without a PR path: cloud-vm-image-qcow2.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_push_workflows_have_pr_path.py"
 
 [[test]]
 path = "tests/test_ci_quota_hold_gate.py"

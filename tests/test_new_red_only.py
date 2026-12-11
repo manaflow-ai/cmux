@@ -9,6 +9,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,30 @@ class WrapperTest(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("test_b", out)
 
+    def test_a_whole_tree_unittest_red_on_the_base_still_fails_on_a_new_finding(self):
+        """cmux#78248 (2026-12-11): test_ci_workflow_file_size.py was red on the base for cmux-next.yml; the change
+        pushed nightly.yml over 480,000 bytes too. One test id on both sides, so the land gate read "red on the base
+        too" and passed. A guard that reads every workflow fails in one test whatever file it finds: the finding lines
+        in its message (a repo path, then a colon) are the identity, the id alone is not."""
+        block = ("======================================================================\n"
+                 "FAIL: test_every_workflow_is_under_the_limit_with_room (__main__.WorkflowFileSize.test_every_workflow_is_under_the_limit_with_room)\n"
+                 "----------------------------------------------------------------------\n"
+                 "Traceback (most recent call last):\n"
+                 '  File "/tmp/cbw-1/merge/tests/test_ci_workflow_file_size.py", line 89, in test_every_workflow_is_under_the_limit_with_room\n'
+                 '    self.assertEqual(findings, [], "\\n" + "\\n".join(findings))\n'
+                 "AssertionError: Lists differ: [\".github/workflows/cmux-next.yml: 483,086[%d chars]tes\"] != []\n\n"
+                 "Diff is %d characters long. Set self.maxDiff to None to see it. : \n%s\n"
+                 "----------------------------------------------------------------------\n"
+                 "Ran 3 tests in 0.040s\n\nFAILED (failures=1)\n")
+        cmux_next = ".github/workflows/cmux-next.yml: 483,086 bytes, within 32,000 bytes of the limit (512,000 bytes).\n"
+        nightly = ".github/workflows/nightly.yml: 480,969 bytes, within 32,000 bytes of the limit (512,000 bytes).\n"
+        base = block % (543, 646, cmux_next)
+        rc, out = self.run_pair(base, block % (1120, 1274, cmux_next + nightly))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("nightly.yml", out.split("adds failures the base lacks", 1)[-1])
+        # The same findings with new sizes, timings and temp paths are the base's red.
+        self.assertEqual(self.run_pair(base, block.replace("0.040s", "0.029s") % (540, 640, cmux_next.replace("483,086", "483,500")))[0], 0)
+
     def test_pytest_ids_ignore_the_message(self):
         base = "FAILED tests/t.py::test_a - assert 1 == 2\n"
         self.assertEqual(self.run_pair(base, "FAILED tests/t.py::test_a - assert 3 == 4\n")[0], 0)
@@ -170,6 +195,89 @@ class WrapperTest(unittest.TestCase):
         self.assertIn("FAILED: tests/test_a.py (exit 1)", base_marker.read_text())
 
 
+class PythonComparisonRetry(unittest.TestCase):
+    def run_retry(self, *, added_failure=False, incomplete=False, moved_head=False, changed_args=False,
+                  changed_paths=False, resume=None):
+        with tempfile.TemporaryDirectory(prefix="nro-retry.") as temp:
+            root = Path(temp)
+            repo = root / "repo"
+            repo.mkdir()
+            tools = root / "tools"
+            tools.mkdir()
+            (root / "kill-base").touch()
+            git(repo, "init", "-q")
+            (repo / "check.sh").write_text(
+                'if [[ -n "${CMUX_GUARDS_HEAD_SHA:-}" ]]; then\n'
+                '  echo base >> "$FIXTURE/calls"\n'
+                '  if [[ -f "$FIXTURE/kill-base" ]]; then\n'
+                '    mv "$FIXTURE/kill-base" "$FIXTURE/killed-base"\n'
+                '    kill -KILL 0\n'
+                '  fi\n'
+                'else\n'
+                '  echo head >> "$FIXTURE/calls"\n'
+                'fi\n'
+                'cat failures\n'
+                'echo "==> 2 tests in 0.2s (jobs=2, serial=0); 1 failed"\n'
+                'exit 1\n'
+            )
+            shared = "FAIL: shared (example.Case)\n"
+            (repo / "failures").write_text(shared)
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "base")
+            (repo / "failures").write_text(shared + ("FAIL: added (example.Case)\n" if added_failure else ""))
+            git(repo, "add", "-A")
+            git(repo, "commit", "-q", "--allow-empty", "-m", "head")
+            argv = ["bash", str(WRAPPER), "python-tests-reading-changes", "--", "bash", "check.sh"]
+            paths = tools / "changed-paths.txt"
+            paths.write_text("a.yml\n")
+            env = {**ENV, "CI_TOOLS": str(tools), "RUNNER_TEMP": str(root), "FIXTURE": str(root),
+                   "CI_PATHS_FILE": str(paths)}
+            first = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True,
+                                   start_new_session=True, timeout=15)
+            self.assertEqual(first.returncode, -signal.SIGKILL, first.stdout + first.stderr)
+            checkpoint = tools / "python-tests-reading-changes-head"
+            if incomplete and checkpoint.exists():
+                checkpoint.write_text(checkpoint.read_text().splitlines()[0] + "\n" + shared)
+            if moved_head:
+                git(repo, "reset", "--soft", "HEAD^1")
+                git(repo, "commit", "-q", "--allow-empty", "-m", "different head")
+            if changed_paths:
+                paths.write_text("b.yml\n")
+            if changed_args:
+                argv.append("different")
+            # Resume is on by default: the retry sets nothing unless the test passes the kill switch.
+            retry_env = dict(env) if resume is None else {**env, "CMUX_NEW_RED_ONLY_RESUME": resume}
+            second = subprocess.run(argv, cwd=repo, env=retry_env, capture_output=True, text=True,
+                                    start_new_session=True, timeout=15)
+            self.assertFalse(checkpoint.exists())
+            return second, (root / "calls").read_text().splitlines()
+
+    def test_retry_runs_only_base_after_a_completed_head(self):
+        result, calls = self.run_retry()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "base"])
+        self.assertIn("Resuming python-tests-reading-changes base comparison", result.stdout)
+
+    def test_retry_still_rejects_a_new_failure(self):
+        result, calls = self.run_retry(added_failure=True)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "base"])
+        self.assertIn("FAIL: added", result.stdout)
+
+    def test_resume_kill_switch_reruns_the_head(self):
+        result, calls = self.run_retry(resume="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "head", "base"])
+        self.assertNotIn("Resuming", result.stdout)
+
+    def test_retry_rechecks_an_incomplete_or_stale_head(self):
+        for kwargs in ({"incomplete": True}, {"moved_head": True}, {"changed_args": True}, {"changed_paths": True}):
+            with self.subTest(**kwargs):
+                result, calls = self.run_retry(**kwargs)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls, ["head", "base", "head", "base"])
+
+
 class BaseRerunBoundTest(unittest.TestCase):
     """CI_STEP_DEADLINE bounds the base re-run: past it the step has no verdict (exit 75), not a red past its timeout
     (cmux#78558, run 48386417719: python-tests-reading-changes's base re-run of ~40 shared reds ran past 900 s)."""
@@ -186,6 +294,7 @@ class BaseRerunBoundTest(unittest.TestCase):
 
     def run_wrapper(self, d: Path, left_s: int):
         import time
+        # short knob: left_s is the seconds left the test hands the wrapper to test its own margin check; the wrapper bounds a stub (check.sh), no real call.
         env = {**ENV, "CI_STEP_DEADLINE": str(int(time.time()) + left_s), "NEW_RED_ONLY_MARGIN_S": "0"}
         return subprocess.run(["bash", str(WRAPPER), "chk", "--", "bash", "check.sh"], cwd=d, capture_output=True,
                               text=True, env=env, timeout=60)
@@ -237,10 +346,15 @@ class BaseRerunBoundTest(unittest.TestCase):
         plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
         self.assertFalse(plain.ok)
 
+
 class OptOutsTest(unittest.TestCase):
     def test_every_opt_out_in_the_step_table_and_scripts_names_its_reason(self):
         texts = {"ci/steps.toml": (ROOT / "ci/steps.toml").read_text()}
         for p in (ROOT / "scripts/ci").glob("*.sh"):
+            # "._NAME.sh" is macOS AppleDouble metadata a Mac-made tar leaves beside each file (the fleet's overlay
+            # unpack, job 470bee10: UnicodeDecodeError byte 0xa3), not a script.
+            if p.name.startswith("._"):
+                continue
             texts[str(p.relative_to(ROOT))] = p.read_text()
         found = []
         for path, text in texts.items():
