@@ -21,11 +21,18 @@ A job depends on one macOS version when it:
 A job that needs no particular Xcode names none: scripts/select-ci-xcode.sh takes the one
 scripts/ci/xcode-pins.txt names for the macOS the runner booted.
 
+The same holds for an Xcode pin. A job whose runs-on reads a variable scripts/ci/cloud_overflow_switch.py moves
+onto an owned pool (STD_VARIABLES, GUI_VARIABLE) boots whatever macOS that pool runs, so its Xcode pin
+does not default to a `vars.CMUX_CI_XCODE_APP_MACOS_N` (one image's Xcode path): ci-macos.yml's macos-compile-admission and
+tests-build-and-lag pinned the macOS 15 Xcode on main's route while `vars.MACOS_RUNNER_15` and
+`vars.MACOS_RUNNER_DISPLAY` named macOS 27 pools.
+
 `sudo xcode-select -s` is refused everywhere: it changes the machine's default for every later job on a
 persistent runner and needs root an owned Mac's runner user lacks. Set DEVELOPER_DIR instead.
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
 import unittest
@@ -36,9 +43,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RUNNERS = ROOT / ".github" / "runners.json"
+OVERFLOW_SWITCH = ROOT / "scripts" / "ci" / "cloud_overflow_switch.py"
 
 OS_ASSERT = re.compile(r"sw_vers -productVersion \| cut -d\. -f1\)\"?\s*(?:=|==|-eq)\s*\"?(\d+)\b")
 XCODE_PATH = re.compile(r"/Applications/Xcode_(\d+)\.\d+(?:\.\d+)?\.app")
+# A variable holding one macOS image's Xcode path (vars.CMUX_CI_XCODE_APP_MACOS_15: Xcode 26.3, on macOS 15).
+XCODE_PIN_VAR = re.compile(r"\bvars\.(CMUX_CI_XCODE_APP_MACOS_\d+)\b")
 XCODE_SELECT = re.compile(r"\bxcode-select\s+(?:-s|--switch)\b")
 # The branches a fork takes: they never evaluate in manaflow-ai.
 FORK_BRANCH = re.compile(
@@ -56,6 +66,66 @@ MACOS_MAJOR = re.compile(r"macos-(\d+)\b")
 # (workflow, job) -> why it may depend on one macOS version while a source of its runs-on can name another.
 # A stale entry fails the test.
 KNOWN: dict[tuple[str, str], str] = {}
+
+# "workflow:job" -> why its Xcode pin may default to one image's Xcode while its runs-on reads a moved variable.
+# A stale entry fails the test.
+XCODE_PIN_KNOWN: dict[str, str] = {
+    "ci-macos.yml:release-build": "vars.CMUX_CI_XCODE_APP_MACOS_26 names Xcode 27.2, which xcode-pins.txt gives "
+                                  "macOS 26 and 27 alike, and its SDK floor is derived from that pin",
+    "nightly-next-train.yml:build": "vars.CMUX_CI_XCODE_APP_MACOS_26 names Xcode 27.2, which xcode-pins.txt gives "
+                                    "macOS 26 and 27 alike",
+}
+
+
+def moved_variables() -> set[str]:
+    """The runner variables cloud_overflow_switch.py points at owned pools of whatever macOS they run."""
+    tree = ast.parse(OVERFLOW_SWITCH.read_text(encoding="utf-8"))
+    values: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                values[node.targets[0].id] = ast.literal_eval(node.value)
+            except ValueError:
+                continue
+    std, gui = values["STD_VARIABLES"], values["GUI_VARIABLE"]
+    assert isinstance(std, tuple) and isinstance(gui, str), (std, gui)
+    return {*std, gui}
+
+
+def default_alternative(expression: str) -> str:
+    """The last top-level `||` alternative of a `${{ }}` expression: the value when no lane input applies."""
+    text = expression.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    depth, quoted, last = 0, False, 0
+    for index, char in enumerate(text):
+        if char == "'":
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and text.startswith("||", index):
+            last = index + 2
+    return text[last:].strip()
+
+
+def xcode_pin_problems(job: dict, moved: set[str]) -> list[str]:
+    runs_on = FORK_BRANCH.sub("", str(job.get("runs-on", "")))
+    read = sorted(name for name in moved if re.search(rf"\bvars\.{name}\b(?!\s*(?:==|!=))", runs_on))
+    if not read:
+        return []
+    scopes = [job, *(step for step in job.get("steps") or [] if isinstance(step, dict))]
+    problems = []
+    for scope in scopes:
+        for key, value in (scope.get("env") or {}).items():
+            pin = XCODE_PIN_VAR.search(default_alternative(str(value)))
+            if pin:
+                problems.append(f"{key} defaults to vars.{pin.group(1)} but runs-on reads "
+                                f"vars.{', vars.'.join(read)}, which the overflow switch moves")
+    return problems
 
 
 def pool_majors() -> dict[str, set[str]]:
@@ -149,6 +219,25 @@ class MacosVersionRouting(unittest.TestCase):
     def test_known_entries_are_not_stale(self) -> None:
         found = violations()
         self.assertEqual(sorted(key for key in KNOWN if key not in found), [])
+
+    def test_moved_runner_variables_carry_no_fixed_xcode_pin(self) -> None:
+        moved = moved_variables()
+        self.assertTrue({"MACOS_RUNNER_15", "MACOS_RUNNER_PR", "MACOS_RUNNER_DISPLAY"} <= moved, moved)
+        hits = {f"{workflow}:{name}": problems for workflow, name, job in jobs()
+                if (problems := xcode_pin_problems(job, moved))}
+        self.assertEqual(sorted(key for key in XCODE_PIN_KNOWN if key not in hits), [], "stale XCODE_PIN_KNOWN")
+        hits = {key: value for key, value in hits.items() if key not in XCODE_PIN_KNOWN}
+        self.assertEqual(hits, {}, "leave CMUX_CI_XCODE_APP empty on that route; select-ci-xcode.sh then takes "
+                         "scripts/ci/xcode-pins.txt's Xcode for the booted macOS")
+        red = {"runs-on": "${{ vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || 'blacksmith-6vcpu-macos-15' }}",
+               "env": {"CMUX_CI_XCODE_APP": "${{ inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_MACOS_15 }}"}}
+        self.assertTrue(xcode_pin_problems(red, moved))
+        red["env"]["CMUX_CI_XCODE_APP"] = "${{ inputs.pr_xcode_app || '' }}"
+        self.assertEqual(xcode_pin_problems(red, moved), [])
+        # A pin inside a lane's branch (a fork pull request's) is that lane's; only the default counts.
+        red["env"]["CMUX_CI_XCODE_APP"] = ("${{ github.event_name == 'pull_request' && (inputs.pr_xcode_app "
+                                           "|| vars.CMUX_CI_XCODE_APP_MACOS_15) || '' }}")
+        self.assertEqual(xcode_pin_problems(red, moved), [])
 
     def test_no_xcode_select(self) -> None:
         hits = []
