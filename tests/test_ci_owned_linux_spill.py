@@ -60,6 +60,22 @@ class OwnedLinuxSpill(unittest.TestCase):
                      if spill.unguarded(job["runs-on"]) and not release(job)]
         self.assertEqual(offenders, [], "write each one-job owned Linux label as owned_linux_spill.rung(LABEL)")
 
+    def test_secret_label_spills_on_a_re_run_on_every_event(self) -> None:
+        # 2026-12-11 04:47Z: 88 jobs queued on cmux-need-secret, oldest 15 min, while the push, dispatch and schedule
+        # control jobs (run cleanup, catch-up, attribution) named the label bare: the rung above covered only
+        # pull_request workflows, so a re-run of those went back to the same full queue. Leo, 2026-12-11 03:01Z: "we can
+        # use their linux runners". Every non-release job on the label now names it on attempt 1 only.
+        offenders = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            document = yaml.safe_load(path.read_text())
+            if not isinstance(document, dict):
+                continue
+            for job_id, job in (document.get("jobs") or {}).items():
+                runs_on = job.get("runs-on") if isinstance(job, dict) else None
+                if isinstance(runs_on, str) and "cmux-need-secret" in spill.unguarded(runs_on) and not release(job):
+                    offenders.append(f"{path.name} {job_id}")
+        self.assertEqual(offenders, [], "write cmux-need-secret as owned_linux_spill.rung('cmux-need-secret', SPILL)")
+
     def test_release_jobs_keep_their_key_label(self) -> None:
         spilled = [f"{name} {job_id}" for name, job_id, job in pull_request_jobs()
                    if release(job) and spill.NAMESPACE_LABEL.search(job["runs-on"])]
