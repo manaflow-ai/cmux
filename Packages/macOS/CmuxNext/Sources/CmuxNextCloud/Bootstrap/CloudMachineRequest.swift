@@ -18,7 +18,7 @@ public struct CloudMachineCreatePolicy: Sendable {
 
 /// What `cloud new-machine` asked for beyond the plan's default machine, in one call:
 /// `cmux cloud new-machine --persistent --size medium --name lane-vm-1 --bootstrap lane
-/// --bootstrap-script tools/lane-vm-bootstrap` (leo-workspace machines/lane-vms.md). A bare
+/// --bootstrap-script tools/lane-vm-bootstrap` (workspace machines/lane-vms.md). A bare
 /// New Cloud Machine (palette, menu, a plain CLI run) is ``isDefault`` and takes the old path.
 public struct CloudMachineRequest: Equatable, Sendable {
     /// The first supported idle-pause interval for the Mac pause/resume experiment.

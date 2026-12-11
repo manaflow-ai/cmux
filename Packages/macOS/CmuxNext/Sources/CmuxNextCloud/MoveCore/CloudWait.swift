@@ -290,7 +290,7 @@ extension CloudWait {
 
     /// A start's relink after its failure (``retriedOnce(_:closed:relinkAfter:)``). A stale link (``linkStale(_:)``: a
     /// fresh connection's first request got no reply) is still held as connected, so a wait for "a link is up" answered
-    /// at once and the one more try dialed the same dead link (cosmic-gray 2026-11-27, 2 AutoCloud starts: "started but
+    /// at once and the one more try dialed the same dead link (fleet Mac 2026-11-27, 2 AutoCloud starts: "started but
     /// its agent didn't (timed out: identify (no progress for 10.0 s))"). That LINK is dropped (DROP, as after an update
     /// that restarted the daemon) and this waits, up to ``relinkWait``, for the connection that replaces it (or a
     /// REFUSED link) before UP, the usual wait. Any other failure: UP alone.
