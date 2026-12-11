@@ -7101,8 +7101,7 @@ jobs:
           [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]] || { echo "::error title=nightly signer::the build job's digest is not a sha256"; exit 1; }
           echo "PREBUILT_APP_SHA256=$DIGEST" >> "$GITHUB_ENV"
       # Why: docs/ci/nightly-workflow-notes/2026-11-29-nightly-next-prebuild.md
-      - &one-product
-        name: Take the prebuilt app
+      - name: Take the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: nightly-product
         env:
