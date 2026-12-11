@@ -917,7 +917,7 @@ cleanup() {
     git -C "$root" worktree prune >/dev/null 2>&1 || true
   fi
   # pair-e2e's Mac app build (its DerivedData, app included), reload.sh's
-  # /tmp/cmux-<tag> link to it, and the host's last-debug-log pointer as it was.
+  # per-tag /tmp link to it ("/tmp/cmux-<tag>"), and the host's last-debug-log pointer as it was.
   if [[ -n "${mac_dd:-}" ]]; then
     # The tag is this run's own (a PID is in it; a reused one is its slot's, and a slot runs one step at a time), so
     # its link and state are too. The rig removes them in its own finally; this runs the same list (forget_tag) for a
@@ -1100,7 +1100,7 @@ sim_set_dir() {
 # shellcheck source-path=SCRIPTDIR source=lib/ios-sim-reduce-motion.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-reduce-motion.sh"
 # sim_boot_and_wait [--set SET] UDID: boot a simulator and wait for bootstatus -b under a host-wide
-# flock (/tmp/cmux-ios-sim-boot.d, default 1 concurrent boot) shared with scripts/ios-live/host.sh.
+# flock (CMUX_IOS_SIM_BOOT_LOCK_DIR, default "/tmp/cmux-ios-sim-boot.d", 1 concurrent boot) shared with scripts/ios-live/host.sh.
 # Prevents 4-5 simultaneous 245-process simulator boots from driving 14-core Macs past load 900.
 sim_boot_and_wait() {
   local set_dir="" udid
