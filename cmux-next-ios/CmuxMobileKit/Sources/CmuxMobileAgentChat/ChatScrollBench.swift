@@ -24,7 +24,7 @@ import UIKit
 ///
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
 /// `CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS` (`0,8,16,33,66`: the main thread kept busy that long a frame, a value a pass in turn),
-/// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR` (more far places for `textsize`),
+/// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR` (more far places for `textsize`), `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_AT` (`ROW:Y,...`: places by row),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`topwait,idle,stream`; `longstream` is a reader beside one long fast answer;
 /// `stream4k`, `stream4kabove` and `stream4kburst` are one 4,000-word answer followed, read two screens above, and
@@ -117,6 +117,9 @@ final class ChatScrollBench: NSObject {
         case rest
         /// A finger drags at `velocity` (points a second; negative is toward older turns).
         case drag(velocity: CGFloat)
+        /// A finger drags until row `id` starts `y` points under the header, and rests there (the
+        /// same place for the reader in every run and arm).
+        case align(id: String, y: CGFloat)
         /// A fling at `velocity`.
         case fling(velocity: CGFloat)
         /// A fling until the chat's first turn (`up`) or its newest is on screen.
@@ -469,6 +472,9 @@ final class ChatScrollBench: NSObject {
     /// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR`: more places far above for the `textsize` pass, each a
     /// third of a screen above the last (the reader's first row starts at another height each time).
     private let farPlaces: Int
+    /// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_AT` (`m-h296-rich-01:48,m-h296-rich-01:652`): places for the
+    /// `textsize` pass by row, each row's top that many points under the header (negative: above it).
+    private let namedPlaces: [(id: String, y: CGFloat)]
     private let logURL: URL?
     private let jsonURL: URL?
     private let liveLog: String?
@@ -502,6 +508,11 @@ final class ChatScrollBench: NSObject {
         edgeSeconds = environment["CMUX_MOBILE_CHAT_BENCH_EDGE_S"].flatMap(Double.init) ?? 45
         busyMs = (environment["CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS"] ?? "").split(separator: ",").compactMap { Double($0) }
         farPlaces = environment["CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR"].flatMap(Int.init) ?? 0
+        namedPlaces = (environment["CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_AT"] ?? "").split(separator: ",").compactMap { entry in
+            let parts = entry.split(separator: ":")
+            guard parts.count == 2, let y = Double(parts[1]) else { return nil }
+            return (String(parts[0]), CGFloat(y))
+        }
         passes = (environment["CMUX_MOBILE_CHAT_BENCH_PASSES"] ?? "topwait,idle,stream").split(separator: ",").map(String.init)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         logURL = documents?.appending(path: "chat-bench.log")
@@ -758,6 +769,12 @@ final class ChatScrollBench: NSObject {
                     steps += [
                         quiet("nudgeUp", .drag(velocity: -0.37 * screen / 0.4), 0.4), quiet("rest", .rest, 1.5),
                         change("changeFar\(place + 2)", true), change("backFar\(place + 2)", false),
+                    ]
+                }
+                for (at, place) in namedPlaces.enumerated() where name == "textsize" {
+                    steps += [
+                        quiet("alignTo", .align(id: place.id, y: place.y), 6), quiet("rest", .rest, 1.5),
+                        change("changeAt\(at + 1)", true), change("backAt\(at + 1)", false),
                     ]
                 }
                 continue
@@ -1349,6 +1366,19 @@ final class ChatScrollBench: NSObject {
         case .drag(let v):
             if stepFrames == 0 { beginDrag(scrollView, list) }
             velocity = v
+        case .align(let id, let y):
+            checksAnchors = false
+            if stepFrames == 0 {
+                beginDrag(scrollView, list)
+                alignStill = 0
+            }
+            if let top = list.benchTop(of: id), abs(top - offset - bandTop - y) > 0.5 {
+                alignStill = 0
+                if dt > 0 { velocity = min(max((top - offset - bandTop - y) / dt, -20000), 20000) }
+            } else {
+                alignStill += 1
+            }
+            if alignStill >= 12 { done = true }
         case .fling(let v):
             velocity = v
             flingFrame(scrollView, list)
@@ -1794,6 +1824,8 @@ final class ChatScrollBench: NSObject {
     }
 
     private var lastOffset: CGFloat = 0
+    /// Frames in a row an `align` step's row has been at its place.
+    private var alignStill = 0
     private var lastFollowing = true
     private var lastFromBottom: CGFloat = 0
     private var topResting = false

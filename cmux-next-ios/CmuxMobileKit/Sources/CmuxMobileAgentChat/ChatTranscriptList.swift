@@ -2217,8 +2217,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             relayoutReader = nil
             return []
         }
-        // In the relayout's own reload the rows are at forgotten heights: the reader did not move.
-        if heldReader == nil {
+        // Until the relayout's own reload has run the rows are at forgotten heights: the reader did not move.
+        if heldReader == nil, lateOut != .max {
             guard let top = layout.top(of: place.id), let y = readerY(place) else {
                 relayoutReader = nil
                 return []
@@ -3444,7 +3444,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // changed height on screen when its own landed (the phones: rows of the chat's first turns
         // after a jump to the top, and every row on screen after a change of text size far from
         // the newest rows).
-        let near = cellWidth > 0 && (Self.measuresNear || (heldReader != nil && Self.holdsReaderThroughRelayout))
+        let near = cellWidth > 0 && (Self.measuresNear || relayoutReader != nil)
             && (boundary..<end).contains { shownTurns[staged[$0]].map { !$0.unready.isEmpty } ?? false }
         var flat: [(turn: Int, position: Int, id: String)] = []
         // Where the reader will be: on the newest rows (a chat that opens or follows), on the
@@ -3478,7 +3478,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 (reachUp, reachDown) = (0, 2 * screen)
             } else if !opens, !surface.following {
                 let inset = collectionView.adjustedContentInset.top
-                let reader = heldReader.map { (id: $0.id, y: $0.y - inset) }
+                let reader = (heldReader ?? relayoutReader.map { (id: $0.id, y: $0.y) }).map { (id: $0.id, y: $0.y - inset) }
                     ?? steadyAnchorRows().first.map { (id: $0.id, y: $0.top - collectionView.contentOffset.y - inset) }
                 if let reader, let at = flat.firstIndex(where: { $0.id == reader.id }) {
                     let y = max(0, reader.y)
