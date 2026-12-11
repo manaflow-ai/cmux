@@ -40,9 +40,11 @@ public enum ZeroTrial {
         // Read once a launch. `frame` only pays with `tabs.stillsOnOpen` at `settled` (above).
         ("tabs.pageInsets", "placed"),
         ("shell.tabBarApply", "frame"),
-        // Read at every reload, so it applies live. A streaming update reloads the chat's last turn only, and
-        // any other change still reloads the whole list. `chat.lateRows` = `near` turns it off again.
-        ("chat.reload", "tail"),
+        // `chat.reload` = `tail` left the list on 2026-12-11 (its own switch still picks it): an independent
+        // pass of its reload check found the tail reload's rows differing from a whole reload's in two mid-stream
+        // cases its first check had not covered (a disclosure opened above the stream, 1 of 411 checked; a scrub
+        // with the scroll indicator, 1 of 545), one run each on a loaded host. Wrong rows are worse than today, so
+        // it stays out until those two are explained. It was the last pair, so no other fix's bit moved.
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
@@ -79,19 +81,21 @@ public enum ZeroTrial {
         }
         guard changed else { return }
         let before = Set(defaults.stringArray(forKey: appliedKey) ?? [])
-        var applied = before
         if pick == "all" {
-            for fix in fixes {
-                let key = DevSwitches.key(fix.name)
-                if defaults.object(forKey: key) == nil {
-                    defaults.set(fix.value, forKey: key)
-                    applied.insert(fix.name)
-                }
-            }
+            // A fix that left the list after an earlier build's trial set it goes back to today's behavior:
+            // without this, a phone that had the trial on keeps that fix on with no bit to show it.
+            let listed = Set(fixes.map { $0.name })
+            for name in before.subtracting(listed) { defaults.removeObject(forKey: DevSwitches.key(name)) }
+            let fresh = fixes.filter { defaults.object(forKey: DevSwitches.key($0.name)) == nil }
+            let applied = before.intersection(listed).union(fresh.map { $0.name })
+            // The record before the switches: a launch cut short between the two leaves a name with no stored
+            // switch (harmless), never a stored switch no record names, which `today` would leave on as a
+            // hand pick.
+            if applied != before { defaults.set(applied.sorted(), forKey: appliedKey) }
+            for fix in fresh { defaults.set(fix.value, forKey: DevSwitches.key(fix.name)) }
         } else {
             for name in before { defaults.removeObject(forKey: DevSwitches.key(name)) }
-            applied = []
+            if !before.isEmpty { defaults.set([String](), forKey: appliedKey) }
         }
-        if applied != before { defaults.set(applied.sorted(), forKey: appliedKey) }
     }
 }
