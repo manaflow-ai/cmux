@@ -2328,8 +2328,9 @@ jobs:
       # its budget, so R2 never held it. A pool slot keeps HOME, so the slot's own tree
       # (scripts/ci/machine-channel-warm-target.sh pool-dir) keeps every feature variant and the test build it
       # compiled, and restore gives unchanged sources their recorded mtimes back: only what changed rebuilds.
-      # A recorded tree skips rust-cache and R2; an unrecorded one is seeded from them. A feat-cmux-next run linked
-      # to it saves to R2 from a hardlinked snapshot it strips (the strip below), never from the slot's own tree.
+      # A recorded tree skips rust-cache and the R2 build restore; an unrecorded one is seeded from them. A feat-cmux-next
+      # run linked to it, recorded or not, keys and saves to R2 from a hardlinked snapshot it strips (the strip below),
+      # never from the slot's own tree, unless R2 already holds the key.
       - name: Locate the pool warm clippy target
         id: pool-warm
         if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
@@ -2381,8 +2382,11 @@ jobs:
       # prefix and every pull request read the seed home's, which no run ever saved: "r2-cache: no entry for
       # cmux-tui-spec-clippy-cargo-v2-641812fe-..." and clippy built cold into its 40-minute budget (cmux#80229,
       # job 149806967401, 2026-12-11). tests/test_tui_clippy_seed_cargo_home.py holds this step to every event.
+      # A pool warm hit too: base runs on a pool slot usually hit, skipped this step and the key, and so never saved
+      # the key pull requests read; and a slot's tree first built here (a miss) then rebuilt every registry crate on
+      # a hit under the default home (tests/test_ci_tui_clippy_pool_r2_save.py).
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -2400,7 +2404,7 @@ jobs:
       # from R2 (cmux-ci-cache-next), as cmux-next.yml's fast-tier-cargo.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2418,10 +2422,11 @@ jobs:
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
           } >> "$GITHUB_OUTPUT"
 
-      # Only when rust-cache found nothing: a hit there is the same build, nearer.
+      # Only when rust-cache found nothing: a hit there is the same build, nearer. Never on a pool warm hit: the slot's
+      # recorded tree is linked below, so a download would be thrown away.
       - name: Restore the cargo build from R2
         id: r2-cargo-target
-        if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.rust-cache.outputs.cache-hit != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -2693,9 +2698,32 @@ jobs:
       # cold into the 40-minute budget ("r2-cache: no entry for cmux-tui-spec-clippy-cargo-v2-641812fe-...", job
       # 149806967401, 2026-12-11). The linked tree is the slot's own and stays whole: the strip runs on a hardlinked
       # snapshot (only unlinks; as cmux-tui-build-package.yml), removed below. Pull requests never save.
+      # A key R2 already holds is not snapshotted or uploaded again: a pool warm hit skips the restore that would
+      # report it, so this HEAD-only probe (no download; as cmux-next-fast-tier-seed.yml's) does.
+      - name: Does R2 already hold the base's cargo build?
+        id: r2-cargo-held
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          KEY: ${{ steps.r2-cargo-key.outputs.target-key }}
+        run: |
+          set -euo pipefail
+          # scripts/ci/r2-cache.sh's object path.
+          object="$CI_CACHE_R2_PUBLIC_URL/v1/${CI_CACHE_R2_NAMESPACE:-$RUNNER_OS-$RUNNER_ARCH}/objects/$KEY"
+          for extension in tar.zst tar.gz; do
+            if curl -fsI --max-time 30 "$object.$extension" >/dev/null; then
+              echo "r2 already holds $KEY.$extension; the save is skipped"
+              echo "held=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "r2 holds no $KEY; this run saves it"
+
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
-        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' && steps.r2-cargo-held.outputs.held != 'true' }}
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}

@@ -40,7 +40,7 @@ class ClippyPoolWarmTest(unittest.TestCase):
         self.assertTrue(locate.get("continue-on-error"))
 
     def test_hit_skips_rust_cache_and_r2_restore(self) -> None:
-        for step_id in ("rust-cache", "r2-cargo-key"):
+        for step_id in ("rust-cache", "r2-cargo-target"):
             _, item = step(self.steps, step_id)
             self.assertIn("steps.pool-warm.outputs.hit != 'true'", item["if"], step_id)
 
