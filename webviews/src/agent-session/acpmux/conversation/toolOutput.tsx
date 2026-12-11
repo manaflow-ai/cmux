@@ -8,15 +8,26 @@ import { ExpandRow } from "./ExpandRow";
 import { useOutput } from "./toolOutputModel";
 /// Show all output / Show less under an output long enough that only its end is drawn (its box
 /// scrolls through that end; this draws the rest). The block's whole bottom row (ExpandRow.tsx).
-export function OutputMore({ output }: { output: ReturnType<typeof useOutput> }) {
+export function OutputMore({
+  output,
+  long = output.long,
+  open = output.all,
+  onToggle = output.toggle,
+}: {
+  output: ReturnType<typeof useOutput>;
+  /** A rendered result can overflow its viewport even when it fits the tail window. */
+  long?: boolean;
+  open?: boolean;
+  onToggle?: () => void;
+}) {
   const t = useT();
-  if (!output.long) return null;
+  if (!long) return null;
   return (
     <ExpandRow
       className="cv-output-more"
-      open={output.all}
-      onToggle={output.toggle}
-      label={output.all ? t("shell.showLess") : t("shell.showAll")}
+      open={open}
+      onToggle={onToggle}
+      label={open ? t("shell.showLess") : t("shell.showAll")}
     />
   );
 }
