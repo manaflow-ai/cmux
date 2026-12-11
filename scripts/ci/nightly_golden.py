@@ -363,7 +363,7 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
     url = f"https://github.com/{repo}.git"
     depth = ["--depth=1"] if _is_shallow() else []
-    got = _git(["fetch", "--no-tags", *depth, url, expect], env)
+    got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], env)
     if got is None or got.returncode != 0:
         if got is not None:
             print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)
