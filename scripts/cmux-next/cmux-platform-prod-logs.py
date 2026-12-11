@@ -60,7 +60,9 @@ VM_SERVICES = ("cmux-vm-production", "cmux-vm-staging")
 SERVICES = ("cmux-platform-production", "cmux-platform-staging", "cmux-platform-development") + VM_SERVICES
 PAGES = base.PAGES
 MAX_ROWS = base.MAX_ROWS
-ID_INPUT = re.compile(r"^(vm|team)_[A-Za-z0-9_-]{1,64}$")
+# `m_...` is a Cloud v2 machine (cmux-platform workers/cmux-cloud-v2, mounted in the platform Worker, so its lines are
+# in the same Workers Logs): it names itself in `machine`, as a vm_ line does.
+ID_INPUT = re.compile(r"^(vm|team|m)_[A-Za-z0-9_-]{1,64}$")
 # `team_of:vm_...` reads the team that the machine's own lines name. A team read needs the platform's team id, and the
 # id a caller holds can be another namespace's: run 46158958288 (staging, 2026-11-28 15:16Z) read team_968c... and
 # scanned 0 events (hq#37691) while vm_f53516...'s own lines named a different team (h:b32ab6f3bd99, hq#37638), so the
@@ -1600,6 +1602,58 @@ def machine_event(j):
     return out
 
 
+# Cloud v2's own JSON lines (cmux-platform workers/cmux-cloud-v2): the model route probe of a chat start
+# (modelAccess.ts: `cv2.model_access.refused` when its route never answered, `cv2.model_access.edge_kick` when it
+# kicked the guest's resolver) and the durable idle sweep (idlePause.ts: `cv2.idle.*`). Nobody could read them: a
+# move's first codex start was refused team-unreachable while the second passed (cloud-move-matrix run 48778368226),
+# and a claimed machine stayed up 360 s with no pause, and only these lines say how long the route took or what held it.
+CV2_EVENTS = frozenset({"cv2.model_access.refused", "cv2.model_access.edge_kick", "cv2.idle.held", "cv2.idle.paused",
+                        "cv2.idle.error", "cv2.before_session"})
+CV2_INTS = ("waited_ms", "retry_s", "idle_s", "failures", "ms", "limit_s")
+CV2_TOKENS = ("agent", "reason", "kick", "outcome", "code", "feature")
+CV2_DIGITS = re.compile(r"^[0-9]{1,6}$")
+CV2_WHY_MAX = 8
+
+
+def cv2_host_kind(host):
+    """Which kind of name the route's host is: none, the platform's internal edge name, or another; never the name."""
+    if not isinstance(host, str) or host in ("", "none"):
+        return "none"
+    return "cmux_internal" if host.endswith(".cmux.internal") else "other"
+
+
+def cv2_event(j):
+    """A Cloud v2 line: its event, the machine hashed, typed counters and tokens, and the route host's facts as kinds."""
+    out = {"event": j["event"]}
+    machine = base.typed(ID, j.get("machine"))
+    if machine is not None:
+        out["machine"] = machine
+    for k in CV2_INTS:
+        v = base.typed(INT, j.get(k))
+        if v is not None:
+            out[k] = v
+    for k in CV2_TOKENS:
+        v = base.typed(TOKEN, j.get(k))
+        if v is not None:
+            out[k] = v
+    why = j.get("why")
+    if isinstance(why, str):
+        words = [base.typed(TOKEN, w) for w in why.split(",")[:CV2_WHY_MAX]]
+        if words and all(w is not None for w in words):
+            out["why"] = words
+    # The guest's view of the route's host (modelAccess.ts readEdge: host, addr, curl, hosts, up as strings): kinds and
+    # numbers leave, the name and the address stay on the machine.
+    if "host" in j:
+        out["host_kind"] = cv2_host_kind(j.get("host"))
+    if isinstance(j.get("addr"), str):
+        out["addr_kind"] = edge_dns_addr_kind(j["addr"])
+    for k, name in (("curl", "curl"), ("hosts", "hosts_lines"), ("up", "up_s")):
+        v = j.get(k)
+        if isinstance(v, str) and CV2_DIGITS.match(v):
+            out[name] = int(v)
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1612,6 +1666,8 @@ def public_log(j):
         return machine_event(j), None
     if "msg" not in j and j.get("event") in CENSUS_EVENTS:
         return census_event(j), None
+    if "msg" not in j and j.get("event") in CV2_EVENTS:
+        return cv2_event(j), None
     if "msg" not in j and "event" not in j and j.get("forum") in FORUM_ROWS:
         return forum_row(j), None
     msg = j.get("msg")
@@ -1886,7 +1942,8 @@ def unique_identity_fields(pairs):
 
 def id_kind(ident):
     m = ID_INPUT.fullmatch(ident) if isinstance(ident, str) else None
-    return m.group(1) if m else None
+    # A Cloud v2 machine (m_...) is a machine read: its lines name it in the machine fields.
+    return ("vm" if m.group(1) == "m" else m.group(1)) if m else None
 
 
 def identity_values(event, keys):
@@ -2234,7 +2291,7 @@ def main():
     if service in VM_SERVICES and kind not in (WINDOW, COUNT):
         sys.exit("id: cmux-vm's lines name no machine or team; read it with `window` or `count`")
     if kind is None:
-        sys.exit("id: an exact vm_ or team_ id, team_of:vm_..., `window` or `count`, is required")
+        sys.exit("id: an exact vm_, m_ or team_ id, team_of:vm_..., `window` or `count`, is required")
     needles = [n.strip() for n in given(args.needles, "needles").split(",") if n.strip()]
     if not needles:
         sys.exit("needles: at least one search term is required")

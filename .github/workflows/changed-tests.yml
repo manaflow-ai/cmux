@@ -193,7 +193,7 @@ jobs:
           stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not re-resolve $ref ($1); attempt 1's overlay may be stale: rerun every job (gh run rerun $GITHUB_RUN_ID, without --failed)"; exit 1; }
           git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
           git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
-          timeout 50 git -C "$d" fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
+          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
           if [ -f "$d/scripts/ci/staged_tests.py" ]; then
             python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
           fi
