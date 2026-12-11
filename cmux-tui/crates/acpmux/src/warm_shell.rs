@@ -352,7 +352,7 @@ async fn handle(
         };
         *shell = Some(new_shell);
     }
-    let mut output = match OpenOptions::new().append(true).open(&request.output) {
+    let mut output = match crate::home_fs::OpenOptions::new().append(true).open(&request.output) {
         Ok(file) => file,
         Err(_) => return stream.write_u8(DECLINED).await,
     };
@@ -371,7 +371,7 @@ async fn handle(
             1
         }
     };
-    let _ = std::fs::remove_file(&request.snapshot);
+    let _ = crate::home_fs::remove_file(&request.snapshot);
     writeln!(output, "\n[exited with code {status}]")
 }
 
