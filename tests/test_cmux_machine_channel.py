@@ -1171,8 +1171,10 @@ class CloudMachineRollback(unittest.TestCase):
     CHANNEL = "cmux-tui/channels/cloud-machine.json"
 
     def build(self, commit, committed_at, key):
+        # published_at from the clock, not LinuxReleasePoint's fixed 1794208000: `step` stamps the wider file's
+        # expiry from published_at, and the fixed one made it expired from 2026-12-09 on (1796801800).
         path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at,
-                                         purpose="cmux-cloud-machine-update")
+                                         published_at=int(time.time()) - 3600, purpose="cmux-cloud-machine-update")
         value = json.loads(path.read_bytes()) | {"key": key}
         path.write_bytes(json.dumps(value, sort_keys=True, separators=(",", ":")).encode())
         return path
@@ -1221,15 +1223,23 @@ class CloudMachineRolloutStep(unittest.TestCase):
     time; the point script publishes the wider file of the same build (web-ota-pointer.py widens) and never a
     narrower one, and the next push's build still replaces it."""
 
-    setUp, point, served, verified, assert_ok = (LinuxReleasePoint.setUp, LinuxReleasePoint.point,
-                                                 LinuxReleasePoint.served, LinuxReleasePoint.verified,
-                                                 LinuxReleasePoint.assert_ok)
+    point, served, verified, assert_ok = (LinuxReleasePoint.point, LinuxReleasePoint.served,
+                                          LinuxReleasePoint.verified, LinuxReleasePoint.assert_ok)
     CHANNEL = "cmux-tui/channels/cloud-machine.json"
     BUILD = "a" * 40
 
+    def setUp(self):
+        LinuxReleasePoint.setUp(self)
+        # The point script runs the shipped-app skew gate on every cmux-cloud-machine-update build; the ring gate is
+        # what these tests judge, so the sandbox's skew check passes (CloudMachinePoint.fake_skew covers the gate).
+        republish.Sandbox._exe(self.repo / "scripts/ci/protocol_skew_check.py",
+                               "#!/usr/bin/env python3\nprint('protocol skew: 0 refusal(s) against base')\n")
+
     def build(self, commit=BUILD, committed_at=COMMITTED_AT, key="1" * 64, pct=1):
+        # published_at from the clock, not LinuxReleasePoint's fixed 1794208000: `step` stamps the wider file's
+        # expiry from published_at, and the fixed one made it expired from 2026-12-09 on (1796801800).
         path = LinuxReleasePoint.payload(self, commit=commit, committed_at=committed_at,
-                                         purpose="cmux-cloud-machine-update")
+                                         published_at=int(time.time()) - 3600, purpose="cmux-cloud-machine-update")
         value = json.loads(path.read_bytes()) | {"key": key}
         if pct is not None:
             value["rollout"] = {"pct": pct}
