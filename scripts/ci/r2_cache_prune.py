@@ -37,9 +37,10 @@ Retention, by the first matching key prefix:
                            (scripts/ci/cmux-tui-test-target.sh), saved by a
                            feat-cmux-next push at most once every 4 hours;
                            pull requests restore the newest by prefix.
-  everything else          30 days. Keyed by content (a Package.resolved or
-                           toolchain hash), so an old key stays exact for a
-                           pull request whose base still has that input.
+  everything else          3 days. Keyed by content (a Package.resolved or
+                           toolchain hash), so a recently refreshed key stays
+                           exact for a pull request whose base still has that
+                           input without keeping superseded keys for weeks.
 
 Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
 """
@@ -69,7 +70,7 @@ RETENTION_DAYS = (
     ("git-mirror-cmux-", 1),
     ("cmux-next-daemon-tests-", 1),
     ("ios-fast-verdict-", 1),
-    ("", 30),
+    ("", 3),
 )
 ARCHIVE = re.compile(r"^(v1/[^/]+)/objects/(?P<name>[A-Za-z0-9._-]+)\.(?:tar\.zst|tar\.gz)$")
 POINTER = re.compile(r"^(v1/[^/]+)/latest/[A-Za-z0-9._-]+$")
