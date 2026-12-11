@@ -3895,6 +3895,14 @@ class CrateResults(unittest.TestCase):
     }
     ARGS = ["-p", "a", "-p", "b", "--lib", "--test", "ta", "--test", "tb"]
 
+    def setUp(self):
+        # ci_steps.audited runs AUDIT_PERCENT of store hits anyway, rolled on the key. A key here hashes a fresh temp
+        # repo, so about one run in ten rolled an audit for crate a or b, and the reuse tests read a crate that ran
+        # (cmux run 48827332320). Hits are never audited here, except where a test patches audited itself.
+        patcher = mock.patch.object(crate_results.ci_steps, "audited", lambda key, env: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def repo(self, changes: dict[str, str] | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
