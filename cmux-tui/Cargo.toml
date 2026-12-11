@@ -886,6 +886,11 @@ opt-level = 3
 lto = "off"
 codegen-units = 16
 
+# Named package overrides are inherited from release and outrank the gate default.
+# Keep the test-only acpmux build parallel even though plain release uses one unit.
+[profile.gate.package.acpmux]
+codegen-units = 16
+
 [profile.gate.package.cmux-tui]
 opt-level = 3
 

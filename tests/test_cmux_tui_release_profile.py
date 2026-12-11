@@ -62,6 +62,18 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
         self.assertEqual(self.profiles["release-stable"],
                          {"inherits": "release", "lto": "fat", "codegen-units": 1})
 
+    def test_gate_overrides_inherited_release_codegen_units(self):
+        release = self.profiles["release"]
+        gate = self.profiles["gate"]
+        self.assertEqual(gate["inherits"], "release")
+        self.assertEqual(gate["codegen-units"], 16)
+        for package, options in release.get("package", {}).items():
+            if "codegen-units" in options:
+                with self.subTest(package=package):
+                    effective = gate.get("package", {}).get(package, {}).get(
+                        "codegen-units", options["codegen-units"])
+                    self.assertEqual(effective, gate["codegen-units"])
+
     def test_nightly_standalone_workspaces_use_parallel_codegen(self):
         for directory in ("Native/DiffSidecar", "Native/OptChat/optchat-chief", "cmux-tui/crates/cmux-app-ffi",
                           "cmux-tui/bindings/examples/rust-agent-screen-detection", "first-party-apps/cloud/server"):
