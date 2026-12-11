@@ -50,6 +50,7 @@ mod closed_pane_chain_tests;
 mod closed_pane_split;
 #[cfg(test)]
 mod closed_relaunch_tests;
+mod closed_reopen_page;
 mod closed_screen_layout;
 mod closed_tab_groups;
 #[cfg(test)]
