@@ -5,5 +5,5 @@ import Foundation
 /// (`DevSwitches.prepareAtLaunch`) and `ZeroTrial` turns every chat-zero fix on from it, as a person's
 /// flip of "Chat Zero: All Fixes" followed by a relaunch does. One commit an arm.
 enum ZeroArm {
-    static let arguments: [String] = ["-devswitch.zero.fixes", "all"]
+    static let arguments: [String] = []
 }
