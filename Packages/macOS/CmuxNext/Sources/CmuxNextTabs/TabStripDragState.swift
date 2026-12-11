@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextDesign
 
 struct TabStripPress {
     var id: TabID
@@ -24,11 +23,9 @@ struct TabStripDrag {
     var lastMoveX: CGFloat = 0
     /// Escape ended a multi-tab drag: the selection stays where it was.
     var cancelled = false
-    /// The trackpad tick each time the tabs make way for a new slot; joining or leaving a group changes depth.
-    var haptics = DragReorderHaptics<TabDragSlot>(pattern: { $0.group == $1.group ? .alignment : .levelChange })
 }
 
-/// Where a dragged tab would drop, as the trackpad tick reads it (`TabStripDrag.haptics`).
+/// Where a dragged vertical tab would drop, as the trackpad tick reads it (`VerticalTabDrag.haptics`).
 struct TabDragSlot: Hashable {
     var index: Int
     var group: TabGroupID?

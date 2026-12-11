@@ -276,15 +276,15 @@ pub(super) fn plain_daemon(id: &str) -> bool {
 fn plain_relative(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')
-        && crate::cli::hosts::plain_path(&format!("/{path}"))
+        && crate::hosts::plain_path(&format!("/{path}"))
         && Path::new(path).components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
 /// The folder a `move` names, checked before anything is made of it.
 fn named_folder(
     folder: &serde_json::Map<String, Value>,
-) -> Result<crate::cli::session_move_plan::Folder, RpcError> {
-    use crate::cli::session_move_plan::Folder;
+) -> Result<crate::session_move_plan::Folder, RpcError> {
+    use crate::session_move_plan::Folder;
     let text = |k: &str| folder.get(k).and_then(Value::as_str).unwrap_or("");
     let bad = |m: &str| RpcError::invalid_params(format!("move: folder {m}"));
     if folder.contains_key("home") {
@@ -317,7 +317,7 @@ fn named_folder(
     if !url_ok {
         return Err(bad("`url` must be an https or ssh git remote"));
     }
-    if branch.starts_with('-') || !crate::cli::hosts::plain_path(&format!("/{branch}")) {
+    if branch.starts_with('-') || !crate::hosts::plain_path(&format!("/{branch}")) {
         return Err(bad("`branch` is not a plain branch name"));
     }
     if !subdir.is_empty() && !plain_relative(subdir) {
@@ -1070,15 +1070,11 @@ impl Hub {
             }
             let Some(why) = self.mesh_hub_failure() else {
                 // A healthy hub's last read is still a past one: a target that restarted or
-                // joined since is listed by the next. Ask for it before the verdict
-                // (`mesh_book_find_fresh`; no relay, no wait).
-                let named = |machines: &std::collections::BTreeMap<String, String>| {
-                    machines
-                        .iter()
-                        .find(|(key, host)| *key == name || host.eq_ignore_ascii_case(name))
-                        .map(|(key, host)| (key.clone(), host.clone()))
-                };
-                if let Some((key, host)) = self.mesh_book_find_fresh(RELIST_WAIT, named).await {
+                // joined since is listed by the next, and one a read dropped a moment ago (a hub
+                // stall past the row TTL, 2026-12-01 04:48Z) by a read after its heartbeat
+                // backoff. Ask before the verdict (`mesh_book_find_settled`).
+                let within = RELIST_WAIT.max(super::mesh_book::DROPPED_RELIST_WAIT);
+                if let Some((key, host)) = self.mesh_book_find_settled(name, true, within).await {
                     return Ok(json!({"daemonId": key, "host": host}));
                 }
                 return Err(RpcError::not_found(format!(

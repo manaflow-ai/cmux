@@ -33,8 +33,11 @@
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
 // Stand-in agents only. The take-over count and the result folder are test-runner knobs.
-const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in()
-    .keep(&["ACPMUX_HANDOFF_GAP_OUT", "ACPMUX_HANDOFF_GAP_PATH5_TAKE_OVERS"]);
+const HERMETIC: daemon_env::Process = daemon_env::Process::stand_in().keep(&[
+    "ACPMUX_HANDOFF_GAP_OUT",
+    "ACPMUX_HANDOFF_GAP_PATH5_TAKE_OVERS",
+    "ACPMUX_HANDOFF_GAP_PATH5_RERUN",
+]);
 
 use acpmux::hub_carrier::{CarrierAnswer, HubCarrier, Tickets, Timings};
 use futures::{SinkExt, StreamExt};
@@ -443,6 +446,16 @@ struct Seen {
     /// Dials the carrier refused or that reached no WebSocket.
     refused: u64,
     redials: u64,
+    /// Why each failed or refused one did, by kind (`dial`, `ws`, then the step and its cut:
+    /// `status:close:1012`, `status:error:daemon.restarting`, `attach:timeout`, ...).
+    why: std::collections::BTreeMap<String, u64>,
+    /// Records an attach page held that the client had already got (the rest of the duplicates
+    /// came live, on a connection after one that had them).
+    dup_from_page: u64,
+    /// Status reads the cut met that went again on the next connection, as the acpmux peer
+    /// client sends a read in flight at a restart again (`peer_dual::rerun_on_restart`), by
+    /// the cut they met. Failed only when that one fails too.
+    reruns: std::collections::BTreeMap<String, u64>,
     /// The `seq` of each record of the watched chat delivered (a page's or live), in order.
     seqs: Vec<u64>,
 }
@@ -450,6 +463,14 @@ struct Seen {
 struct Conn {
     ws: Ws,
     next: i64,
+    /// How the last request that got no result ended ([`ask`]).
+    cut: String,
+}
+
+impl Seen {
+    fn note(&mut self, why: String) {
+        *self.why.entry(why).or_default() += 1;
+    }
 }
 
 /// One request on `conn`, noting the watched chat's events read meanwhile; its result, `None` when
@@ -464,22 +485,40 @@ async fn ask(
     conn.next += 1;
     let id = conn.next;
     let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    tokio::time::timeout(READ_BOUND, conn.ws.send(Message::text(msg.to_string())))
-        .await
-        .ok()?
-        .ok()?;
+    match tokio::time::timeout(READ_BOUND, conn.ws.send(Message::text(msg.to_string()))).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => {
+            conn.cut = "send".into();
+            return None;
+        }
+        Err(_) => {
+            conn.cut = "send_timeout".into();
+            return None;
+        }
+    }
     let read = async {
         loop {
-            let text = match conn.ws.next().await? {
-                Ok(Message::Text(t)) => t.to_string(),
-                Ok(Message::Binary(b)) => String::from_utf8_lossy(&b).into_owned(),
-                Ok(Message::Close(_)) | Err(_) => return None,
-                Ok(_) => continue,
+            let text = match conn.ws.next().await {
+                Some(Ok(Message::Text(t))) => t.to_string(),
+                Some(Ok(Message::Binary(b))) => String::from_utf8_lossy(&b).into_owned(),
+                Some(Ok(Message::Close(frame))) => {
+                    let code = frame.map_or(0, |f| u16::from(f.code));
+                    return Err(format!("close:{code}"));
+                }
+                Some(Err(_)) => return Err("err".into()),
+                None => return Err("eof".into()),
+                Some(Ok(_)) => continue,
             };
             for line in text.lines().filter(|l| !l.trim().is_empty()) {
                 let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
                 if v.get("id") == Some(&json!(id)) {
-                    return v.get("result").cloned();
+                    return match v.get("result") {
+                        Some(result) => Ok(result.clone()),
+                        None => Err(format!(
+                            "error:{}",
+                            v["error"]["data"]["errorKind"].as_str().unwrap_or("other")
+                        )),
+                    };
                 }
                 if v["method"] == "_acpmux/event"
                     && v["params"]["sessionId"] == session
@@ -490,7 +529,13 @@ async fn ask(
             }
         }
     };
-    tokio::time::timeout(READ_BOUND, read).await.ok()?
+    let cut = match tokio::time::timeout(READ_BOUND, read).await {
+        Ok(Ok(result)) => return Some(result),
+        Ok(Err(cut)) => cut,
+        Err(_) => "timeout".into(),
+    };
+    conn.cut = cut;
+    None
 }
 
 /// Dials the daemon's slot through the relay, opens the WebSocket, says `initialize` and attaches
@@ -505,6 +550,7 @@ async fn dial_attached(
         Ok(Ok(stream)) => stream,
         _ => {
             seen.refused += 1;
+            seen.note("dial".into());
             return None;
         }
     };
@@ -517,20 +563,33 @@ async fn dial_attached(
             Ok(Ok((ws, _))) => ws,
             _ => {
                 seen.refused += 1;
+                seen.note("ws".into());
                 return None;
             }
         };
-    let mut conn = Conn { ws, next: 0 };
-    ask(&mut conn, "initialize", json!({"protocolVersion": 1}), session, &mut seen.seqs).await?;
+    let mut conn = Conn { ws, next: 0, cut: String::new() };
+    if ask(&mut conn, "initialize", json!({"protocolVersion": 1}), session, &mut seen.seqs)
+        .await
+        .is_none()
+    {
+        seen.note(format!("initialize:{}", conn.cut));
+        return None;
+    }
     let mut params =
         json!({"sessionId": session, "waitLogs": false, "eventStream": true, "visible": true});
     match seen.seqs.iter().max() {
         Some(last) => params["afterSeq"] = json!(last),
         None => params["limit"] = json!(20),
     }
-    let page = ask(&mut conn, "_acpmux/attach", params, session, &mut seen.seqs).await?;
+    let Some(page) = ask(&mut conn, "_acpmux/attach", params, session, &mut seen.seqs).await else {
+        seen.note(format!("attach:{}", conn.cut));
+        return None;
+    };
     for e in page["events"].as_array().into_iter().flatten() {
         if let Some(seq) = e["seq"].as_u64() {
+            if seen.seqs.contains(&seq) {
+                seen.dup_from_page += 1;
+            }
             seen.seqs.push(seq);
         }
     }
@@ -547,6 +606,10 @@ async fn carrier_probe(
     let mut seen = Seen::default();
     let mut conn: Option<Conn> = None;
     let mut first = true;
+    // `ACPMUX_HANDOFF_GAP_PATH5_RERUN=0`: the client of before (each cut read fails).
+    let rerun = std::env::var("ACPMUX_HANDOFF_GAP_PATH5_RERUN").map_or(true, |v| v != "0");
+    // The status read the cut met is owed on the next connection.
+    let mut owed = false;
     while !stop.load(Ordering::Relaxed) {
         if conn.is_none() {
             conn = dial_attached(&carrier, &daemon_key, &session, &mut seen).await;
@@ -563,13 +626,24 @@ async fn carrier_probe(
         let c = conn.as_mut().expect("dialed");
         match ask(c, "_acpmux/status", json!({}), &session, &mut seen.seqs).await {
             Some(result) => {
+                owed = false;
                 if let Some(pid) = result["pid"].as_u64() {
                     seen.answers.push((Instant::now(), pid));
                     heard.store(pid, Ordering::Relaxed);
                 }
             }
+            // A read the circuit's cut met (no answer of the daemon's own): once again on the
+            // next connection, without the wait between reads.
+            None if rerun && !owed && !c.cut.starts_with("error:") => {
+                *seen.reruns.entry(format!("status:{}", c.cut)).or_default() += 1;
+                owed = true;
+                conn = None;
+                continue;
+            }
             None => {
+                owed = false;
                 seen.failed += 1;
+                seen.note(format!("status:{}", c.cut));
                 conn = None;
             }
         }
@@ -712,12 +786,18 @@ async fn handoff_gap_path5_through_the_hub_carrier_across_take_overs_under_load(
         seen.refused,
         gaps.len()
     );
+    println!(
+        "handoff-gap-path5: why={:?} reruns={:?} dup_from_page={}",
+        seen.why, seen.reruns, seen.dup_from_page
+    );
     let result = json!({
         "schema": "acpmux.handoff-gap-path5.v1", "path": "hub-carrier-take-over",
         "n": gaps.len(), "take_overs": take_overs, "p50_ms": p50, "p95_ms": p95, "max_ms": max,
         "failed_requests": seen.failed, "refused_connects": seen.refused, "redials": seen.redials,
         "lost_events": lost, "duplicate_events": duplicated, "unknown_turns": unknown_turns,
         "unreached": unreached, "events_seen": seen.seqs.len(), "gaps_ms": gaps,
+        "failed_why": seen.why, "duplicates_from_page": seen.dup_from_page,
+        "reruns": seen.reruns.values().sum::<u64>(), "reruns_why": seen.reruns,
     });
     println!("HANDOFF_GAP_PATH5 {result}");
     if let Some(dir) = std::env::var_os("ACPMUX_HANDOFF_GAP_OUT") {

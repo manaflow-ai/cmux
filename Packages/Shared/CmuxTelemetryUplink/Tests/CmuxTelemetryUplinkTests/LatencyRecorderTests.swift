@@ -194,8 +194,15 @@ import Testing
         recorder.record(surface: .streamQuality, op: "gui", context: .init(streamKind: .gui), counters: everyCounter)
         recorder.record(surface: .terminalEcho, op: "keystroke", ms: 20)
         recorder.record(surface: .terminalEcho, op: "keystroke", counters: everyCounter)
+        let everyLinkCount = LatencyRecorder.LinkQuality(probeCount: 1, probeLateCount: 1, probeLaneCount: 1, repairOnCount: 1,
+                                                        repairRebuiltCount: 1, heldMs: 1, heldBytes: 1, peakUpBytes: 1, peakDownBytes: 1,
+                                                        dropCount: 1, dropBusyCount: 1, dropProbeCount: 1)
+        recorder.record(surface: .linkQuality, op: "link", context: .init(transport: .wireguard, path: .relay),
+                        counters: .init(link: everyLinkCount))
         recorder.flush()
         #expect(sink.records.count > 20)
+        let link = try #require(sink.records.first { $0.code("surface") == "link_quality" && $0.number("probe_count") != nil })
+        #expect(Set(link.fields.keys).isSuperset(of: everyLinkCount.fields.map(\.0)), "every link count has a key")
         for record in sink.records {
             #expect(catalog.violations(record).isEmpty, "\(catalog.violations(record))")
         }
@@ -249,6 +256,55 @@ import Testing
         let upload = try #require(sink.records.first { $0.code("surface") == "upload" })
         #expect(upload.number("bytes") == 2_000)
         #expect(upload.number("count") == 1)
+    }
+
+    @Test func aLinksCountsAddUpKeepTheLargestPeakAndStayWithinTheCatalogsMaximum() throws {
+        let catalog = try Catalog.load("latency_window")
+        let context = LatencyRecorder.Context(transport: .wireguard, path: .turn)
+        recorder.record(surface: .linkQuality, op: "link", context: context,
+                        counters: .init(link: .init(probeCount: 4, probeLateCount: 1, heldMs: 900, heldBytes: 4_096, peakUpBytes: 70_000, peakDownBytes: 9)))
+        recorder.record(surface: .linkQuality, op: "link", context: context,
+                        counters: .init(link: .init(probeCount: 2, heldMs: 100, heldBytes: 1_024, peakUpBytes: 50_000, peakDownBytes: 80_000, dropCount: 1)))
+        // Another path is another record.
+        recorder.record(surface: .linkQuality, op: "link", context: .init(transport: .wireguard, path: .direct),
+                        counters: .init(link: .init(probeCount: .infinity, heldMs: 1e12, heldBytes: 1e18, dropBusyCount: 2e9)))
+        recorder.flush()
+        #expect(sink.records.count == 2)
+        let turn = try #require(sink.records.first { $0.code("path") == "turn" })
+        #expect(turn.number("probe_count") == 6)
+        #expect(turn.number("probe_late_count") == 1)
+        #expect(turn.number("held_ms") == 1_000)
+        #expect(turn.number("held_bytes") == 5_120)
+        #expect(turn.number("peak_up_bytes") == 70_000)
+        #expect(turn.number("peak_down_bytes") == 80_000)
+        #expect(turn.number("drop_count") == 1)
+        // Zero says nothing, so it is not sent; counts alone are not samples.
+        #expect(turn.number("probe_lane_count") == nil)
+        #expect(turn.number("repair_on_count") == nil)
+        #expect(turn.number("count") == nil)
+        #expect(turn.histogram("latency_ms") == nil)
+        let direct = try #require(sink.records.first { $0.code("path") == "direct" })
+        #expect(direct.number("probe_count") == 1_000_000)
+        #expect(direct.number("held_ms") == 86_400_000)
+        #expect(direct.number("held_bytes") == 1_000_000_000_000)
+        #expect(direct.number("drop_busy_count") == 1_000_000)
+        for record in sink.records { #expect(catalog.violations(record).isEmpty, "\(catalog.violations(record))") }
+        // The clamps are the catalog's own numbers.
+        struct Maxima: Decodable { struct Field: Decodable { var max: Double? }; var fields: [String: Field] }
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { url.deleteLastPathComponent() }
+        let maxima = try JSONDecoder().decode(Maxima.self, from: Data(contentsOf: url.appending(path: "cmux-next-ios/contract/telemetry/latency_window.json"))).fields
+        #expect(maxima["probe_count"]?.max == LatencyRecorder.LinkQuality.maxCount)
+        #expect(maxima["held_ms"]?.max == LatencyRecorder.LinkQuality.maxMs)
+        #expect(maxima["held_bytes"]?.max == LatencyRecorder.LinkQuality.maxBytes)
+        for (key, _) in LatencyRecorder.LinkQuality().fields { #expect(maxima[key]?.max != nil, "\(key) has a max in the catalog") }
+    }
+
+    @Test func aLinksCountsAreNotRecordedWhileInTheBackground() {
+        clock.enterBackground()
+        recorder.record(surface: .linkQuality, op: "link", counters: .init(link: .init(probeCount: 3, dropCount: 1)))
+        recorder.flush()
+        #expect(sink.records.isEmpty)
     }
 
     @Test func decodedFpsIsCappedAtTheCatalogsMaximum() throws {

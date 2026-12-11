@@ -63,6 +63,13 @@ env:
   IROH_RELAY_SHA256: 3d6c37a66f8b21da620f9d83ce4682639aa2de9910bbf1e8e7981cf8478964ea
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-e2e
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # Full-ci base merge carry (scripts/ci/head_tier.py, full_carry): a full-ci or ready-to-land label on a head that
   # is only a base merge onto a head whose full run passed carries that run, so route answers false and no e2e job
   # starts. Its tier is "none" only then; any lookup error, an overlap with the change's own files, a merge with its
@@ -74,7 +81,7 @@ jobs:
     # tier on ready-to-land); otherwise those jobs skip anyway and this job's runner decides nothing. The PR
     # tailnet gate (vars.IOS_E2E_PR_TAILNET) is route's too.
     if: ${{ (github.event_name == 'pull_request' && github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && vars.IOS_E2E_PR_TAILNET == 'true' && (contains(github.event.pull_request.labels.*.name, 'full-ci') || vars.CI_LAND_FULL_PER_PR == '1') && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/full-carry'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     env:
       GH_HTTP_DEADLINE_S: "120"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -85,12 +92,19 @@ jobs:
       statuses: read
     outputs:
       tier: ${{ steps.carry.outputs.tier }}
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Full-ci base merge carry
         id: carry
         continue-on-error: true
@@ -112,7 +126,7 @@ jobs:
     # With the variable on, both run exactly as before; a dispatch always runs.
     needs: full-carry
     if: ${{ (!cancelled() && ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (github.event_name != 'pull_request' || vars.IOS_E2E_PR_TAILNET == 'true'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/route'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       run_e2e: ${{ needs.full-carry.outputs.tier == 'none' && 'false' || steps.decide.outputs.run_e2e }}
@@ -209,7 +223,8 @@ jobs:
     # while trying to connect to the docker API"; `sudo: a password is required`). It takes GitHub-hosted
     # Ubuntu, the one-job label for root / fresh-host jobs (#69303, scripts/ci/check_runs_on_pools.py ONE_JOB_MARK).
     runs-on: ubuntu-24.04 # ephemeral-required: joins the tailnet as a fresh host, runs Docker and sudo, holds the ios-e2e environment
-    timeout-minutes: 150
+    # Outlives the macOS job's 330 (GitHub-hosted jobs stop at 360).
+    timeout-minutes: 350
     environment: ios-e2e
     permissions:
       contents: read
@@ -259,6 +274,12 @@ jobs:
           key: ios-e2e-bun-${{ hashFiles('workers/iroh-v2/bun.lock', 'workers/presence/bun.lock') }}
           restore-keys: ios-e2e-bun-
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -383,9 +404,9 @@ jobs:
         if: needs.route.outputs.run_clients == 'true'
         # Above the macOS job's own ceiling, so the backend is never the first
         # thing to disappear under a live client.
-        timeout-minutes: 140
+        timeout-minutes: 340
         env:
-          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "8100"
+          CMUX_E2E_WAIT_TIMEOUT_SECONDS: "20100"
         run: ./scripts/e2e/backend-up.sh hold
 
       - name: Upload backend logs
@@ -412,16 +433,22 @@ jobs:
     # releases it, so waiting for its completion would deadlock.
     needs: route
     if: ${{ github.event_name != 'pull_request' && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && ( (!cancelled() && !failure() && needs.route.result == 'success') && needs.route.outputs.run_clients == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) ) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Blacksmith only: the tailnet join needs an ephemeral host. MACOS_RUNNER_IOS and
-    # MACOS_RUNNER_PR now name self-hosted Macs that already run Tailscale, where
-    # require-fresh-tailnet-host.sh fails by design. Same selector as
-    # main's (#52293): a Blacksmith RUNNER_POOLS member, else the 6vcpu label.
+    # A one-job hosted Mac: the tailnet join needs a fresh host. MACOS_RUNNER_IOS and
+    # MACOS_RUNNER_PR name owned Macs that already run Tailscale, where
+    # require-fresh-tailnet-host.sh fails by design, and the Blacksmith Macs are retired (#68244).
+    # 240 minutes: on the 3-core hosted image with no build cache the helper Rust builds take
+    # 43 minutes and the Mac app build was still running after 55 more when the old 120-minute
+    # ceiling cancelled run 48024282187 (also 47901138144); the simulator build and the test follow.
     runs-on: macos-26 # ephemeral-required: joins the tailnet as a fresh host; an owned Mac already runs Tailscale (require-fresh-tailnet-host.sh)
-    timeout-minutes: 120
+    # The cold Mac build alone took 7102 s (run 48049421757) and 9732 s (run 48159895440); at 240 the
+    # second was cancelled before the iOS build started, with no verdict. 330 leaves the iOS build and
+    # the flows about two hours after a 200-minute Mac build.
+    timeout-minutes: 330
     environment: ios-e2e
     permissions:
       contents: read
       id-token: write
+      actions: read  # reload.sh's same-tree cmux-tui run check reads the artifacts runs
     env:
       CMUX_E2E_TAG: ${{ needs.route.outputs.backend_tag }}
       CMUX_IROH_V2_FORCE_RELAY: "1"
@@ -511,6 +538,12 @@ jobs:
           # (backend-env.sh hosts, the release below), never by MagicDNS.
           args: --accept-dns=false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # --accept-dns=false is not enough on macOS: the action itself sets the
       # runner's DNS to 100.100.100.100 when the tailnet has MagicDNS, and that
       # resolver then answers no public name (files.cmux.com unreadable, runs
@@ -594,6 +627,17 @@ jobs:
           esac
 
       - name: Build and launch Mac app
+        # Not DNS: runs 47142737742 and 47255663283 sat in reload.sh's same-tree cmux-tui
+        # wait (up to 2700 s) for a tree whose publisher run was cancelled. The run check
+        # read GitHub unauthenticated from a shared runner IP, got "unknown" and never
+        # failed fast. The token lets it see the ended run; the cap bounds the rest.
+        # The step bound is not 75: a cold Mac build alone took 2h46m in green run
+        # 48049421757, and run 48212798627 was killed at 75 min mid-build (no tree
+        # wait involved). 200 fits that build plus the 900 s wait inside the job's 240.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CMUX_TUI_TREE_WAIT_SECONDS: "900"
+        timeout-minutes: 200
         run: |
           set -euo pipefail
           ./scripts/reload.sh \
@@ -719,7 +763,7 @@ jobs:
     # Same tailnet gate as `route` (RFD 0023 "one router per push"): with it
     # off, a pull_request run starts no runner here either.
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!cancelled() && (github.event_name != 'pull_request' || vars.IOS_E2E_PR_TAILNET == 'true')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON(vars.CI_LINUX_SPLIT || '{}')['ios-e2e/ios-e2e-status'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Aggregate

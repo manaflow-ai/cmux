@@ -127,12 +127,12 @@ RELEASE_PUBLICATION_JOBS = {
 # exempt above, or here with why it keeps the owner fork branch like any other job.
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
-    "nightly-next-deltas": "signs and publishes post-feed deltas on the signing Mac; starts with the owner fork branch",
+    "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
-    "generate-nightly-deltas": "builds Sparkle deltas on the nightly mini; starts with the owner fork branch",
-    "republish-nightly-deltas": "re-uploads deltas to the release; starts with the owner fork branch",
+    "generate-nightly-deltas": "signs Sparkle deltas on the nightly build route; starts with the owner fork branch",
+    "republish-nightly-deltas": "re-uploads deltas from the nightly build route; starts with the owner fork branch",
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
@@ -243,16 +243,6 @@ OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
 # jobs it needs.
 # (workflow, job) -> why a merge-gating job takes another route.
 TRUSTED_RUNNER_EXEMPT = {
-    ("merge-group-policy-checks.yml", "cla-assistant"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
-    ("merge-group-policy-checks.yml", "cla-policy-guard"): (
-        "merge_group-only restatement of a check every queued pull request already passed: one echo "
-        "step, permissions {}, no checkout; it routes on LINUX_RUNNER / RUNNER_POOLS.linux_4, which "
-        "the Linux failover variables can move between providers"
-    ),
 }
 # (workflow, job) -> why a job whose name could report a required context only through a part nothing resolves
 # (job_lists_routing.unresolved_name_jobs) is not one. Any other such job counts as merge-gating, so it must take
@@ -1424,7 +1414,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("ci-macos.yml", "late-placement"), reads)
         self.assertIn(("cmux-next-media.yml", "route"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:

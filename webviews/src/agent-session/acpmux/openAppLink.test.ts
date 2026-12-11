@@ -20,11 +20,14 @@ test("openAppLink clicks an anchor in the document, so the click reaches window,
   setLinkScheme("cmux-dev-tag");
   const heard: string[] = [];
   dom.window.addEventListener("click", (event) => {
-    const link = event.composedPath().find((node) => node instanceof dom!.window.HTMLAnchorElement) as HTMLAnchorElement;
+    const link = event
+      .composedPath()
+      .find((node) => node instanceof dom!.window.HTMLAnchorElement) as HTMLAnchorElement;
     if (link) heard.push(link.href);
     event.preventDefault();
   });
   openAppLink(settingsLink("cloud"));
-  expect(heard).toEqual(["cmux-dev-tag://settings/cloud"]);
+  openAppLink(settingsLink("models"));
+  expect(heard).toEqual(["cmux-dev-tag://settings/cloud", "cmux-dev-tag://settings/models"]);
   expect(dom.window.document.querySelectorAll("a").length).toBe(0);
 });

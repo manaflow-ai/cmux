@@ -27,7 +27,17 @@ export type HarnessHealth = {
   login?: string | null;
   /// How to update it; `elevated`: it needs sudo, so the pane never offers it.
   update?: { command: string; elevated: boolean } | null;
+  /// acpmux's one detection verdict (harness_health/verdict.rs): what the picker, the Harnesses page,
+  /// Settings and onboarding all show. Absent from an acpmux that predates it.
+  verdict?: HarnessVerdict;
 };
+
+export type HarnessVerdict = "missing" | "installed-signed-out" | "needs-update" | "ready";
+
+/// Whether a harness is on this Mac: acpmux's verdict once it answered, else the catalog's word (Leo
+/// 2026-12-08: "Install" showed for Claude and Codex though both were installed).
+export const installedHere = (catalogInstalled: boolean | undefined, row: HarnessHealth | undefined): boolean =>
+  row?.verdict ? row.verdict !== "missing" : !!catalogInstalled;
 
 /// Whether a health row's sign-in needs the person to log in: signed out, or its credential expired.
 export const needsLogin = (auth: HarnessHealth["auth"]): boolean => auth === "signedOut" || auth === "expired";

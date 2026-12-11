@@ -220,6 +220,8 @@ impl SessionSlot {
     /// Attach the session and serve every parked connection (an answering
     /// thread hands its connection over within `ANSWER_READ_SLICE`).
     fn attach(&self, session: ServedSession) {
+        #[cfg(unix)]
+        super::takeover::trace::mark("attached");
         let parked = {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             match std::mem::replace(&mut *state, SlotState::Served(session.clone())) {
@@ -259,7 +261,7 @@ impl BoundSocket {
         let shutdown = Arc::new(AtomicBool::new(false));
         // A later owner may take this listener over (`takeover.rs`).
         #[cfg(unix)]
-        let handover = super::takeover::register(&path, &listener);
+        let handover = super::takeover::register(&path, &listener, slot.clone());
         if let Err(error) = spawn_accept_loop(
             listener,
             slot.clone(),
@@ -272,7 +274,9 @@ impl BoundSocket {
         }
         #[cfg(unix)]
         let previous_owner = match taken_over {
-            Some(side) => Some(super::takeover::spawn_side_loop(side, slot.clone())?),
+            Some(previous) => {
+                Some(super::takeover::spawn_side_loop(previous.side, previous.pid, slot.clone())?)
+            }
             None => None,
         };
         #[cfg(not(unix))]
@@ -313,9 +317,6 @@ impl RestoringServer {
         // Publish the actual endpoint before any parked request is served.
         // A Cloud daemon may have been started with a custom --socket.
         let _ = mux.bound_socket_path.set(self.path.clone());
-        // Runs a former daemon left going get their machine cleanup again (cloud_runs.rs).
-        #[cfg(unix)]
-        super::cloud_runs::resume(&mux);
         self.slot.attach(ServedSession {
             mux: mux.clone(),
             render_service: Arc::new(RenderService::new()),
@@ -373,7 +374,10 @@ fn restoring_answer(session: &str, line: &[u8]) -> Option<Value> {
 
 /// `stream` for the protocol handler: the bytes read from it so far are
 /// replayed before the socket, and its reads block again.
-fn hand_over(stream: Box<dyn transport::Stream>, read: Vec<u8>) -> Box<dyn transport::Stream> {
+pub(super) fn hand_over(
+    stream: Box<dyn transport::Stream>,
+    read: Vec<u8>,
+) -> Box<dyn transport::Stream> {
     let _ = stream.set_read_timeout(None);
     if read.is_empty() {
         return stream;
@@ -452,6 +456,17 @@ mod tests {
 
     use super::{MAX_ANSWERED_LINE, MAX_PARKED_CONNECTIONS, SessionSlot, SlotState};
     use crate::server::listen::REFUSED_BUSY_LINE;
+
+    #[test]
+    fn handoff_gap_path4_side_eof_does_not_release_a_live_owner() {
+        let slot = Arc::new(SessionSlot::restoring("side-eof".into()));
+        let (incoming, outgoing) = UnixStream::pair().unwrap();
+        let previous =
+            crate::server::takeover::spawn_side_loop(incoming, std::process::id(), slot).unwrap();
+        drop(outgoing);
+
+        assert!(!previous.wait_released(Duration::from_millis(250)));
+    }
 
     /// A connection closed because the park is full gets the busy line, so a
     /// client that already wrote its request knows the daemon refused it and

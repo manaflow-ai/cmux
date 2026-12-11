@@ -337,6 +337,104 @@
         "ja": {"stringUnit": {"state": "translated", "value": "中央値 %@"}}
       }
     },
+    "mobile.link.row.inputRoundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Input round trip"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Eingabe-Umlaufzeit"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour de la saisie"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب للإدخال"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta de la entrada"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "輸入往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "输入往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "입력 왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "入力の往復時間"}}
+      }
+    },
+    "mobile.link.row.busyRoundTrip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Round trip under load"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Umlaufzeit unter Last"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Aller-retour en charge"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "زمن الذهاب والإياب تحت الحمل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Ida y vuelta con carga"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "負載時往返時間"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "负载时往返时间"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "부하 시 왕복 시간"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "負荷時の往復時間"}}
+      }
+    },
+    "mobile.link.row.afterChange": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "After a network change"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Nach Netzwerkwechsel"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Après un changement de réseau"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "بعد تغيّر الشبكة"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Tras un cambio de red"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "網路變更後"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "网络变更后"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "네트워크 변경 후"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "ネットワーク変更後"}}
+      }
+    },
+    "mobile.link.row.checks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Link checks"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verbindungsprüfungen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Vérifications du lien"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "فحوصات الرابط"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Comprobaciones del enlace"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "連線檢查"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "连接检查"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "연결 확인"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "接続チェック"}}
+      }
+    },
+    "mobile.link.row.heldUpload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Upload when backed up"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Upload bei Rückstau"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Envoi en file d’attente"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "الرفع عند التراكم"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Subida con cola"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "積壓時上傳速率"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "积压时上传速率"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "대기열 시 업로드"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "滞留時のアップロード"}}
+      }
+    },
+    "mobile.link.row.peak": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Peak rate"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Spitzenrate"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Débit maximal"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "أقصى معدل"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Velocidad máxima"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "峰值速率"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "峰值速率"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "최고 속도"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "最大速度"}}
+      }
+    },
+    "mobile.link.row.repair": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Loss repair"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Verlustreparatur"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Réparation des pertes"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إصلاح الفقد"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Reparación de pérdidas"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "遺失修復"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "丢包修复"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "손실 복구"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "損失の修復"}}
+      }
+    },
     "mobile.settings.connection": {
       "extractionState": "manual",
       "localizations": {
@@ -391,6 +489,62 @@
         "zh-Hans": {"stringUnit": {"state": "translated", "value": "在这台 iPhone 上连接 Tailscale 才能连到你的 Mac。在此之前它们会显示为离线，除非已打开“回退到内置连接”。"}},
         "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPhone で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}
+      }
+    },
+    "mobile.signOut.row": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out of cmux?"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von cmux abmelden?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter de cmux ?"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هل تريد تسجيل الخروج من cmux؟"}},
+        "es": {"stringUnit": {"state": "translated", "value": "¿Cerrar sesión en cmux?"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要登出 cmux 嗎？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要退出 cmux 登录吗？"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 로그아웃할까요?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux からサインアウトしますか？"}}
+      }
+    },
+    "mobile.signOut.confirm.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
       }
     }
   },

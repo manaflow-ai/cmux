@@ -1,0 +1,105 @@
+name: nightly-sim
+
+# Leo, 2026-12-10: "can't you guys do simulations of nightlies based off the workflow code so it breaks less and you
+# can iterate without needing a true nightly run to deal with things?"
+# Walks nightly.yml's job graph for each scenario in scripts/nightly-sim/scenarios (the real decide step and leave-slot
+# scripts, gh/curl/signer stubbed) and lints its needs, outputs, step ids and the scripts its steps start. Linux, no
+# token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree, so it reads no
+# cmux-infra overlay.
+on:
+  pull_request:
+    branches: [feat-cmux-next]
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/nightly.yml"
+      - ".github/workflows/nightly-*.yml"
+      - ".github/workflows/nightly-sim.yml"
+      - ".github/actions/**"
+      - "scripts/ci/**"
+      - "scripts/nightly-sim/**"
+      - "tests/test_nightly_sim_scenarios.py"
+      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
+      - ".github/workflows/ci-infra-overlay.yml"
+      # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
+      - "!scripts/nightly-sim/**/*.md"
+      - "scripts/cmux-next/lib/origin-net.sh"
+  workflow_dispatch:
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-sim-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  simulate:
+    name: nightly-sim (simulate nightly.yml scenarios and lint it)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        timeout-minutes: 5
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Node (the decide harness)
+        timeout-minutes: 3
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version
+
+      - name: Node and jq for the decide harness and the gh stub
+        run: |
+          command -v node >/dev/null && command -v jq >/dev/null || { echo "::error::nightly-sim needs node and jq on the runner"; exit 1; }
+          node --version
+
+      - name: Expression rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_expr.py
+
+      - name: Lint rules (script-before-checkout)
+        run: python3 scripts/nightly-sim/test_lint.py
+
+      - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/lint.py
+
+      - name: Simulate every scenario
+        timeout-minutes: 5
+        run: python3 scripts/nightly-sim/sim.py -v
+
+      # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
+      # (one-job.sh `paths` reads decide's variants) keep every scenario.
+      - name: Driven step scripts keep every scenario
+        timeout-minutes: 5
+        run: python3 tests/test_nightly_sim_scenarios.py
+
+      # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
+      # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.
+      - name: The CI-scripts ref NIGHTLY reads exists (ci-infra/stable, vars.CI_INFRA_PIN)
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          set -euo pipefail
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
+          ref=$(sed -n 's/^ *ref=\(refs\/heads\/[^ ]*\) how=.*/\1/p' .github/workflows/nightly.yml | head -1)
+          [ -n "$ref" ] || { echo "::error::nightly.yml's &ci-infra-scripts step names no refs/heads/ ref"; exit 1; }
+          url=https://github.com/manaflow-ai/cmux.git
+          out=$(timeout 60 git -c http.extraheader= ls-remote "$url" "$ref") \
+            || { echo "::error::git ls-remote $url failed (credential: none, anonymous)"; exit 1; }
+          [ -n "$out" ] || { echo "::error::$ref, which nightly.yml's CI-scripts step reads, is not on manaflow-ai/cmux"; exit 1; }
+          echo "$ref: ${out%%[[:space:]]*}"
+          if [ -n "${CI_INFRA_PIN:-}" ]; then
+            [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
+            d=$(mktemp -d) && git init -q "$d"
+            timeout 90 git -C "$d" -c http.extraheader= fetch -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
+              || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
+            echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
+          fi

@@ -11,6 +11,10 @@ follow-up job that never holds the feed.
       Writes each file to <prefix><name>, write-once, all at once (one thread
       per file), then reads each back from R2 and checks its size and SHA-256
       against the local file's, and checks the public base serves it at that size.
+  download-batch --dmg F --signature F --feed F [--feed ...] [--delta F ...]
+      After the DMG write and signature verification, overlaps optional delta
+      uploads with DMG verification. Rewrites the feeds only once both required
+      assets verify and only keeps this build's verified deltas.
   signature --feed F [--feed ...] --name N --out PATH
       Writes PATH: the EdDSA signature and length the enclosure named N carries
       in the feeds (every feed that names N must agree), as JSON. Uploaded beside the DMG as <N>.signature.json, it outlives
@@ -55,6 +59,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Callable
 import time
 import urllib.error
 import urllib.request
@@ -149,7 +154,7 @@ def verification_retry_delay() -> float:
     return float(os.environ.get("CMUX_R2_VERIFICATION_RETRY_DELAY", "5"))
 
 
-def upload_one(path: Path) -> str:
+def write_upload(path: Path) -> tuple[str, float, float]:
     key = env("NIGHTLY_NEXT_R2_PREFIX") + path.name
     guard_key(key)
     started = time.monotonic()
@@ -159,35 +164,49 @@ def upload_one(path: Path) -> str:
     elif path.suffix == ".txt":
         content_type = "text/plain; charset=utf-8"
     subprocess.run(uploader_args(path, key, IMMUTABLE_CACHE, content_type) + ["--write-once"], check=True)
+    return key, started, time.monotonic()
+
+
+def verify_upload(path: Path, key: str, started: float, written_at: float) -> str:
     size, sha256 = path.stat().st_size, file_sha256(path)
+    hashed_at = time.monotonic()
     url = public_base() + path.name
     attempts = verification_attempts()
     delay = verification_retry_delay()
+    storage_verified_at = None
     for attempt in range(1, attempts + 1):
-        try:
-            # The stored bytes, not only a length: an object of the right length with other bytes (stale or
-            # corrupt) must not pass the readback. A read-back transport failure is safe to retry because
-            # the write was write-once and the uploader itself handles an already-present object.
-            stored = stored_digest(key)
-        except subprocess.CalledProcessError:
-            if attempt == attempts:
-                raise
-            print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
-                  file=sys.stderr, flush=True)
-            _sleep(delay * attempt)
-            continue
-        if stored != (size, sha256):
-            raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
-                               f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+        if storage_verified_at is None:
+            try:
+                stored = stored_digest(key)
+            except subprocess.CalledProcessError:
+                if attempt == attempts:
+                    raise
+                print(f"{key}: R2 read-back attempt {attempt} of {attempts} failed; retrying in {delay * attempt:g}s",
+                      file=sys.stderr, flush=True)
+                _sleep(delay * attempt)
+                continue
+            if stored != (size, sha256):
+                raise RuntimeError(f"s3://{env('NIGHTLY_NEXT_R2_BUCKET')}/{key} holds {stored[0]} bytes with SHA-256 "
+                                   f"{stored[1]}, expected {size} bytes with SHA-256 {sha256}")
+            # The object is write-once. Keep its verified digest across public length retries.
+            storage_verified_at = time.monotonic()
         served = public_length(url)
         if served == size:
-            return f"{path.name}: {size} bytes, SHA-256 {sha256}, in {time.monotonic() - started:.1f} s, live at {url}"
+            finished = time.monotonic()
+            return (f"{path.name}: {size} bytes, SHA-256 {sha256}, in {finished - started:.1f} s "
+                    f"(write {written_at - started:.1f} s, local hash {hashed_at - written_at:.1f} s, "
+                    f"R2 read-back {storage_verified_at - hashed_at:.1f} s, "
+                    f"public verification {finished - storage_verified_at:.1f} s), live at {url}")
         if attempt == attempts:
             raise RuntimeError(f"{url} serves {served} bytes, expected {size}")
         print(f"{url}: public verification attempt {attempt} of {attempts} served {served} bytes; "
               f"retrying in {delay * attempt:g}s", file=sys.stderr, flush=True)
         _sleep(delay * attempt)
     raise AssertionError("verification loop exhausted")
+
+
+def upload_one(path: Path) -> str:
+    return verify_upload(path, *write_upload(path))
 
 
 def upload(files: list[Path]) -> int:
@@ -207,6 +226,61 @@ def upload(files: list[Path]) -> int:
         print("\n".join(failed), file=sys.stderr)
         return 1
     print(f"{len(files)} files on R2 in {time.monotonic() - started:.1f} s")
+    return 0
+
+
+def report_upload(future: concurrent.futures.Future[str], path: Path, *, optional: bool = False) -> bool:
+    try:
+        print(future.result(), flush=True)
+    except Exception as error:
+        prefix = "::warning::" if optional else ""
+        print(f"{prefix}{path.name}: {error}", file=sys.stderr)
+        return False
+    return True
+
+
+def upload_download_batch(dmg: Path, signature_file: Path, deltas: list[Path], feeds: list[Path]) -> int:
+    from nightly_next_delta_check import prune
+
+    missing = [str(path) for path in (dmg, signature_file) if not path.is_file()]
+    if missing:
+        raise SystemExit(f"missing: {', '.join(missing)}")
+    workers = max(2, len(deltas))
+    # The old batches used two workers for required assets and one per delta.
+    # Give the DMG its full share of upload bandwidth until its write completes.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        signature = pool.submit(upload_one, signature_file)
+        dmg_write = pool.submit(write_upload, dmg)
+        try:
+            written = dmg_write.result()
+        except Exception as error:
+            print(f"{dmg.name}: {error}", file=sys.stderr)
+            report_upload(signature, signature_file)
+            return 1
+        dmg_proof = pool.submit(verify_upload, dmg, *written)
+        if not report_upload(signature, signature_file):
+            report_upload(dmg_proof, dmg)
+            return 1
+        pending = {pool.submit(upload_one, path): path for path in deltas}
+        if not report_upload(dmg_proof, dmg):
+            for future in pending:
+                future.cancel()
+            return 1
+        verified_deltas = {pending[future].name for future in concurrent.futures.as_completed(pending)
+                           if report_upload(future, pending[future], optional=True)}
+
+    # HEAD alone cannot prove a same-size immutable object matches the local delta.
+    # Keep carried deltas under their existing public-URL policy.
+    delta_prefix = dmg.stem + "-"
+    def verified_or_carried(name: str) -> bool:
+        return not name.startswith(delta_prefix) or name in verified_deltas
+
+    for feed in feeds:
+        if rewrite(feed, {dmg.name}, False):
+            return 1
+        rewrite(feed, set(), True, keep=verified_or_carried)
+        kept, dropped = prune(feed, public_base(), keep=verified_or_carried)
+        print(f"{feed.name}: kept {len(kept)} deltas, dropped {len(dropped)}")
     return 0
 
 
@@ -375,7 +449,8 @@ def signature(
     return 0
 
 
-def rewrite(feed: Path, names: set[str], if_public: bool) -> int:
+def rewrite(feed: Path, names: set[str], if_public: bool, *,
+            keep: Callable[[str], bool] | None = None) -> int:
     text = feed.read_text(encoding="utf-8")
     base = public_base()
     lengths = {}
@@ -395,7 +470,7 @@ def rewrite(feed: Path, names: set[str], if_public: bool) -> int:
         name = url[len(GITHUB_PREFIX):]
         if "/" in name or not name.startswith("cmux-nightly-next-macos-"):
             return match.group(0)
-        if names and name not in names:
+        if (names and name not in names) or (keep is not None and not keep(name)):
             return match.group(0)
         if if_public:
             served = public_length(base + name, attempts=1)
@@ -930,6 +1005,11 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     up = sub.add_parser("upload")
     up.add_argument("--file", action="append", type=Path, required=True)
+    batch = sub.add_parser("download-batch")
+    batch.add_argument("--dmg", type=Path, required=True)
+    batch.add_argument("--signature", type=Path, required=True)
+    batch.add_argument("--delta", action="append", type=Path, default=[])
+    batch.add_argument("--feed", action="append", type=Path, required=True)
     sg = sub.add_parser("signature")
     sg.add_argument("--feed", action="append", type=Path, required=True)
     sg.add_argument("--name", required=True)
@@ -952,6 +1032,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.command == "upload":
         return upload(args.file)
+    if args.command == "download-batch":
+        return upload_download_batch(args.dmg, args.signature, args.delta, args.feed)
     if args.command == "signature":
         return signature(
             args.feed,
