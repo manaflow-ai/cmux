@@ -4,6 +4,10 @@ import CmuxNextSettings
 import Foundation
 import Testing
 
+private enum ThreadProbe {
+    nonisolated static func isMain() -> Bool { Thread.isMainThread }
+}
+
 /// Settings > Accounts > Billing names the plan with the app's one product-name mapping (the app passes
 /// `BillingStrings.planName`), not the CLI's short name, and passes every number through untouched.
 @MainActor struct SettingsBillingUsageTests {
@@ -46,5 +50,27 @@ import Testing
     @Test func noPlanKeepsTheCLIsAnswer() {
         let none = JSONValue.object(["plan_id": .string("free"), "plan_name": .string("free"), "has_plan": .bool(false)])
         #expect(SettingsBillingUsage.named(none) { _ in "cmux NEXT Pro" } == none)
+    }
+
+    /// Signed out of Cloud, `cmux --json billing usage` fails. Through the app's own runner (the default, a
+    /// `@concurrent` process runner) the failure path must still be on the main actor when it reads the reply:
+    /// it trapped in `dispatch_assert_queue` there (rc/v2.0.0, 2026-12-10, same class as #54632).
+    @Test func aSignedOutReadThroughTheAppsRunnerFailsOnTheMainActor() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-billing-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cli = folder.appendingPathComponent("cmux")
+        let refusal = #"{"error":{"code":"cloud.signed_out","message":"sign in to cmux Cloud"}}"#
+        try Data("#!/bin/sh\necho '\(refusal)' >&2\nexit 1\n".utf8).write(to: cli)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli.path)
+        // The app's wiring: no runCLI, so the default runner runs.
+        let billing = SettingsBillingUsage(cli: { cli })
+        do {
+            _ = try await billing.call(SettingsBillingUsage.summaryOp, params: .null, context: PageCallContext(page: "cmux.settings"))
+            Issue.record("a failed read answered")
+        } catch let error as PageError {
+            #expect(error.code == "cloud.signed_out")
+        }
+        #expect(ThreadProbe.isMain())
     }
 }

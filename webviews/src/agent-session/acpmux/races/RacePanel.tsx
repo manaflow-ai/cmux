@@ -15,7 +15,7 @@ export function RacePanel({
 }: {
   parent: string;
   catalog: AcpmuxSnapshot["catalog"];
-  client: RaceClient;
+  client?: RaceClient;
   initialRace?: RaceRecord;
   onClose(): void;
   onOpenSession?: (sessionId: string) => void;
@@ -27,27 +27,44 @@ export function RacePanel({
   const [prompt, setPrompt] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
+  const [listError, setListError] = useState<string>();
   const [races, setRaces] = useState<RaceRecord[]>([]);
   const [opened, setOpened] = useState<RaceRecord | undefined>(initialRace);
   useEffect(() => {
     if (initialRace) setOpened(initialRace);
   }, [initialRace]);
   useEffect(() => {
+    if (!client) return;
     let active = true;
-    const merge = (incoming: RaceRecord[], fromFetch = false) => {
+    const liveRevisions = new Map<string, number>();
+    const merge = (incoming: RaceRecord[], fromFetch = false, fetchRevisions?: Map<string, number>) => {
       if (!active) return;
       setRaces((previous) => {
         const byId = new Map(previous.map((race) => [race.id, race]));
-        for (const next of incoming)
-          if (next.parent === parent) byId.set(next.id, newerRace(byId.get(next.id), next, fromFetch));
+        for (const next of incoming) {
+          if (next.parent !== parent) continue;
+          const fetchedRevision = fetchRevisions?.get(next.id) ?? 0;
+          const liveRevision = liveRevisions.get(next.id) ?? 0;
+          byId.set(
+            next.id,
+            newerRace(byId.get(next.id), next, fromFetch, fromFetch && liveRevision !== fetchedRevision),
+          );
+        }
         return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
       });
     };
-    const unsubscribe = client.watchRaces((race) => merge([race]));
+    const unsubscribe = client.watchRaces((race) => {
+      if (race.parent === parent) liveRevisions.set(race.id, (liveRevisions.get(race.id) ?? 0) + 1);
+      merge([race]);
+    });
+    const fetchRevisions = new Map(liveRevisions);
     void client.listRaces(parent).then(
-      (next) => merge(next, true),
+      (next) => {
+        if (active) setListError(undefined);
+        merge(next, true, fetchRevisions);
+      },
       (reason: unknown) => {
-        if (active) setError(String(reason));
+        if (active) setListError(String(reason));
       },
     );
     return () => {
@@ -81,11 +98,11 @@ export function RacePanel({
         </>
       ) : (
         <>
-          {error && <p role="alert">{error}</p>}
+          {(error ?? listError) && <p role="alert">{error ?? listError}</p>}
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (!reviewerChoice || candidates.length < 2 || !prompt.trim() || starting) return;
+              if (!client || !reviewerChoice || candidates.length < 2 || !prompt.trim() || starting) return;
               setStarting(true);
               setError(undefined);
               void client
@@ -156,7 +173,10 @@ export function RacePanel({
             >
               {t("race.empty")}
             </p>
-            <button type="submit" disabled={starting || candidates.length < 2 || !reviewerChoice || !prompt.trim()}>
+            <button
+              type="submit"
+              disabled={!client || starting || candidates.length < 2 || !reviewerChoice || !prompt.trim()}
+            >
               {t(starting ? "race.starting" : "race.start")}
             </button>
           </form>

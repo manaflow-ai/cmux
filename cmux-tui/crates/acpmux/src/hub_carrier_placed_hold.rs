@@ -37,8 +37,15 @@ impl HubCarrier {
             let mut full: HashMap<String, tokio::time::Instant> = HashMap::new();
             let mut at = 0_usize;
             loop {
+                // Nothing placed measured reachable (a probe missed at start, on a loaded Mac
+                // that just restarted its daemon): measure again in a while rather than leave
+                // the platform's longer relay to carry this machine for the registration's life.
                 if ranked.is_empty() {
-                    return;
+                    tokio::time::sleep(REPLAN_WAIT).await;
+                    self.nearest.nearest(&answer.placed).await;
+                    ranked = self.nearest.ranked(&answer.placed);
+                    at = 0;
+                    continue;
                 }
                 let relay = ranked[at % ranked.len()].clone();
                 if let Some(until) = full.get(&relay).copied() {
@@ -55,6 +62,8 @@ impl HubCarrier {
                 };
                 let mut state = registration.state();
                 let mut unplaced = false;
+                let mut faulted = false;
+                self.slot_faults.clear(&relay);
                 loop {
                     let (busy, no_ticket) = match &*state.borrow_and_update() {
                         RegistrationState::RelayBusy { retry_after, .. } => {
@@ -80,11 +89,29 @@ impl HubCarrier {
                         );
                         break;
                     }
-                    if state.changed().await.is_err() {
-                        return;
+                    tokio::select! {
+                        changed = state.changed() => {
+                            if changed.is_err() {
+                                return;
+                            }
+                        }
+                        () = self.slot_faults.wait_due(&relay) => {
+                            tracing::warn!(
+                                relay = %relay,
+                                "hub carrier: {} circuits to this slot failed at the join within {:?} (relay circuit became unavailable); registering on the placed relay again",
+                                super::slot_faults::FAULTS_TO_REREGISTER,
+                                super::slot_faults::FAULT_WINDOW
+                            );
+                            faulted = true;
+                            break;
+                        }
                     }
                 }
                 drop(registration);
+                if faulted {
+                    self.slot_faults.clear(&relay);
+                    continue;
+                }
                 if unplaced {
                     match self.tickets.register().await {
                         Ok(fresh) => {

@@ -46,7 +46,7 @@ struct AgentRaceSheet: View {
                         .accessibilityIdentifier("chat.race.prompt")
                 }
                 Section(RaceText.models) {
-                    if choices.isEmpty { Text(RaceText.empty).foregroundStyle(.secondary) }
+                    if choices.isEmpty { Text(RaceText.unavailable).foregroundStyle(.secondary) }
                     ForEach(choices) { choice in
                         Toggle(choice.label, isOn: Binding(get: { selected.contains(choice.target) }, set: { on in
                             if on { selected.insert(choice.target) } else { selected.remove(choice.target) }
@@ -75,6 +75,7 @@ struct AgentRaceSheet: View {
                 errorSection
                 Section(RaceText.recent) {
                     if model.loading { Text(RaceText.pending).foregroundStyle(.secondary) }
+                    else if model.races.isEmpty { Text(RaceText.empty).foregroundStyle(.secondary) }
                     ForEach(model.races) { race in
                         NavigationLink(value: race.id) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -100,9 +101,6 @@ struct AgentRaceSheet: View {
         if let error = model.error {
             Section {
                 Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                Button(RaceText.retry) { Task { await model.refresh() } }
-                    .disabled(model.loading || model.busy)
-                    .accessibilityIdentifier("chat.race.retry")
             }
         }
     }
@@ -132,12 +130,15 @@ struct AgentRaceSheet: View {
                             dismiss()
                             Task { await open(session, candidate.target.harness, race.prompt) }
                         }
+                        .accessibilityIdentifier("chat.race.candidate.\(candidate.id)")
                     }
                 }
             }
-            if race.isActive {
+            if race.canCancel {
                 Section {
-                    Button(RaceText.cancel, systemImage: "stop.circle", role: .destructive) {
+                    Button(race.needsCleanupRetry ? RaceText.retry : RaceText.cancel,
+                           systemImage: race.needsCleanupRetry ? "arrow.clockwise" : "stop.circle",
+                           role: .destructive) {
                         Task { await model.cancel(race.id) }
                     }
                     .disabled(model.busy)
@@ -157,28 +158,30 @@ struct AgentRaceSheet: View {
 }
 
 private enum RaceText {
-    static let title = String(localized: "race.title", bundle: .module)
-    static let task = String(localized: "race.task", bundle: .module)
-    static let models = String(localized: "race.models", bundle: .module)
-    static let reviewer = String(localized: "race.reviewer", bundle: .module)
-    static let start = String(localized: "race.start", bundle: .module)
-    static let recent = String(localized: "race.recent", bundle: .module)
-    static let empty = String(localized: "race.empty", bundle: .module)
-    static let pending = String(localized: "race.pending", bundle: .module)
-    static let open = String(localized: "race.open", bundle: .module)
-    static let winner = String(localized: "mobile.race.openWinner", bundle: .module)
-    static let cancel = String(localized: "race.cancel", bundle: .module)
-    static let retry = String(localized: "mobile.race.retry", bundle: .module)
+    static let title = String(localized: "race.title", defaultValue: "Model race", bundle: .module)
+    static let task = String(localized: "race.task", defaultValue: "Task", bundle: .module)
+    static let models = String(localized: "race.models", defaultValue: "Models", bundle: .module)
+    static let reviewer = String(localized: "race.reviewer", defaultValue: "Reviewer", bundle: .module)
+    static let start = String(localized: "race.start", defaultValue: "Start race", bundle: .module)
+    static let recent = String(localized: "race.recent", defaultValue: "Recent races", bundle: .module)
+    static let empty = String(localized: "race.empty", defaultValue: "Choose at least two models and a reviewer.", bundle: .module)
+    static let pending = String(localized: "race.pending", defaultValue: "Pending", bundle: .module)
+    static let open = String(localized: "mobile.race.openCandidate", defaultValue: "Open chat", bundle: .module)
+    static let winner = String(localized: "mobile.race.openWinner", defaultValue: "Open winning chat", bundle: .module)
+    static let cancel = String(localized: "race.cancel", defaultValue: "Cancel race", bundle: .module)
+    // retry-prompt-ok: Retrying cleanup can stop retained child sessions.
+    static let retry = String(localized: "mobile.race.retry", defaultValue: "Retry", bundle: .module)
+    static let unavailable = String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)
 
     static func state(_ state: String) -> String {
         switch state {
         case "pending": pending
-        case "running": String(localized: "race.running", bundle: .module)
-        case "reviewing": String(localized: "race.reviewing", bundle: .module)
-        case "completed": String(localized: "race.completed", bundle: .module)
-        case "failed": String(localized: "race.failed", bundle: .module)
-        case "cancelled": String(localized: "race.cancelled", bundle: .module)
-        case "discarded": String(localized: "race.discarded", bundle: .module)
+        case "running": String(localized: "race.running", defaultValue: "Running", bundle: .module)
+        case "reviewing": String(localized: "race.reviewing", defaultValue: "Reviewing", bundle: .module)
+        case "completed": String(localized: "race.completed", defaultValue: "Completed", bundle: .module)
+        case "failed": String(localized: "race.failed", defaultValue: "Failed", bundle: .module)
+        case "cancelled": String(localized: "race.cancelled", defaultValue: "Cancelled", bundle: .module)
+        case "discarded": String(localized: "race.discarded", defaultValue: "Discarded", bundle: .module)
         default: state
         }
     }

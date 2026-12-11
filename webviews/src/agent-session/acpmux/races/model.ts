@@ -19,6 +19,7 @@ export type RaceRecord = {
   reviewerSessionId?: string;
   winnerId?: string;
   reason?: string;
+  cleanupPending?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -38,9 +39,20 @@ export type RaceClient = {
   watchRaces(listener: (race: RaceRecord) => void): () => void;
 };
 
-export function newerRace(previous: RaceRecord | undefined, next: RaceRecord, fromFetch = false): RaceRecord {
+/**
+ * Merge a race update, keeping a live record that changed while an authoritative
+ * fetch was in flight. Equal timestamps are valid because the daemon reports
+ * millisecond time, so an equal fetch must still win when no live update arrived.
+ */
+export function newerRace(
+  previous: RaceRecord | undefined,
+  next: RaceRecord,
+  fromFetch = false,
+  liveUpdateDuringFetch = false,
+): RaceRecord {
   return previous?.id === next.id &&
-    (previous.updatedAt > next.updatedAt || (fromFetch && previous.updatedAt === next.updatedAt))
+    (previous.updatedAt > next.updatedAt ||
+      (fromFetch && liveUpdateDuringFetch && previous.updatedAt === next.updatedAt))
     ? previous
     : next;
 }

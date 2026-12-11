@@ -11,7 +11,7 @@ export function RaceCompareView({
 }: {
   parent: string;
   raceId: string;
-  client: RaceClient;
+  client?: RaceClient;
   initialRace?: RaceRecord;
   onOpenSession?: (sessionId: string) => void;
 }) {
@@ -20,27 +20,44 @@ export function RaceCompareView({
   const [error, setError] = useState<string>();
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
+    setRace((previous) => {
+      const current = previous?.id === raceId && previous.parent === parent ? previous : undefined;
+      return initialRace?.id === raceId && initialRace.parent === parent
+        ? newerRace(current, initialRace, true, true)
+        : current;
+    });
+  }, [parent, raceId, initialRace]);
+  useEffect(() => setError(undefined), [client, parent, raceId]);
+  useEffect(() => {
+    if (!client) return;
     let active = true;
-    setRace(initialRace?.id === raceId && initialRace.parent === parent ? initialRace : undefined);
-    setError(undefined);
-    const receive = (next: RaceRecord, fromFetch = false) => {
+    let liveRevision = 0;
+    const receive = (next: RaceRecord, fromFetch = false, fetchRevision = liveRevision) => {
       if (!active || next.id !== raceId || next.parent !== parent) return;
-      setRace((previous) => newerRace(previous, next, fromFetch));
+      const liveUpdateDuringFetch = fromFetch && liveRevision !== fetchRevision;
+      setRace((previous) => newerRace(previous, next, fromFetch, liveUpdateDuringFetch));
       setError(undefined);
     };
-    const unsubscribe = client.watchRaces(receive);
+    const unsubscribe = client.watchRaces((next) => {
+      if (next.id === raceId && next.parent === parent) liveRevision++;
+      receive(next);
+    });
+    const fetchRevision = liveRevision;
     void client.getRace(parent, raceId).then(
-      (next) => receive(next, true),
+      (next) => receive(next, true, fetchRevision),
       (reason: unknown) => {
-        if (active) setError(String(reason));
+        if (active && liveRevision === fetchRevision) setError(String(reason));
       },
     );
     return () => {
       active = false;
       unsubscribe();
     };
-  }, [client, parent, raceId, initialRace]);
+  }, [client, parent, raceId]);
   const current = race?.id === raceId && race.parent === parent ? race : undefined;
+  const needsCleanupRetry = current?.state === "cancelled" && current.cleanupPending === true;
+  const canCancel =
+    current?.state === "running" || current?.state === "reviewing" || current?.state === "failed" || needsCleanupRetry;
   return (
     <>
       {error && <p role="alert">{error}</p>}
@@ -48,12 +65,14 @@ export function RaceCompareView({
         <>
           <div className="race-heading">
             <output>{t(`race.${current.state}`)}</output>
-            {(current.state === "running" || current.state === "reviewing" || current.state === "failed") && (
+            {canCancel && (
               <button
                 type="button"
-                disabled={cancelling}
+                disabled={!client || cancelling}
                 onClick={() => {
+                  if (!client || cancelling) return;
                   setCancelling(true);
+                  setError(undefined);
                   void client
                     .cancelRace(parent, raceId)
                     .then(
@@ -63,7 +82,8 @@ export function RaceCompareView({
                     .finally(() => setCancelling(false));
                 }}
               >
-                {t("race.cancel")}
+                {/* retry-prompt-ok: cleanup can discard the race's worktrees. */}
+                {t(needsCleanupRetry ? "retry.action" : "race.cancel")}
               </button>
             )}
           </div>

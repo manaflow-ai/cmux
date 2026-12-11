@@ -422,11 +422,11 @@ extension AgentSessionSource {
         throw AgentFeatureUnavailable("Status is unavailable for this chat.")
     }
 
-    public func races() async throws -> [AgentModelRace] { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", bundle: .module)) }
+    public func races() async throws -> [AgentModelRace] { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)) }
     public func startRace(prompt: String, candidates: [AgentRaceTarget], reviewer: AgentRaceTarget) async throws -> AgentModelRace {
-        throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", bundle: .module))
+        throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module))
     }
-    public func cancelRace(_ id: String) async throws -> AgentModelRace { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", bundle: .module)) }
+    public func cancelRace(_ id: String) async throws -> AgentModelRace { throw AgentFeatureUnavailable(String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)) }
     public func raceEvents() -> AsyncStream<AgentRaceEvent> { AsyncStream { $0.finish() } }
 
     public func handoffTargets() async throws -> [AgentHandoffTarget] {

@@ -35,6 +35,14 @@ final class AgentChatGalleryUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testTitleMenu() {
+        for look in ["light", "dark"] {
+            XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+            capture("answer-short", size: "default", look: look)
+        }
+    }
+
     /// The Mac's display-plan transcripts (I55, `mac-*`), as the chat opens and with every "Worked
     /// for" open, light and dark: the bottom of the chat, then a page at a time up to its top, for the
     /// side-by-side with the Mac pane's captures of the same transcripts. Attachments are named
@@ -195,7 +203,7 @@ final class AgentChatGalleryUITests: XCTestCase {
         case "answer-streaming", "thought-streaming":
             // Mid-stream: part of the answer is in.
             Thread.sleep(forTimeInterval: 1.6)
-        case "composer-focused", "composer-slash", "composer-mention", "working-stop":
+        case "composer-focused", "composer-slash", "composer-at-text", "working-stop":
             _ = app.keyboards.firstMatch.waitForExistence(timeout: 6)
             dismissKeyboardIntro(app)
             Thread.sleep(forTimeInterval: 0.8)

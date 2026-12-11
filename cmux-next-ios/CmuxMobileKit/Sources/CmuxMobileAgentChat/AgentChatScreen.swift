@@ -1062,7 +1062,7 @@ public struct AgentParityMenuItems: View {
             if store.source.supportsCheckpoints {
                 Button("Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }
             }
-            Button(String(localized: "race.title", bundle: .module), systemImage: "flag.checkered") { surface.showRaces = true }
+            Button(String(localized: "race.title", defaultValue: "Model race", bundle: .module), systemImage: "flag.checkered") { surface.showRaces = true }
                 .accessibilityIdentifier("chat.race.open")
             Button("Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff }
         }

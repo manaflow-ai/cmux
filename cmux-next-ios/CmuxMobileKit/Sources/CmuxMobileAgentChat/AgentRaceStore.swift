@@ -16,19 +16,33 @@ final class AgentRaceStore {
     init(source: any AgentSessionSource) { self.source = source }
 
     func observe() async {
-        // Install the listener before the read, so an update during the RPC cannot be lost.
+        // Keep consuming live records while a list RPC is in flight. One refresh worker
+        // coalesces reconnect notices without creating a task for every event.
         let events = source.raceEvents()
-        await refresh()
+        let refreshes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        async let refreshWorker: Void = consumeRefreshRequests(refreshes.stream)
+        // A source without live events still gets its initial list read.
+        refreshes.continuation.yield(())
         for await event in events {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { break }
             switch event {
             case .changed(let race): receive(race)
-            case .refresh: await refresh()
+            case .refresh: refreshes.continuation.yield(())
             }
+        }
+        refreshes.continuation.finish()
+        await refreshWorker
+    }
+
+    private func consumeRefreshRequests(_ requests: AsyncStream<Void>) async {
+        for await _ in requests {
+            guard !Task.isCancelled else { return }
+            await refresh()
         }
     }
 
     func refresh() async {
+        guard !Task.isCancelled else { return }
         guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         loading = races.isEmpty
@@ -36,16 +50,23 @@ final class AgentRaceStore {
         repeat {
             refreshAgain = false
             do {
-                let heldAtStart = Set(races.map(\.id))
+                let heldAtStart = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
                 let listed = try await source.races()
+                guard !Task.isCancelled else { return }
                 // Keep a newer live update when a read started before it was persisted.
+                let heldByID = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
+                let listedIDs = Set(listed.map(\.id))
                 races = listed.map { next in
-                    if let held = races.first(where: { $0.id == next.id }), held.updatedAt >= next.updatedAt { return held }
+                    if let held = heldByID[next.id],
+                       held.updatedAt > next.updatedAt ||
+                       (held.updatedAt == next.updatedAt && heldAtStart[held.id] != held) { return held }
                     return next
-                } + races.filter { held in !heldAtStart.contains(held.id) && !listed.contains(where: { $0.id == held.id }) }
+                } + races.filter { held in heldAtStart[held.id] != held && !listedIDs.contains(held.id) }
                 sort()
                 error = nil
-            } catch { self.error = UserFacingError.message(error) }
+            } catch {
+                if !Task.isCancelled { self.error = UserFacingError.message(error) }
+            }
         } while refreshAgain && !Task.isCancelled
     }
 
