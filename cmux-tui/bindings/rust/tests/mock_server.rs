@@ -1021,6 +1021,12 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
                         "resource": "terminal",
                         "id": TERMINAL,
                         "value": terminal_snapshot()
+                    }, {
+                        "kind": "upsert",
+                        "sequence": 8,
+                        "resource": "future_resource",
+                        "id": "future_resource_1",
+                        "value": {"id": "future_resource_1", "future": true}
                     }]
                 }
             })
@@ -1082,7 +1088,7 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
     }
 
     let delta = events.recv().unwrap().unwrap();
-    match delta.value {
+    match &delta.value {
         SessionEvent::Delta(event) => match &event.changes[0] {
             ResourceChange::Upsert {
                 value: ResourceEntitySnapshot::Terminal(terminal), ..
@@ -1091,6 +1097,16 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
         },
         other => panic!("unexpected session event: {other:?}"),
     }
+    assert!(matches!(
+        &delta.value,
+        SessionEvent::Delta(event)
+            if matches!(
+                event.changes.get(1),
+                Some(ResourceChange::Unknown { kind, raw })
+                    if kind == "upsert:future_resource"
+                        && raw.0["resource"] == "future_resource"
+            )
+    ));
 
     let unknown = events.recv().unwrap().unwrap();
     assert!(matches!(unknown.value, SessionEvent::Unknown { .. }));
