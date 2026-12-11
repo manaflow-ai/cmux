@@ -1653,8 +1653,9 @@ jobs:
           FAST_LABEL: ${{ vars.CI_FAST_LANE_RUNNER }}
           # Why: note-121
           SESSION_LANE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || '' }}
-          # The side runner is the packed overmac route when owned GUI/session labels are full.
-          OVERMAC_RUNNER: ${{ vars.CI_OVERMAC_RUNNER || vars.CI_SIDE_LANE_RUNNER }}
+          # The side runner is the packed overmac route when owned GUI/session labels are full. A fork's pull
+          # request (or a fork's own copy) gets hosted macos-26, which is never an online owned runner, so no overmac.
+          OVERMAC_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.CI_OVERMAC_RUNNER || vars.CI_SIDE_LANE_RUNNER }}
           # Why: note-23
           FRESH_LABEL: ${{ vars.CI_DEV_COMPILE_RUNNER || 'mac-dev' }}
           FRESH_SLOT_JOBS: cmux-scheme-compile release-compile
@@ -4493,9 +4494,20 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
+      # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
+      - name: Build on the seed root's kept seed
+        id: seed-kept
+        if: ${{ steps.spm-root.outputs.seed == '1' && steps.seed-key.outputs.swift-prefix != '' && steps.reuse.outputs.hit != 'true' }}
+        continue-on-error: true
+        env:
+          CMUX_FAST_TIER_SEED_KEEP_MINUTES: ${{ vars.CI_FAST_TIER_SEED_KEEP_MINUTES }}
+          PREFIX: ${{ steps.seed-key.outputs.swift-prefix }}
+          ROOT: ${{ steps.spm-root.outputs.root }}
+        run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
+
       - name: Restore the CmuxNext build the base seeded
         id: seed-restore
-        if: ${{ (steps.seed-key.outputs.swift-prefix != '') && steps.reuse.outputs.hit != 'true' }}
+        if: ${{ (steps.seed-key.outputs.swift-prefix != '') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         uses: ./.github/actions/cache-restore
         env:
@@ -4515,6 +4527,7 @@ jobs:
         env:
           ROOT: ${{ steps.spm-root.outputs.root || github.workspace }}
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
+          MATCHED: ${{ steps.seed-restore.outputs.cache-matched-key }}
         run: bash -e scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh
 
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
@@ -6576,7 +6589,7 @@ jobs:
       - name: Package the trusted cmux-next dogfood artifact
         id: dogfood-artifact
         # Why: note-324
-        if: ${{ always() && ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER') && contains(needs.path_route.outputs.labels, ',dev-build,'))) }}
+        if: ${{ always() && ((github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'OWNER'))) }}
         env:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
