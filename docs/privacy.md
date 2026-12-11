@@ -23,9 +23,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
   checks that none of them is left in the report as it is sent.
 - The iPhone app has its own rule (`cmux-next-ios/docs/OBSERVABILITY.md`, "Who sends"), not `sendAnonymousTelemetry`. It
   sends two things: diagnostic and usage records, and crash, app-hang and out-of-memory reports. Both go out for cmux
-  team accounts and TestFlight builds always. In the App Store build they go out only after the person turns on Share
-  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is off until they do
-  (`TelemetryPreference.appStoreDefaultOn` is `false`), and turning it off stops collection and Sentry reporting and
+  team accounts and TestFlight builds always. In the App Store build they go out until the person turns off Share
+  diagnostics (Settings > About > Help > Diagnostics, `diagnostics.share`); it is on until they do
+  (`TelemetryPreference.appStoreDefaultOn` is `true`), and turning it off stops collection and Sentry reporting and
   deletes the records not yet sent; a crash report an earlier run already wrote to the device is not deleted and is not
   sent while the control is off. The records go to `mobile-api.cmux.dev` (`POST /v1/diagnostics/telemetry`), which exports them to
   cmux's telemetry store (Axiom); the phone never contacts Axiom. A record holds only numbers, flags, short fixed
@@ -39,7 +39,9 @@ acknowledged it (`diagnostics.usageSharingNoticeAck`), and you turned it on.
     reason codes, attempt number, round-trip time, retry delay and a random link id.
   - Performance (`latency_window`, `resource_window`, `launch`): response-time histograms; streaming and transfer
     quality for terminal, browser, screen and simulator streams (freezes, dropped frames, frame rate, bitrate, queue
-    sizes, bytes moved, uploads and downloads, timeouts and failures); memory, thermal and power state, memory warnings
+    sizes, bytes moved, uploads and downloads, timeouts and failures); for the link to a Mac, counts of its liveness
+    checks and loss repair, how long and how many bytes an upload was held back, the fastest second each way, and how
+    many dropped links had a transfer in flight or a failed check just before; memory, thermal and power state, memory warnings
     and free storage (TestFlight builds only, never in the App Store build); launch time, and at launch whether the
     person is signed in and how many Macs the account lists as paired (`signed_in`, `paired_macs`).
   - Usage (`usage_window`): per-feature foreground time and session counts (terminal, chat, browser, screen sharing,
@@ -174,7 +176,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `antigravity.google` | connects | the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches; Settings > Models also opens its setup docs here | a plain download request, no account data | when you install Antigravity from the agent picker or `acpmux harness install antigravity` | don't install Antigravity |
 | `api-staging.chatmux.dev` | connects | cmux's chat relay API on staging, only when chosen | your chatmux session's messages and your account token | only when you choose staging | release builds use production unless you choose staging |
 | `api.*.wdev.cmux.dev` | connects | the API of a cmux developer's preview stack, only when the iPhone app's backend override names one | the iPhone app's API requests and account token | only when the iPhone app's backend override names one | clear the backend override |
-| `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude | your prompts, the files and output the agent sends, and your Anthropic key | when an agent uses your Anthropic key or sign-in | remove the Anthropic key or sign-in |
+| `api.anthropic.com` | connects | the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude; and Claude's plan usage read (`/api/oauth/usage`) for a Claude account you signed in | your prompts, the files and output the agent sends, and your Anthropic key; for the usage read, only that account's own sign-in token | when an agent uses your Anthropic key or sign-in; the usage read when Settings shows that account's usage | remove the Anthropic key or sign-in |
 | `api.artic.edu` | connects | museum art for backgrounds, when you search for art | your art search words, then image requests | when you search for background art | don't search for art (`appearance.background`) |
 | `api.bing.com` | connects | search suggestions as you type, when Bing is your search engine | what you type in the address bar | as you type, when Bing is your search engine | `browser.omnibar.remoteSuggestions` off, or another `browser.searchEngine` |
 | `api.cerebras.ai` | connects | the Cerebras API, when you add Cerebras in Settings > Models | your prompts, the files and output the agent sends, and your Cerebras key; the key alone when Settings reads its model list | when you add Cerebras in Settings > Models, or an agent uses your Cerebras key | remove the Cerebras key in Settings > Models |
@@ -377,6 +379,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `apple.com` | opens | a site the address bar suggests before it is in your history |
 | `developer.apple.com` | opens | a site the address bar suggests before it is in your history |
 | `apps.apple.com` | opens | Apple's App Store subscription management page, opened from the iPhone app's Delete Account warning when StoreKit can't show its own sheet |
+| `testflight.apple.com` | opens | Apple TestFlight invite page for cmux on iOS, encoded as a QR code on the onboarding iPhone step |
 | `www.baidu.com` | opens | a search engine, when you search with it |
 | `bbc.com` | opens | a site the address bar suggests before it is in your history |
 | `bing.com` | opens | a site the address bar suggests before it is in your history |

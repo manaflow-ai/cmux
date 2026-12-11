@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Tooltip, TooltipProvider } from "../../../ui/Tooltip";
+import { focusRoute } from "../../../ui/focusRoute";
+import { setAppLanguage } from "../../shared/appLanguage";
+import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
+import { ImmersiveAgentsList, type ImmersiveAgentsState, type ImmersiveAgentItem } from "./ImmersiveAgents";
 import { DENSITY_BODY_POINTS, checkedStep, samplePoints, textSizeChoices } from "../../../ui/textSize";
+import { Button } from "../../../ui/Button";
 import { CMUX_DARK_ICON_DATA_URI, SplashBezelBounceStage } from "./SplashBezelBounceStage";
 import realWorkflowAgentsImg from "./assets/real-workflow-agents.png";
 import realWorkflowTerminalImg from "./assets/real-workflow-terminal.png";
@@ -11,8 +17,13 @@ import {
   formatImmersiveCounts,
   isActualWebBrowserRow,
   useDarkTemplateIcons,
+  type BrowserImportCounts,
 } from "../browserImportModel";
+import type { ImportDataKind } from "../ops";
+import { countsLine, keychainLine, kindLabel as localizedKindLabel } from "../text";
+import { tr, trFormat } from "./immStrings";
 import "./immersive.css";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 export interface ImmersiveImporterCounts {
   bookmarks: number;
@@ -120,23 +131,10 @@ export interface SplashSidebarMetrics {
   workspaceTextX: number;
   titleFontSize: number;
   titleFontFamily?: string | null;
-}
-
-export interface ImmersiveClassicImportPayload {
-  phase:
-    | "idle"
-    | "checking"
-    | "unavailable"
-    | "available"
-    | "alreadyImported"
-    | "importing"
-    | "done"
-    | "classicRunning"
-    | "failed";
-  progress: number;
-  workspaces: number;
-  settingsOnly: boolean;
-  message?: string | null;
+  trafficLightSize?: number | null;
+  trafficLightLeft?: number | null;
+  trafficLightTop?: number | null;
+  trafficLightGap?: number | null;
 }
 
 export interface ImmersivePayload {
@@ -160,7 +158,6 @@ export interface ImmersivePayload {
   nudgeToken: number;
   nudgeMessage?: string | null;
   isMuted: boolean;
-  showDevBar: boolean;
   safeInsets: { top: number; bottom: number; left: number; right: number };
   showcaseRect: { x: number; y: number; width: number; height: number };
   splashWindowRect?: { x: number; y: number; width: number; height: number };
@@ -174,14 +171,9 @@ export interface ImmersivePayload {
   computerUseIcon?: string | null;
   splashReplayNonce?: number;
   agentsLoaded: boolean;
-  agents: Array<{
-    id: string;
-    name: string;
-    installed: boolean;
-    signedIn: boolean;
-    installState?: "installing" | "failed" | null;
-    icon?: string | null;
-  }>;
+  agents: ImmersiveAgentItem[];
+  signInAccounts?: ImmersiveAgentsState["signInAccounts"];
+  signInReadiness?: ImmersiveAgentsState["signInReadiness"];
   launchAtLogin: boolean;
   accessibilityGranted: boolean;
   screenRecordingGranted: boolean;
@@ -189,8 +181,9 @@ export interface ImmersivePayload {
   importer?: ImmersiveImporterPayload | null;
   importerCanStart?: boolean;
   importerFlowProgress?: number | null;
-  classicImport?: ImmersiveClassicImportPayload | null;
   workStyle: "gui" | "terminal";
+  chromeStyle?: string;
+  chromeStyles?: Array<{ id: string; name: string }>;
   density: string;
   densities: Array<{ id: string; name: string }>;
   textSize?: number | null;
@@ -201,7 +194,7 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
+    mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
   mobileQRDataURI?: string | null;
@@ -209,44 +202,108 @@ export interface ImmersivePayload {
   isSignedInToCmux?: boolean;
   /** Set while onboarding stepped aside for another app, panel or permission alert (System Settings, a sign-in). */
   handoffWait?: { reason: string; placement: string } | null;
+  language?: string;
+  languageLabel?: string;
+  languages?: Array<{ id: string; name: string }>;
 }
 
-const HANDOFF_WAIT_STEPS: Record<string, { where: string; step: string }> = {
-  accessibility: { where: "System Settings", step: "Turn on cmux Computer Use under Accessibility." },
-  screenRecording: {
-    where: "System Settings",
-    step: "Turn on cmux Computer Use under Screen & System Audio Recording.",
+const HANDOFF_WAIT_STEPS: Record<
+  string,
+  { whereKey: string; whereFallback: string; stepKey: string; stepFallback: string }
+> = {
+  accessibility: {
+    whereKey: "onboarding.imm.handoff.where.systemSettings",
+    whereFallback: "System Settings",
+    stepKey: "onboarding.imm.handoff.step.accessibility",
+    stepFallback: "Turn on cmux Computer Use under Accessibility.",
   },
-  fullDiskAccess: { where: "System Settings", step: "Turn on cmux under Full Disk Access." },
-  folderAccess: { where: "the folder window", step: "Choose the browser’s folder, then Allow Access." },
-  importFiles: { where: "the file window", step: "Choose the files your browser exported." },
-  passwordCSV: { where: "your browser", step: "Export your passwords, then choose the file." },
-  passwordAuthorization: { where: "the password prompt", step: "Confirm with Touch ID or your Mac’s password." },
-  agentSignIn: { where: "the sign-in window", step: "Finish signing in, then come back here." },
-  externalLink: { where: "another app", step: "Come back here when you’re done." },
+  screenRecording: {
+    whereKey: "onboarding.imm.handoff.where.systemSettings",
+    whereFallback: "System Settings",
+    stepKey: "onboarding.imm.handoff.step.screenRecording",
+    stepFallback: "Turn on cmux Computer Use under Screen & System Audio Recording.",
+  },
+  fullDiskAccess: {
+    whereKey: "onboarding.imm.handoff.where.systemSettings",
+    whereFallback: "System Settings",
+    stepKey: "onboarding.imm.handoff.step.fullDiskAccess",
+    stepFallback: "Turn on cmux under Full Disk Access.",
+  },
+  folderAccess: {
+    whereKey: "onboarding.imm.handoff.where.folder",
+    whereFallback: "the folder window",
+    stepKey: "onboarding.imm.handoff.step.folderAccess",
+    stepFallback: "Choose the browser’s folder, then Allow Access.",
+  },
+  importFiles: {
+    whereKey: "onboarding.imm.handoff.where.file",
+    whereFallback: "the file window",
+    stepKey: "onboarding.imm.handoff.step.importFiles",
+    stepFallback: "Choose the files your browser exported.",
+  },
+  passwordCSV: {
+    whereKey: "onboarding.imm.handoff.where.browser",
+    whereFallback: "your browser",
+    stepKey: "onboarding.imm.handoff.step.passwordCSV",
+    stepFallback: "Export your passwords, then choose the file.",
+  },
+  passwordAuthorization: {
+    whereKey: "onboarding.imm.handoff.where.password",
+    whereFallback: "the password prompt",
+    stepKey: "onboarding.imm.handoff.step.passwordAuth",
+    stepFallback: "Confirm with Touch ID or your Mac’s password.",
+  },
+  agentSignIn: {
+    whereKey: "onboarding.imm.handoff.where.signIn",
+    whereFallback: "the sign-in window",
+    stepKey: "onboarding.imm.handoff.step.agentSignIn",
+    stepFallback: "Finish signing in, then come back here.",
+  },
+  cmuxSignIn: {
+    whereKey: "onboarding.imm.handoff.where.browser",
+    whereFallback: "your browser",
+    stepKey: "onboarding.imm.handoff.step.cmuxSignIn",
+    stepFallback: "Sign in to cmux, then come back here.",
+  },
+  checkout: {
+    whereKey: "onboarding.imm.handoff.where.browser",
+    whereFallback: "your browser",
+    stepKey: "onboarding.imm.handoff.step.checkout",
+    stepFallback: "Finish on cmux.com, then come back here.",
+  },
+  externalLink: {
+    whereKey: "onboarding.imm.handoff.where.otherApp",
+    whereFallback: "another app",
+    stepKey: "onboarding.imm.handoff.step.externalLink",
+    stepFallback: "Come back here when you’re done.",
+  },
 };
 
 /** The card's line while the person is in another app, panel or prompt: what to do, where it opened, the way back. */
-function HandoffWaitNote({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+function HandoffWaitNote({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const wait = state.handoffWait;
   if (!wait) return null;
   const copy = HANDOFF_WAIT_STEPS[wait.reason] ?? HANDOFF_WAIT_STEPS.externalLink;
+  const whereName = tr(strings, copy.whereKey, copy.whereFallback);
+  const stepText = tr(strings, copy.stepKey, copy.stepFallback);
   const where =
     wait.placement === "otherDisplay"
-      ? " It opened on your other display."
+      ? tr(strings, "onboarding.imm.handoff.otherDisplay", " It opened on your other display.")
       : wait.placement === "followed"
-        ? " This window moved to the display it opened on."
+        ? tr(strings, "onboarding.imm.handoff.followed", " This window moved to the display it opened on.")
         : "";
   return (
     <div className="imm-settings-wait" role="status" aria-live="polite" data-placement={wait.placement}>
-      <div className="imm-settings-wait-title">Waiting for you in {copy.where}</div>
+      <div className="imm-settings-wait-title">
+        {trFormat(strings, "onboarding.imm.handoff.waiting", "Waiting for you in %@", whereName)}
+      </div>
       <div className="imm-settings-wait-detail">
-        {copy.step}
+        {stepText}
         {where}
       </div>
-      <button type="button" className="imm-quiet-link" onClick={() => send("handoffReturn")}>
-        I’m Done
-      </button>
+      <Button bare type="button" className="imm-quiet-link" onClick={() => send("handoffReturn")}>
+        {tr(strings, "onboarding.imm.button.imDone", "I’m Done")}
+      </Button>
     </div>
   );
 }
@@ -273,23 +330,186 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
   stages.push({ stageIndex: 4, label: "Import" });
   stages.push({ stageIndex: 5, label: "Make Yours" });
-  if (state.featureFlags.pricingWall) stages.push({ stageIndex: 8, label: "Plans" });
-  if (state.featureFlags.cloud) stages.push({ stageIndex: 9, label: "Cloud" });
+  if (state.featureFlags.pricingWall && releaseFlagOn("pricingRelease")) stages.push({ stageIndex: 8, label: "Plans" });
   stages.push({ stageIndex: 6, label: "Card" });
   return stages;
 }
 
 const PRACTICE_SHORTCUTS = [
-  { id: "splitRight", keys: "⌘ D", label: "Split Right" },
-  { id: "openBrowser", keys: "⇧ ⌘ L", label: "Open Browser" },
-  { id: "splitDown", keys: "⇧ ⌘ D", label: "Split Down" },
-  { id: "newSurface", keys: "⌃ `", label: "Open Terminal" },
+  { id: "splitRight", keys: "⌘ D", labelKey: "onboarding.imm.tour.shortcut.splitRight", fallback: "Split Right" },
+  {
+    id: "focusLocation",
+    keys: "⌘ L",
+    labelKey: "onboarding.imm.tour.shortcut.focusLocation",
+    fallback: "Focus Search",
+  },
+  { id: "splitDown", keys: "⇧ ⌘ D", labelKey: "onboarding.imm.tour.shortcut.splitDown", fallback: "Split Down" },
+  { id: "newSurface", keys: "⌃ `", labelKey: "onboarding.imm.tour.shortcut.newSurface", fallback: "Open Terminal" },
 ] as const;
 
-export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClient; initial: ImmersivePayload }) {
+const TOUR_BEAT_COPY: Record<number, { titleKey: string; titleFallback: string; subKey: string; subFallback: string }> =
+  {
+    1: {
+      titleKey: "onboarding.imm.tour.beat1.title",
+      titleFallback: "Watch your agent work.",
+      subKey: "onboarding.imm.tour.beat1.sub",
+      subFallback: "Live thinking, tool calls, inline diffs, and streaming answers inside one focused workspace.",
+    },
+    2: {
+      titleKey: "onboarding.imm.tour.beat2.title",
+      titleFallback: "Build your workspace with shortcuts.",
+      subKey: "onboarding.imm.tour.beat2.sub",
+      subFallback: "Press ⌘D to split right, ⌘L for search, ⇧⌘D to split down, then ⌃` for a terminal.",
+    },
+    3: {
+      titleKey: "onboarding.imm.tour.beat3.title",
+      titleFallback: "Browser Use & Computer Use.",
+      subKey: "onboarding.imm.tour.beat3.sub",
+      subFallback: "Mention @browser-use for the built-in browser and @computer-use to drive any native Mac app.",
+    },
+    4: {
+      titleKey: "onboarding.imm.tour.beat4.title",
+      titleFallback: "Get notified when an agent finishes.",
+      subKey: "onboarding.imm.tour.beat4.sub",
+      subFallback:
+        "Background workspaces ping you when a task completes. Click checkout-api or press ⇧⌘U to view its finished reply.",
+    },
+  };
+
+function localizedTourNudgeHint(state: ImmersivePayload, strings: Strings): string {
+  if (state.beat === 2 && state.nextRequiredShortcutID) {
+    switch (state.nextRequiredShortcutID) {
+      case "splitRight":
+        return tr(strings, "onboarding.imm.tour.hint.splitRight", "Press ⌘D to split right");
+      case "focusLocation":
+        return tr(strings, "onboarding.imm.tour.hint.focusLocation", "Press ⌘L to focus search");
+      case "visitWebsite":
+        return tr(strings, "onboarding.imm.tour.hint.visitWebsite", "Type any URL in the address bar and press ↵");
+      case "splitDown":
+        return tr(strings, "onboarding.imm.tour.hint.splitDown", "Press ⇧⌘D to split down");
+      case "newSurface":
+        return tr(strings, "onboarding.imm.tour.hint.newSurface", "Press ⌃` to open a terminal");
+    }
+  }
+  if (state.beat === 4 && !state.tourInteractiveComplete) {
+    return tr(strings, "onboarding.imm.tour.hint.jumpBack", "Click checkout-api or press ⇧⌘U");
+  }
+  return state.nudgeMessage || tr(strings, "onboarding.imm.tour.hint.completeFirst", "Complete this step first");
+}
+
+const IDLE_CTA_SHAKE_MS = 5000;
+const IDLE_CTA_SHAKE_DUR_MS = 400;
+
+/**
+ * Triggers a friendly recurring CTA shake after 5s of zero interaction (and every 5s thereafter)
+ * once the current screen's animation or required step is finished. Resets on any user input or
+ * state change and stays silent under `prefers-reduced-motion: reduce`.
+ */
+function useIdleCtaShake(enabled: boolean, activityKey: string): boolean {
+  const [idleShaking, setIdleShaking] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) {
+      setIdleShaking(false);
+      return;
+    }
+    const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setIdleShaking(false);
+      return;
+    }
+
+    let waitTimer: number | null = null;
+    let pulseTimer: number | null = null;
+    let rafId = 0;
+
+    const clearTimers = () => {
+      if (waitTimer !== null) {
+        window.clearTimeout(waitTimer);
+        waitTimer = null;
+      }
+      if (pulseTimer !== null) {
+        window.clearTimeout(pulseTimer);
+        pulseTimer = null;
+      }
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const scheduleNext = () => {
+      if (waitTimer !== null) window.clearTimeout(waitTimer);
+      waitTimer = window.setTimeout(() => {
+        waitTimer = null;
+        setIdleShaking(false);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          setIdleShaking(true);
+          if (pulseTimer !== null) window.clearTimeout(pulseTimer);
+          pulseTimer = window.setTimeout(() => {
+            setIdleShaking(false);
+            pulseTimer = null;
+            scheduleNext();
+          }, IDLE_CTA_SHAKE_DUR_MS);
+        });
+      }, IDLE_CTA_SHAKE_MS);
+    };
+
+    const onActivity = () => {
+      clearTimers();
+      setIdleShaking(false);
+      scheduleNext();
+    };
+
+    scheduleNext();
+    window.addEventListener("pointerdown", onActivity, true);
+    window.addEventListener("keydown", onActivity, true);
+    window.addEventListener("wheel", onActivity, { capture: true, passive: true });
+    window.addEventListener("input", onActivity, true);
+    window.addEventListener("change", onActivity, true);
+
+    return () => {
+      clearTimers();
+      setIdleShaking(false);
+      window.removeEventListener("pointerdown", onActivity, true);
+      window.removeEventListener("keydown", onActivity, true);
+      window.removeEventListener("wheel", onActivity, true);
+      window.removeEventListener("input", onActivity, true);
+      window.removeEventListener("change", onActivity, true);
+    };
+  }, [enabled, activityKey]);
+
+  return idleShaking;
+}
+
+export function ImmersiveOnboardingRoot(props: {
+  client: PageClient;
+  initial: ImmersivePayload;
+  /** The onboarding page's strings (main.tsx), for the card's Agents list. */
+  strings: Strings;
+}) {
+  // One tooltip group for the page: the hover delay of the title tooltips it replaced (ui/hoverIntent.ts).
+  return (
+    <TooltipProvider>
+      <ImmersiveOnboardingPage {...props} />
+    </TooltipProvider>
+  );
+}
+
+function ImmersiveOnboardingPage({
+  client,
+  initial,
+  strings,
+}: {
+  client: PageClient;
+  initial: ImmersivePayload;
+  strings: Strings;
+}) {
   const [state, setState] = useState<ImmersivePayload>(initial);
   const [finaleLaunching, setFinaleLaunching] = useState(false);
-  const [scrubHidesTopChrome, setScrubHidesTopChrome] = useState(false);
+  const [splashIdle, setSplashIdle] = useState(false);
+  const [agentsInlineSignIn, setAgentsInlineSignIn] = useState(false);
   const [ctaHop, setCtaHop] = useState(false);
   const ctaHopTimerRef = useRef<number | null>(null);
   const lastCtaHopAtRef = useRef(0);
@@ -299,8 +519,23 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
 
   useEffect(() => {
     if (state.stageIndex !== 6) setFinaleLaunching(false);
-    if (state.stageIndex !== 0) setScrubHidesTopChrome(false);
+    if (state.stageIndex !== 2) setAgentsInlineSignIn(false);
+    if (state.stageIndex !== 0) {
+      setSplashIdle(false);
+    }
   }, [state.stageIndex]);
+
+  const overlayCtaReady =
+    state.surface === "overlay" &&
+    !finaleLaunching &&
+    !state.handoffWait &&
+    state.stageIndex === 0 &&
+    splashIdle &&
+    !state.isExpandingFromSplash;
+
+  const overlayActivityKey = [state.stageIndex, state.splashReplayNonce, state.handoffWait ?? ""].join("|");
+
+  const overlayIdleShake = useIdleCtaShake(overlayCtaReady, overlayActivityKey);
 
   useEffect(() => {
     return () => {
@@ -346,6 +581,11 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
     };
   }, [client]);
 
+  useEffect(() => {
+    if (state.language === undefined) return;
+    void setAppLanguage(state.language === "system" ? null : state.language);
+  }, [state.language]);
+
   const send = (action: string, extra: Record<string, unknown> = {}) => {
     void client.call("cmux.onboarding.immersive", { action, ...extra }).catch(() => {});
   };
@@ -353,13 +593,14 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
   const completedShortcuts = new Set(state.completedShortcuts ?? []);
 
   if (state.surface === "tourTop") {
-    return <TourTopHUD state={state} send={send} />;
+    return <TourTopHUD state={state} send={send} strings={strings} />;
   }
   if (state.surface === "tourBottom") {
     return (
       <TourBottomHUD
         state={state}
         send={send}
+        strings={strings}
         completedShortcuts={completedShortcuts}
         onTriggerShortcut={(id) => {
           send("triggerShortcut", { id });
@@ -380,14 +621,11 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
       className="imm-root"
       style={safeStyle}
       data-cta-hop={ctaHop}
+      data-idle-shake={overlayIdleShake && !ctaHop}
       onPointerDown={(e) => {
-        if (state.isExpandingFromSplash || finaleLaunching || scrubHidesTopChrome) return;
+        if (state.stageIndex === 5 || state.isExpandingFromSplash || finaleLaunching) return;
         const target = e.target as HTMLElement | null;
-        if (
-          target?.closest(
-            "button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-bb-scrubber, .imm-bb-scrubber-pill, .imm-step-dots",
-          )
-        ) {
+        if (target?.closest("button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-step-dots")) {
           return;
         }
         triggerOverlayCtaHop();
@@ -395,50 +633,77 @@ export function ImmersiveOnboardingRoot({ client, initial }: { client: PageClien
     >
       <div
         className="imm-top-chrome"
-        data-fading={state.isExpandingFromSplash || finaleLaunching || scrubHidesTopChrome}
+        data-fading={state.isExpandingFromSplash || finaleLaunching}
         style={{
           top: state.safeInsets.top,
           left: state.safeInsets.left,
           right: state.safeInsets.right,
         }}
       >
-        <LeftChrome state={state} send={send} />
-        <RightChrome state={state} send={send} />
+        <LeftChrome state={state} send={send} strings={strings} />
+        <RightChrome state={state} send={send} strings={strings} />
       </div>
 
       {state.stageIndex === 0 && (
         <SplashBezelBounceStage
           state={state}
           send={send}
+          strings={strings}
           dots={<StepDots state={state} send={send} />}
-          onScrubTopChromeHiddenChange={setScrubHidesTopChrome}
+          onSplashIdleChange={setSplashIdle}
         />
       )}
-      {state.stageIndex === 2 && <AgentsStage state={state} send={send} />}
-      {state.stageIndex === 3 && <PermissionsStage state={state} send={send} />}
-      {state.stageIndex === 7 && <MobileQRStage state={state} send={send} />}
-      {state.stageIndex === 4 && <ImportStage state={state} send={send} />}
-      {state.stageIndex === 5 && <PersonalizeStage state={state} send={send} />}
-      {state.stageIndex === 8 && <PricingWallStage state={state} send={send} />}
-      {state.stageIndex === 9 && <CloudStage state={state} send={send} />}
-      {state.stageIndex === 6 && <WelcomeCardStage state={state} send={send} onLaunchingChange={setFinaleLaunching} />}
+      {state.stageIndex === 2 && (
+        <AgentsStage
+          state={state}
+          send={send}
+          client={client}
+          strings={strings}
+          onInlineSignInChange={(active) => {
+            setAgentsInlineSignIn(active);
+            send("setInlineSignInActive", { active });
+          }}
+        />
+      )}
+      {state.stageIndex === 3 && <PermissionsStage state={state} send={send} strings={strings} />}
+      {state.stageIndex === 7 && <MobileQRStage state={state} send={send} strings={strings} />}
+      {state.stageIndex === 4 && <ImportStage state={state} send={send} strings={strings} />}
+      {state.stageIndex === 5 && <PersonalizeStage state={state} send={send} strings={strings} />}
+      {state.stageIndex === 8 && <PricingWallStage state={state} send={send} strings={strings} />}
+      {state.stageIndex === 6 && (
+        <WelcomeCardStage state={state} send={send} strings={strings} onLaunchingChange={setFinaleLaunching} />
+      )}
+
+      <LanguageButton
+        state={state}
+        send={send}
+        strings={strings}
+        className="imm-lang-btn-overlay"
+        fading={state.isExpandingFromSplash || finaleLaunching}
+        style={{
+          right: state.safeInsets.right + 24,
+          bottom: Math.max(18, state.safeInsets.bottom * 0.42),
+        }}
+      />
     </div>
   );
 }
 
 type SendFn = (action: string, extra?: Record<string, unknown>) => void;
 
-function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const canGoBack = state.stageIndex > 0;
-  const classicImporting = state.classicImport?.phase === "importing";
+function LeftChrome({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
+  const postDemoStages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
+  const postDemoIdx = postDemoStages.findIndex((step) => step.stageIndex === state.stageIndex);
+  const canGoBack = postDemoIdx > 0;
+  const backLabel = tr(strings, "onboarding.button.back", "Back");
   return (
     <div className="imm-left-controls">
       {canGoBack && (
-        <button
+        <Button
+          bare
           type="button"
           className="imm-skip-btn imm-back-btn"
-          aria-label="Back"
-          disabled={classicImporting}
+          aria-label={backLabel}
           onClick={() => send("goBack")}
         >
           <svg
@@ -454,22 +719,26 @@ function LeftChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           >
             <path d="M10.25 3.5L5.75 8L10.25 12.5" />
           </svg>
-          <span>Back</span>
-        </button>
+          <span>{backLabel}</span>
+        </Button>
       )}
-      <DevBarSlot state={state} send={send} />
     </div>
   );
 }
 
-function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+function RightChrome({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   return (
     <div className="imm-right-controls">
-      <button
+      <Button
+        bare
         type="button"
         className="imm-icon-btn"
         data-muted={state.isMuted}
-        aria-label={state.isMuted ? "Unmute sound" : "Mute sound"}
+        aria-label={
+          state.isMuted
+            ? tr(strings, "onboarding.imm.chrome.unmute", "Unmute sound")
+            : tr(strings, "onboarding.imm.chrome.mute", "Mute sound")
+        }
         onClick={() => send("toggleMute")}
       >
         {state.isMuted ? (
@@ -504,139 +773,106 @@ function RightChrome({ state, send }: { state: ImmersivePayload; send: SendFn })
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
           </svg>
         )}
-      </button>
+      </Button>
 
       {state.stageIndex !== 6 && (
-        <button
-          type="button"
-          className="imm-skip-btn"
-          disabled={state.classicImport?.phase === "importing"}
-          onClick={() => send("finish", { completed: false })}
-        >
-          Skip
-        </button>
+        <Button bare type="button" className="imm-skip-btn" onClick={() => send("finish", { completed: false })}>
+          {tr(strings, "onboarding.button.skip", "Skip")}
+        </Button>
       )}
     </div>
   );
 }
 
-function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  if (!state.showDevBar) {
-    return (
-      <button type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>
-        Dev
-      </button>
-    );
-  }
-  const activeStages = resolveActiveStages(state);
+function LanguageButton({
+  state,
+  send,
+  strings,
+  className,
+  style,
+  fading,
+}: {
+  state: ImmersivePayload;
+  send: SendFn;
+  strings: Strings;
+  className?: string;
+  style?: CSSProperties;
+  fading?: boolean;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const label = state.languageLabel || "English";
   return (
-    <div className="imm-dev-bar">
-      <span className="imm-dev-label">DEV · HMR</span>
-      {activeStages.map((step, idx) =>
-        step.stageIndex === 1 ? (
-          [1, 2, 3, 4].map((b, i) => (
-            <button
-              key={`beat-${b}`}
-              type="button"
-              className="imm-dev-chip"
-              data-active={state.stageIndex === 1 && state.beat === b}
-              onClick={() => send("setBeat", { beat: b })}
-            >
-              {`${idx + 1}${String.fromCharCode(97 + i)}`}
-            </button>
-          ))
-        ) : (
-          <button
-            key={step.stageIndex}
-            type="button"
-            className="imm-dev-chip"
-            data-active={state.stageIndex === step.stageIndex}
-            onClick={() => send("goTo", { stageIndex: step.stageIndex })}
-          >
-            {`${idx + 1} ${step.label}`}
-          </button>
-        ),
-      )}
-
-      <span className="imm-dev-sep" />
-
-      <button type="button" className="imm-dev-action" onClick={() => send("refreshFeatureFlags")}>
-        Flags
-      </button>
-      <button type="button" className="imm-dev-action" onClick={() => send("replay")}>
-        Replay
-      </button>
-      <button
-        type="button"
-        className="imm-dev-action"
-        data-tone="warn"
-        title="Clean up all demo workspaces and reset to Splash"
-        onClick={() => send("resetDemo")}
+    <Button
+      bare
+      ref={btnRef}
+      type="button"
+      className={className ? `imm-lang-btn ${className}` : "imm-lang-btn"}
+      style={style}
+      data-fading={fading || undefined}
+      aria-label={trFormat(strings, "onboarding.imm.chrome.language", "Language: %@", label)}
+      aria-haspopup="menu"
+      onClick={() => {
+        const rect = btnRef.current?.getBoundingClientRect();
+        send("openLanguageMenu", {
+          rect: rect
+            ? { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+            : { left: 0, top: 0, width: 0, height: 0 },
+        });
+      }}
+    >
+      <svg
+        className="imm-lang-globe"
+        width="13"
+        height="13"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
       >
-        Reset
-      </button>
-      {state.stageIndex === 3 && (
-        <button type="button" className="imm-dev-action" onClick={() => send("simGrant")}>
-          Sim Grant
-        </button>
-      )}
-      {state.stageIndex === 1 && (
-        <button
-          type="button"
-          className="imm-dev-chip"
-          data-active={state.tourAutoAdvance}
-          onClick={() => send("toggleAuto")}
-        >
-          {state.tourAutoAdvance ? "Auto On" : "Auto Off"}
-        </button>
-      )}
-
-      <select
-        className="imm-dev-select"
-        aria-label="Test sound cue"
-        value=""
-        onChange={(e) => {
-          if (e.target.value) send("playCue", { cue: e.target.value });
-        }}
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="M2.8 12h18.4" />
+        <path d="M12 2.5a14.2 14.2 0 0 1 3.6 9.5 14.2 14.2 0 0 1-3.6 9.5 14.2 14.2 0 0 1-3.6-9.5A14.2 14.2 0 0 1 12 2.5z" />
+      </svg>
+      <span className="imm-lang-label">{label}</span>
+      <svg
+        className="imm-lang-chevron"
+        width="10"
+        height="10"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
       >
-        <option value="">SFX</option>
-        {state.cues.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.label}
-          </option>
-        ))}
-      </select>
-
-      <button
-        type="button"
-        className="imm-dev-close"
-        title="Hide Dev bar (Cmd+Opt+D)"
-        onClick={() => send("toggleDevBar")}
-      >
-        ×
-      </button>
-    </div>
+        <path d="M4.5 6.5L8 10L11.5 6.5" />
+      </svg>
+    </Button>
   );
 }
 
 function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const classicImporting = state.classicImport?.phase === "importing";
-  const stages = resolveActiveStages(state);
+  if (state.stageIndex === 0 || state.stageIndex === 1) return null;
+  const stages = resolveActiveStages(state).filter((step) => step.stageIndex !== 0 && step.stageIndex !== 1);
   return (
     <div className="imm-dots" role="navigation" aria-label="Onboarding steps">
       {stages.map((step, idx) => (
-        <button
+        <Button
+          bare
           key={step.stageIndex}
           type="button"
           className="imm-dot-btn"
           data-active={state.stageIndex === step.stageIndex}
           aria-label={`Step ${idx + 1}: ${step.label}`}
           aria-current={state.stageIndex === step.stageIndex ? "step" : undefined}
-          disabled={classicImporting}
           onClick={() => send("goTo", { stageIndex: step.stageIndex })}
         >
           <span className="imm-dot" />
-        </button>
+        </Button>
       ))}
     </div>
   );
@@ -646,7 +882,14 @@ function StepDots({ state, send }: { state: ImmersivePayload; send: SendFn }) {
  * Stage 2: Tour Top & Bottom HUDs (Gated Interactive Steps + Tactile Nudge)
  * ========================================================================= */
 
-function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+function TourTopHUD({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
+  const beatSpec = TOUR_BEAT_COPY[state.beat];
+  const resolvedTitle = beatSpec
+    ? tr(strings, beatSpec.titleKey, state.tourTitle || beatSpec.titleFallback)
+    : state.tourTitle;
+  const resolvedSubtitle = beatSpec
+    ? tr(strings, beatSpec.subKey, state.tourSubtitle || beatSpec.subFallback)
+    : state.tourSubtitle;
   const [prevCopy, setPrevCopy] = useState<{
     key: number;
     counter: string;
@@ -656,8 +899,8 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
   const lastBeatRef = useRef({
     beat: state.beat,
     counter: state.tourCounter,
-    title: state.tourTitle,
-    subtitle: state.tourSubtitle,
+    title: resolvedTitle,
+    subtitle: resolvedSubtitle,
   });
 
   useEffect(() => {
@@ -672,8 +915,8 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
       lastBeatRef.current = {
         beat: state.beat,
         counter: state.tourCounter,
-        title: state.tourTitle,
-        subtitle: state.tourSubtitle,
+        title: resolvedTitle,
+        subtitle: resolvedSubtitle,
       };
       const t = window.setTimeout(() => setPrevCopy(null), 320);
       return () => window.clearTimeout(t);
@@ -681,10 +924,10 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
     lastBeatRef.current = {
       beat: state.beat,
       counter: state.tourCounter,
-      title: state.tourTitle,
-      subtitle: state.tourSubtitle,
+      title: resolvedTitle,
+      subtitle: resolvedSubtitle,
     };
-  }, [state.beat, state.tourCounter, state.tourTitle, state.tourSubtitle]);
+  }, [state.beat, state.tourCounter, resolvedTitle, resolvedSubtitle]);
 
   const readyToContinue =
     !state.isCurrentBeatGated &&
@@ -701,8 +944,8 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
       }}
     >
       <div className="imm-top-chrome">
-        <LeftChrome state={state} send={send} />
-        <RightChrome state={state} send={send} />
+        <LeftChrome state={state} send={send} strings={strings} />
+        <RightChrome state={state} send={send} strings={strings} />
       </div>
 
       <div className="imm-tour-meta">
@@ -725,7 +968,7 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           </h1>
         )}
         <h1 key={`in-${state.beat}`} className="imm-tour-title imm-glass-in">
-          {state.tourTitle}
+          {resolvedTitle}
         </h1>
       </div>
 
@@ -736,7 +979,7 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
           </p>
         )}
         <p key={`in-${state.beat}`} className="imm-tour-sub imm-glass-in imm-glass-sub">
-          {state.tourSubtitle}
+          {resolvedSubtitle}
         </p>
       </div>
     </div>
@@ -746,11 +989,13 @@ function TourTopHUD({ state, send }: { state: ImmersivePayload; send: SendFn }) 
 function TourBottomHUD({
   state,
   send,
+  strings,
   completedShortcuts,
   onTriggerShortcut,
 }: {
   state: ImmersivePayload;
   send: SendFn;
+  strings: Strings;
   completedShortcuts: Set<string>;
   onTriggerShortcut: (id: string) => void;
 }) {
@@ -787,10 +1032,18 @@ function TourBottomHUD({
   const isFinalBeat = state.beat === 4;
   const showNextStyle = !isGated;
   const isNudged = Boolean(state.nudgeMessage) && isGated;
-  const hideControls = state.beat === 1 || (state.beat === 3 && !state.tourInteractiveComplete);
+  const hideControls = state.beat === 1 || ((state.beat === 3 || state.beat === 4) && !state.tourInteractiveComplete);
   const readyToContinue = !hideControls && !isGated;
+  const tourIdleShaking = useIdleCtaShake(
+    readyToContinue,
+    `${state.stageIndex}|${state.beat}|${state.tourInteractiveComplete ? 1 : 0}|${state.nudgeToken}`,
+  );
 
-  const primaryLabel = isNudged ? state.nudgeMessage : isFinalBeat ? "Next" : isGated ? "Continue" : "Continue";
+  const primaryLabel = isNudged
+    ? localizedTourNudgeHint(state, strings)
+    : isFinalBeat
+      ? tr(strings, "onboarding.imm.button.next", "Next")
+      : tr(strings, "onboarding.button.continue", "Continue");
 
   return (
     <div
@@ -804,7 +1057,7 @@ function TourBottomHUD({
     >
       {!hideControls && (
         <div
-          key={`ctrl-${state.beat}-${state.beat === 3 ? state.tourInteractiveComplete : "on"}`}
+          key={`ctrl-${state.beat}-${state.beat === 3 || state.beat === 4 ? state.tourInteractiveComplete : "on"}`}
           className="imm-tour-controls"
           data-beat={state.beat}
         >
@@ -814,7 +1067,8 @@ function TourBottomHUD({
                 const done = completedShortcuts.has(sc.id);
                 const isNext = !done && state.nextRequiredShortcutID === sc.id;
                 return (
-                  <button
+                  <Button
+                    bare
                     key={sc.id}
                     type="button"
                     className="imm-keycap-pill"
@@ -827,20 +1081,24 @@ function TourBottomHUD({
                     }}
                   >
                     <span className="imm-step-num">{done ? "✓" : idx + 1}</span>
-                    <span className="imm-kbd">{sc.keys}</span>
-                    <span>{sc.label}</span>
-                  </button>
+                    <span className="imm-kbd" dir="ltr">
+                      {sc.keys}
+                    </span>
+                    <span>{tr(strings, sc.labelKey, sc.fallback)}</span>
+                  </Button>
                 );
               })}
             </div>
           )}
 
-          <button
+          <Button
+            bare
             type="button"
             className={showNextStyle ? "imm-primary-pill imm-tour-next" : "imm-continue-pill"}
             data-gated={isGated}
             data-nudged={isNudged}
             data-shake={shaking}
+            data-idle-shake={tourIdleShaking && !shaking}
             onMouseEnter={() => {
               if (!isGated) send("playCue", { cue: "hover" });
             }}
@@ -866,178 +1124,88 @@ function TourBottomHUD({
                 ↵
               </span>
             )}
-          </button>
-
-          {isGated && (
-            <button type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
-              Skip step
-            </button>
-          )}
+          </Button>
         </div>
       )}
 
       <StepDots state={state} send={send} />
+      <LanguageButton state={state} send={send} strings={strings} className="imm-lang-btn-tour" />
     </div>
   );
 }
 
-const HIDDEN_AGENT_IDS = new Set(["chief", "codex-acp", "codex-app-server", "opencode-v2"]);
-
-const AGENT_DISPLAY_NAMES: Record<string, string> = {
-  claude: "Claude Code",
-  codex: "Codex",
-  "github-copilot": "GitHub Copilot",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
-  gemini: "Gemini CLI",
-  amp: "Amp",
-};
-
-const AGENT_PRIORITY: Record<string, number> = {
-  claude: 0,
-  codex: 1,
-  "github-copilot": 2,
-  opencode: 3,
-  antigravity: 4,
-};
-
-function curateAgents(agents: ImmersivePayload["agents"]): ImmersivePayload["agents"] {
-  const seen = new Set<string>();
-  const filtered = agents.filter((agent) => {
-    const id = agent.id.toLowerCase();
-    if (HIDDEN_AGENT_IDS.has(id)) return false;
-    if (id.endsWith("-acp") || id.endsWith("-app-server") || id.endsWith("-v2")) return false;
-    if (seen.has(id)) return false;
-    seen.add(id);
-    return true;
-  });
-
-  return filtered
-    .map((agent) => ({
-      ...agent,
-      name: AGENT_DISPLAY_NAMES[agent.id.toLowerCase()] ?? agent.name,
-    }))
-    .sort((a, b) => {
-      // 1. Ready / Connected first
-      const aReady = a.installed && a.signedIn ? 0 : a.installed ? 1 : 2;
-      const bReady = b.installed && b.signedIn ? 0 : b.installed ? 1 : 2;
-      if (aReady !== bReady) return aReady - bReady;
-      // 2. Priority agents (Claude Code, Codex, ...)
-      const aPrio = AGENT_PRIORITY[a.id.toLowerCase()] ?? 50;
-      const bPrio = AGENT_PRIORITY[b.id.toLowerCase()] ?? 50;
-      if (aPrio !== bPrio) return aPrio - bPrio;
-      return a.name.localeCompare(b.name);
-    });
-}
-
-function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const visibleAgents = curateAgents(state.agents);
+function AgentsStage({
+  state,
+  send,
+  client,
+  strings,
+  onInlineSignInChange,
+}: {
+  state: ImmersivePayload;
+  send: SendFn;
+  client: PageClient;
+  strings: Strings;
+  onInlineSignInChange: (active: boolean) => void;
+}) {
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">Configure Your Agents</h1>
-          <p className="imm-card-sub">cmux automatically detected your coding agents and CLIs.</p>
+          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.agents.title", "Configure Your Agents")}</h1>
+          <p className="imm-card-sub">
+            {tr(strings, "onboarding.imm.agents.sub", "cmux automatically detected your coding agents and CLIs.")}
+          </p>
         </div>
 
-        <div className="imm-row-list">
-          {!state.agentsLoaded && visibleAgents.length === 0 ? (
-            <div className="imm-row" style={{ justifyContent: "center", padding: "24px 14px" }}>
-              <span className="imm-row-detail">Checking installed coding agents…</span>
-            </div>
-          ) : visibleAgents.length === 0 ? (
-            <div className="imm-row" style={{ flexDirection: "column", padding: "20px 14px", textAlign: "center" }}>
-              <span className="imm-row-title">No local agent CLIs detected yet</span>
-              <span className="imm-row-detail">You can use Cloud agents or install Claude Code and Codex anytime.</span>
-            </div>
-          ) : (
-            visibleAgents.map((agent) => (
-              <div key={agent.id} className="imm-row">
-                <div className="imm-row-left">
-                  {agent.icon ? (
-                    <img className="imm-agent-icon" src={agent.icon} alt="" />
-                  ) : (
-                    <span
-                      className="imm-agent-icon"
-                      style={{
-                        background:
-                          "rgba(255,255,255,0.12)" /* colour-allow: approved immersive onboarding studio palette */,
-                      }}
-                    />
-                  )}
-                  <div>
-                    <div className="imm-row-title">{agent.name}</div>
-                    <div className="imm-row-detail" data-ok={agent.signedIn}>
-                      {agent.installState === "installing"
-                        ? "Installing…"
-                        : agent.installState === "failed"
-                          ? "Install failed"
-                          : !agent.installed
-                            ? "Available to install"
-                            : agent.signedIn
-                              ? "Connected"
-                              : "Installed"}
-                    </div>
-                  </div>
-                </div>
-
-                {agent.installState === "installing" ? (
-                  <span className="imm-row-detail">Installing…</span>
-                ) : !agent.installed ? (
-                  <button
-                    type="button"
-                    className="imm-subtle-capsule"
-                    onClick={() => send("agentInstall", { id: agent.id })}
-                  >
-                    Install
-                  </button>
-                ) : agent.signedIn ? (
-                  <span className="imm-status-ok">✓ Ready</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="imm-subtle-capsule"
-                    onClick={() => send("agentSignIn", { id: agent.id })}
-                  >
-                    Sign In
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
+        <ImmersiveAgentsList
+          client={client}
+          state={state}
+          send={send}
+          strings={strings}
+          onInlineSignInChange={onInlineSignInChange}
+        />
 
         <div className="imm-row">
           <div>
-            <div className="imm-row-title">Launch at Login</div>
-            <div className="imm-row-detail">Keep your workspaces ready when macOS starts.</div>
+            <div className="imm-row-title">{tr(strings, "onboarding.imm.agents.launchAtLogin", "Launch at Login")}</div>
+            <div className="imm-row-detail">
+              {tr(
+                strings,
+                "onboarding.imm.agents.launchAtLoginDetail",
+                "Keep your workspaces ready when macOS starts.",
+              )}
+            </div>
           </div>
-          <button
+          <Button
+            bare
             type="button"
             role="switch"
+            // ui/Button's own tabIndex, said so jsx-a11y sees the switch is tabbable through the component.
+            tabIndex={0}
             aria-checked={state.launchAtLogin}
             className="imm-switch"
             data-on={state.launchAtLogin}
             onClick={() => send("toggleLaunchAtLogin")}
           >
             <span className="imm-switch-thumb" />
-          </button>
+          </Button>
         </div>
 
-        <HandoffWaitNote state={state} send={send} />
+        <HandoffWaitNote state={state} send={send} strings={strings} />
 
-        <button
+        <Button
+          bare
           type="button"
           className="imm-primary-full"
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("nextStage")}
         >
-          <span>Next</span>
+          <span>{tr(strings, "onboarding.imm.button.next", "Next")}</span>
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
-        </button>
+        </Button>
       </div>
 
       <StepDots state={state} send={send} />
@@ -1045,7 +1213,7 @@ function AgentsStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   );
 }
 
-function PermissionsStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card imm-perms-card">
@@ -1053,8 +1221,14 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
           {(state.computerUseIcon || state.appIcon) && (
             <img className="imm-card-icon imm-perms-icon" src={state.computerUseIcon || state.appIcon || ""} alt="" />
           )}
-          <h1 className="imm-card-title">Enable Computer Use</h1>
-          <p className="imm-card-sub">Let agents see your screen, navigate windows, and click in your apps.</p>
+          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.perms.title", "Enable Computer Use")}</h1>
+          <p className="imm-card-sub">
+            {tr(
+              strings,
+              "onboarding.imm.perms.sub",
+              "Let agents see your screen, navigate windows, and click in your apps.",
+            )}
+          </p>
         </div>
 
         <div className="imm-perm-list">
@@ -1073,12 +1247,16 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               </svg>
             </span>
             <div className="imm-perm-copy">
-              <div className="imm-perm-title">Accessibility</div>
-              <div className="imm-perm-detail">Lets agents click and type in your apps</div>
+              <div className="imm-perm-title">
+                {tr(strings, "onboarding.computerUse.accessibility", "Accessibility")}
+              </div>
+              <div className="imm-perm-detail">
+                {tr(strings, "onboarding.computerUse.accessibility.line", "Lets agents click and type in your apps")}
+              </div>
             </div>
             {state.accessibilityGranted ? (
               <span className="imm-perm-done">
-                Done
+                {tr(strings, "onboarding.button.done", "Done")}
                 <svg
                   width="12"
                   height="12"
@@ -1093,14 +1271,15 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 </svg>
               </span>
             ) : (
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-perm-allow"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "accessibility" })}
               >
-                Allow
-              </button>
+                {tr(strings, "onboarding.computerUse.allow", "Allow")}
+              </Button>
             )}
           </div>
 
@@ -1130,12 +1309,14 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
               </svg>
             </span>
             <div className="imm-perm-copy">
-              <div className="imm-perm-title">Screenshots</div>
-              <div className="imm-perm-detail">Lets agents see the window they work in</div>
+              <div className="imm-perm-title">{tr(strings, "onboarding.computerUse.screenshots", "Screenshots")}</div>
+              <div className="imm-perm-detail">
+                {tr(strings, "onboarding.computerUse.screenshots.line", "Lets agents see the window they work in")}
+              </div>
             </div>
             {state.screenRecordingGranted ? (
               <span className="imm-perm-done">
-                Done
+                {tr(strings, "onboarding.button.done", "Done")}
                 <svg
                   width="12"
                   height="12"
@@ -1150,46 +1331,49 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
                 </svg>
               </span>
             ) : (
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-perm-allow"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowPermission", { pane: "screenRecording" })}
               >
-                Allow
-              </button>
+                {tr(strings, "onboarding.computerUse.allow", "Allow")}
+              </Button>
             )}
           </div>
         </div>
 
-        <HandoffWaitNote state={state} send={send} />
+        <HandoffWaitNote state={state} send={send} strings={strings} />
 
         <div className="imm-perms-actions">
           {state.allPermissionsGranted ? (
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
-              <span>Continue</span>
+              <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
               <span className="imm-enter-cap" aria-hidden="true">
                 ↵
               </span>
-            </button>
+            </Button>
           ) : (
             <>
-              <button
+              <Button
+                bare
                 type="button"
                 className="imm-primary-full"
                 onMouseEnter={() => send("playCue", { cue: "hover" })}
                 onClick={() => send("allowNextPermission")}
               >
-                Open Settings
-              </button>
-              <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                Not Now
-              </button>
+                {tr(strings, "onboarding.imm.perms.openSettings", "Open Settings")}
+              </Button>
+              <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+                {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
+              </Button>
             </>
           )}
         </div>
@@ -1200,16 +1384,20 @@ function PermissionsStage({ state, send }: { state: ImmersivePayload; send: Send
   );
 }
 
-function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const qrUrl = state.mobileQRURL || "https://cmux.com/ios";
+function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
+  const qrUrl = state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">cmux on iPhone</h1>
+          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.mobile.title", "cmux on iPhone")}</h1>
           <p className="imm-card-sub">
-            Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.
+            {tr(
+              strings,
+              "onboarding.imm.mobile.sub",
+              "Scan with your iPhone camera to join the cmux TestFlight beta and follow agents away from your desk.",
+            )}
           </p>
         </div>
 
@@ -1221,20 +1409,21 @@ function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn 
         </div>
 
         <div className="imm-perms-actions">
-          <button
+          <Button
+            bare
             type="button"
             className="imm-primary-full"
             onMouseEnter={() => send("playCue", { cue: "hover" })}
             onClick={() => send("nextStage")}
           >
-            <span>Continue</span>
+            <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
             <span className="imm-enter-cap" aria-hidden="true">
               ↵
             </span>
-          </button>
-          <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-            Not Now
-          </button>
+          </Button>
+          <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+            {tr(strings, "onboarding.computerUse.notNow", "Not Now")}
+          </Button>
         </div>
       </div>
 
@@ -1243,106 +1432,24 @@ function MobileQRStage({ state, send }: { state: ImmersivePayload; send: SendFn 
   );
 }
 
-const VISIBLE_CLASSIC_PHASES = new Set<ImmersiveClassicImportPayload["phase"]>([
-  "available",
-  "alreadyImported",
-  "importing",
-  "done",
-  "classicRunning",
-  "failed",
-]);
-
-function ClassicImportCard({ classic, send }: { classic: ImmersiveClassicImportPayload; send: SendFn }) {
-  const { phase, progress, workspaces, settingsOnly, message } = classic;
-  const pct = Math.max(0, Math.min(100, Math.round(progress * 100)));
-  const doneDetail = settingsOnly
-    ? "Classic settings imported"
-    : workspaces === 0
-      ? message || "Classic import complete"
-      : workspaces === 1
-        ? "Imported 1 workspace and settings"
-        : `Imported ${workspaces} workspaces and settings`;
-  const hasCaveat =
-    phase === "done" &&
-    workspaces > 0 &&
-    Boolean(message) &&
-    (message!.includes("Cloud VM") ||
-      message!.includes("SSH") ||
-      message!.includes("scrollback") ||
-      message!.includes("stay in classic"));
-
-  return (
-    <div className="imm-classic-card" data-phase={phase}>
-      <div className="imm-classic-row">
-        <div className="imm-row-left">
-          <img className="imm-import-browser-icon" src={CMUX_DARK_ICON_DATA_URI} alt="" />
-          <div className="imm-import-row-copy">
-            <div className="imm-row-title">cmux Classic</div>
-            {phase === "available" && (
-              <div className="imm-row-detail">Workspaces, tabs, splits, groups, settings, and chats</div>
-            )}
-            {phase === "importing" && <div className="imm-row-detail">Importing workspaces and settings…</div>}
-            {phase === "done" && (
-              <div className="imm-row-detail" data-ok="true">
-                {doneDetail}
-              </div>
-            )}
-            {phase === "alreadyImported" && (
-              <div className="imm-row-detail" data-ok="true">
-                Workspaces and settings are already here
-              </div>
-            )}
-            {phase === "classicRunning" && (
-              <div className="imm-row-detail imm-classic-warn">
-                {message || "Quit cmux Classic first so its latest session can be imported."}
-              </div>
-            )}
-            {phase === "failed" && (
-              <div className="imm-row-detail imm-classic-err">{message || "Couldn’t import from cmux Classic."}</div>
-            )}
-          </div>
-        </div>
-
-        {phase === "available" ? (
-          <button
-            type="button"
-            className="imm-subtle-capsule imm-classic-import-btn"
-            onClick={() => send("importClassic")}
-          >
-            Import
-          </button>
-        ) : phase === "importing" ? (
-          <span className="imm-row-detail">{pct > 0 ? `${pct}%` : "Importing…"}</span>
-        ) : phase === "done" ? (
-          <span className="imm-status-ok">✓ Done</span>
-        ) : phase === "alreadyImported" ? (
-          <span className="imm-status-ok">✓ Imported</span>
-        ) : (
-          // retry-prompt-ok: importing cmux Classic opens saved pages, connects SSH hosts, and resumes chats only on explicit person click
-          <button type="button" className="imm-subtle-capsule" onClick={() => send("importClassic")}>
-            Import
-          </button>
-        )}
-      </div>
-
-      {phase === "available" && (
-        <div className="imm-classic-consent">Opens saved pages, reconnects SSH hosts, and resumes chats.</div>
-      )}
-      {hasCaveat && <div className="imm-classic-consent">{message}</div>}
-      {phase === "importing" && (
-        <div className="imm-classic-progress" aria-hidden="true">
-          <div className="imm-classic-progress-fill" style={{ width: `${Math.max(8, pct)}%` }} />
-        </div>
-      )}
-    </div>
-  );
+function localizedImportKind(strings: Strings, kind: string): string {
+  if (kind in IMPORT_KIND_LABELS) {
+    const value = localizedKindLabel(strings, kind as ImportDataKind);
+    if (value && !value.startsWith("onboarding.")) return value;
+  }
+  return IMPORT_KIND_LABELS[kind] ?? kind;
 }
 
-function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+function localizedCountsLine(strings: Strings, counts: BrowserImportCounts | null | undefined): string {
+  if (!counts) return "";
+  if (strings.t("onboarding.kind.bookmarks") !== "onboarding.kind.bookmarks") {
+    return countsLine(strings, { ...counts, extensions: counts.extensions ?? 0 });
+  }
+  return formatImmersiveCounts(counts);
+}
+
+function ImportStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
   const imp = state.importer;
-  const classic = state.classicImport ?? null;
-  const showClassic = classic != null && VISIBLE_CLASSIC_PHASES.has(classic.phase);
-  const classicImporting = classic?.phase === "importing";
   const phase = imp?.phase ?? "detecting";
   const rows = (imp?.rows ?? []).filter(isActualWebBrowserRow);
   const darkTemplateSrcs = useDarkTemplateIcons(rows);
@@ -1352,127 +1459,132 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
   const isDetecting = phase === "detecting" || phase === "idle";
   const access = phase === "explainingAccess" ? (imp?.access ?? null) : null;
   const consent = phase === "confirmingPasswords" ? (imp?.consent ?? null) : null;
-  const summaryText = isFinished ? formatImmersiveCounts(imp?.summary?.counts) : "";
+  const summaryText = isFinished ? localizedCountsLine(strings, imp?.summary?.counts) : "";
 
   const actions = (
     <>
-      <HandoffWaitNote state={state} send={send} />
+      <HandoffWaitNote state={state} send={send} strings={strings} />
       <div className="imm-perms-actions">
         {access ? (
           <>
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
               disabled={access.requesting}
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{access.requesting ? "Waiting for folder…" : "Continue"}</span>
+              <span>
+                {access.requesting
+                  ? tr(strings, "onboarding.imm.import.waitingFolder", "Waiting for folder…")
+                  : tr(strings, "onboarding.button.continue", "Continue")}
+              </span>
               {!access.requesting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
                 </span>
               )}
-            </button>
-            <button
+            </Button>
+            <Button
+              bare
               type="button"
               className="imm-quiet-link"
               disabled={access.requesting}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
-            </button>
+              {tr(strings, "onboarding.imm.import.backToBrowsers", "Back to browsers")}
+            </Button>
           </>
         ) : consent ? (
           <>
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
               disabled={consent.authorizing || !canStart}
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{consent.authorizing ? "Authorizing…" : "Begin Importing"}</span>
+              <span>
+                {consent.authorizing
+                  ? tr(strings, "onboarding.imm.import.authorizing", "Authorizing…")
+                  : tr(strings, "onboarding.button.beginImporting", "Begin Importing")}
+              </span>
               {!consent.authorizing && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
                 </span>
               )}
-            </button>
-            <button
+            </Button>
+            <Button
+              bare
               type="button"
               className="imm-quiet-link"
               disabled={consent.authorizing}
               onClick={() => send("importBackFromExplainer")}
             >
-              Back to browsers
-            </button>
+              {tr(strings, "onboarding.imm.import.backToBrowsers", "Back to browsers")}
+            </Button>
           </>
         ) : canStart && !isFinished ? (
           <>
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
-              disabled={isDetecting || isImporting || classicImporting}
+              disabled={isDetecting || isImporting}
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("importStart")}
             >
-              <span>{classicImporting ? "Importing cmux Classic…" : isImporting ? "Importing…" : "Import Selected"}</span>
-              {!isImporting && !classicImporting && (
+              <span>
+                {isImporting
+                  ? tr(strings, "onboarding.imm.import.importing", "Importing…")
+                  : tr(strings, "onboarding.imm.import.selectedBtn", "Import Selected")}
+              </span>
+              {!isImporting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
                 </span>
               )}
-            </button>
+            </Button>
             <div className="imm-import-footer-links">
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={classicImporting}
-                onClick={() => send("importFromFiles")}
-              >
-                Import from Files…
-              </button>
+              <Button bare type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                {tr(strings, "onboarding.imm.import.fromFiles", "Import from Files…")}
+              </Button>
               <span className="imm-import-link-sep" aria-hidden="true">
                 ·
               </span>
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={classicImporting}
-                onClick={() => send("nextStage")}
-              >
-                {classic?.phase === "done" ? "Continue" : "Skip for now"}
-              </button>
+              <Button bare type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
+                {tr(strings, "onboarding.imm.import.skipForNow", "Skip for now")}
+              </Button>
             </div>
           </>
         ) : (
           <>
-            <button
+            <Button
+              bare
               type="button"
               className="imm-primary-full"
-              disabled={isDetecting || classicImporting}
+              disabled={isDetecting}
               onMouseEnter={() => send("playCue", { cue: "hover" })}
               onClick={() => send("nextStage")}
             >
               <span>
-                {classicImporting ? "Importing cmux Classic…" : isDetecting ? "Checking Browsers…" : "Continue"}
+                {isDetecting
+                  ? tr(strings, "onboarding.imm.import.checkingBtn", "Checking Browsers…")
+                  : tr(strings, "onboarding.button.continue", "Continue")}
               </span>
-              {!isDetecting && !classicImporting && (
+              {!isDetecting && (
                 <span className="imm-enter-cap" aria-hidden="true">
                   ↵
                 </span>
               )}
-            </button>
+            </Button>
             {!isFinished && (
-              <button
-                type="button"
-                className="imm-quiet-link"
-                disabled={classicImporting}
-                onClick={() => send("importFromFiles")}
-              >
-                Import from Files…
-              </button>
+              <Button bare type="button" className="imm-quiet-link" onClick={() => send("importFromFiles")}>
+                {tr(strings, "onboarding.imm.import.fromFiles", "Import from Files…")}
+              </Button>
             )}
           </>
         )}
@@ -1489,61 +1601,99 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
           variant="immersive"
           fallbackIcon={CMUX_DARK_ICON_DATA_URI}
           darkTemplateSrcs={darkTemplateSrcs}
-          beforeList={showClassic && classic ? <ClassicImportCard classic={classic} send={send} /> : undefined}
-          hideEmptyList={showClassic && rows.length === 0 && !isDetecting}
           actions={actions}
           labels={{
-            title: showClassic ? "Import Your Data" : "Import Browser Data",
-            subtitle: showClassic
-              ? "Bring your cmux Classic workspaces, settings, and browser data into cmux 2.0."
-              : "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
-            notSearched: "Checking installed browsers…",
-            checking: "Checking installed browsers…",
-            emptyTitle: "No browser profiles detected",
-            emptyDetail: "You can import exported bookmarks or history files anytime.",
-            folderAccessNeeded: "Folder access needed",
-            allowAccess: "Allow Access…",
-            needsFullDiskAccess: "Needs Full Disk Access",
-            openSystemSettings: "Open Settings",
-            defaultProfile: "Default profile",
-            done: "Done",
-            importing: "Importing…",
-            waiting: "Waiting…",
-            failed: "Failed",
-            keepInSyncTitle: "Keep history in sync",
-            keepInSyncDetail: "Automatically mirror new browser history into cmux.",
-            accessTitle: (browserName) => `Allow access to ${browserName}`,
+            title: tr(strings, "onboarding.imm.import.title", "Import Browser Data"),
+            subtitle: tr(
+              strings,
+              "onboarding.imm.import.sub",
+              "Bring your history, bookmarks, extensions, and sign-ins into cmux's built-in browser.",
+            ),
+            notSearched: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
+            checking: tr(strings, "onboarding.imm.import.checking", "Checking installed browsers…"),
+            emptyTitle: tr(strings, "onboarding.imm.import.emptyTitle", "No browser profiles detected"),
+            emptyDetail: tr(
+              strings,
+              "onboarding.imm.import.emptyDetail",
+              "You can import exported bookmarks or history files anytime.",
+            ),
+            folderAccessNeeded: tr(strings, "onboarding.imm.import.folderNeeded", "Folder access needed"),
+            allowAccess: tr(strings, "onboarding.access.allow", "Allow Access…"),
+            needsFullDiskAccess: tr(strings, "onboarding.import.fda.subtitle", "Needs Full Disk Access"),
+            openSystemSettings: tr(strings, "onboarding.imm.perms.openSettings", "Open Settings"),
+            defaultProfile: tr(strings, "onboarding.imm.import.defaultProfile", "Default profile"),
+            done: tr(strings, "onboarding.button.done", "Done"),
+            importing: tr(strings, "onboarding.imm.import.importing", "Importing…"),
+            waiting: tr(strings, "onboarding.import.waiting", "Waiting"),
+            failed: tr(strings, "onboarding.imm.import.failed", "Failed"),
+            keepInSyncTitle: tr(strings, "onboarding.import.keepInSync", "Keep history in sync"),
+            keepInSyncDetail: tr(
+              strings,
+              "onboarding.imm.import.keepInSyncDetail",
+              "Automatically mirror new browser history into cmux.",
+            ),
+            accessTitle: (browserName) =>
+              trFormat(strings, "onboarding.access.title", "Allow access to %@", browserName),
             accessHow: (browserName) =>
-              `macOS asks you to grant folder access before cmux can read your ${browserName} profile. Click Continue, then choose this folder in the open panel:`,
-            accessNotGranted: () => "Folder access was not granted. Choose the folder above to continue.",
-            consentTitle: "Unlock Saved Passwords",
+              trFormat(
+                strings,
+                "onboarding.access.how",
+                "To import from %@, give cmux access to its profile folder:",
+                browserName,
+              ),
+            accessNotGranted: (folder) =>
+              trFormat(
+                strings,
+                "onboarding.access.notGranted",
+                "cmux didn’t get access. Choose %@ in the file picker.",
+                folder,
+              ),
+            consentTitle: tr(strings, "onboarding.imm.import.consentTitle", "Unlock Saved Passwords"),
             consentLine: (keychainItems, includesFirefox) =>
-              `macOS Keychain will ask permission to read ${
-                keychainItems.length > 0 ? keychainItems.join(", ") : "your browser passwords"
-              }${includesFirefox ? " (and Firefox logins)" : ""}.`,
-            consentDenied: "Keychain authorization was canceled. You can retry or skip passwords.",
-            skipPasswords: "Import without passwords",
-            passwordsCSV: "Import Passwords CSV…",
-            kindLabel: (kind) => IMPORT_KIND_LABELS[kind] ?? kind,
+              strings.t("onboarding.unlock.line") !== "onboarding.unlock.line"
+                ? keychainLine(strings, keychainItems, includesFirefox)
+                : `macOS Keychain will ask permission to read ${
+                    keychainItems.length > 0 ? keychainItems.join(", ") : "your browser passwords"
+                  }${includesFirefox ? " (and Firefox logins)" : ""}.`,
+            consentDenied: tr(
+              strings,
+              "onboarding.imm.import.consentDenied",
+              "Keychain authorization was canceled. You can retry or skip passwords.",
+            ),
+            skipPasswords: tr(strings, "onboarding.button.importWithoutPasswords", "Import Without Passwords"),
+            passwordsCSV: tr(strings, "onboarding.import.passwordsCSV", "Import Passwords from CSV…"),
+            kindLabel: (kind) => localizedImportKind(strings, kind),
             rowDetail: (row, needsFDA) => {
               const rowState = row.state?.kind ?? "idle";
               const text =
                 rowState === "done"
-                  ? formatImmersiveCounts(row.state?.counts) || "Imported"
+                  ? localizedCountsLine(strings, row.state?.counts) ||
+                    tr(strings, "onboarding.imm.import.imported", "Imported")
                   : rowState === "importing"
-                    ? `Importing ${IMPORT_KIND_LABELS[row.state?.dataKind ?? ""] ?? "data"}…`
+                    ? row.state?.dataKind
+                      ? trFormat(
+                          strings,
+                          "onboarding.import.express.importing",
+                          "Importing %@…",
+                          localizedImportKind(strings, row.state.dataKind),
+                        )
+                      : tr(strings, "onboarding.imm.import.importing", "Importing…")
                     : rowState === "waiting"
-                      ? "Waiting…"
+                      ? tr(strings, "onboarding.import.waiting", "Waiting")
                       : rowState === "failed"
-                        ? row.state?.reason || "Could not import"
+                        ? row.state?.reason || tr(strings, "onboarding.import.rowFailed", "Couldn’t read")
                         : needsFDA
-                          ? "Needs Full Disk Access"
-                          : row.profileName || "Default profile";
+                          ? tr(strings, "onboarding.import.fda.subtitle", "Needs Full Disk Access")
+                          : row.profileName || tr(strings, "onboarding.imm.import.defaultProfile", "Default profile");
               return { text, tooltip: rowState === "failed" ? (row.state?.reason ?? null) : null };
             },
-            summaryLine: () => (summaryText ? `Imported ${summaryText}.` : "Browser import complete."),
-            importFromBrowserAria: (browserName) => `Import from ${browserName}`,
-            dataGroupAria: "Data to import",
+            summaryLine: () =>
+              summaryText
+                ? trFormat(strings, "onboarding.import.imported", "Imported: %@.", summaryText)
+                : tr(strings, "onboarding.imm.import.complete", "Browser import complete."),
+            importFromBrowserAria: (browserName) =>
+              trFormat(strings, "onboarding.import.express.lead", "Bring over your browsing from %@.", browserName),
+            dataGroupAria: tr(strings, "onboarding.imm.import.dataGroupAria", "Data to import"),
           }}
           handlers={{
             onToggleProfile: (id) => send("importToggleProfile", { id }),
@@ -1578,11 +1728,103 @@ function TerminalFirstMiniUI() {
   );
 }
 
-function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  const activeBackgroundName =
-    state.backgrounds.find((bg) => (bg.id ?? null) === (state.background ?? null))?.name ?? "None";
-  // Prefer the clean 3-option segmented bar (`Compact`, `Default`/`Standard`, `Comfortable`) when those
-  // presets exist, matching Settings and keeping the horizontal row balanced.
+const DEFAULT_CHROME_STYLES: ReadonlyArray<{ id: string; name: string }> = [
+  { id: "flat", name: "Flat" },
+  { id: "shell", name: "Shell" },
+  { id: "connected-tab-sheet", name: "Tab sheet" },
+];
+
+function ChromeStyleIcon({ id }: { id: string }) {
+  if (id === "shell") {
+    return (
+      <svg className="imm-chrome-icon" width="15" height="12" viewBox="0 0 15 12" fill="none" aria-hidden="true">
+        <rect
+          x="1"
+          y="1"
+          width="13"
+          height="10"
+          rx="2.1"
+          stroke="currentColor"
+          strokeWidth="1.2"
+          strokeOpacity="0.58"
+        />
+        <rect
+          x="4.6"
+          y="2.75"
+          width="7.65"
+          height="6.5"
+          rx="1.25"
+          fill="currentColor"
+          fillOpacity="0.16"
+          stroke="currentColor"
+          strokeWidth="1.2"
+        />
+      </svg>
+    );
+  }
+  if (id === "connected-tab-sheet") {
+    return (
+      <svg className="imm-chrome-icon" width="15" height="12" viewBox="0 0 15 12" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="13" height="10" rx="2" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.58" />
+        <path
+          d="M4.8 3.25C4.8 2.75 5.2 2.35 5.7 2.35H7.55C8.05 2.35 8.45 2.75 8.45 3.25V3.6C8.45 4.05 8.8 4.4 9.25 4.4H11.15C11.73 4.4 12.2 4.87 12.2 5.45V8.35C12.2 8.93 11.73 9.4 11.15 9.4H5.85C5.27 9.4 4.8 8.93 4.8 8.35V3.25Z"
+          fill="currentColor"
+          fillOpacity="0.16"
+          stroke="currentColor"
+          strokeWidth="1.15"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg className="imm-chrome-icon" width="15" height="12" viewBox="0 0 15 12" fill="none" aria-hidden="true">
+      <rect x="1" y="1" width="13" height="10" rx="1.6" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M5 1V11" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M5 4.25H14" stroke="currentColor" strokeWidth="1.15" />
+    </svg>
+  );
+}
+
+const BACKDROP_NAME_KEYS: Record<string, string> = {
+  "dahl-dresden-moonlight": "onboarding.imm.yours.bg.moonlight",
+  "roerich-himalayas": "onboarding.imm.yours.bg.himalayas",
+  "van-gogh-starry-night": "onboarding.imm.yours.bg.starryNight",
+  "friedrich-forest-moonlight": "onboarding.imm.yours.bg.forest",
+  "el-greco-view-of-toledo": "onboarding.imm.yours.bg.toledo",
+};
+
+function localizedChromeStyleName(strings: Strings, style: { id: string; name: string }): string {
+  if (style.id === "flat") return tr(strings, "onboarding.imm.yours.style.flat", "Flat");
+  if (style.id === "shell") return tr(strings, "onboarding.imm.yours.style.shell", "Shell");
+  if (style.id === "connected-tab-sheet") return tr(strings, "onboarding.imm.yours.style.tabSheet", "Tab sheet");
+  return style.name;
+}
+
+function localizedDensityName(strings: Strings, density: { id: string; name: string }): string {
+  const id = density.id.toLowerCase();
+  if (id === "compact") return tr(strings, "onboarding.imm.yours.density.compact", "Compact");
+  if (id === "cozy" || id === "default" || id === "standard") {
+    return tr(strings, "onboarding.imm.yours.density.standard", "Standard");
+  }
+  if (id === "comfortable") return tr(strings, "onboarding.imm.yours.density.comfortable", "Comfortable");
+  return density.name === "Default" ? tr(strings, "onboarding.imm.yours.density.standard", "Standard") : density.name;
+}
+
+function localizedBackdropName(strings: Strings, bg: { id?: string | null; name: string }): string {
+  if (!bg.id) return tr(strings, "onboarding.makeItYours.background.none", "None");
+  const key = BACKDROP_NAME_KEYS[bg.id];
+  return key ? tr(strings, key, bg.name) : bg.name;
+}
+
+function PersonalizeStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
+  const activeBg = state.backgrounds.find((bg) => (bg.id ?? null) === (state.background ?? null));
+  const activeBackgroundName = activeBg
+    ? localizedBackdropName(strings, activeBg)
+    : tr(strings, "onboarding.makeItYours.background.none", "None");
+  const visibleChromeStyles =
+    state.chromeStyles && state.chromeStyles.length > 0 ? state.chromeStyles : DEFAULT_CHROME_STYLES;
+  const activeChromeStyle = state.chromeStyle || "flat";
   const coreDensityIds = new Set(["compact", "cozy", "default", "standard", "comfortable"]);
   const filteredDensities = state.densities.filter((d) => coreDensityIds.has(d.id.toLowerCase()));
   const visibleDensities = filteredDensities.length >= 2 ? filteredDensities : state.densities;
@@ -1608,10 +1850,16 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
   const [panelHidden, setPanelHidden] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [dropDir, setDropDir] = useState<"down" | "up">("down");
-  const [dropAlign, setDropAlign] = useState<"right" | "left">("right");
-  const handleRef = useRef<HTMLDivElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [growDir, setGrowDir] = useState<"down" | "up">("down");
+
+  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const bodyContentRef = useRef<HTMLDivElement | null>(null);
+  const dragOffsetRef = useRef(dragOffset);
+  dragOffsetRef.current = dragOffset;
+  const panelHiddenRef = useRef(panelHidden);
+  panelHiddenRef.current = panelHidden;
+
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -1623,88 +1871,119 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     minY: number;
     maxY: number;
     moved: boolean;
-    fromHandle: boolean;
+    fromHeader: boolean;
     previewNotified: boolean;
   } | null>(null);
 
-  const computeDropPlacement = () => {
-    const handle = handleRef.current;
-    if (!handle) return;
-    const hRect = handle.getBoundingClientRect();
-    const menuW = menuRef.current?.offsetWidth || Math.min(640, window.innerWidth - 48);
-    const menuH = menuRef.current?.offsetHeight || 548;
-    const bottomLimit = window.innerHeight - Math.max(54, state.safeInsets.bottom + 48);
-    const nextDir: "down" | "up" =
-      hRect.bottom + 8 + menuH > bottomLimit && hRect.top - 8 - menuH >= Math.max(12, state.safeInsets.top + 8)
-        ? "up"
-        : "down";
-    const nextAlign: "right" | "left" = hRect.right - menuW < 16 ? "left" : "right";
-    setDropDir(nextDir);
-    setDropAlign(nextAlign);
+  const prepareExpandInPlace = () => {
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const barRect = anchor.getBoundingClientRect();
+    const expandedW = Math.min(600, window.innerWidth - 48);
+    const bodyH = bodyContentRef.current?.scrollHeight || 536;
+    const margin = 14;
+    const topLimit = Math.max(margin, state.safeInsets.top + 8);
+    const bottomLimit = window.innerHeight - Math.max(58, state.safeInsets.bottom + 52);
+    const spaceBelow = bottomLimit - barRect.bottom;
+    const spaceAbove = barRect.top - topLimit;
+
+    // Keep the expanded 600px panel inside left/right viewport margins when expanding from a corner-dragged header.
+    const centerX = barRect.left + barRect.width / 2;
+    let dx = 0;
+    if (centerX - expandedW / 2 < margin) {
+      dx = margin - (centerX - expandedW / 2);
+    } else if (centerX + expandedW / 2 > window.innerWidth - margin) {
+      dx = window.innerWidth - margin - (centerX + expandedW / 2);
+    }
+
+    let nextDir: "down" | "up" = "down";
+    let dy = 0;
+    if (spaceBelow >= bodyH) {
+      nextDir = "down";
+    } else if (spaceAbove >= bodyH) {
+      nextDir = "up";
+    } else {
+      nextDir = spaceBelow >= spaceAbove ? "down" : "up";
+      dy = nextDir === "down" ? -(bodyH - spaceBelow) : bodyH - spaceAbove;
+    }
+
+    setGrowDir(nextDir);
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      setDragOffset((prev) => ({
+        x: Math.round(prev.x + dx),
+        y: Math.round(prev.y + dy),
+      }));
+    }
   };
 
   const handleTogglePanel = (nextHidden?: boolean) => {
-    setPanelHidden((prev) => {
-      const target = nextHidden ?? !prev;
-      if (target) {
-        send("setPersonalizePreviewOpen", { open: true });
-      } else {
-        computeDropPlacement();
-      }
-      send("playCue", { cue: "interact" });
-      return target;
-    });
+    const current = panelHiddenRef.current;
+    const target = nextHidden ?? !current;
+    if (target === current) return;
+    if (target) {
+      send("setPersonalizePreviewOpen", { open: true });
+    } else {
+      prepareExpandInPlace();
+    }
+    setPanelHidden(target);
+    send("playCue", { cue: "interact" });
   };
 
-  const handleHidePanel = () => handleTogglePanel(true);
+  const handleToggleRef = useRef(handleTogglePanel);
+  handleToggleRef.current = handleTogglePanel;
 
   useEffect(() => {
+    const w = window as { __cmuxPersonalizeToggle?: () => void };
+    w.__cmuxPersonalizeToggle = () => handleToggleRef.current();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
-      handleTogglePanel();
+      handleToggleRef.current();
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [send]);
+    return () => {
+      delete w.__cmuxPersonalizeToggle;
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
 
-  const beginDrag = (e: React.PointerEvent<HTMLDivElement>, fromHandle: boolean) => {
+  const recenterPanel = () => {
+    setDragOffset({ x: 0, y: 0 });
+    setGrowDir("down");
+    send("playCue", { cue: "interact" });
+  };
+
+  const beginDrag = (e: React.PointerEvent<HTMLDivElement>, fromHeader: boolean) => {
     if (e.button !== 0) return;
-    if (!fromHandle && (e.target as HTMLElement | null)?.closest("button, input, a, [role='radio']")) return;
-    const handle = handleRef.current;
-    if (!handle) return;
-    const hRect = handle.getBoundingClientRect();
-    const mRect = !panelHidden ? menuRef.current?.getBoundingClientRect() : null;
-    const boxLeft = mRect ? Math.min(hRect.left, mRect.left) : hRect.left;
-    const boxRight = mRect ? Math.max(hRect.right, mRect.right) : hRect.right;
-    const boxTop = mRect ? Math.min(hRect.top, mRect.top) : hRect.top;
-    const boxBottom = mRect ? Math.max(hRect.bottom, mRect.bottom) : hRect.bottom;
-    const baseLeft = boxLeft - dragOffset.x;
-    const baseTop = boxTop - dragOffset.y;
-    const boxW = boxRight - boxLeft;
-    const boxH = boxBottom - boxTop;
+    if ((e.target as HTMLElement | null)?.closest("button, input, a, [role='radio']")) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    const cur = dragOffsetRef.current;
+    const baseLeft = rect.left - cur.x;
+    const baseTop = rect.top - cur.y;
     const margin = 14;
     const minX = margin - baseLeft;
-    const maxX = Math.max(minX, window.innerWidth - margin - boxW - baseLeft);
+    const maxX = Math.max(minX, window.innerWidth - margin - rect.width - baseLeft);
     const minY = Math.max(margin, state.safeInsets.top + 8) - baseTop;
-    const bottomPad = panelHidden
-      ? Math.max(96, state.safeInsets.bottom + 90)
-      : Math.max(50, state.safeInsets.bottom + 46);
-    const maxY = Math.max(minY, window.innerHeight - bottomPad - boxH - baseTop);
+    const bottomPad = panelHiddenRef.current
+      ? Math.max(96, state.safeInsets.bottom + 88)
+      : Math.max(52, state.safeInsets.bottom + 46);
+    const maxY = Math.max(minY, window.innerHeight - bottomPad - rect.height - baseTop);
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: dragOffset.x,
-      originY: dragOffset.y,
+      originX: cur.x,
+      originY: cur.y,
       minX,
       maxX,
       minY,
       maxY,
       moved: false,
-      fromHandle,
-      previewNotified: Math.abs(dragOffset.x) > 12 || Math.abs(dragOffset.y) > 12,
+      fromHeader,
+      previewNotified: Math.abs(cur.x) > 12 || Math.abs(cur.y) > 12,
     };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
@@ -1732,7 +2011,7 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     const wasDrag = drag.moved;
-    const fromHandle = drag.fromHandle;
+    const fromHeader = drag.fromHeader;
     dragStateRef.current = null;
     setIsDragging(false);
     try {
@@ -1740,12 +2019,10 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
     } catch {
       // ignore if already released
     }
-    if (fromHandle && !wasDrag) {
+    if (fromHeader && !wasDrag) {
       handleTogglePanel();
     }
   };
-
-  const isMovedFromCenter = Math.abs(dragOffset.x) > 24 || Math.abs(dragOffset.y) > 24;
 
   return (
     <div
@@ -1753,301 +2030,366 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
       data-panel-hidden={panelHidden}
       onPointerDown={(e) => {
         if (!panelHidden && e.target === e.currentTarget) {
-          handleHidePanel();
+          handleTogglePanel(true);
         }
       }}
     >
       <div
-        className="imm-yours-curtain"
+        ref={anchorRef}
+        className="imm-yours-anchor"
         data-open={!panelHidden}
-        data-drop={dropDir}
-        data-align={dropAlign}
+        data-grow={growDir}
         data-dragging={isDragging}
         style={{ transform: `translate3d(${dragOffset.x}px, ${dragOffset.y}px, 0)` }}
       >
         <div
-          ref={handleRef}
-          role="button"
-          tabIndex={0}
-          aria-expanded={!panelHidden}
-          aria-label={panelHidden ? "Open Make cmux yours" : "Hide Make cmux yours"}
-          title={
-            panelHidden ? "Click to open Make cmux yours · Drag to move" : "Click to hide & preview cmux · Drag to move"
-          }
-          className="imm-yours-handle"
-          data-dragging={isDragging}
-          onPointerDown={(e) => beginDrag(e, true)}
-          onPointerMove={moveDrag}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            setDragOffset({ x: 0, y: 0 });
-            setDropDir("down");
-            setDropAlign("right");
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              handleTogglePanel();
-            }
-          }}
-        >
-          <span className="imm-yours-pill-grip" aria-hidden="true">
-            <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
-              <circle cx="2" cy="2" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="2" r="1.05" fill="currentColor" />
-              <circle cx="2" cy="6" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="6" r="1.05" fill="currentColor" />
-              <circle cx="2" cy="10" r="1.05" fill="currentColor" />
-              <circle cx="6" cy="10" r="1.05" fill="currentColor" />
-            </svg>
-          </span>
-          <svg
-            className="imm-yours-pill-icon"
-            width="14"
-            height="14"
-            viewBox="0 0 16 16"
-            fill="none"
-            aria-hidden="true"
-          >
-            <path
-              d="M2.5 4.5H13.5M2.5 8H13.5M2.5 11.5H13.5"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              strokeLinecap="round"
-            />
-            <circle cx="5.5" cy="4.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-            <circle cx="10.5" cy="8" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-            <circle cx="7" cy="11.5" r="1.4" fill="var(--imm-bg-surface)" stroke="currentColor" strokeWidth="1.3" />
-          </svg>
-          <span className="imm-yours-pill-label">Customize cmux</span>
-          <span className="imm-yours-pill-badge">
-            <span>{panelHidden ? "Open" : "Hide"}</span>
-            <svg
-              className="imm-yours-pill-chev"
-              width="11"
-              height="11"
-              viewBox="0 0 12 12"
-              fill="none"
-              aria-hidden="true"
-            >
-              <path
-                d="M2.5 4.5L6 8L9.5 4.5"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </span>
-        </div>
-
-        <div
-          ref={menuRef}
-          className="imm-glass-card imm-yours-card imm-yours-menu"
+          ref={panelRef}
+          className="imm-glass-card imm-yours-panel"
           data-open={!panelHidden}
+          data-grow={growDir}
           data-dragging={isDragging}
-          aria-hidden={panelHidden}
           onPointerDown={(e) => beginDrag(e, false)}
           onPointerMove={moveDrag}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
         >
-          <div className="imm-yours-head">
-            <div className="imm-yours-head-row">
-              <div className="imm-yours-head-copy">
-                <h1 className="imm-yours-title">Make cmux yours</h1>
-                <p className="imm-yours-sub">You can change any of these later in Settings.</p>
+          {/* tooltip-allow: tells how to use the handle (click to open or hide, drag to move) */}
+          <Tooltip
+            label={
+              panelHidden
+                ? tr(
+                    strings,
+                    "onboarding.imm.yours.tooltipClosed",
+                    "Click to expand · Drag to move · Double-click to recenter",
+                  )
+                : tr(strings, "onboarding.imm.yours.tooltipOpen", "Click to collapse & preview cmux · Drag to move")
+            }
+          >
+            <div
+              className="imm-yours-bar"
+              data-open={!panelHidden}
+              data-dragging={isDragging}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                beginDrag(e, true);
+              }}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                recenterPanel();
+              }}
+            >
+              <div className="imm-yours-bar-left">
+                <span className="imm-yours-bar-grip" aria-hidden="true">
+                  <svg width="8" height="12" viewBox="0 0 8 12" fill="none">
+                    <circle cx="2" cy="2" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="2" r="1.05" fill="currentColor" />
+                    <circle cx="2" cy="6" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="6" r="1.05" fill="currentColor" />
+                    <circle cx="2" cy="10" r="1.05" fill="currentColor" />
+                    <circle cx="6" cy="10" r="1.05" fill="currentColor" />
+                  </svg>
+                </span>
+                <div className="imm-yours-bar-titles">
+                  <h1 className="imm-yours-title">{tr(strings, "onboarding.imm.yours.title", "Make cmux yours")}</h1>
+                  <span className="imm-yours-drag-hint">
+                    {tr(strings, "onboarding.imm.yours.dragHint", "Drag to move this panel")}
+                  </span>
+                </div>
               </div>
-              {isMovedFromCenter && (
-                <button
+
+              <div className="imm-yours-bar-right">
+                <Button
+                  bare
                   type="button"
-                  className="imm-yours-center-btn"
-                  title="Recenter panel"
-                  aria-label="Recenter panel"
-                  onClick={() => {
-                    setDragOffset({ x: 0, y: 0 });
-                    setDropDir("down");
-                    setDropAlign("right");
+                  className="imm-yours-collapse-btn"
+                  data-open={!panelHidden}
+                  aria-expanded={!panelHidden}
+                  aria-label={panelHidden ? "Expand Make cmux yours" : "Collapse Make cmux yours"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTogglePanel();
                   }}
                 >
-                  <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                    <circle cx="8" cy="8" r="2.2" fill="currentColor" />
+                  {!panelHidden && (
+                    <span className="imm-yours-collapse-label">
+                      {tr(strings, "onboarding.imm.yours.preview", "Preview")}
+                    </span>
+                  )}
+                  <svg
+                    className="imm-yours-bar-chev"
+                    width="12"
+                    height="12"
+                    viewBox="0 0 12 12"
+                    fill="none"
+                    aria-hidden="true"
+                  >
                     <path
-                      d="M8 2V4.2M8 11.8V14M2 8H4.2M11.8 8H14"
+                      d="M2.5 4.5L6 8L9.5 4.5"
                       stroke="currentColor"
-                      strokeWidth="1.4"
+                      strokeWidth="1.5"
                       strokeLinecap="round"
+                      strokeLinejoin="round"
                     />
                   </svg>
-                </button>
-              )}
+                </Button>
+              </div>
             </div>
-          </div>
+          </Tooltip>
 
-          <div className="imm-yours-divider" />
-
-          <div className="imm-yours-section">
-            <div className="imm-yours-label">Workflow</div>
-            <div className="imm-wf-grid">
-              <button
-                type="button"
-                className="imm-wf-card"
-                data-active={state.workStyle === "gui"}
-                onClick={() => send("setWorkStyle", { value: "gui" })}
-              >
-                <AgentsFirstMiniUI />
-                <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Agents First</div>
-                  <div className="imm-wf-desc">⌘T starts a new chat</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                className="imm-wf-card"
-                data-active={state.workStyle === "terminal"}
-                onClick={() => send("setWorkStyle", { value: "terminal" })}
-              >
-                <TerminalFirstMiniUI />
-                <div className="imm-wf-copy">
-                  <div className="imm-wf-name">Terminal First</div>
-                  <div className="imm-wf-desc">⌘T opens a terminal</div>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          {visibleDensities.length > 0 && (
-            <>
-              <div className="imm-yours-divider" />
-              <div className="imm-yours-inline-row">
-                <div className="imm-yours-label">Density</div>
-                <div className="imm-seg-control" role="radiogroup" aria-label="Density">
-                  {visibleDensities.map((d) => (
-                    <button
-                      key={d.id}
+          <div
+            className="imm-yours-body-clip"
+            data-open={!panelHidden}
+            aria-hidden={panelHidden}
+            inert={panelHidden || undefined}
+          >
+            <div className="imm-yours-body-inner">
+              <div ref={bodyContentRef} className="imm-yours-body-content" data-open={!panelHidden} data-grow={growDir}>
+                <div className="imm-yours-section">
+                  <div className="imm-yours-label">{tr(strings, "onboarding.imm.yours.workflow", "Workflow")}</div>
+                  <div className="imm-wf-grid">
+                    <Button
+                      bare
                       type="button"
-                      role="radio"
-                      aria-checked={state.density === d.id}
-                      className="imm-seg-btn"
-                      data-active={state.density === d.id}
-                      onClick={() => send("setDensity", { value: d.id })}
+                      className="imm-wf-card"
+                      data-active={state.workStyle === "gui"}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => send("setWorkStyle", { value: "gui" })}
                     >
-                      {d.name === "Default" ? "Standard" : d.name}
-                    </button>
-                  ))}
+                      <AgentsFirstMiniUI />
+                      <div className="imm-wf-copy">
+                        <div className="imm-wf-name">
+                          {tr(strings, "onboarding.makeItYours.work.gui", "Agents First")}
+                        </div>
+                        <div className="imm-wf-desc">
+                          {tr(
+                            strings,
+                            "onboarding.imm.yours.agentsDesc",
+                            "⌘T opens the composer for agents, commands, and URLs",
+                          )}
+                        </div>
+                      </div>
+                    </Button>
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-wf-card"
+                      data-active={state.workStyle === "terminal"}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => send("setWorkStyle", { value: "terminal" })}
+                    >
+                      <TerminalFirstMiniUI />
+                      <div className="imm-wf-copy">
+                        <div className="imm-wf-name">
+                          {tr(strings, "onboarding.makeItYours.work.terminal", "Terminal First")}
+                        </div>
+                        <div className="imm-wf-desc">
+                          {tr(
+                            strings,
+                            "onboarding.imm.yours.terminalDesc",
+                            "⌘T opens a terminal shell for commands and CLI agents",
+                          )}
+                        </div>
+                      </div>
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </>
-          )}
 
-          <div className="imm-yours-divider" />
-          <div className="imm-yours-inline-row">
-            <div className="imm-yours-label">Text size</div>
-            <div className="imm-textsize-slider-wrap">
-              <button
-                type="button"
-                className="imm-textsize-a imm-textsize-a--sm"
-                aria-label="Smaller text size"
-                disabled={activeSizeIndex <= 0}
-                onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
-              >
-                A
-              </button>
-              <div className="imm-textsize-track">
-                <div className="imm-textsize-rail" aria-hidden="true" />
-                <div className="imm-textsize-ticks" aria-hidden="true">
-                  {sizeChoices.map((choice, idx) => (
-                    <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
-                  ))}
-                </div>
-                <div
-                  className="imm-textsize-thumb"
-                  aria-hidden="true"
-                  style={{ left: `${(activeSizeIndex / Math.max(1, sizeChoices.length - 1)) * 100}%` }}
-                />
-                <input
-                  type="range"
-                  className="imm-textsize-input"
-                  aria-label="Text size"
-                  aria-valuetext={`${displayPoints} pt`}
-                  min={0}
-                  max={sizeChoices.length - 1}
-                  step={1}
-                  value={activeSizeIndex}
-                  onChange={(e) => selectSizeByIndex(Number(e.target.value))}
-                />
-              </div>
-              <button
-                type="button"
-                className="imm-textsize-a imm-textsize-a--lg"
-                aria-label="Larger text size"
-                disabled={activeSizeIndex >= sizeChoices.length - 1}
-                onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
-              >
-                A
-              </button>
-              <span className="imm-textsize-pt">{displayPoints} pt</span>
-            </div>
-          </div>
-
-          <div className="imm-yours-divider" />
-
-          <div className="imm-yours-section">
-            <div className="imm-yours-bg-head">
-              <div className="imm-yours-label" style={{ marginBottom: 0 }}>
-                Background
-              </div>
-              <div className="imm-yours-bg-current">{activeBackgroundName}</div>
-            </div>
-            <div className="imm-bg-strip">
-              {state.backgrounds.map((bg) => {
-                const active = (bg.id ?? null) === (state.background ?? null);
-                return (
-                  <button
-                    key={bg.name}
-                    type="button"
-                    className="imm-bg-tile-btn"
-                    data-active={active}
-                    title={bg.name}
-                    onClick={() => send("setBackground", { value: bg.id ?? "" })}
+                <div className="imm-yours-divider" />
+                <div className="imm-yours-inline-row">
+                  <div className="imm-yours-label">
+                    {tr(strings, "onboarding.imm.yours.windowStyle", "Window style")}
+                  </div>
+                  <div
+                    className="imm-seg-control"
+                    role="radiogroup"
+                    aria-label={tr(strings, "onboarding.imm.yours.windowStyle", "Window style")}
                   >
-                    <span className="imm-bg-tile">
-                      {bg.preview ? (
-                        <img src={bg.preview} alt={bg.name} />
-                      ) : (
-                        <span className="imm-bg-none-label">None</span>
-                      )}
-                    </span>
-                    <span className="imm-bg-dot" />
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+                    {visibleChromeStyles.map((style) => (
+                      <Button
+                        bare
+                        key={style.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={activeChromeStyle === style.id}
+                        className="imm-seg-btn"
+                        data-active={activeChromeStyle === style.id}
+                        tabIndex={panelHidden ? -1 : 0}
+                        onClick={() => send("setChromeStyle", { value: style.id })}
+                      >
+                        <ChromeStyleIcon id={style.id} />
+                        <span>{localizedChromeStyleName(strings, style)}</span>
+                      </Button>
+                    ))}
+                  </div>
+                </div>
 
-          <div className="imm-yours-actions">
-            <button
-              type="button"
-              className="imm-primary-full"
-              onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("nextStage")}
-            >
-              <span>Continue</span>
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            </button>
-            <button type="button" className="imm-quiet-link" onClick={() => send("resetMakeItYours")}>
-              Reset to Defaults
-            </button>
+                {visibleDensities.length > 0 && (
+                  <>
+                    <div className="imm-yours-divider" />
+                    <div className="imm-yours-inline-row">
+                      <div className="imm-yours-label">
+                        {tr(strings, "onboarding.makeItYours.density.label", "Density")}
+                      </div>
+                      <div
+                        className="imm-seg-control"
+                        role="radiogroup"
+                        aria-label={tr(strings, "onboarding.makeItYours.density.label", "Density")}
+                      >
+                        {visibleDensities.map((d) => (
+                          <Button
+                            bare
+                            key={d.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={state.density === d.id}
+                            className="imm-seg-btn"
+                            data-active={state.density === d.id}
+                            tabIndex={panelHidden ? -1 : 0}
+                            onClick={() => send("setDensity", { value: d.id })}
+                          >
+                            {localizedDensityName(strings, d)}
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div className="imm-yours-inline-row">
+                  <div className="imm-yours-label">{tr(strings, "onboarding.imm.yours.textSize", "Text size")}</div>
+                  <div className="imm-textsize-slider-wrap">
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-textsize-a imm-textsize-a--sm"
+                      aria-label="Smaller text size"
+                      disabled={activeSizeIndex <= 0}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => selectSizeByIndex(activeSizeIndex - 1)}
+                    >
+                      A
+                    </Button>
+                    <div className="imm-textsize-track">
+                      <div className="imm-textsize-rail" aria-hidden="true" />
+                      <div className="imm-textsize-ticks" aria-hidden="true">
+                        {sizeChoices.map((choice, idx) => (
+                          <span key={choice.step} className="imm-textsize-tick" data-active={idx === activeSizeIndex} />
+                        ))}
+                      </div>
+                      <div
+                        className="imm-textsize-thumb"
+                        aria-hidden="true"
+                        style={{ left: `${(activeSizeIndex / Math.max(1, sizeChoices.length - 1)) * 100}%` }}
+                      />
+                      <input
+                        type="range"
+                        className="imm-textsize-input"
+                        aria-label={tr(strings, "onboarding.imm.yours.textSize", "Text size")}
+                        aria-valuetext={`${displayPoints} pt`}
+                        min={0}
+                        max={sizeChoices.length - 1}
+                        step={1}
+                        value={activeSizeIndex}
+                        tabIndex={panelHidden ? -1 : 0}
+                        onChange={(e) => selectSizeByIndex(Number(e.target.value))}
+                      />
+                    </div>
+                    <Button
+                      bare
+                      type="button"
+                      className="imm-textsize-a imm-textsize-a--lg"
+                      aria-label="Larger text size"
+                      disabled={activeSizeIndex >= sizeChoices.length - 1}
+                      tabIndex={panelHidden ? -1 : 0}
+                      onClick={() => selectSizeByIndex(activeSizeIndex + 1)}
+                    >
+                      A
+                    </Button>
+                    <span className="imm-textsize-pt" dir="ltr">
+                      {displayPoints} pt
+                    </span>
+                  </div>
+                </div>
+
+                <div className="imm-yours-divider" />
+
+                <div className="imm-yours-section">
+                  <div className="imm-yours-bg-head">
+                    <div className="imm-yours-label" style={{ marginBottom: 0 }}>
+                      {tr(strings, "onboarding.makeItYours.background.label", "Background")}
+                    </div>
+                    <div className="imm-yours-bg-current">{activeBackgroundName}</div>
+                  </div>
+                  <div className="imm-bg-strip">
+                    {state.backgrounds.map((bg) => {
+                      const active = (bg.id ?? null) === (state.background ?? null);
+                      const bgLabel = localizedBackdropName(strings, bg);
+                      return (
+                        <Tooltip
+                          key={bg.name}
+                          /* tooltip-allow: a tile shows its picture, not its name */ label={bgLabel}
+                        >
+                          <Button
+                            bare
+                            type="button"
+                            className="imm-bg-tile-btn"
+                            data-active={active}
+                            tabIndex={panelHidden ? -1 : 0}
+                            onClick={() => send("setBackground", { value: bg.id ?? "" })}
+                          >
+                            <span className="imm-bg-tile">
+                              {bg.preview ? (
+                                <img src={bg.preview} alt={bgLabel} />
+                              ) : (
+                                <span className="imm-bg-none-label">
+                                  {tr(strings, "onboarding.makeItYours.background.none", "None")}
+                                </span>
+                              )}
+                            </span>
+                            <span className="imm-bg-dot" />
+                          </Button>
+                        </Tooltip>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="imm-yours-actions">
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-primary-full"
+                    tabIndex={panelHidden ? -1 : 0}
+                    onMouseEnter={() => send("playCue", { cue: "hover" })}
+                    onClick={() => send("nextStage")}
+                  >
+                    <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
+                    <span className="imm-enter-cap" aria-hidden="true">
+                      ↵
+                    </span>
+                  </Button>
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-quiet-link"
+                    tabIndex={panelHidden ? -1 : 0}
+                    onClick={() => send("resetMakeItYours")}
+                  >
+                    {tr(strings, "onboarding.imm.yours.reset", "Reset to Defaults")}
+                  </Button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
       <div className="imm-yours-bottom">
-        <button
+        <Button
+          bare
           type="button"
           className="imm-primary-pill imm-tour-next imm-yours-bottom-next"
           data-visible={panelHidden}
@@ -2056,11 +2398,11 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
           onMouseEnter={() => send("playCue", { cue: "hover" })}
           onClick={() => send("nextStage")}
         >
-          <span>Continue</span>
+          <span>{tr(strings, "onboarding.button.continue", "Continue")}</span>
           <span className="imm-enter-cap" aria-hidden="true">
             ↵
           </span>
-        </button>
+        </Button>
         <StepDots state={state} send={send} />
       </div>
     </div>
@@ -2068,126 +2410,284 @@ function PersonalizeStage({ state, send }: { state: ImmersivePayload; send: Send
 }
 
 const ONBOARDING_PLANS = [
-  { id: "next_plus", name: "cmux NEXT Plus", price: "$20 / mo", detail: "4 vCPU, 16 GB Cloud machines" },
-  { id: "next_pro", name: "cmux NEXT Pro", price: "$50 / mo", detail: "8 vCPU, 32 GB Cloud machines" },
-  { id: "next_max", name: "cmux NEXT Max", price: "$200 / mo", detail: "32 vCPU, 64 GB Cloud machines" },
+  {
+    id: "next_plus",
+    shortName: "Plus",
+    price: "$10",
+    taglineKey: "onboarding.imm.plans.plus.tagline",
+    taglineFallback: "Everyday cloud chats on fast isolated VMs.",
+    compute: "4 vCPU, 16 GB RAM",
+    disk: "64 GB disk per VM",
+    machinesKey: "onboarding.imm.plans.machines.one",
+    machinesFallback: "Up to 1 active machine",
+    popular: false,
+  },
+  {
+    id: "next_pro",
+    shortName: "Pro",
+    price: "$50",
+    taglineKey: "onboarding.imm.plans.pro.tagline",
+    taglineFallback: "Larger repos, parallel builds, and faster agents.",
+    compute: "8 vCPU, 32 GB RAM",
+    disk: "128 GB disk per VM",
+    machinesKey: "onboarding.imm.plans.machines.five",
+    machinesFallback: "Up to 5 active machines",
+    popular: true,
+  },
+  {
+    id: "next_max",
+    shortName: "Max",
+    price: "$200",
+    taglineKey: "onboarding.imm.plans.max.tagline",
+    taglineFallback: "Heavy monorepos and up to 5 machines at once.",
+    compute: "32 vCPU, 64 GB RAM",
+    disk: "256 GB disk per VM",
+    machinesKey: "onboarding.imm.plans.machines.five",
+    machinesFallback: "Up to 5 active machines",
+    popular: false,
+  },
 ] as const;
 
-function PricingWallStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
+type OnboardingPlanId = (typeof ONBOARDING_PLANS)[number]["id"];
+
+function PricingWallStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
+  const [featuredPlan, setFeaturedPlan] = useState<OnboardingPlanId>("next_pro");
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  const perMonthLabel = tr(strings, "onboarding.imm.plans.perMonth", "/mo");
+  const popularLabel = tr(strings, "onboarding.imm.plans.popular", "Popular");
+  const includedModelsLabel = tr(strings, "onboarding.imm.plans.includedModels", "Included models & sync");
+
+  const handleGridKeyDown = (event: React.KeyboardEvent<HTMLElement>, index: number) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step =
+      event.key === "ArrowLeft" || event.key === "ArrowUp"
+        ? -1
+        : event.key === "ArrowRight" || event.key === "ArrowDown"
+          ? 1
+          : 0;
+    if (!step) return;
+    event.preventDefault();
+    const nextIdx = (index + step + ONBOARDING_PLANS.length) % ONBOARDING_PLANS.length;
+    const nextPlan = ONBOARDING_PLANS[nextIdx];
+    setFeaturedPlan(nextPlan.id);
+    const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>('[data-action="subscribe"]');
+    const target = buttons?.[nextIdx];
+    if (target) focusRoute(target, "person", "pricing tier arrow key navigation");
+  };
+
   return (
     <div className="imm-card-stage">
-      <div className="imm-glass-card">
+      <div className="imm-glass-card imm-plans-card">
         <div className="imm-card-header">
           <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">Choose Your Plan</h1>
-          <p className="imm-card-sub">
-            Use local agents free on your Mac, or upgrade for Cloud machines and included models.
-          </p>
-        </div>
-
-        <div className="imm-row-list">
-          {ONBOARDING_PLANS.map((plan) => (
-            <div key={plan.id} className="imm-row">
-              <div className="imm-row-left">
-                <div>
-                  <div className="imm-row-title">
-                    {plan.name} · {plan.price}
-                  </div>
-                  <div className="imm-row-detail">{plan.detail}</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="imm-subtle-capsule"
-                aria-label={`Subscribe to ${plan.name}`}
-                onClick={() => send("openBilling", { plan: plan.id })}
-              >
-                Subscribe
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <div className="imm-perms-actions">
-          <button
-            type="button"
-            className="imm-primary-full"
-            onMouseEnter={() => send("playCue", { cue: "hover" })}
-            onClick={() => send("nextStage")}
-          >
-            <span>Continue with Free</span>
-            <span className="imm-enter-cap" aria-hidden="true">
-              ↵
-            </span>
-          </button>
-        </div>
-      </div>
-
-      <StepDots state={state} send={send} />
-    </div>
-  );
-}
-
-function CloudStage({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  return (
-    <div className="imm-card-stage">
-      <div className="imm-glass-card">
-        <div className="imm-card-header">
-          <img className="imm-card-icon" src={CMUX_DARK_ICON_DATA_URI} alt="cmux" />
-          <h1 className="imm-card-title">cmux Cloud</h1>
-          <p className="imm-card-sub">
-            Run agents on remote Linux machines, sync sessions across devices, and keep work going while your Mac sleeps.
-          </p>
-        </div>
-
-        <div className="imm-row-list">
-          <div className="imm-row">
-            <div className="imm-row-left">
-              <div>
-                <div className="imm-row-title">Cloud account</div>
-                <div className="imm-row-detail" data-ok={Boolean(state.isSignedInToCmux)}>
-                  {state.isSignedInToCmux ? "Signed in" : "Sign in to start Cloud machines"}
-                </div>
-              </div>
-            </div>
-            {state.isSignedInToCmux ? (
-              <span className="imm-status-ok">✓ Ready</span>
-            ) : (
-              <button type="button" className="imm-subtle-capsule" onClick={() => send("cmuxSignIn")}>
-                Sign In
-              </button>
+          <h1 className="imm-card-title">{tr(strings, "onboarding.imm.plans.title", "Choose Your Plan")}</h1>
+          <p className="imm-card-sub imm-plans-sub">
+            {tr(
+              strings,
+              "onboarding.imm.plans.subCloud",
+              "Use local agents free on your Mac, or upgrade for dedicated Cloud machines that keep running while your Mac sleeps.",
             )}
+          </p>
+        </div>
+
+        <div ref={gridRef} className="imm-plans-grid">
+          {ONBOARDING_PLANS.map((plan, index) => {
+            const isFeatured = plan.id === featuredPlan;
+            const ctaLabel = tr(
+              strings,
+              `onboarding.imm.plans.get.${plan.shortName.toLowerCase()}`,
+              `Get ${plan.shortName}`,
+            );
+            return (
+              <article
+                key={plan.id}
+                className="imm-plan-tier"
+                data-plan={plan.id}
+                data-featured={isFeatured ? "true" : undefined}
+                onPointerEnter={() => setFeaturedPlan(plan.id)}
+              >
+                <div className="imm-plan-tier-head">
+                  <span className="imm-plan-tier-name">{plan.shortName}</span>
+                  {plan.popular && <span className="imm-plan-tier-badge">{popularLabel}</span>}
+                </div>
+
+                <div className="imm-plan-tier-price">
+                  <strong>{plan.price}</strong>
+                  <span>{perMonthLabel}</span>
+                </div>
+
+                <p className="imm-plan-tier-tagline">{tr(strings, plan.taglineKey, plan.taglineFallback)}</p>
+
+                <ul className="imm-plan-tier-specs">
+                  <li>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path
+                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>{plan.compute}</span>
+                  </li>
+                  <li>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path
+                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>{plan.disk}</span>
+                  </li>
+                  <li>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path
+                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>{tr(strings, plan.machinesKey, plan.machinesFallback)}</span>
+                  </li>
+                  <li>
+                    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path
+                        d="M2.25 6.4L4.8 8.95L9.75 3.35"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <span>{includedModelsLabel}</span>
+                  </li>
+                </ul>
+
+                <div className="imm-plan-tier-cta">
+                  <Button
+                    bare
+                    type="button"
+                    className="imm-plan-cta-btn"
+                    data-action="subscribe"
+                    data-plan={plan.id}
+                    data-featured={isFeatured ? "true" : "false"}
+                    onFocus={() => setFeaturedPlan(plan.id)}
+                    onKeyDown={(event) => handleGridKeyDown(event, index)}
+                    onMouseEnter={() => send("playCue", { cue: "hover" })}
+                    onClick={() => {
+                      setFeaturedPlan(plan.id);
+                      send("openBilling", { plan: plan.id });
+                    }}
+                  >
+                    {ctaLabel}
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+
+        <div className="imm-plans-perks">
+          <div className="imm-plans-perk">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M4.5 12.25H11.8C13.3 12.25 14.5 11.08 14.5 9.65C14.5 8.33 13.5 7.25 12.22 7.09C11.86 4.92 9.98 3.25 7.7 3.25C5.2 3.25 3.18 5.23 3.1 7.71C2.17 8.07 1.5 8.97 1.5 10.02C1.5 11.26 2.52 12.25 3.78 12.25H4.5Z"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div className="imm-plans-perk-copy">
+              <div className="imm-plans-perk-title">
+                {tr(strings, "onboarding.imm.plans.perk.cloudTitle", "Runs while you sleep")}
+              </div>
+              <div className="imm-plans-perk-detail">
+                {tr(
+                  strings,
+                  "onboarding.imm.plans.perk.cloudDetail",
+                  "Remote Linux VMs keep agents active when your Mac closes.",
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="imm-plans-perk">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M8 2.25L9.55 6.45L13.75 8L9.55 9.55L8 13.75L6.45 9.55L2.25 8L6.45 6.45L8 2.25Z"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div className="imm-plans-perk-copy">
+              <div className="imm-plans-perk-title">
+                {tr(strings, "onboarding.imm.plans.perk.modelsTitle", "Included AI models")}
+              </div>
+              <div className="imm-plans-perk-detail">
+                {tr(
+                  strings,
+                  "onboarding.imm.plans.perk.modelsDetail",
+                  "Start coding right away with no separate API keys.",
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="imm-plans-perk">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="3.25" width="8.5" height="6.25" rx="1.4" stroke="currentColor" strokeWidth="1.3" />
+              <path d="M4.25 12H8.25" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              <rect x="10.75" y="6.25" width="3.5" height="6.5" rx="1" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+            <div className="imm-plans-perk-copy">
+              <div className="imm-plans-perk-title">
+                {tr(strings, "onboarding.imm.plans.perk.syncTitle", "Mac & iPhone sync")}
+              </div>
+              <div className="imm-plans-perk-detail">
+                {tr(
+                  strings,
+                  "onboarding.imm.plans.perk.syncDetail",
+                  "Follow live sessions and steer agents away from your desk.",
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
-        <div className="imm-perms-actions">
+        <div className="imm-plans-footer">
           {state.isSignedInToCmux ? (
-            <button
-              type="button"
-              className="imm-primary-full"
-              onMouseEnter={() => send("playCue", { cue: "hover" })}
-              onClick={() => send("nextStage")}
-            >
-              <span>Continue</span>
-              <span className="imm-enter-cap" aria-hidden="true">
-                ↵
-              </span>
-            </button>
+            <span className="imm-plans-signed-in">✓ {tr(strings, "onboarding.agents.auth.signedIn", "Signed in")}</span>
           ) : (
-            <>
-              <button
-                type="button"
-                className="imm-primary-full"
-                onMouseEnter={() => send("playCue", { cue: "hover" })}
-                onClick={() => send("cmuxSignIn")}
-              >
-                Sign In to cmux Cloud
-              </button>
-              <button type="button" className="imm-quiet-link" onClick={() => send("nextStage")}>
-                Not Now
-              </button>
-            </>
+            <Button
+              bare
+              type="button"
+              className="imm-quiet-link imm-plans-signin-link"
+              onClick={() => send("cmuxSignIn")}
+            >
+              {tr(strings, "onboarding.imm.plans.signInExisting", "Already subscribed? Sign in")}
+            </Button>
           )}
+
+          <Button
+            bare
+            type="button"
+            className="imm-plans-free-btn"
+            onMouseEnter={() => send("playCue", { cue: "hover" })}
+            onClick={() => send("nextStage")}
+          >
+            <span>{tr(strings, "onboarding.imm.plans.continueFree", "Continue with Free")}</span>
+            <span className="imm-enter-cap" aria-hidden="true">
+              ↵
+            </span>
+          </Button>
         </div>
       </div>
 
@@ -2202,10 +2702,12 @@ const PROMPT_CARET_GAP = 7;
 function WelcomeCardStage({
   state,
   send,
+  strings,
   onLaunchingChange,
 }: {
   state: ImmersivePayload;
   send: SendFn;
+  strings: Strings;
   onLaunchingChange?: (launching: boolean) => void;
 }) {
   const [typedCount, setTypedCount] = useState(0);
@@ -2241,6 +2743,15 @@ function WelcomeCardStage({
     onLaunchingChange?.(false);
     cancelAnimationFrame(eatRafRef.current);
 
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const lockupEl = lockupRef.current;
+    const chevEl = chevRef.current;
+    const measuredShift =
+      !reduced && lockupEl && chevEl
+        ? Math.round((lockupEl.getBoundingClientRect().width - chevEl.getBoundingClientRect().width) * 0.5)
+        : 0;
+    const reducedCaretX = reduced ? measureCaretX(PROMPT_LETTERS.length) : 0;
+
     if (chevRef.current) {
       chevRef.current.style.transform = "";
       chevRef.current.style.transition = "";
@@ -2254,26 +2765,17 @@ function WelcomeCardStage({
       wordRef.current.style.filter = "";
     }
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
       setLockupShiftX(0);
       setGlideReady(false);
       setTypedCount(PROMPT_LETTERS.length);
-      setCaretX(measureCaretX(PROMPT_LETTERS.length));
-      setCaretPhase("idle");
+      setCaretX(reducedCaretX);
+      setCaretPhase("hidden");
       setCaptionRevealed(true);
       return;
     }
 
-    const lockupEl = lockupRef.current;
-    const chevEl = chevRef.current;
-    if (lockupEl && chevEl) {
-      const lockupW = lockupEl.getBoundingClientRect().width;
-      const chevW = chevEl.getBoundingClientRect().width;
-      setLockupShiftX(Math.round((lockupW - chevW) * 0.5));
-    } else {
-      setLockupShiftX(0);
-    }
+    setLockupShiftX(measuredShift);
     setGlideReady(false);
     setTypedCount(0);
     setCaretX(0);
@@ -2297,7 +2799,7 @@ function WelcomeCardStage({
     const endX = measureCaretX(PROMPT_LETTERS.length);
     setTypedCount(PROMPT_LETTERS.length);
     setCaretX(endX);
-    setCaretPhase("typing");
+    setCaretPhase("hidden");
     setLockupShiftX(0);
     setLaunching(true);
     onLaunchingChange?.(true);
@@ -2310,15 +2812,15 @@ function WelcomeCardStage({
       return;
     }
 
-    chevEl.style.transition = "none";
-    chevEl.style.animation = "none";
-    wordEl.style.filter = "none";
-    if (caretEl) caretEl.style.animation = "none";
-
     const gapPx = 15;
     const chevW = chevEl.getBoundingClientRect().width || 21.24;
     const totalEatDist = endX + gapPx + chevW + 8;
     const letterCenters = charRefs.current.map((el) => (el ? el.offsetLeft + el.offsetWidth * 0.45 : Infinity));
+
+    chevEl.style.transition = "none";
+    chevEl.style.animation = "none";
+    wordEl.style.filter = "none";
+    if (caretEl) caretEl.style.animation = "none";
     const eatenTicks = [false, false, false, false];
 
     const windupMs = 100;
@@ -2438,9 +2940,9 @@ function WelcomeCardStage({
 
     const typedDoneAt = 360 + PROMPT_LETTERS.length * stepMs;
 
-    // Beat 3: crisp blur-dissolve reveal for "Welcome to cmux", then brief hold before auto-chomp
+    // Beat 3: hide cursor once "cmux" finishes typing and reveal "Welcome to cmux"
     schedule(() => {
-      setCaretPhase("idle");
+      setCaretPhase("hidden");
       setCaptionRevealed(true);
     }, typedDoneAt + 80);
 
@@ -2483,7 +2985,7 @@ function WelcomeCardStage({
     <div className="imm-finale" data-launching={launching}>
       <div className="imm-finale-hero">
         <div className="imm-prompt-stage">
-          <div ref={lockupRef} className="imm-prompt-lockup" style={lockupStyle} data-launching={launching}>
+          <div ref={lockupRef} className="imm-prompt-lockup" dir="ltr" style={lockupStyle} data-launching={launching}>
             <span ref={chevRef} className="imm-prompt-chev" aria-hidden="true">
               <svg width="21.24" height="29.5" viewBox="0 0 1440 2000" fill="none">
                 <path d="M0 0 L1440 1000 L0 2000 L0 1576 L788 1000 L0 424 Z" fill="currentColor" />
@@ -2514,8 +3016,10 @@ function WelcomeCardStage({
         </div>
 
         <div className="imm-finale-copy" data-revealed={captionRevealed}>
-          <h1 className="imm-finale-title">Welcome to cmux</h1>
-          <p className="imm-finale-sub">You&apos;re all set. Start your first agent session.</p>
+          <h1 className="imm-finale-title">{tr(strings, "onboarding.imm.finale.title", "Welcome to cmux")}</h1>
+          <p className="imm-finale-sub">
+            {tr(strings, "onboarding.imm.finale.sub", "You're all set. Start your first agent session.")}
+          </p>
         </div>
       </div>
 

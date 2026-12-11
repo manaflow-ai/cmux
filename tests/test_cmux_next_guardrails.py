@@ -116,6 +116,13 @@ CASES = {
                     "let row = PaletteCommand(id: \"newTab\", symbol: \"plus.square\") // a menu row's icon, not a control\n"),
     "undo-text-write": ("func build() {\n    textView.allowsUndo = true\n}\n",
                         "func build() {\n    textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText\n}\n"),
+    "default-closure-await": ("public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: @escaping @Sendable (String) async throws -> Int = { try await Link.dial($0) }) {\n"
+                              "        self.dial = dial\n    }\n}\n",
+                              "public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: (@Sendable (String) async throws -> Int)? = nil, ready: @escaping () async -> Bool = { true }) {\n"
+                              "        self.dial = dial ?? { try await Link.dial($0) }\n"
+                              "        let run: @Sendable () async -> Void = { await Link.warm() }\n    }\n}\n"),
     "raw-observation": ("@MainActor func watch(_ store: Store) {\n    withObservationTracking { _ = store.tabs } onChange: { print(1) }\n}\n",
                         "@MainActor func watch(_ store: Store) -> Task<Void, Never> {\n"
                         "    Task { for await _ in ObservationStream({ ObservationTrigger(store.tab.title) }) { print(1) } }\n}\n"),
@@ -2296,7 +2303,8 @@ class WarningTests(Fixture):
 
     def test_a_typical_push_runs_git_a_fixed_number_of_times(self):
         # The cost that grows with a push is git process starts, so count them instead of timing a busy runner:
-        # one diff, one name list and one batched blob read, however many files the push changes.
+        # one diff, one name list, the two config reads that find the clone's promisor remote (git_batch.cat_file,
+        # cmux#49261) and one batched blob read, however many files the push changes.
         for n in range(5):
             self.write(f"{KIT}/F{n}.swift", "import Foundation\n" + "func f() { print(1) }\n" * 300)
         self.commit("five files")
@@ -2319,7 +2327,7 @@ class WarningTests(Fixture):
         finally:
             guardrails.subprocess = guardrails.git_batch.subprocess = subprocess
         self.assertEqual(refusals, [])
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 5, calls)
 
 
 
@@ -2540,6 +2548,10 @@ class HookTests(Fixture):
         for relative in ("scripts/git-hooks", "scripts/install-git-hooks.sh", "scripts/web_lint_prepush.py",
                          "scripts/ci/base_merge_warning.py", "scripts/ci/github_release_download.py",
                          "scripts/ci/deadline_http.py", "scripts/web-lint.sh",
+                         # install-git-hooks.sh installs these beside the hook too (JOB_BOUNDS_CHECK,
+                         # REUSABLE_PERMS_CHECK, the typecheck phase's build-break lint).
+                         "scripts/ci/workflow_job_bounds.py", "scripts/ci/check_reusable_workflow_permissions.py",
+                         "scripts/ci/swift_build_break_lint.py",
                          "scripts/merge-xcstrings.py",
                          "scripts/merge-pbxproj.py", "scripts/merge-baseline.py", "scripts/merge-daemon-capabilities.py", "scripts/merge-insertions.py",
                          "scripts/merge-cargo-lock.py",

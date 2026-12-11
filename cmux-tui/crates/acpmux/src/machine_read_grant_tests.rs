@@ -145,7 +145,8 @@ fn with_resolved_path_refuses_params_that_are_not_an_object() {
     let shapes = [json!(true), json!(7), json!("/granted/a.txt"), json!([]), json!([{"path": 1}])];
     for params in shapes {
         let call = || with_resolved_path("fs.read", &params, "path", resolved);
-        let got = std::panic::catch_unwind(call).unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
+        let got = std::panic::catch_unwind(call)
+            .unwrap_or_else(|_| panic!("{params} panicked instead of being refused"));
         let (code, message) = got.expect_err(&format!("{params} was admitted"));
         assert_eq!(code, NOT_GRANTED, "{params}");
         assert!(message.contains("fs.read params must be an object"), "{params}: {message}");
@@ -292,6 +293,58 @@ fn allowing_a_read_ask_makes_its_grant_and_drops_the_asks_it_covers() {
     assert_eq!(store.grants.len(), 1);
     // An unknown or answered id is refused.
     assert!(store.answer("a3", true, &t.home, 15, None, "g3".into()).is_err());
+}
+
+/// A card asked again for a scratch folder another of the person's machines already held: a read
+/// under the granted folder, of a path not there yet, suggested that same folder, asked again,
+/// and Allow granted it a second time.
+#[test]
+fn a_folder_already_granted_is_not_asked_or_granted_again() {
+    let t = tree();
+    let mut store = Store::default();
+    store.ask(read_ask("a1", "vm-1", &t.granted, 10), 10);
+    let made = store.answer("a1", true, &t.home, 11, None, "g1".into()).unwrap().unwrap();
+    // The read that made the second card: a file not there yet, under the granted folder.
+    let missing = t.granted.join("new/x.txt");
+    assert!(admit(&store.grants, "vm-1", 12, "fs.read", &read(&missing)).is_err());
+    let folder = suggest_folder(&missing, &t.home).unwrap();
+    assert_eq!(folder, t.granted);
+    // No card: the ask names the grant that covers it, and nothing is pending.
+    assert_eq!(store.ask(read_ask("a2", "vm-1", &folder, 12), 12), made.id);
+    assert_eq!(store.ask(read_ask("a3", "vm-1", &t.granted.join("sub"), 12), 12), made.id);
+    assert!(store.asks.is_empty());
+    // An ask made before the grant (two cards up at once): its Allow adds no second grant.
+    store.asks.push(read_ask("a4", "vm-1", &t.granted, 13));
+    assert_eq!(store.answer("a4", true, &t.home, 13, None, "g2".into()), Ok(Some(made.clone())));
+    assert_eq!(store.grants, vec![made.clone()]);
+    assert!(store.asks.is_empty());
+    // Real consent stays: another machine, a folder outside the grant, or a grant that ended.
+    assert_eq!(store.ask(read_ask("b1", "vm-2", &t.granted, 14), 14), "b1");
+    assert_eq!(store.ask(read_ask("b2", "vm-1", &t.other, 14), 14), "b2");
+    let mut ended = Store::default();
+    ended.grants.push(grant("vm-1", &t.granted, &t.home, Some(20), "g3".into()).unwrap());
+    assert_eq!(ended.ask(read_ask("b3", "vm-1", &t.granted, 20), 20), "b3");
+}
+
+#[test]
+fn a_grant_is_added_again_only_when_it_lasts_longer() {
+    let t = tree();
+    let mut store = Store::default();
+    let short = grant("vm-1", &t.granted, &t.home, Some(50), "g1".into()).unwrap();
+    assert_eq!(store.add_grant(short.clone(), 10), short);
+    // The same or a shorter one, or one for a folder inside it: the grant held.
+    let same = grant("vm-1", &t.granted, &t.home, Some(40), "g2".into()).unwrap();
+    assert_eq!(store.add_grant(same, 10), short);
+    let inside = grant("vm-1", &t.granted.join("sub"), &t.home, Some(50), "g3".into()).unwrap();
+    assert_eq!(store.add_grant(inside, 10), short);
+    assert_eq!(store.grants.len(), 1);
+    // One that lasts longer is the person widening it: added.
+    let long = grant("vm-1", &t.granted, &t.home, None, "g4".into()).unwrap();
+    assert_eq!(store.add_grant(long.clone(), 10), long);
+    assert_eq!(store.grants.len(), 2);
+    // Another machine's is its own.
+    let other = grant("vm-2", &t.granted, &t.home, None, "g5".into()).unwrap();
+    assert_eq!(store.add_grant(other.clone(), 10), other);
 }
 
 #[test]

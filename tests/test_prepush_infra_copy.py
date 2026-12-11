@@ -28,7 +28,6 @@ class InfraCopyDrift(unittest.TestCase):
         (self.repo / ".github").mkdir()
         (self.repo / "scripts" / "ci").mkdir(parents=True)
         (self.repo / ".github" / "ci-infra.manifest").write_text("abc  scripts/ci/listed.sh\n")
-        (self.repo / ".github" / "ci-infra.pin").write_text("0" * 40 + "\n")
         (self.repo / "scripts" / "ci" / "listed.sh").write_text("a\n")
         git(self.repo, "add", "-A")
         git(self.repo, "commit", "-qm", "base")
@@ -55,14 +54,36 @@ class InfraCopyDrift(unittest.TestCase):
         self.commit(("scripts/ci/new.sh", "x\n"))
         self.assertEqual(len(self.drift()), 1)
 
-    def test_the_pin_bump_itself_passes(self):
-        self.commit(("scripts/ci/listed.sh", "b\n"), (".github/ci-infra.pin", "1" * 40 + "\n"))
+    def test_the_sync_itself_passes(self):
+        # cmux-infra's sync rewrites the copy and its manifest together (RFD 0284: no pin file).
+        self.commit(("scripts/ci/listed.sh", "b\n"), (".github/ci-infra.manifest", "def  scripts/ci/listed.sh\n"))
         self.assertEqual(self.drift(), [])
 
     def test_an_unrelated_change_passes(self):
         self.commit((".github/other.txt", "x\n"))
         self.assertEqual(self.drift(), [])
 
+
+    def test_putting_a_listed_file_back_to_its_manifest_bytes_passes(self):
+        # cmux#77506: a branch edited a listed file by hand, then put the pinned bytes back; the revert is no edit.
+        import hashlib
+        pinned = "a\n"
+        (self.repo / ".github" / "ci-infra.manifest").write_text(
+            hashlib.sha256(pinned.encode()).hexdigest() + "  scripts/ci/listed.sh\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "manifest names the pinned bytes")
+        self.commit(("scripts/ci/listed.sh", "hand edit\n"))
+        self.assertEqual(len(self.drift()), 1)
+        self.commit(("scripts/ci/listed.sh", pinned))
+        self.assertEqual(self.drift(), [])
+
+    def test_putting_a_listed_file_back_to_feat_cmux_next_copy_passes(self):
+        # feat-cmux-next's copy differs from the manifest (its own drift); the branch's revert to it is not this push's.
+        git(self.repo, "update-ref", "refs/remotes/origin/feat-cmux-next", "HEAD")
+        self.commit(("scripts/ci/listed.sh", "hand edit\n"))
+        self.assertEqual(len(self.drift()), 1)
+        self.commit(("scripts/ci/listed.sh", "a\n"))
+        self.assertEqual(self.drift(), [])
 
 if __name__ == "__main__":
     unittest.main()

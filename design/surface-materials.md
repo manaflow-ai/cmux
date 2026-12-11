@@ -45,7 +45,7 @@ chat adoption and before/after galleries are specified in
 | web-content | **web** | clear on the window material; docked bars at the chrome level | chat, New Tab, Settings, Home pages, markdown, diff, history, onboarding |
 | web-host | native shell, web content | real glass under or around the page's content | host glass, popups past a pane's edge (`WebPopupHost`, `DeclarativePopupHost`), the dialog page, web cards, the sidebar's Updated card, Session Info's panel, icon picker, quick composer |
 | sidebar-card | native | card veil | Update Ready, notices, Now Playing |
-| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, Chief pet, permission request, notifications panel, Home sheets. **A closed set.** |
+| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, permission request, notifications panel, Home sheets. **A closed set.** |
 | material-source | native | real glass | the shared glass itself and the hosts built on it: `Glass`, `GlassPanelView`, `OverlaySurface`, tooltip, hover card, find pill, shortcut chip |
 | scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names, and the glass card an app overlay (`presentation.overlay`) draws its scene on |
 | debug | native | real glass | Debug fixtures and playgrounds, never shipped |
@@ -158,7 +158,7 @@ shrinks.
 | Browser bubbles and cards (page info, extensions, bookmarks, downloads, notices, prompt bar) | native-overlay | real glass | `CmuxNextBrowser/UI/*`, `PageInfo/UI/PageInfoPanel.swift` |
 | Permission request, notifications panel, restart notice, update sheet | native-overlay | real glass | `PermissionRequestPanel.swift`, `NotificationsPanelView.swift` |
 | Home sheets, recipient suggestions, agent pill card | native-overlay | real glass | `CmuxNextHome/*` |
-| Chief pet, quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
+| Quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
 | Right-click menus | system-menu | system | `CmuxNextDesign/Overlay/WebContextMenu.swift`, `CmuxNextPages/PageMenuPresenter.swift` |
 | Debug Settings | (debug, SwiftUI) | flat | `CmuxNextSettingsWindow/SettingsPane.swift` |
 

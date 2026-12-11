@@ -83,7 +83,7 @@ impl WritePolicy {
                                 for f in filters {
                                     match f {
                                         Filter::Subpath(p) | Filter::Literal(p) => {
-                                            out.reads.push(p)
+                                            out.reads.push(p);
                                         }
                                         Filter::Regex(_) => return Err(ParseError(text.into())),
                                     }

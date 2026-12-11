@@ -181,6 +181,8 @@ export class Control {
   private t0= new Map<string, number>(); // threadId -> start time (performance.now)
   /** The wake under way of each machine, for its resume sample (`resumeSamples`). */
   private wakes = new Map<string, Wake>();
+  /** Each machine's last finished wake whose provider had not answered yet: the answer still marks its sample. */
+  private wakesDone = new Map<string, Wake>();
   /** The chat request waiting for each machine now: what a wake that begins meanwhile is timed from. */
   private wakeFor = new Map<string, { via: ResumeVia; threadId: string; promptId?: string; at: number; t0: number }>();
   /** Machines a new thread's start is waiting for: their wake is that start's (`marks.path`), not a resume sample. */
@@ -510,15 +512,29 @@ export class Control {
       this.links.has(m.id) ? undefined : Promise.race([this.waitLink(m.id), new Promise((r) => setTimeout(r, 60_000))]),
     );
     linked.catch(() => {});
-    try {
+    const resuming = (async () => {
       await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
         started: (ms) => {
           startMs = ms;
-          if (w) this.wakeMark(m.id, "vm_started");
+          if (w) this.wakeLateMark(m.id, w, "vm_started");
           onStarted();
         },
       });
-      if (w) this.wakeMark(m.id, "provider_resumed");
+      if (w) this.wakeLateMark(m.id, w, "provider_resumed");
+    })();
+    try {
+      if ((await this.helloOrResume(m.id, resuming)) === "linked") {
+        // The agent dialed in while the provider's call was still out (its tail: the provider's bookkeeping, the
+        // boot write): the machine can be used now, and its hello set it ready. The rest finishes behind.
+        this.log(`machine ${m.id} linked before the provider answered: linked ${Math.round(performance.now() - asked)} ms`);
+        this.rt.waitUntil(
+          resuming.then(
+            () => this.log(`machine ${m.id}: provider answered ${Math.round(performance.now() - asked)} ms after the wake`),
+            (e) => this.log(`machine ${m.id}: linked, but the provider's resume failed: ${(e as Error).message}`),
+          ),
+        );
+        return;
+      }
     } catch (e) {
       if (w) this.wakeLost(m.id, w);
       // The provider no longer has the VM: the machine is gone, and its chats are told so.
@@ -543,6 +559,27 @@ export class Control {
     // An agent that kept its socket through the pause says no hello: the link it has is the one. (A prompt's wake
     // ends at its turn_start, which a held socket that is dead never sends.)
     if (w && !w.promptId && this.links.has(m.id)) this.wakeLinked(m.id);
+  }
+
+  /**
+   * A wake's end: the agent's fresh hello (its VM runs and it dialed in), or the provider's answer, whichever comes
+   * first. The agent redials as soon as its VM runs, so its hello often comes while the provider's call still
+   * finishes its own bookkeeping; a request that waited for that call waited for nothing the link does not prove.
+   * A failed resume before any hello rejects; one after it is the caller's to handle.
+   */
+  private async helloOrResume(machineId: string, resuming: Promise<void>): Promise<"linked" | "resumed"> {
+    let waiter!: { res: (l: Link) => void; rej: (e: Error) => void };
+    const hello = new Promise<"linked">((res) => (waiter = { res: () => res("linked"), rej: () => {} }));
+    const arr = this.linkWaiters.get(machineId) ?? [];
+    arr.push(waiter);
+    this.linkWaiters.set(machineId, arr);
+    try {
+      return await Promise.race([resuming.then(() => "resumed" as const), hello]);
+    } finally {
+      const left = this.linkWaiters.get(machineId)?.filter((x) => x !== waiter);
+      if (left?.length) this.linkWaiters.set(machineId, left);
+      else if (left) this.linkWaiters.delete(machineId);
+    }
   }
 
   // ---------- resume samples ----------
@@ -570,6 +607,33 @@ export class Control {
     return w;
   }
 
+  /**
+   * A provider mark of the wake (`vm_started`: its VM runs; `provider_resumed`: its whole call answered). An agent
+   * that dialed in before the provider's call answered finished a wake no prompt waited on, and the sample was
+   * written without them: the census could not split it into restore and link, and every production wake after the
+   * hello-ended resume (cmux#78975) read resume_s and link_s null. A late mark now lands on the written sample, and
+   * the features hear of it (`onResumeMarked`) so the census sends the sample again with it.
+   */
+  private wakeLateMark(machineId: string, w: Wake, k: "vm_started" | "provider_resumed") {
+    if (this.wakes.get(machineId) === w) {
+      this.wakeMark(machineId, k);
+      return;
+    }
+    if (this.wakesDone.get(machineId) !== w) return;
+    if (k === "provider_resumed") this.wakesDone.delete(machineId);
+    if (w.marks[k] !== undefined) return;
+    w.marks[k] = Math.round((performance.now() - w.t0) * 10) / 10;
+    this.o.store.sql.run("UPDATE resume_samples SET marks = ? WHERE machine_id = ? AND at = ?", JSON.stringify(w.marks), machineId, w.at);
+    const sample: ResumeSample = { at: w.at, machineId, threadId: w.threadId, via: w.via, ready_ms: w.marks.ready ?? 0, marks: w.marks };
+    for (const f of this.features) {
+      try {
+        f.onResumeMarked?.(sample, this.ctx);
+      } catch (e) {
+        this.log(`feature ${f.name}: onResumeMarked failed: ${(e as Error).message}`);
+      }
+    }
+  }
+
   /** The wake failed: no sample. */
   private wakeLost(machineId: string, w?: Wake) {
     if (!w || this.wakes.get(machineId) === w) this.wakes.delete(machineId);
@@ -577,8 +641,10 @@ export class Control {
 
   /** The machine linked: a wake no prompt waits on is done (it can be asked now); one with a prompt waits for its turn. */
   private wakeLinked(machineId: string) {
+    const fresh = this.wakes.get(machineId)?.marks.linked === undefined;
     const w = this.wakeMark(machineId, "linked");
-    if (w && !w.promptId) this.wakeDone(machineId, w);
+    // Ready is the link itself, the same instant: timed again, the two could round apart by a tenth.
+    if (w && !w.promptId) this.wakeDone(machineId, w, fresh ? w.marks.linked : undefined);
   }
 
   /** A turn started on the machine: the prompt that waited on its wake reached the agent. */
@@ -589,10 +655,10 @@ export class Control {
     this.wakeDone(machineId, w);
   }
 
-  private wakeDone(machineId: string, w: Wake) {
+  private wakeDone(machineId: string, w: Wake, at?: number) {
     if (this.wakes.get(machineId) !== w) return;
     this.wakes.delete(machineId);
-    const ready = Math.round((performance.now() - w.t0) * 10) / 10;
+    const ready = at ?? Math.round((performance.now() - w.t0) * 10) / 10;
     w.marks.ready = ready;
     if (ready > WAKE_SAMPLE_MAX_MS) return;
     const sample: ResumeSample = { at: w.at, machineId, threadId: w.threadId, via: w.via, ready_ms: ready, marks: w.marks };
@@ -606,6 +672,8 @@ export class Control {
       JSON.stringify(w.marks),
     );
     this.o.store.sql.run("DELETE FROM resume_samples WHERE at < ?", Date.now() - RESUME_KEEP_MS);
+    if (w.marks.provider_resumed === undefined) this.wakesDone.set(machineId, w);
+    else this.wakesDone.delete(machineId);
     this.log(`machine ${machineId} resume (${w.via}) ready in ${Math.round(ready)} ms: ${JSON.stringify(w.marks)}`);
     for (const f of this.features) {
       try {
@@ -794,8 +862,12 @@ export class Control {
     const w = this.wakeBegin(machineId);
     // This wake is the one: the wait below does not ask for a second (`wakeUnlinked`).
     const wake = (async () => {
-      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-      if (w) this.wakeMark(machineId, "provider_resumed");
+      await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+        started: () => {
+          if (w) this.wakeLateMark(machineId, w, "vm_started");
+        },
+      });
+      if (w) this.wakeLateMark(machineId, w, "provider_resumed");
     })().catch(async (e) => {
       if (w) this.wakeLost(machineId, w);
       throw (await this.vmGone(m, e)) ? machineDeleted() : e;
@@ -808,8 +880,11 @@ export class Control {
     void held.then(() => {
       if (this.waking.get(machineId) === held) this.waking.delete(machineId);
     });
-    await wake;
-    const link = await this.waitLink(machineId);
+    // The link is waited for from now, while this wake holds `waking`, so the wait does not ask for a second.
+    const linking = this.waitLink(machineId);
+    linking.catch(() => {});
+    await this.helloOrResume(machineId, wake);
+    const link = await linking;
     this.log(`machine ${machineId} woke and linked in ${Date.now() - woken} ms`);
     return link;
   }
@@ -831,8 +906,12 @@ export class Control {
     const w = this.wakeBegin(machineId);
     const wake = (async () => {
       try {
-        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-        if (w) this.wakeMark(machineId, "provider_resumed");
+        await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+          started: () => {
+            if (w) this.wakeLateMark(machineId, w, "vm_started");
+          },
+        });
+        if (w) this.wakeLateMark(machineId, w, "provider_resumed");
         this.log(`machine ${machineId} woken in ${Date.now() - asked} ms`);
       } catch (e) {
         if (w) this.wakeLost(machineId, w);
@@ -1158,8 +1237,12 @@ export class Control {
         this.log(`machine ${m.id} has no link and is asked for: waking it`);
         const w = this.wakeBegin(m.id);
         p = (async () => {
-          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m));
-          if (w) this.wakeMark(m.id, "provider_resumed");
+          await this.o.driver.resume(m.providerId, await this.boot(m), this.ownerOf(m), {
+            started: () => {
+              if (w) this.wakeLateMark(m.id, w, "vm_started");
+            },
+          });
+          if (w) this.wakeLateMark(m.id, w, "provider_resumed");
         })();
         if (w) p.catch(() => this.wakeLost(m.id, w));
         // One wake for each machine, shared with `wakeUnlinked`: held until the wait below has seen it, so that
@@ -1174,7 +1257,7 @@ export class Control {
         });
       }
       try {
-        await p;
+        if (p) await this.helloOrResume(m.id, p);
       } catch (e) {
         this.log(`machine ${m.id}: not woken: ${(e as Error).message}`);
         if (await this.vmGone(m, e)) throw machineDeleted();
