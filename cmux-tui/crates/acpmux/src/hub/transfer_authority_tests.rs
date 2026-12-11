@@ -96,7 +96,7 @@ impl Store for HeldRead {
 /// `transfer_authority_survives_restart_and_abort_restores_the_live_root` under load).
 #[test]
 fn the_startup_watch_leaves_a_move_whose_begin_is_making_its_bundle() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -202,7 +202,7 @@ fn transfer_authority_is_cached_and_old_replay_cannot_undo_a_new_append() {
 /// still read the chat as local while its bundle is out.
 #[tokio::test]
 async fn a_begin_whose_move_is_not_logged_fails() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -308,7 +308,7 @@ impl Store for AbortOrderStore {
 /// `transfer_out`.
 #[tokio::test]
 async fn an_abort_is_logged_before_the_chat_can_move_again() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -378,7 +378,7 @@ fn an_agent_record_named_like_a_move_freezes_or_moves_nothing() {
 /// prompts while its durable `transfer_out` says it is leaving.
 #[tokio::test]
 async fn an_abort_whose_record_is_not_logged_keeps_the_chat_frozen() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -421,7 +421,7 @@ async fn an_import_whose_receipt_is_not_logged_fails() {
     let dir = std::env::temp_dir().join(format!("acpmux-import-receipt-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let hub_with = |refuse: &'static [&'static str]| {
         let mut config: Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},
@@ -461,7 +461,7 @@ async fn an_import_whose_receipt_is_not_logged_fails() {
 /// chat as local because no move was ever offered.
 #[tokio::test]
 async fn a_failed_bundle_whose_abort_is_not_logged_keeps_the_chat_frozen() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

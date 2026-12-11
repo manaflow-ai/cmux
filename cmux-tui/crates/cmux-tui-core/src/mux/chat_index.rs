@@ -281,6 +281,9 @@ pub(crate) fn row(summary: &Value) -> Option<Value> {
         "limits": limits(summary.get("usageLimits")),
         "branch": text(summary.get("gitBranch")),
         "preview": text(summary.get("preview")),
+        "family": text(summary.get("family")),
+        "usage": usage(summary.get("usageStats")),
+        "limits": limits(summary.get("usageLimits")),
     }))
 }
 

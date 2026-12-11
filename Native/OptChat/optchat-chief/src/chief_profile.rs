@@ -82,6 +82,11 @@ pub struct Profile {
     pub instructions: String,
     pub tools: Vec<String>,
     pub harnesses: Vec<String>,
+    /// The Chief's daemon-selected engine. These are optional because the
+    /// daemon's defaults are represented by an absent engine field.
+    pub harness: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub self_edit: Vec<String>,
     pub is_default: bool,
     pub rev: u64,
@@ -106,6 +111,12 @@ impl Profile {
                 })
                 .unwrap_or_default()
         };
+        let engine_text = |k: &str| {
+            v.get("engine")
+                .and_then(|engine| engine.get(k))
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        };
         let id = text("id");
         (!id.is_empty()).then(|| Profile {
             id,
@@ -115,6 +126,9 @@ impl Profile {
             instructions: text("instructions"),
             tools: list("tools"),
             harnesses: list("harnesses"),
+            harness: engine_text("harness"),
+            model: engine_text("model"),
+            effort: engine_text("effort"),
             self_edit: list("self_edit"),
             is_default: v
                 .get("is_default")
@@ -1064,7 +1078,15 @@ impl ProfileClient {
                 let source_record = self
                     .v2_raw("chief.profile.get", source_params, false, None)
                     .map_err(manage_denied)?;
-                let fields = clone_fields(&source_record, display_name)?;
+                let mut fields_for_clone = clone_fields(&source_record, display_name)?;
+                // Supplied fields override the copied ones. chief.profile.create
+                // still refuses any tool, harness or self_edit the calling Chief
+                // does not hold, so an override never widens what a clone gets.
+                for (key, value) in &fields {
+                    if key != "display_name" {
+                        fields_for_clone.insert(key.clone(), value.clone());
+                    }
+                }
                 let inherited_avatar = if picture.is_none() && !clear {
                     let mut avatar_params = Map::new();
                     avatar_params.insert("chief".into(), json!(source_id));
@@ -1076,7 +1098,7 @@ impl ProfileClient {
                     None
                 };
                 let made = self
-                    .v2_raw("chief.profile.create", fields, true, None)
+                    .v2_raw("chief.profile.create", fields_for_clone, true, None)
                     .map_err(manage_denied)?;
                 let mut record = made.get("value").cloned().unwrap_or(made);
                 let id = record
@@ -1288,6 +1310,39 @@ fn manage_denied(error: SdkError) -> String {
     format!("chiefs: {error}")
 }
 
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn wire_profile_retains_daemon_engine_fields() {
+        let profile = Profile::from_wire(&json!({
+            "id": "agent_clone",
+            "display_name": "Clone",
+            "engine": {
+                "harness": "claude",
+                "model": "claude-opus-5-5",
+                "effort": "max"
+            }
+        }))
+        .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness.as_deref(), Some("claude"));
+        assert_eq!(profile.model.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(profile.effort.as_deref(), Some("max"));
+    }
+
+    #[test]
+    fn wire_profile_accepts_a_missing_engine_for_daemon_defaults() {
+        let profile = Profile::from_wire(&json!({"id": "agent_default"}))
+            .expect("a profile id makes a record");
+
+        assert_eq!(profile.harness, None);
+        assert_eq!(profile.model, None);
+        assert_eq!(profile.effort, None);
+    }
+}
+
 const BAD_IMAGE: &str = "The picture must be a PNG, JPEG, GIF or WebP file of at most 1 MiB.";
 
 /// The picture at `path`: its media type by its first bytes, and its bytes.
@@ -1398,6 +1453,45 @@ mod clone_tests {
             Some(("image/png".into(), "aGVsbG8=".into()))
         );
         assert!(clone_avatar(&json!({"avatar": {"data": "aGVsbG8="}})).is_err());
+    }
+
+    /// A clone's memory goes through the secret filter: a token in the source
+    /// Chief's memory never reaches the new Chief, while ordinary notes do.
+    #[test]
+    fn clone_memory_import_drops_source_secrets() {
+        let scratch = tempfile::tempdir().unwrap();
+        let source_home = scratch.path().join("source");
+        let target_home = scratch.path().join("target");
+        let source_paths = crate::paths::Paths::new(&source_home);
+        source_paths.create().unwrap();
+        let secret = format!("token ghp_{}", "a1".repeat(15));
+        let items = crate::memory_sync::items_from_text(
+            &format!("Likes short answers.\n\n{secret}\n"),
+            "muse",
+        )
+        .unwrap();
+        assert_eq!(items.len(), 2);
+        crate::memory_sync::write_local(&source_paths, &items).unwrap();
+        let in_source = crate::memory_sync::items_from_chief(&source_paths.memory_db).unwrap();
+        assert!(
+            in_source.iter().any(|item| item.text.contains("ghp_")),
+            "the source holds the secret"
+        );
+
+        let report = import_clone_memory("agent_source", &source_home, &target_home).unwrap();
+
+        let target_paths = crate::paths::Paths::new(&target_home);
+        let cloned = crate::memory_sync::items_from_chief(&target_paths.memory_db).unwrap();
+        assert!(
+            cloned.iter().all(|item| !item.text.contains("ghp_")),
+            "a secret reached the clone: {cloned:?}"
+        );
+        assert!(
+            cloned
+                .iter()
+                .any(|item| item.text.contains("Likes short answers.")),
+            "the ordinary note is missing: {cloned:?} ({report})"
+        );
     }
 }
 
@@ -1539,9 +1633,10 @@ mod channel_tests {
     }
 
     #[test]
-    fn an_unknown_action_names_create_channel() {
+    fn an_unknown_action_names_clone_and_create_channel() {
         let tools = tools(&["chiefs"], None);
         let e = tools.chiefs_call(&json!({"action": "nope"})).unwrap_err();
+        assert!(e.contains("clone"), "{e}");
         assert!(e.contains("create_channel"), "{e}");
     }
 }
