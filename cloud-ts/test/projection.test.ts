@@ -468,9 +468,11 @@ test("through the bridge: a folder over the cap is projected, and only its chat'
   expect(listing.dirs[""]!.map((e) => e.n)).toContain("a.txt");
   expect(listing.dirs[""]!.map((e) => e.n)).not.toContain(".env");
   expect(await (await ask({ op: "read", path: "a.txt", off: 0, len: 100 })).text()).toBe("hello\n");
-  // What changed on the computer since the machine last asked goes the same way: the first answer cannot say, the next names the folder.
-  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean };
-  expect([typeof began.at, began.all]).toEqual(["string", true]);
+  // What changed on the computer since the machine last asked goes the same way. The machine began with the folder's
+  // listing while the folder was watched: the first answer says nothing changed (not "anything may have", which made
+  // it read again all it had just been sent), the next names the folder.
+  const began = (await (await ask({ op: "changes", since: "" })).json()) as { at: string; all?: boolean; dirs?: string[] };
+  expect([typeof began.at, began.all, began.dirs]).toEqual(["string", undefined, []]);
   await Bun.sleep(500);
   writeFileSync(join(f, "made-later.txt"), "later\n");
   const named = await until(async () => {
@@ -671,6 +673,36 @@ test("a stretch of the machine agent's own work is not taken for a resume from p
   stopPaused();
   expect(paused.length).toBe(1);
   expect(paused[0]).toBeGreaterThan(200);
+});
+
+test("a parked machine agent sees its resume within one short tick, and the tick follows the state", async () => {
+  const { watchResume } = await import("../apps/machine/src/boot.ts");
+  const busy = (ms: number) => {
+    for (const end = performance.now() + ms; performance.now() < end; );
+  };
+  // Parked (a pause is next): the tick is short, so a gap (the freeze) is seen soon after the process runs again.
+  let parked = true;
+  const seen: number[] = [];
+  let ranAgain = 0;
+  const stopParked = watchResume(
+    () => 100,
+    () => seen.push(performance.now() - ranAgain),
+    () => (parked ? 20 : 250),
+    () => 0,
+  );
+  await Bun.sleep(30);
+  busy(300); // the freeze: no timer runs, no processor time counted
+  ranAgain = performance.now();
+  await Bun.sleep(80);
+  expect(seen.length).toBe(1);
+  expect(seen[0]).toBeLessThan(60); // seen within the parked tick, not the 250 ms one
+  // Unparked, the tick goes back to the long one: a short gap of 150 ms is inside it, not a resume.
+  parked = false;
+  await Bun.sleep(30);
+  busy(150);
+  await Bun.sleep(300);
+  stopParked();
+  expect(seen.length).toBe(1);
 });
 
 test("an answer is filled in the order of the walk the machine sees: all of it depth first, or one level across", async () => {

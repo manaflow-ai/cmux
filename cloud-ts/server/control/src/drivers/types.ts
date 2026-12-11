@@ -16,6 +16,9 @@ export type MachineBoot = {
  */
 export type MachineOwner = { machineId: string; teamId: string | null; ownerId: string | null };
 
+/** See `MachineDriver.resume`. */
+export type ResumeHooks = { started?: (startMs: number) => void };
+
 export type DriverCapabilities = {
   pause: boolean; // keeps memory (resume skips boot)
   snapshot: boolean;
@@ -23,6 +26,12 @@ export type DriverCapabilities = {
   exec: boolean; // provider-side exec (rescue when the machine agent is down)
   /** Its machines can show a folder of the person's computer as it is read (Linux, with NFSv4 or 9p to mount). */
   linksFolders?: boolean;
+  /**
+   * The provider pauses a machine by itself when it looks idle, and does not say so: the machine's socket stays
+   * open and nothing answers on it. A link that has been quiet is asked before the control plane relies on it,
+   * and a machine that does not answer is woken (`resume`).
+   */
+  pausesIdle?: boolean;
 };
 
 /**
@@ -35,7 +44,12 @@ export interface MachineDriver {
   readonly capabilities: DriverCapabilities;
   create(opts: { size: MachineSize; boot: MachineBoot; snapshot?: string; owner?: MachineOwner }): Promise<{ providerId: string }>;
   pause(providerId: string, owner?: MachineOwner): Promise<void>;
-  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner): Promise<void>;
+  /**
+   * Wakes the machine and makes sure its agent will dial in. `started`, when the driver can say it, is called the
+   * moment the provider has answered the wake (the VM runs), with how long that took: the caller waits for the
+   * agent's link from then on, beside whatever else the resume still does (a boot write), not after it.
+   */
+  resume(providerId: string, boot: MachineBoot, owner?: MachineOwner, o?: ResumeHooks): Promise<void>;
   snapshot(providerId: string, owner?: MachineOwner): Promise<{ snapshotId: string }>;
   deleteSnapshot?(snapshotId: string): Promise<void>;
   resize?(providerId: string, size: MachineSize, owner?: MachineOwner): Promise<void>;

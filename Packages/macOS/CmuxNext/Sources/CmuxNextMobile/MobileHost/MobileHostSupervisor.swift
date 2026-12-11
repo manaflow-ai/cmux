@@ -69,6 +69,8 @@ public actor MobileHostSupervisor {
     /// thread, so every hostd start and restart hands over the newest list, never one that an
     /// update still on its way to this actor would replace.
     private nonisolated let newestDevicesLine = Mutex<Data?>(nil)
+    /// The newest `pair_asking` line (``setPairAsking(_:)``), kept the same way for each new hostd.
+    private nonisolated let newestAskingLine = Mutex<Data?>(nil)
     /// The last `phone_credentials` line (secrets, memory only): sent to each new hostd and on
     /// every change.
     private var phoneCredentialsLine: Data?
@@ -77,8 +79,8 @@ public actor MobileHostSupervisor {
     /// of another account (a sign-in as B after A) gets none of A's requests.
     private var needsYou: (user: String, line: Data)?
     /// The last `appearance` line (this Mac's theme and wallpaper): the same for every account, sent
-    /// on every change and to each new hostd.
-    private var appearanceLine: Data?
+    /// on every change and to each new hostd (``setAppearance(_:)``).
+    var appearanceLine: Data?
     /// The last `daemon` line (``setDaemonReadiness(_:serial:)``): sent first to each new hostd and on every change.
     var daemonLine: Data?
     /// The serial of the read ``daemonLine`` came from (``setDaemonReadiness(_:serial:)``).
@@ -87,6 +89,8 @@ public actor MobileHostSupervisor {
     var siteDataReads = MobileHostSiteDataReads()
     /// The person's `mobile.phoneFolderAccess` switch (on by default), replayed to each hostd launch.
     var phoneFolderAccess = true
+    /// `mobile.startFromPhone` as it applies (nil until the app says), replayed to each hostd launch.
+    var standbyEnabled: Bool?
     /// The account the running hostd serves (its launch's user), nil with none running.
     private var processUser: String?
     let clock: any Clock<Duration>
@@ -274,6 +278,22 @@ public actor MobileHostSupervisor {
     /// The `devices` line a hostd started now gets.
     nonisolated func devicesForNextHostd() -> Data? { newestDevicesLine.withLock { $0 } }
 
+    /// The pairing requests the app puts before its person now: kept for each new hostd, and sent to
+    /// the running one, which tells only those phones that they are asked.
+    public nonisolated func setPairAsking(_ requests: [MobileHostPairRequest]) {
+        let line = MobileHostLaunch.pairAskingLine(requests)
+        newestAskingLine.withLock { $0 = line }
+        // task-owner: one hop to the running hostd; it sends the newest line, so hops that land out of order still end on it
+        Task { await self.sendNewestAsking() }
+    }
+
+    /// The `pair_asking` line a hostd started now gets.
+    public nonisolated func askingForNextHostd() -> Data? { newestAskingLine.withLock { $0 } }
+
+    private func sendNewestAsking() {
+        if let line = askingForNextHostd() { process?.send(line) }
+    }
+
     private func sendNewestDevices() {
         if let line = devicesForNextHostd() { process?.send(line) }
     }
@@ -294,15 +314,6 @@ public actor MobileHostSupervisor {
         guard needsYou?.user != user || needsYou?.line != line else { return }
         needsYou = (user, line)
         if processUser == user { process?.send(line) }
-    }
-
-    /// This Mac's theme and wallpaper (ask-87d30da8e5): kept for each new hostd and sent to the
-    /// running one when it changed. hostd serves it to phones (`appearance.rs`).
-    public func setAppearance(_ appearance: MobileHostAppearance) {
-        let line = MobileHostLaunch.appearanceLine(appearance)
-        guard appearanceLine != line else { return }
-        appearanceLine = line
-        process?.send(line)
     }
 
     /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now
@@ -501,9 +512,12 @@ public actor MobileHostSupervisor {
         sendPhoneFolderAccess(to: child)
         if let identity = inputs.macIdentity { child.send(MobileHostLaunch.macIdentityLine(identity)) }
         if let devicesLine = devicesForNextHostd() { child.send(devicesLine) }
+        if let askingLine = askingForNextHostd() { child.send(askingLine) }
         if let phoneCredentialsLine { child.send(phoneCredentialsLine) }
         if let line = needsYouForHostd(user: inputs.launch.userID) { child.send(line) }
         if let appearanceLine { child.send(appearanceLine) }
+        // After the devices line, so the first standby.json lists the paired phones.
+        if let standbyEnabled { child.send(MobileHostLaunch.standbyLine(enabled: standbyEnabled)) }
         await tokens.request()
         await sendAcpmux(child, inputs: inputs)
     }

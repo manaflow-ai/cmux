@@ -266,6 +266,15 @@ up() {
   mkdir -p "$LOGS"
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && printf '### Backend bring-up\n| phase | since start |\n| --- | --- |\n' >>"$GITHUB_STEP_SUMMARY"
   local ts_ip=127.0.0.1 pg_password
+  # The macOS runner may run another job on a port this backend needs; say so
+  # before starting anything rather than as a bind error in a service log.
+  local port busy=()
+  for port in 8443 8444 10000 5432 "$IROH_V2_PORT" "$PRESENCE_PORT" "$RELAY_PORT" 9230 9231; do
+    if lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1; then
+      busy+=("$port")
+    fi
+  done
+  [[ ${#busy[@]} -eq 0 ]] || die ports "port(s) ${busy[*]} already in use on $(hostname); another backend runs here"
   pg_password="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
 
   install_certificate
@@ -274,7 +283,7 @@ up() {
   # initializes.
   start_relay
   start_workers "$pg_password"
-  start_tls_forward "$ts_ip"
+  start_tls_forward "$bind_ip"
   start_postgres "$pg_password"
 
   wait_http relay "http://127.0.0.1:$RELAY_PORT/healthz" 30

@@ -28,6 +28,20 @@ public final class BrowserPickAnnotations {
     ///   - png: The element's crop: the chat's chip shows it and sends it after the prompt's text.
     public func put(id: String, quote: String, name: String, comment: String, details: String, selector: String,
                     url: URL?, png: Data?, tab: String, session: String?) -> Bool {
+        change("put", id: id, quote: quote, name: name, comment: comment, details: details, selector: selector,
+               url: url, png: png, tab: tab, session: session, with: [])
+    }
+
+    /// One pick sent at once to chat `session`, with the picks `with` (ids ``put(id:quote:name:comment:details:selector:url:png:tab:session:)``
+    /// put there just before) in one message: the dock's Send. `false` when no live chat of `session` takes it.
+    public func send(id: String, quote: String, name: String, comment: String, details: String, selector: String,
+                     url: URL?, png: Data?, tab: String, session: String?, with others: [String]) -> Bool {
+        change("send", id: id, quote: quote, name: name, comment: comment, details: details, selector: selector,
+               url: url, png: png, tab: tab, session: session, with: others)
+    }
+
+    private func change(_ op: String, id: String, quote: String, name: String, comment: String, details: String, selector: String,
+                        url: URL?, png: Data?, tab: String, session: String?, with others: [String]) -> Bool {
         guard let relay, let session, !session.isEmpty else { return false }
         let text = String(Self.text(quote: quote, selector: selector, name: name).prefix(ViewerAnnotationRelay.maximumText))
         var annotation: [String: JSONValue] = [
@@ -40,7 +54,9 @@ public final class BrowserPickAnnotations {
             annotation["image"] = ["mimeType": "image/png", "data": .string(png.base64EncodedString())]
         }
         if !comment.isEmpty { annotation["annotation"] = .string(String(comment.prefix(ViewerAnnotationRelay.maximumText))) }
-        return relay.annotate(["op": "put", "annotation": .object(annotation)], scope: .browser(tab: tab), owner: .session(session))
+        var change: [String: JSONValue] = ["op": .string(op), "annotation": .object(annotation)]
+        if !others.isEmpty { change["with"] = .array(others.map { .string($0) }) }
+        return relay.annotate(.object(change), scope: .browser(tab: tab), owner: .session(session))
     }
 
     /// The annotation's words: the element's text, else its selector (an icon or an image has no

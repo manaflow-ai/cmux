@@ -446,6 +446,7 @@ cloud.autoCloud
 cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
+cloud.githubAuthMode
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
@@ -473,6 +474,7 @@ customize.doctorNotice
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
+developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
 diagnostics.shareInstallCounts
@@ -691,6 +693,7 @@ mobile.allowIPhoneConnections
 mobile.autoApprovePhones
 mobile.phoneFolderAccess
 mobile.siteDataHandoff
+mobile.startFromPhone
 mobile.terminalSizing
 mobile.terminalSizingOrder
 models.spreadUsage
@@ -755,6 +758,7 @@ phone.allowConnections
 phone.cloudDesktop
 phone.cloudReplica
 phone.keepAwake
+phone.keepAwakeWhileConnected
 phone.startSessions
 picker.pinned
 presence.live
@@ -1026,6 +1030,7 @@ ui.animations.sidebar
 ui.animations.tabs
 ui.animations.web
 ui.calm
+ui.haptics.dragReorder
 ui.paneAnimations
 ui.reducedBackgrounds
 updates.automatic

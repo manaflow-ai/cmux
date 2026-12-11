@@ -22,7 +22,9 @@ extension PaneCommitMotionTests {
     }
 
     /// A zoom: the pane that zooms hears its move begin in the frame that shows the zoom and end once at the motion's
-    /// end; the panes it covers hear nothing.
+    /// end; the panes it covers hear nothing. It alone is told that its move is a zoom, just before the begin (a
+    /// terminal may keep its picture for a program's repaint over a zoom only); the unzoom after it is not, and a
+    /// split's and a close's panes hear `["begin"]` alone (the next test).
     @Test func aZoomsPaneHearsItsMoveBeginAndEndOnce() throws {
         let harness = Commit.Harness(Zoom.screens(), focused: "p4", holds: false)
         defer { harness.window.closeAfterTest() }
@@ -34,13 +36,25 @@ extension PaneCommitMotionTests {
         harness.root.syncWithModel()
         _ = harness.root.advanceFrame(Self.dt)
         try #require(Self.inFlight(screen), "SETUP: the zoom showed in one frame")
-        #expect(Self.heard(harness, "p4") == ["begin"], "the pane that zooms heard \(Self.heard(harness, "p4")) in the zoom's frame")
+        #expect(Self.heard(harness, "p4") == ["zoom", "begin"], "the pane that zooms heard \(Self.heard(harness, "p4")) in the zoom's frame")
         _ = Self.toTheEnd(harness, screen)
-        #expect(Self.heard(harness, "p4") == ["begin", "end"], "the pane that zoomed heard \(Self.heard(harness, "p4")) by the motion's end")
+        #expect(Self.heard(harness, "p4") == ["zoom", "begin", "end"], "the pane that zoomed heard \(Self.heard(harness, "p4")) by the motion's end")
         for covered: PaneID in ["p1", "p2", "p3"] {
             do {
                 let heard = Self.heard(harness, covered)
                 #expect(heard.isEmpty, "\(covered), which the zoom covered, heard \(heard)")
+            }
+        }
+        // The unzoom: no pane is told of a zoom (its giver is under its last picture until the motion's end).
+        Self.forgetRides(harness)
+        harness.model.apply(screens: Zoom.screens())
+        harness.root.syncWithModel()
+        _ = harness.root.advanceFrame(Self.dt)
+        _ = Self.toTheEnd(harness, screen)
+        for pane: PaneID in ["p1", "p2", "p3", "p4"] {
+            do {
+                let heard = Self.heard(harness, pane)
+                #expect(!heard.contains("zoom"), "\(pane) was told of a zoom by the unzoom: \(heard)")
             }
         }
     }

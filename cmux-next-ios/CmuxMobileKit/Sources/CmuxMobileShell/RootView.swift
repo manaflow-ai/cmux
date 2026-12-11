@@ -14,6 +14,7 @@ import CmuxMobileNotifications
 import CmuxMobileTransport
 import CmuxMobileOnboarding
 import CmuxMobileScreenSharing
+import CmuxMobileSentry
 import CmuxMobileSettings
 import CmuxMobileVoice
 import CmuxMobileWorkspaces
@@ -35,6 +36,8 @@ public struct RootView: View {
     @State private var sidebar = SidebarModel()
     /// The app's keyboard notifications, for every keyboard-pinned composer.
     @State private var keyboard = MobileKeyboardFrameTracker()
+    /// The window's layout class: a fold or unfold changes it, and the orientations follow.
+    @Environment(\.cmuxMobileLayoutClass) private var layoutClass
     @State private var launchFinished = false
     @State private var previewSweepStarted = false
     /// Live data from sign-in on (setup included); nil in mock mode.
@@ -53,6 +56,12 @@ public struct RootView: View {
     /// Fixed for the session, so a Welcome rebuilt mid-intro keeps playing;
     /// cleared on sign-out, where Welcome crossfades in, settled.
     @State private var welcomeCut = false
+    /// Welcome's email sheet is up. Presented here, over every destination, so the code that signs
+    /// in slides it down over setup (or Home) instead of taking it away with Welcome in one frame (T48).
+    @State private var showsEmail = false
+    /// The email sheet sliding down over the next screen, until its dismissal ends (`ScreenHandoff`).
+    @State private var sheetLeaving: ScreenHandoff.Motion?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("cmuxMobile.setupComplete") private var setupComplete = false
     /// Setup ended in this session (its last page, or nothing left to ask). The shell follows it
     /// at once, whatever the stored flag reads back: a launch argument (`-cmuxMobile.setupComplete
@@ -99,6 +108,30 @@ public struct RootView: View {
 
     private enum Destination: Hashable { case welcome, setup, shell }
 
+    /// The screen changed (sign-in, sign-out, setup's end), in place and settled (the `.transaction`
+    /// on the screens). The motion over it: when the email sheet's code signed in, the sheet slides
+    /// down over the next screen, as any sheet leaves; otherwise the screen being left, as the window
+    /// still shows it, fades out over the next one with the `gentle` spring (`LeavingScreenFade`).
+    /// Reduce Motion: a quicker crossfade (`snap`) every time, the sheet hidden at once under it.
+    /// Work that waits for the change (Home's warm-ups, `ScreenHandoff.whenStill`) runs once the fade
+    /// and the sheet's dismissal have ended.
+    private func handOff() {
+        #if DEBUG
+        HandoffMeter.screenChanging()
+        #endif
+        guard launchFinished else { return }
+        let underSheet = showsEmail
+        if !underSheet || reduceMotion {
+            LeavingScreenFade.run(reduceMotion ? theme.motion.snap : theme.motion.gentle, hidingSheet: underSheet)
+        }
+        guard underSheet else { return }
+        sheetLeaving?.finished()
+        sheetLeaving = ScreenHandoff.started()
+        var dismissal = Transaction()
+        dismissal.disablesAnimations = reduceMotion
+        withTransaction(dismissal) { showsEmail = false }
+    }
+
     private var destination: Destination {
         guard auth.isSignedIn else { return .welcome }
         if setupFinished { return .shell }
@@ -124,7 +157,7 @@ public struct RootView: View {
                 Group {
                     switch destination {
                     case .welcome:
-                        WelcomeView(auth: auth, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
+                        WelcomeView(auth: auth, showsEmail: $showsEmail, playsLaunchIntro: welcomeCut, initialEmail: options.initialEmail)
                     case .setup:
                         SetupFlow(
                             steps: setupSteps, auth: auth, store: store,
@@ -149,13 +182,11 @@ public struct RootView: View {
                             .id(auth.isReviewDemo)
                     }
                 }
-                // The launch-to-Welcome swap is a cut on both sides (an
-                // animation attached to a transition ignores the cut's
-                // transaction); every other swap crossfades, Welcome's exit
-                // after sign-in included.
-                .transition(welcomeCut && destination == .welcome
-                    ? .asymmetric(insertion: .identity, removal: .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
-                    : .opacity.animation(theme.motion.gentle.animation.unlessReduceMotion))
+                // At launch, Welcome replaces the launch mark in a cut (`welcomeCut`: a transaction
+                // that disables animations) and a restored session's screen fades in (the launch's
+                // `withAnimation`). A later change of screen is in place (the `.transaction` below):
+                // `handOff()` moves over it.
+                .transition(.opacity)
             } else {
                 // Welcome redraws this mark on its first frame and animates it
                 // from there, so on that path the swap is a true cut: an
@@ -169,17 +200,17 @@ public struct RootView: View {
                         : .opacity.combined(with: .scale(scale: 0.92)).animation(theme.motion.snap.animation.unlessReduceMotion))
             }
         }
-        .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
+        // Sign-in, sign-out and setup's end swap the screens in place, with no animation: the screen
+        // that arrives is drawn settled at once, under the motion of `handOff()`. Animating the swap
+        // itself (the crossfade this had) left nothing to see: the email sheet went with Welcome in
+        // one frame, and setup's and the shell's UIKit content arrives and leaves in one frame,
+        // so the old screen was gone and the new one faded in from the bare background (T48).
+        .transaction(value: destination) { $0.disablesAnimations = true }
+        .onChange(of: destination) { handOff() }
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
-        .onGeometryChange(for: Bool.self) { proxy in
-            let insets = proxy.safeAreaInsets
-            return ScreenSharingOrientation.isUnfolded(windowSize: CGSize(
-                width: proxy.size.width + insets.leading + insets.trailing,
-                height: proxy.size.height + insets.top + insets.bottom))
-        } action: { _ in
-            ScreenSharingOrientation.shared.foldChanged()
-        }
+        // A fold or unfold changes the window's size classes with no rotation: the app's
+        // orientations follow its layout class.
+        .onChange(of: layoutClass) { _, _ in ScreenSharingOrientation.shared.layoutChanged() }
         .environment(offeredBilling)
         // Plans follow the account: a purchase StoreKit still holds is delivered
         // for whoever signs in; sign-out forgets the old account's plan.
@@ -270,13 +301,23 @@ public struct RootView: View {
             PushActiveAccountMirror.shared.update(userID: id?.isEmpty == true ? nil : id)
             guard let id, !id.isEmpty else { return }
             AccountPreferences.standard.activate(userID: id)
+            store.reloadTabMemory() // the account's own last tabs, now that the launch knows whose they are
             accountUserID = id
         }
         // Connectivity telemetry follows the account: the cmux team's own accounts
         // (@manaflow.ai, @cmux.com) record verbosely, everyone else sampled and text-free.
         .onChange(of: auth.isResolved && auth.isSignedIn && !auth.isMock ? auth.user?.email : nil, initial: true) { _, email in
             ConnectivityTelemetry.shared.startOnPhone()
+            PhoneSurfaceLatency.start()
             ConnectivityTelemetry.shared.setAccount(email: email)
+            PhoneTelemetryUplinkStart.run(auth: auth)
+            // Sentry follows the audience too: the team's accounts always report, an App Store build's
+            // others only when they share diagnostics (IOSSentryPolicy). Starts or stops it now.
+            IOSSentry.shared.evaluate()
+        }
+        // The uplink also follows signed in or out itself (an account may have no email).
+        .onChange(of: auth.isResolved && auth.isSignedIn && !auth.isMock, initial: true) { _, _ in
+            PhoneTelemetryUplinkStart.run(auth: auth)
         }
         .onChange(of: auth.teamList) { _, _ in syncTeams() }
         // A Mac's invite for a new machine (`https://cmux.com/pair?i=…`) opens Pair Another Machine.
@@ -289,6 +330,12 @@ public struct RootView: View {
         .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
             guard let url = activity.webpageURL, let opened = OpenedURL(url: url) else { return }
             open(opened)
+        }
+        // Welcome's email sheet, over every screen, so it outlives Welcome: when its code signs in,
+        // `handOff()` slides it down over the next screen (T48).
+        .emailSignInSheet(isPresented: $showsEmail, auth: auth, initialEmail: options.initialEmail) {
+            sheetLeaving?.finished()
+            sheetLeaving = nil
         }
         .sheet(item: $machineInvite) { invite in
             NavigationStack {
@@ -333,6 +380,13 @@ public struct RootView: View {
             DemoDirector.shared.post(.chatSend(text))
             #else
             _ = text
+            #endif
+        case .devPerf(let host, let query):
+            #if DEBUG
+            log.notice("dev perf link: \(host, privacy: .public)")
+            PerfTools.shared.open(host: host, query: query)
+            #else
+            _ = (host, query)
             #endif
         }
     }
@@ -474,12 +528,14 @@ public struct RootView: View {
     /// Fixes setup's steps once the account's teams are known.
     private func planSetup() {
         // The review demo's space is local: setup never waits on the Stack team list for it. Its
-        // demo Mac has no live link, so it counts as allowed (`setupApprovals`) and Connect your
-        // Mac is planned only when it is offline, as before.
+        // demo Mac has no live link, so it counts as allowed (`setupApprovals`). Connect your Mac
+        // is still planned for it, already showing "MacBook Pro is ready" with Continue
+        // (`SetupFlow`), as the review notes tell the reviewer (Aziz 2026-12-06). Presentation
+        // only: nothing dials, pairs or asks a Mac for that account.
         guard auth.teamList.isLoaded || auth.isReviewDemo, setupPlan == nil, let asksNotifications else { return }
         let count = auth.isMock || auth.isReviewDemo ? store.teams.count : auth.teamList.teams.count
         let steps = SetupFlow.plan(teamCount: count,
-                                   macReady: MacApproval.anyAllowed(setupApprovals()),
+                                   macReady: !auth.isReviewDemo && MacApproval.anyAllowed(setupApprovals()),
                                    asksNotifications: asksNotifications,
                                    sellsPlans: offeredBilling != nil,
                                    permissions: PermissionsOnboardingVariant.current())
@@ -541,7 +597,7 @@ public struct RootView: View {
         ChiefCallLauncher.shared.cancelPending()
         AgentChatLauncher.shared.cancelPending()
         AgentSessionDirectory.shared.newChatDraft = nil
-        // Send Message… needs a signed-in shell's Chief.
+        // Mention in Chief… needs a signed-in shell's Chief.
         ChiefMessenger.shared.compose = nil
         // A pending approval/reply or notification route belongs to the old
         // account, including if sign-out came from an expired server session.
