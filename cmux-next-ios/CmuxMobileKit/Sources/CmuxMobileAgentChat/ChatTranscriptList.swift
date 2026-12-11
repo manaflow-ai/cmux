@@ -492,8 +492,17 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             guard was < springOld.ids.count, was < springOld.tops.count, was < springOld.heights.count, !items.isEmpty else {
                 return super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
             }
-            if let now = index[springOld.ids[was]], now < items.count, now < tops.count { return attributes(now) }
+            if let now = index[springOld.ids[was]], now < items.count, now < tops.count {
+                let end = attributes(now)
+                #if DEBUG
+                if ChatTranscriptList.springKeepsPaths { end.indexPath = itemIndexPath }
+                #endif
+                return end
+            }
             let end = attributes(0)
+            #if DEBUG
+            if ChatTranscriptList.springKeepsPaths { end.indexPath = itemIndexPath }
+            #endif
             end.frame.origin.y = springOld.tops[was]
             end.frame.size.height = springOld.heights[was]
             end.alpha = 0
@@ -1218,6 +1227,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         edgeSpinners.onDelay = { [weak self] in self?.placeEdgeSpinners() }
         if source.pagesHistory { watchEdgeWaits() }
         collectionView.prefetchDataSource = self
+        #if DEBUG
+        if Self.prefetchOff { collectionView.isPrefetchingEnabled = false }
+        // The newest list's cells, for the bench's line about a trap (`ChatScrollBench.logCrashes`).
+        ChatScrollBench.crashCensus = { [weak self] in MainActor.assumeIsolated { self?.poolCensus() ?? "" } }
+        #endif
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
         collectionView.backgroundColor = .clear
@@ -1481,12 +1495,28 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// draw) with the row as read now, and the provider reads the row again at the dequeue. When the two
     /// readings differ, or the record is not the cell's, a reconfigure dequeues from another pool than
     /// the cell's and the collection view traps.
-    static var keepsCellPool: Bool {
+    ///
+    /// `cell`: the decision reads the cell itself. A changed row is reconfigured only when the cell the
+    /// collection view shows at its path came from the registration the provider will dequeue (the cell's
+    /// own reuse identifier, `ChatHostedRegistrations.pool(of:)`), reloaded when that cell came from another,
+    /// and not handed to the collection view at all when it shows no cell there (the row is drawn when it
+    /// comes into view). `kept` reads a record by row, and the cell the collection view holds at a row's path
+    /// is not always the one last dequeued for that row.
+    enum CellPool: String { case read, kept, cell }
+    static var cellPool: CellPool {
         #if DEBUG
-        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_CELL_POOL"] { return bench == "kept" }
+        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_CELL_POOL"] { return CellPool(rawValue: bench) ?? .read }
         #endif
-        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.cellPool")) == "kept"
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.cellPool")).flatMap(CellPool.init(rawValue:)) ?? .read
     }
+    #if DEBUG
+    /// Bench experiments on the disclosure spring (`chat.discloseRows`). `CMUX_MOBILE_CHAT_SPRING_PATHS=item`:
+    /// a row leaving on the spring ends at attributes that carry its own index path
+    /// (`ChatTranscriptLayout.finalLayoutAttributesForDisappearingItem`). `CMUX_MOBILE_CHAT_PREFETCH=off`: the
+    /// collection view makes no cell ahead.
+    static let springKeepsPaths = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SPRING_PATHS"] == "item"
+    private static let prefetchOff = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PREFETCH"] == "off"
+    #endif
     #if DEBUG
     /// The pool probe's planted difference (`CMUX_MOBILE_CHAT_POOL_PLANT` = N): at the Nth changed row on
     /// screen whose pool changed, the record of the pool it last drew from is overwritten with the pool
@@ -3397,8 +3427,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             for id in forced where !already.contains(id) && present.contains(id) { changed.append(id) }
         }
         forced = []
-        let keepsPool = Self.keepsCellPool
+        let cellPool = Self.cellPool
         var pins: [String: String] = [:]
+        // `chat.cellPool` = `cell`: the changed rows the collection view shows no cell for. It is not asked
+        // to reconfigure them (it would reconfigure whatever cell it holds for the path, one made ahead for
+        // the row that was there): `willDisplay` draws a cell made ahead again.
+        var unseen: [String] = []
         #if DEBUG
         var classified: [String: String] = [:]
         #endif
@@ -3429,11 +3463,33 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 }
             }
             #endif
-            if keepsPool {
-                // `chat.cellPool` = `kept`. The row's cell came from `have` (recorded where it was dequeued);
-                // a reconfigure dequeues from `have` again and a reload from the pool read here, and the
-                // provider is given that answer for the length of the apply. A row never dequeued has no
-                // cell: its reconfigure dequeues nothing.
+            switch cellPool {
+            case .cell:
+                // The row is read once: the provider dequeues `want` for the length of the apply. The
+                // collection view reconfigures the cell it shows at the row's path, whichever row that
+                // cell was dequeued for, so the cell's own registration decides: `want`'s, a reconfigure;
+                // another's, a reload (a new cell from `want`). With no cell shown there is nothing to
+                // check, so nothing is reconfigured: a row last dequeued from another pool is reloaded,
+                // and any other is left to `willDisplay`.
+                let want = cells.name(now)
+                pins[id] = want
+                if let shown = cell(for: id) {
+                    #if DEBUG
+                    let same = forcedWrong || cells.pool(of: shown) == want
+                    #else
+                    let same = cells.pool(of: shown) == want
+                    #endif
+                    if same { reconfigure.append(id) } else { reloadIDs.append(id) }
+                } else if let have = cells.made[id], have != want {
+                    reloadIDs.append(id)
+                } else {
+                    unseen.append(id)
+                }
+            case .kept:
+                // The row's cell came from `have` (recorded where it was dequeued); a reconfigure dequeues
+                // from `have` again and a reload from the pool read here, and the provider is given that
+                // answer for the length of the apply. A row never dequeued has no cell: its reconfigure
+                // dequeues nothing.
                 let want = cells.name(now)
                 if let have = cells.made[id] {
                     #if DEBUG
@@ -3446,7 +3502,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 } else {
                     reconfigure.append(id)
                 }
-            } else {
+            case .read:
                 #if DEBUG
                 let differs = !forcedWrong && (lookup.shownPool[id].map { $0 != now } ?? false)
                 #else
@@ -3455,6 +3511,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 if differs { reloadIDs.append(id) } else { reconfigure.append(id) }
             }
         }
+        for id in unseen { lookup.stale.insert(id) }
+        #if DEBUG
+        if !unseen.isEmpty, ChatHostedRegistrations.probes > 0 { ChatPerfSignal.count("chat.poolNoCell", Double(unseen.count)) }
+        #endif
         // A reload that runs inside this one's apply ends first: this one's answers come back after it.
         let pinsWere = cells.pinned
         cells.pinned = pins
@@ -3633,6 +3693,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             #endif
             snapshotApplies += 1
             dataSource.apply(snapshot, animatingDifferences: false)
+            // The rows left out of the apply changed too (their heights are the layout's already).
+            if !unseen.isEmpty { layout.invalidateLayout() }
         } else if layout.changes != changesWas {
             layout.invalidateLayout()
         }
@@ -3661,6 +3723,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
         ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", rowsNow - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring a\(sprungCells)" : ""))
+        notePoolCensus(sprung ? "after a spring's apply" : "after a reload")
         #endif
         // The next reload may be of the last turn alone: every turn is in the list (none waits, none
         // is held, no frame row), and no turn before the last has a row without its height.
@@ -3811,6 +3874,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             cell.known = nil
             cell.contentView.invalidateIntrinsicContentSize()
         }
+        #if DEBUG
+        notePoolCensus("a spring ended")
+        #endif
     }
 
     /// Disclosure springs running (`resizeForFold`); the layout holds its heights while any does.
@@ -4236,6 +4302,56 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         dataSource.indexPath(for: id).flatMap { collectionView.cellForItem(at: $0) }
     }
 
+    #if DEBUG
+    /// Every cell in the list as one line, top first, for the bench's line about a trap: where it is, the
+    /// path the collection view has it at, its pool, the row it was dequeued for and the row the data source
+    /// has at that path. `!` marks a cell at another row's path, `~` one not listed as visible.
+    func poolCensus() -> String {
+        let listed = Set(collectionView.visibleCells.map(ObjectIdentifier.init))
+        var said: [(top: CGFloat, text: String)] = []
+        var hidden = 0
+        for case let cell as UICollectionViewCell in collectionView.subviews {
+            if cell.isHidden { hidden += 1; continue }
+            let stamp = cells.stamp(of: cell)
+            let path = collectionView.indexPath(for: cell)
+            let rowAt = path.flatMap { dataSource.itemIdentifier(for: $0) }
+            let other: Bool = stamp != nil && stamp?.id != rowAt
+            let mark: String = (other ? "!" : "") + (listed.contains(ObjectIdentifier(cell)) ? "" : "~")
+            let whose: String = stamp.map { String($0.id.prefix(30)) } ?? "?"
+            let row: String = rowAt.map { String($0.prefix(30)) } ?? "none"
+            let pool: String = cells.pool(of: cell) ?? "?"
+            let place: String = "y\(Int(cell.frame.minY)) h\(Int(cell.frame.height)) a\(Int(cell.alpha * 100)) at\(path?.item ?? -1)"
+            said.append((cell.frame.minY, mark + place + " " + pool + " for=" + whose + " row=" + row))
+        }
+        let head = "rows=\(shownIDs.count) screen=\(Int(collectionView.contentOffset.y))+\(Int(collectionView.bounds.height)) "
+            + "springs=\(foldSprings) holds=\(layout.holdsHeights) hidden=\(hidden)"
+        return String(([head] + said.sorted { $0.top < $1.top }.map(\.text)).joined(separator: " | ").prefix(6000))
+    }
+
+    /// The pool probe's census (`CMUX_MOBILE_CHAT_POOL_PROBE`), after each reload and when a spring ends: a
+    /// visible cell at the path of another row than the one it was dequeued for (`chat.poolMisplaced`: a
+    /// reconfigure of that path gets this cell), and a cell still in the list a second after the collection
+    /// view stopped listing it as visible (`chat.poolOrphan`).
+    private func notePoolCensus(_ when: String) {
+        guard ChatHostedRegistrations.probes > 0 else { return }
+        let visible = collectionView.visibleCells
+        let listed = Set(visible.map(ObjectIdentifier.init))
+        for cell in visible {
+            cells.listed(cell)
+            guard let stamp = cells.stamp(of: cell), let path = collectionView.indexPath(for: cell) else { continue }
+            let rowAt = dataSource.itemIdentifier(for: path)
+            if rowAt != stamp.id { cells.sayCensus("poolMisplaced", counter: "chat.poolMisplaced", cell, when: when, at: path.item, rowAt: rowAt) }
+        }
+        let now = CACurrentMediaTime()
+        for case let cell as UICollectionViewCell in collectionView.subviews where !cell.isHidden && !listed.contains(ObjectIdentifier(cell)) {
+            guard cells.unlistedFor(cell, now: now) >= 1 else { continue }
+            let path = collectionView.indexPath(for: cell)
+            cells.sayCensus("poolOrphan", counter: "chat.poolOrphan", cell, when: when, at: path?.item ?? -1,
+                            rowAt: path.flatMap { dataSource.itemIdentifier(for: $0) })
+        }
+    }
+    #endif
+
     /// The rows whose cells are on screen, top first.
     var visibleRowIDs: [String] {
         collectionView.indexPathsForVisibleItems.sorted().compactMap { dataSource.itemIdentifier(for: $0) }
@@ -4439,10 +4555,20 @@ final class ChatHostedRegistrations {
         } else {
             cell = view.dequeueConfiguredReusableCell(using: registrations[key] ?? fallback, for: indexPath, item: id)
         }
+        if let reuse = cell.reuseIdentifier, poolOfReuse[reuse] == nil { poolOfReuse[reuse] = pool }
         #if DEBUG
-        if Self.probes > 0 { note(cell, pool, id, view, indexPath) }
+        note(cell, pool, id, view, indexPath)
         #endif
         return cell
+    }
+
+    /// Each registration's pool by the reuse identifier its cells carry, written where a cell is dequeued.
+    private var poolOfReuse: [String: String] = [:]
+
+    /// The pool `cell` was dequeued from: the registration the collection view holds it under, read from
+    /// the cell itself (`chat.cellPool` = `cell`). A reconfigure of the cell has to dequeue from it.
+    func pool(of cell: UICollectionViewCell) -> String? {
+        cell.reuseIdentifier.flatMap { poolOfReuse[$0] }
     }
 
     /// Rows that left the list: the collection view holds no cell for them.
@@ -4514,6 +4640,9 @@ final class ChatHostedRegistrations {
     /// back when it was dequeued for another row (`chat.poolOtherRow`): the collection view reconfigures the
     /// cell it holds for the path, and that cell is then not this row's.
     private func note(_ cell: UICollectionViewCell, _ pool: String, _ id: String, _ view: UICollectionView, _ indexPath: IndexPath) {
+        // Every cell is stamped, probe or not: a trap's line names each cell's row (`ChatTranscriptList.poolCensus`).
+        defer { stamps.setObject((pool + "\t" + id) as NSString, forKey: cell) }
+        guard Self.probes > 0 else { return }
         if let reuse = cell.reuseIdentifier, reuses[reuse] == nil {
             reuses[reuse] = pool
             ChatScrollBench.say("{\"poolReuse\":{\"pool\":\"\(pool)\",\"reuse\":\"\(reuse)\"}}")
@@ -4535,7 +4664,42 @@ final class ChatHostedRegistrations {
                 }
             }
         }
-        stamps.setObject((pool + "\t" + id) as NSString, forKey: cell)
+    }
+
+    /// The census's lines (`ChatTranscriptList.notePoolCensus`): what was last said of each cell, when a cell
+    /// the collection view does not list as visible was first seen in the list, and the lines so far.
+    private let censusSaid = NSMapTable<UICollectionViewCell, NSString>.weakToStrongObjects()
+    private let unlistedSince = NSMapTable<UICollectionViewCell, NSNumber>.weakToStrongObjects()
+    private var censusLines = 0
+
+    /// How long `cell` has been in the list without being listed as visible (0 the first time it is seen so).
+    func unlistedFor(_ cell: UICollectionViewCell, now: CFTimeInterval) -> CFTimeInterval {
+        if let since = unlistedSince.object(forKey: cell) { return now - since.doubleValue }
+        unlistedSince.setObject(NSNumber(value: now), forKey: cell)
+        return 0
+    }
+
+    func listed(_ cell: UICollectionViewCell) { unlistedSince.removeObject(forKey: cell) }
+
+    /// One census line for `cell`, once for each state it is found in.
+    func sayCensus(_ name: String, counter: String, _ cell: UICollectionViewCell, when: String, at: Int, rowAt: String?) {
+        let stamp = self.stamp(of: cell)
+        let key = [name, stamp?.id ?? "", rowAt ?? ""].joined(separator: "\t") as NSString
+        guard censusSaid.object(forKey: cell) != key else { return }
+        censusSaid.setObject(key, forKey: cell)
+        ChatPerfSignal.count(counter)
+        censusLines += 1
+        guard censusLines <= 60 else { return }
+        let said: [String: Any] = [
+            "when": when, "cellFor": String((stamp?.id ?? "none").prefix(48)), "cellKind": stamp.flatMap { lookup.rows[$0.id]?.costKind } ?? "gone",
+            "cellPool": pool(of: cell) ?? "none", "at": at, "rowAt": String((rowAt ?? "none").prefix(48)),
+            "rowKind": rowAt.flatMap { lookup.rows[$0]?.costKind } ?? "none", "y": Double(cell.frame.minY), "h": Double(cell.frame.height),
+            "alpha": Double(cell.alpha), "apply": applying, "nth": censusLines,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: [name: said], options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            ChatScrollBench.say(text)
+        }
     }
 
     private func probe(_ view: UICollectionView, _ indexPath: IndexPath, _ id: String, _ pool: String) -> String {
@@ -4546,8 +4710,9 @@ final class ChatHostedRegistrations {
         // The cell the collection view shows at the path, and the row it was dequeued for: a reconfigure hands
         // that cell back, whichever row it was made for. With none shown, the row's last dequeue is all there
         // is to go by (the collection view still holds a cell for the path, one made ahead or kept).
-        let held = view.cellForItem(at: indexPath).flatMap { self.stamp(of: $0) }
-        let shown: String? = held?.pool
+        let existing = view.cellForItem(at: indexPath)
+        let held = existing.flatMap { self.stamp(of: $0) }
+        let shown: String? = existing.flatMap { self.pool(of: $0) } ?? held?.pool
         let was = wasAt[id] ?? -1
         if was != indexPath.item { ChatPerfSignal.count("chat.poolMoved") }
         if held == nil { ChatPerfSignal.count("chat.poolUnseen") }
@@ -4567,6 +4732,7 @@ final class ChatHostedRegistrations {
             "now": name(lookup.pool(for: id)), "pinned": pinned[id] != nil, "apply": applying, "stale": lookup.stale.contains(id),
             "eligible": row.map { lookup.eligible($0) } ?? false, "shownNative": lookup.shownNative[id].map { $0 ? "true" : "false" } ?? "none",
             "heldFor": held.map { String($0.id.prefix(48)) } ?? "none", "nth": mismatched, "probed": probed,
+            "cellY": existing.map { Double($0.frame.minY) } ?? -1, "cellH": existing.map { Double($0.frame.height) } ?? -1, "rowTop": top, "rowH": tall,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: ["poolMismatch": said], options: [.sortedKeys]),
            let text = String(data: data, encoding: .utf8) {
