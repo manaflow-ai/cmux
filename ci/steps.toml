@@ -4040,6 +4040,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/machine_ports/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/nightly/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/skew/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/share/*",
