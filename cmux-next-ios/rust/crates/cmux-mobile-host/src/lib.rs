@@ -15,6 +15,7 @@ pub mod acpmux_row_pace;
 pub mod activity;
 pub mod appearance;
 pub mod auth;
+pub mod bandwidth;
 pub mod browser;
 pub mod browser_guard;
 pub mod browser_policy;
