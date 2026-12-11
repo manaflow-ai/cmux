@@ -238,9 +238,26 @@ pub(super) async fn handle(
                 }
                 None => None,
             };
-            tokio::task::spawn_blocking(move || list_response(dir.as_deref(), &state, session_info))
-                .await
-                .map_err(joined)
+            let config = hub.config.read().await.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut reply = list_response(dir.as_deref(), &state, session_info);
+                // The CLIs' own sign-ins (Antigravity, ...) beside Claude's and Codex's: signed in,
+                // with the email Settings shows, so the picker never falls back to "CLI login".
+                if let Some(builtins) = reply.get_mut("builtins").and_then(Value::as_object_mut) {
+                    for (family, email) in super::connections::native_builtins(&config) {
+                        let mut entry = serde_json::Map::new();
+                        entry.insert("enabled".into(), json!(true));
+                        entry.insert("signedIn".into(), json!(true));
+                        if let Some(email) = email {
+                            entry.insert("email".into(), json!(email));
+                        }
+                        builtins.entry(family).or_insert(Value::Object(entry));
+                    }
+                }
+                reply
+            })
+            .await
+            .map_err(joined)
         }
         method::MUX_ROUTE_SHOW => {
             let id = need("id")?;

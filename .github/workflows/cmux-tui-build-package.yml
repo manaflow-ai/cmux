@@ -140,6 +140,11 @@ on:
         required: false
         default: false
         type: boolean
+      cold_linux_x64_reroute:
+        description: "Retry a cold owned x86_64 Linux leg on the configured warm runner"
+        required: false
+        default: false
+        type: boolean
       windows_runner:
         description: "Optional Windows runner label override"
         required: false
@@ -1107,6 +1112,15 @@ jobs:
           path: /home/runner/machine-channel-warm
           commit: on-change
 
+      # COLD_LINUX_X64_REROUTE: linux-retry-plan retries a pre-compile failure. Only the primary caller
+      # enables this, so the retry builds normally even if its warm disk cannot be mounted.
+      - name: Hand a cold owned Linux x86_64 leg to the warm route
+        if: ${{ inputs.cold_linux_x64_reroute && github.run_attempt == 1 && matrix.own_vm && matrix.cross && !matrix.darwin_on_linux && matrix.target == 'x86_64-unknown-linux-musl' && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && inputs.lto != 'thin' && steps.stored.outputs.hit != 'true' && steps.r2-cargo-target.outcome == 'success' && steps.r2-cargo-target.outputs.cache-matched-key == '' }}
+        shell: bash
+        run: |
+          echo "::notice title=Cold Linux x86_64 leg sent to the warm route::no exact artifact or R2 cargo target on the owned runner; build-linux-retry can reuse the configured runner's warm target"
+          exit 1
+
       - name: Build cmux-tui (Linux cross)
         id: linux-cross
         if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
@@ -1430,10 +1444,34 @@ jobs:
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
           DEV_PROFILE: ${{ inputs.dev_profile }}
           RELEASE_PROFILE: ${{ inputs.release_profile }}
+          RC_INTEL_OWNED_CROSS: ${{ runner.os == 'Linux' && runner.environment == 'self-hosted' && github.repository == 'manaflow-ai/cmux' && matrix.target == 'x86_64-apple-darwin' && (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
+          # The runner may have a 7 GiB XFS slot while df / shows 140+ GiB free (RC job 149895349505).
+          # This is a last-resort check before Cargo, not the allocator's full cold-build reservation.
+          # Keep it inside the cross-build step so its existing native fallback handles this refusal.
+          if [[ "$RC_INTEL_OWNED_CROSS" == "true" ]]; then
+            check_rc_cross_disk() {
+              local label="$1" path="$2" need_gib="$3" row free_kib free_inodes
+              if ! row="$(LC_ALL=C df -k --output=avail,iavail -- "$path" | tail -n 1)"; then
+                echo "::error title=Intel RC disk preflight::Could not measure $label at $path" >&2
+                return 1
+              fi
+              read -r free_kib free_inodes <<< "$row"
+              if [[ ! "$free_kib" =~ ^[0-9]+$ || ! "$free_inodes" =~ ^[0-9]+$ ]] ||
+                 (( free_kib < need_gib * 1024 * 1024 || free_inodes == 0 )); then
+                echo "::error title=Intel RC disk preflight::$label at $path has ${free_kib:-unknown} KiB and ${free_inodes:-unknown} free inodes; need at least $need_gib GiB and available inodes" >&2
+                return 1
+              fi
+              echo "Intel RC disk preflight: $label at $path has $free_kib KiB and $free_inodes free inodes"
+            }
+            cargo_disk="$XC_CARGO_TARGET_DIR"
+            [[ -d "$cargo_disk" ]] || cargo_disk="$(dirname "$cargo_disk")"
+            check_rc_cross_disk "Cargo target" "$cargo_disk" 10
+            check_rc_cross_disk "compiler temp" "${TMPDIR:-/tmp}" 3
+          fi
           unset CMUX_GHOSTTY_SRC
           # dev_profile (focused dogfood only, see the input): every group compiles its crates in parallel.
           if [[ "$DEV_PROFILE" == "true" ]]; then
