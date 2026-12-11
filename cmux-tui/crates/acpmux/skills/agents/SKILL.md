@@ -535,7 +535,8 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 `trigger` (wake a Cloud chat on a CI failure or PR comment), `hooks` (hook providers every
 chat gets on its own stream), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
-`desktop` and `register` (desktop apps), `group` (sidebar
+`desktop` and `register` (desktop apps), `mac` (the folders your other
+machines may read here), `group` (sidebar
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,

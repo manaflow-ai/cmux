@@ -129,49 +129,91 @@ public enum AgentPaneSpareOutcome: Sendable {
 /// The spare pool's pages (CmuxNextApp's `NewTabSparePool`), as a pure queue of at most ``capacity``: the oldest is
 /// handed out first (``peek``, ``take()``); only a queue with room asks for a new one. Two, so a second Cmd-T right
 /// after the first also adopts a page that is loaded, as Chrome keeps a spare renderer ready for the next navigation.
+///
+/// ``capacity`` is how many pages the pool makes. A closed page that comes back (``returned(_:)``) is kept over it, up
+/// to ``returns`` more: that page exists already, so keeping it costs no web view and no window, where dropping it
+/// costs its window's teardown and the next Cmd-T a new one. The pool closes the pages over capacity later, one per
+/// turn at rest (``takeSurplus()``).
 public nonisolated struct AgentPaneSpareSlot<Spare> {
     private var spares: [Spare] = []
     /// At least 1. Lowering it keeps the spares already parked until they are handed out.
     public var capacity: Int { didSet { capacity = max(1, capacity) } }
+    /// How many closed pages are kept over ``capacity``. At least 0.
+    public var returns: Int { didSet { returns = max(0, returns) } }
+    /// What the queue did, in order (`debug.new_tab state` gives it as `events`).
+    public private(set) var journal = AgentPaneSpareJournal()
 
-    public init(capacity: Int = 1) {
+    public init(capacity: Int = 1, returns: Int = 0) {
         self.capacity = max(1, capacity)
+        self.returns = max(0, returns)
     }
 
     public var shouldWarm: Bool { spares.count < capacity }
+    /// Whether a closed page can come back: there is room under ``capacity`` plus ``returns``.
+    public var takesBack: Bool { spares.count < capacity + returns }
+    /// ``takesBack`` when `waiting` closed pages that the pool took back are not in the queue yet (they wait for their
+    /// turn at rest, ``AgentPaneSpareReturns/pending(besides:)``): they hold their room all the same.
+    public func takesBack(with waiting: Int) -> Bool { spares.count + waiting < capacity + returns }
     public var count: Int { spares.count }
 
-    /// Callers park only when ``shouldWarm``; a spare past ``capacity`` is refused.
-    public mutating func parked(_ value: Spare) {
-        guard shouldWarm else { return }
+    /// Callers park only when ``shouldWarm``; a spare past ``capacity`` is refused. `kind`: what the journal calls it
+    /// (a page the pool made, or a closed one it took back).
+    public mutating func parked(_ value: Spare, as kind: String = "made") {
+        guard shouldWarm else { return journal.note("over capacity", left: spares.count) }
         spares.append(value)
+        journal.note(kind, left: spares.count)
+    }
+
+    /// A closed page comes back, behind the pages already parked; refused past ``capacity`` plus ``returns``.
+    public mutating func returned(_ value: Spare) {
+        guard takesBack else { return journal.note("over capacity", left: spares.count) }
+        spares.append(value)
+        journal.note("recycled", left: spares.count)
+    }
+
+    /// The youngest page over ``capacity``, out of the queue; nil when none is over it. The pool closes it.
+    public mutating func takeSurplus() -> Spare? {
+        guard spares.count > capacity else { return nil }
+        defer { journal.note("retired", left: spares.count) }
+        return spares.removeLast()
     }
 
     /// The next spare to hand out, out of the queue.
     public mutating func take() -> Spare? {
-        spares.isEmpty ? nil : spares.removeFirst()
+        let spare = spares.isEmpty ? nil : spares.removeFirst()
+        journal.note(spare == nil ? "dry" : "taken", left: spares.count)
+        return spare
     }
 
     /// Takes the first spare matching `predicate`, else the oldest spare (`take()`).
     public mutating func take(preferring predicate: (Spare) -> Bool) -> Spare? {
-        if let index = spares.firstIndex(where: predicate) {
-            return spares.remove(at: index)
-        }
-        return take()
+        guard let index = spares.firstIndex(where: predicate) else { return take() }
+        defer { journal.note("taken", left: spares.count) }
+        return spares.remove(at: index)
     }
 
     /// Takes the oldest spare that `serves` (one matching `predicate` first), nil when none does: a spare that
     /// still loads stays parked behind a ready one, so a chat's open is not refused for the pool's youngest page.
     public mutating func take(serving serves: (Spare) -> Bool, preferring predicate: (Spare) -> Bool = { _ in false }) -> Spare? {
-        guard let index = spares.firstIndex(where: { serves($0) && predicate($0) }) ?? spares.firstIndex(where: serves) else { return nil }
+        guard let index = spares.firstIndex(where: { serves($0) && predicate($0) }) ?? spares.firstIndex(where: serves) else {
+            journal.note("none serves", left: spares.count)
+            return nil
+        }
+        defer { journal.note("taken", left: spares.count) }
         return spares.remove(at: index)
     }
 
     /// Every spare, out of the queue (memory pressure, the last window closing).
     public mutating func dropAll() -> [Spare] {
-        defer { spares.removeAll() }
+        defer {
+            if !spares.isEmpty { journal.note("dropped", left: 0) }
+            spares.removeAll()
+        }
         return spares
     }
+
+    /// Notes in the journal what the pool did beside the queue (a closed page it refused, a made page's first paint).
+    public mutating func note(_ kind: String) { journal.note(kind, left: spares.count) }
 
     /// The next spare to hand out, left in the queue.
     public var peek: Spare? { spares.first }

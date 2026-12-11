@@ -243,7 +243,7 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
         case .compactURL(let url):
             let attributed = NSMutableAttributedString(string: text, attributes: [
                 .font: font,
-                .foregroundColor: ink.secondaryColor,
+                .foregroundColor: OmnibarStyle.urlPathColor(for: self, default: ink.secondaryColor),
             ])
             let host = BrowserURLDisplay.hostRange(in: text, for: url) ?? NSRange(location: 0, length: (text as NSString).length)
             attributed.addAttribute(.foregroundColor, value: primary, range: host)

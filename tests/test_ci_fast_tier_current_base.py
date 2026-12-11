@@ -78,7 +78,7 @@ class FastTierCurrentBase(unittest.TestCase):
         output = self.tmp / "out"
         output.write_text("")
         done = subprocess.run([sys.executable, str(SCRIPT), "--base-ref", "base", "--github-output", str(output),
-                               *extra], cwd=run, env=ENV, capture_output=True, text=True)
+                               *extra], cwd=run, env=ENV, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         pairs = dict(line.split("=", 1) for line in output.read_text().splitlines())
         return done, pairs
 
