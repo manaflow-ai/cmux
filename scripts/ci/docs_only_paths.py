@@ -91,6 +91,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
+    "cmux-next-ios/FlowSuite/README.md",  # tests/test_ci_ios_verify_detach.py (FlowSuite/select_flows.py)
+    "cmux-next-ios/verify/public-beta.md",  # tests/test_ios_beta_testflight.py
     # Read by the cmux-tui spec checks (scripts/ci/spec_checks.py INPUTS; tests/test_ci_spec_checks.py lists any new
     # one): an event heading removed from spec/events.md alone is a spec inventory red (#56203's class).
     "cmux-tui/spec/**",

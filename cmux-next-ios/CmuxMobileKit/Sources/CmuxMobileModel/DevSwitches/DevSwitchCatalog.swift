@@ -60,5 +60,8 @@ extension DevSwitches {
         .debugCaretTrace,
         .chatIndicator,
         .chatJumpTop,
+        .workspacesDeflate,
+        .workspacesOmitEmpty,
+        .workspacesSlim,
     ]
 }
