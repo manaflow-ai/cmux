@@ -550,6 +550,16 @@ class SwiftLogicRatchetTests(Repo):
 pr_status = load("cmux_next_swift_logic_pr_status_under_test", SCRIPTS / "swift-logic-pr-status.py")
 
 
+class SwiftLogicPrStatusCheckoutTests(unittest.TestCase):
+    def test_advisory_checkout_includes_the_counts_git_helper(self):
+        workflow = (SCRIPTS.parents[1] / ".github/workflows/pr-checks.yml").read_text(encoding="utf-8")
+        checkout = workflow.split("- name: Check out the advisory steps from the base\n", 1)[1]
+        sparse = checkout.split("sparse-checkout: |\n", 1)[1].split("sparse-checkout-cone-mode:", 1)[0]
+        paths = {line.strip() for line in sparse.splitlines()}
+        self.assertIn("scripts/cmux-next/arch_counts.py", paths)
+        self.assertIn("scripts/cmux-next/git_batch.py", paths)
+
+
 class SwiftLogicPrStatusTests(Repo):
     """swift-logic-pr-status.py against a file:// origin: it fetches the merge base and the head itself."""
 
