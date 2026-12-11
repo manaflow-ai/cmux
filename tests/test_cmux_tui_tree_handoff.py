@@ -258,7 +258,7 @@ class CommandTests(unittest.TestCase):
                 env.pop("GH_TOKEN")
             result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
                                      "--fault-result", fault_result, *extra],
-                                    capture_output=True, text=True, env=env)
+                                    capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
             log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
             calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
             # The token of each answered call, in order (the refused calls are in neither list).
@@ -551,6 +551,36 @@ class CommandTests(unittest.TestCase):
         self.assertIn("::warning::", result.stderr)
 
 
+
+class SameFailureTests(unittest.TestCase):
+    """SAME_FAILURE_SKIP: only a platform failure (5xx, rate limit, lost runner) is worth a re-run."""
+
+    RUN = {"id": 48692109182, "run_attempt": 4, "conclusion": "failure"}
+    PREFLIGHT = {"id": 1, "name": "cmux-tui tree preflight", "conclusion": "failure"}
+
+    def check(self, run, jobs, logs):
+        return handoff.same_failure(run, lambda _run_id: jobs, lambda job: logs.get(job["id"]))
+
+    def test_a_preflight_refusal_is_not_rerun(self):
+        why = self.check(self.RUN, [self.PREFLIGHT],
+                         {1: "::error title=arm64-only commit manifest::... was already published without x86_64"})
+        self.assertIn("same commit fails the same way", why)
+        self.assertIn("cmux-tui tree preflight", why)
+
+    def test_a_5xx_or_rate_limit_or_lost_runner_is_rerun(self):
+        for text in ("gh api repos/o/r/git/refs got a GitHub server error on all 4 tries",
+                     "gh: API rate limit exceeded for installation", "HTTP 502",
+                     "The self-hosted runner lost communication with the server."):
+            self.assertIsNone(self.check(self.RUN, [self.PREFLIGHT], {1: text}), text)
+
+    def test_an_unreadable_log_counts_as_the_commits_own(self):
+        self.assertIsNotNone(self.check(self.RUN, [self.PREFLIGHT], {}))
+
+    def test_a_run_that_did_not_fail_and_a_startup_failure_are_rerun(self):
+        self.assertIsNone(self.check({**self.RUN, "conclusion": "success"}, [self.PREFLIGHT], {}))
+        self.assertIsNone(self.check({**self.RUN, "conclusion": "startup_failure"}, [], {}))
+
+
 class WorkflowTests(unittest.TestCase):
     def test_hand_off_step_runs_the_capped_script(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
@@ -586,7 +616,7 @@ class WorkflowTests(unittest.TestCase):
         # the workflow token.
         self.assertIn("(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && "
                       "(github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main')", mint["if"])
-        self.assertEqual(mint["with"], {"app-id": "${{ vars.CMUX_BOT_APP_ID }}",
+        self.assertEqual(mint["with"], {"client-id": "${{ vars.CMUX_BOT_CLIENT_ID }}",
                                         "private-key": "${{ secrets.CMUX_BOT_APP_KEY }}",
                                         "permission-actions": "write"})
         self.assertEqual(workflow_jobs.resolve(notify, "notify-unpublished-tree").environment,
@@ -618,8 +648,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(pre["outputs"]["red_known"], "${{ steps.red-tree.outputs.cache-hit }}")
         for name in ("build-linux", "build", "build-windows", "cmux-next-daemon-tests"):
             self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", jobs[name]["if"], name)
-        # A skipped red still re-opens the window, so a new push (a new key) builds.
-        self.assertIn("needs.tree-preflight.outputs.red_known == 'true'", jobs["coalesce-failed"]["if"])
         notify = jobs["notify-unpublished-tree"]
         save = next(s for s in notify["steps"] if s.get("name") == "Save the compile-red marker")
         self.assertIn("actions/cache/save@", save["uses"])

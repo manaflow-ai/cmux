@@ -112,7 +112,7 @@ final class MarkdownOmnibarBar: NSView {
             actions.returnFocus()
             actions.open(url, nil)
         case .didEndEditing(.open(let url, let disposition)):
-            actions.returnFocus()
+            toolbar.addressBar.showPageURL(); actions.returnFocus()
             actions.open(url, disposition)
         case .didOpenInBackground(let url): actions.open(url, .newBackgroundTab)
         case .didEndEditing(.cancel), .didEndEditing(.keyword), .didEndEditing(.switchToTab):
