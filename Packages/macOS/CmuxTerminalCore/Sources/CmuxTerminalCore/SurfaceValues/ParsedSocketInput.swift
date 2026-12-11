@@ -9,6 +9,7 @@ public enum ParsedSocketInput: Sendable {
     /// A control character translated into a named-key press.
     case key(PendingKeyEvent)
     /// The body of a bracketed paste, without its markers, delivered through
-    /// the surface's paste encoder.
+    /// the surface's paste encoder. Marker bytes are reinserted by the destination
+    /// surface.
     case pastedText(Data)
 }
