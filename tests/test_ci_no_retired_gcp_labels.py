@@ -22,10 +22,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 RETIRED = re.compile(r"\bcmux-gcp-[A-Za-z0-9-]+|\bcmux-fleet-linux-x64(?:-light)?(?![A-Za-z0-9-])|\bcmux-freestyle-linux-x64\b")
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 COMPARISON = re.compile(r"(?:==|!=)\s*'[^']*'|'[^']*'\s*(?:==|!=)")
-# Open pull requests that already move these lines; delete each entry when its PR merges.
-PENDING = {
-    ("backend.yml", '"cmux-fleet-linux-x64","cmux-has-netem"'): "cmux#78697",
-}
 
 
 def code_part(line: str) -> str:
@@ -47,8 +43,6 @@ def retired_routes(name: str, text: str) -> list[str]:
     for number, line in enumerate(text.splitlines(), 1):
         code = code_part(line)
         if not code.strip():
-            continue
-        if any(name == file and marker in code for (file, marker) in PENDING):
             continue
         routed = COMPARISON.sub("", code)
         for literal in QUOTED.findall(routed):
@@ -83,11 +77,6 @@ class NoRetiredGcpLabelDefaults(unittest.TestCase):
         for line in good:
             with self.subTest(line=line):
                 self.assertEqual(retired_routes("x.yml", line), [])
-
-    def test_pending_entries_name_an_open_pr(self) -> None:
-        for (file, _), pr in PENDING.items():
-            self.assertRegex(pr, r"^cmux#\d+$")
-
 
 if __name__ == "__main__":
     unittest.main()
