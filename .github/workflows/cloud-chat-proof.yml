@@ -2,7 +2,8 @@ name: Cloud chat proof (staging and production, tagged DEV app)
 run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', inputs.request_id) || inputs.flow == 'github-pr-app' && format('GitHub main path recording (staging, {0}){1}', inputs.build, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || inputs.cleanup_machine != '' && format('Cloud machine cleanup ({0})', inputs.cleanup_machine) || inputs.paused_capture && format('Cloud paused price capture (staging, {0}){1}', inputs.build, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || inputs.matrix && format('{0}Cloud workspace matrix ({1}, {2}){3}', inputs.projection_kinds && 'Projection ' || '', inputs.build, inputs.agent, inputs.request_id != '' && format(' {0}', inputs.request_id) || '') || format('Cloud chat proof ({0}, {1}{2}){3}', inputs.build, inputs.agent, inputs.empty_folder && ', from an empty folder' || inputs.from_folder && ', from a folder' || '', inputs.request_id != '' && format(' {0}', inputs.request_id) || '') }}
 
 # One manual trip through a Cloud chat from one tagged DEV build of the dispatched commit, signed in as
-# the agent test account on staging and production. The bundle is built (or downloaded) once per backend job,
+# the agent test account on staging and production. Use flow=production-chat for the signed Nightly proof alone.
+# The bundle is built (or downloaded) once per backend job,
 # launched with `--cloud-backend`; each launch reads its own Stack credentials file, runs `cmux vm token create` and
 # `cmux cloud start-chat --wait`, reads the reply back and kills the machine it made. Nothing gates on
 # this proof. The evidence (each step's exit code and message, the selected API origin and reply text;
@@ -137,11 +138,11 @@ on:
         default: false
         type: boolean
       flow:
-        description: "chat: the proof chat (or a mode above). github-connect, cloud-first-chat: instead, that flow file (scripts/cmux-next/flows/) on Linux against staging, with video. github-pr-app: the GitHub main path in a tagged app on macOS (build=tagged)"
+        description: "chat: staging and production (or a mode above). production-chat: a signed NEXT Nightly against production. github-connect, cloud-first-chat: a Linux flow against staging, with video. github-pr-app: the GitHub main path in a tagged macOS app."
         required: false
         default: chat
         type: choice
-        options: [chat, github-connect, cloud-first-chat, github-pr-app]
+        options: [chat, production-chat, github-connect, cloud-first-chat, github-pr-app]
 
 permissions:
   # actions: read lets a proof job read the resolve job's artifact again by REST when download-artifact fails.
@@ -266,7 +267,7 @@ jobs:
     # no secret) and copy those bytes into this run as an artifact, so both proof jobs install the same
     # app. cmux-next-dev-daily.yml republishes the zip with --clobber every few minutes, which gives it a
     # new asset id: a proof job that fetched the pinned id itself got 404 (run 44763099262, both jobs).
-    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.build == 'published' || inputs.cleanup_machine != '')
+    if: github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.flow != 'production-chat' && (inputs.build == 'published' || inputs.cleanup_machine != '')
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
@@ -1027,14 +1028,13 @@ jobs:
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
   proof-prod:
-    if: ${{ !cancelled() && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '') }}
+    if: ${{ !cancelled() && needs.ci-infra-overlay.result == 'success' && (needs.resolve.result == 'success' || needs.resolve.result == 'skipped') && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && inputs.cleanup_machine == '' && !inputs.paused_capture && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'production-chat') }}
     # Production half. cmux-next-cloud-journey is limited to feat-cmux-next by GitHub's branch policy and holds the
-    # production agent account. It runs after proof-staging even when that failed (the build=tagged app bundle comes
-    # from its upload), so one run reports both backends.
+    # production agent account. In the two-backend mode it runs after proof-staging even when that failed.
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    needs: [resolve, proof-staging]
+    needs: [ci-infra-overlay, resolve, proof-staging]
     # Attempt 1 takes the owned M4 Pro GUI pool (glaeda-gui-std, a console session, as stable-next.yml's smoke)
     # while vars.CI_PR_POOL_OWNED is 1; a re-run, or attempt 1 with the owned pool off, takes the declared macos_26
     # pool. The Stack pair is no reason to keep it off our Macs: this
@@ -1280,8 +1280,8 @@ jobs:
           rm -f "$HOME/Library/Application Support/cmux/com.cmuxterm.app.debug.next/454ecd03-1db2-4050-845e-4ce5b0cd9895/credentials.json"
 
   verdict:
-    # The proof passes only when both backends did (or, for cleanup_machine, paused_capture and flow github-pr-app, the staging job that does it).
-    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app') }}
+    # Require every backend selected by the dispatch.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && inputs.signin_pubkey == '' && (inputs.flow == 'chat' || inputs.flow == '' || inputs.flow == 'github-pr-app' || inputs.flow == 'production-chat') }}
     needs: [proof-staging, proof-prod]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
@@ -1295,6 +1295,10 @@ jobs:
           FLOW: ${{ inputs.flow }}
         run: |
           echo "proof-staging: $STAGING; proof-prod: $PROD"
-          if [ "$STAGING" != success ]; then echo "::error::the staging proof did not pass ($STAGING)"; exit 1; fi
-          if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ] || [ "$FLOW" = github-pr-app ]; then exit 0; fi
+          if [ "$FLOW" = production-chat ]; then
+            if [ "$STAGING" != skipped ]; then echo "::error::the production-only proof started staging ($STAGING)"; exit 1; fi
+          else
+            if [ "$STAGING" != success ]; then echo "::error::the staging proof did not pass ($STAGING)"; exit 1; fi
+            if [ -n "$CLEANUP_MACHINE" ] || [ "$PAUSED_CAPTURE" = true ] || [ "$FLOW" = github-pr-app ]; then exit 0; fi
+          fi
           if [ "$PROD" != success ]; then echo "::error::the production proof did not pass ($PROD)"; exit 1; fi
