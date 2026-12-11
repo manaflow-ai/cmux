@@ -9,9 +9,10 @@ public import CmuxNextDesign
 public struct TerminalUiScene {
     public init() {}
     public static func show() -> [AnyObject] {
-        let view = TerminalPreviewView(frame: NSRect(x: 0, y: 0, width: 980, height: 620))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered,
-                              defer: false)
+        let contentRect = NSRect(x: 0, y: 0, width: 980, height: 620)
+        let window = NSWindow(contentRect: contentRect, styleMask: [.titled], backing: .buffered, defer: false)
+        let view = TerminalPreviewView(frame: contentRect)
+        view.autoresizingMask = [.width, .height]
         window.title = "Terminal: Chrome"
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -35,7 +36,8 @@ private final class TerminalPreviewView: NSView {
         addSubview(host)
 
         let toolbar = TerminalPreviewToolbar()
-        let grid = TerminalFixtureGridView(topInset: toolbar.intrinsicContentSize.height + 2 * Metrics.panelInset)
+        let grid = TerminalFixtureGridView(frame: frame)
+        grid.topInset = toolbar.intrinsicContentSize.height + 2 * Metrics.panelInset
         host.installPreviewSurface(grid)
         host.topOverlay = toolbar
         host.bottomAccessory = TerminalPreviewFooter()
