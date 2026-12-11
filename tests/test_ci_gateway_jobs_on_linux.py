@@ -58,6 +58,8 @@ GATEWAY_MAC = frozenset({
     "cloud-move-matrix.yml#matrix-fleet",
     # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
     "mac-move-matrix.yml#matrix-fleet",
+    # #80189: watches the Linux gate labels, so it must not stand on one (.github/runners.json picker_followup).
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -189,6 +191,11 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
 })
 
 
+# The owned boxes' container slots: the controller mints their runners with this label and no other runner carries
+# it (cmuxterm-hq build-fleet/cmd/controller/gha_runners_owned_jit.go ownedJITLabels; build-fleet/owned-ci/README.md).
+OWNED_CI = "cmux-owned-ci-x64"
+
+
 def overflow_jobs_that_need_the_controller() -> list[str]:
     found = []
     for key, job in jobs():
@@ -269,6 +276,23 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(sorted(bare), [],
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
                          "(\"runner NAME has no route to the controller\"): run it on the gateway runner (mac-gateway)")
+
+    def test_no_job_that_needs_the_controller_takes_the_shared_linux_label(self) -> None:
+        # `cmux-linux` is not only the owned slots: pool VMs that are no tailnet peers carry it too (cmuxterm-hq
+        # docs/handbook/fleet-waiter-job-holds-its-mini.md). swift-linux-packages.yml#mac-fallback asked for it from
+        # #70818 and failed "runner NAME has no route to the controller" on feat-cmux-next (runs 48838655407,
+        # 48812114980). A job whose work is the controller asks for OWNED_CI unless it carries on without a route.
+        found = []
+        for key, job in jobs():
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            if not re.search(r"(?<![\w-])cmux-linux(?![\w-])", runs_on) or key in OVERFLOW_ROUTE_TOLERANT:
+                continue
+            if NEEDS_CONTROLLER.search(yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})):
+                found.append(key)
+        self.assertEqual(sorted(found), [],
+                         f"a job that needs the tailnet-only controller asks for '{OWNED_CI}', not the shared "
+                         "cmux-linux label that off-tailnet pool VMs also carry (or carries on without a route and is "
+                         "listed in OVERFLOW_ROUTE_TOLERANT)")
 
     def test_no_job_that_needs_the_controller_overflows_off_the_tailnet(self) -> None:
         found = overflow_jobs_that_need_the_controller()
