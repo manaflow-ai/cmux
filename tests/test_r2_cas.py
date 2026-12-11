@@ -4,6 +4,7 @@ nightly-next lease wrapper's bucket guard (scripts/ci/nightly-steps/publish-leas
 
 from __future__ import annotations
 
+import contextlib
 import email.utils
 import importlib.util
 import io
@@ -470,6 +471,85 @@ class PublishLeaseWrapperTests(unittest.TestCase):
         result = self.run_with_r2_cas_exit(0, "lock", LEASE_KEY="nightly-next/locks/x.json")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("LEASE_RENEW", result.stderr)
+
+
+
+class ReadRetryTests(unittest.TestCase):
+    """Every R2 read retries a dropped connection, a timeout or a 5xx a bounded number of
+    times with backoff, and never a 4xx. Job 149735258873 (cmux NEXT DEV tip-deltas) failed on
+    one `[Errno 60] Operation timed out` reading the tip feed, tried once."""
+
+    def setUp(self):
+        self.r2 = FakeR2()
+        self.saved_env = {name: os.environ.get(name) for name in ENV}
+        os.environ.update(ENV)
+        self.real_open = r2_cas.r2._open_signed_request
+        r2_cas.r2._open_signed_request = self.r2.open
+        self.slept = []
+        self.real_sleep = getattr(r2_cas, "_sleep", None)
+        r2_cas._sleep = self.slept.append
+        self.r2.objects["feed.xml"] = (b"<rss/>", '"7"', self.r2.now)
+
+    def tearDown(self):
+        r2_cas.r2._open_signed_request = self.real_open
+        if self.real_sleep is None:
+            del r2_cas._sleep
+        else:
+            r2_cas._sleep = self.real_sleep
+        for name, value in self.saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def gets(self):
+        return sum(1 for method, _, _ in self.r2.requests if method == "GET")
+
+    def test_get_retries_a_read_that_timed_out_once(self):
+        self.r2.failures = [(urllib.error.URLError(TimeoutError(60, "Operation timed out")), False)]
+        self.assertEqual(r2_cas.get("feed.xml"), ('"7"', b"<rss/>"))
+        self.assertEqual(len(self.slept), 1)
+
+    def test_cli_get_retries_a_bare_socket_timeout(self):
+        self.r2.failures = [(TimeoutError(60, "Operation timed out"), False)]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "feed.xml"
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(r2_cas.main(["get", "--key", "feed.xml", "--out", str(out)]), 0)
+            self.assertEqual((out.read_bytes(), stdout.getvalue()), (b"<rss/>", '"7"\n'))
+
+    def test_every_read_retries_5xx_and_dropped_connections_with_growing_backoff(self):
+        self.assertTrue(r2_cas.lock("locks/l.json", "run-1", 60, 0, lambda: 0.0, lambda s: None))
+        # lock and renew read once per poll or beat and retry on their own loop (tests above).
+        for call in (lambda: r2_cas.holds("locks/l.json", "run-1"),
+                     lambda: r2_cas.unlock("locks/l.json", "run-1")):
+            self.slept.clear()
+            self.r2.failures = [(self.r2._error("u", 503), False),
+                                (urllib.error.URLError(ConnectionResetError()), False)]
+            self.assertTrue(call())
+            self.assertEqual(len(self.slept), 2)
+            self.assertLess(self.slept[0], self.slept[1])
+
+    def test_a_4xx_is_never_retried(self):
+        for code in (400, 403, 429):
+            self.r2.requests.clear()
+            self.slept.clear()
+            self.r2.failures = [(self.r2._error("u", code), False)]
+            with self.assertRaises(urllib.error.HTTPError):
+                r2_cas.get("feed.xml")
+            self.assertEqual((self.gets(), self.slept), (0, []))
+
+    def test_a_404_still_reads_as_absent_without_a_retry(self):
+        self.assertEqual(r2_cas.get("missing.xml"), (None, b""))
+        self.assertEqual(self.slept, [])
+
+    def test_retries_are_bounded(self):
+        self.r2.failures = [(TimeoutError(), False)] * 50
+        with self.assertRaises(TimeoutError):
+            r2_cas.get("feed.xml")
+        self.assertEqual(len(self.r2.failures), 50 - r2_cas.READ_ATTEMPTS)
+        self.assertEqual(len(self.slept), r2_cas.READ_ATTEMPTS - 1)
 
 
 if __name__ == "__main__":
