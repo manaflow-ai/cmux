@@ -1,7 +1,6 @@
 # Live runs-on label set (tests/test_ci_runs_on_live_set.py). A workflow runs-on may name only these.
 # Adding a label here needs a live runner behind it.
 cmux-fleet-linux-x64
-cmux-fleet-linux-x64-light
 cmux-need-build-l
 cmux-need-secret-deploy
 cmux-need-gate
@@ -17,6 +16,7 @@ cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
+cmux-linux-nightly
 # Size word l (.github/runner-vocabulary.json): cmux-ci owned_elastic_runners.py serves every size word (TIER_LABELS in
 # its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
 cmux-l
@@ -34,6 +34,9 @@ mac-gateway
 mac-gui
 mac-nightly
 mac-std
+# Xcode word of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go xcodeRE: a granted runner carries cmux-mac
+# plus the job's xcode-<v>); online runners carry it too (GitHub runners API, 2026-12-11: xcode-27.2 on 10).
+xcode-27.2
 macos-15
 macos-26
 ubuntu-24.04
