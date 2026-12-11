@@ -34,6 +34,23 @@ enum TabsKitDevSwitch {
     /// build): both are as they were before the switch.
     static let hiddenPauseKey = "devswitch.tabs.hiddenPause"
 
+    /// `settled` (read once a launch; `follow`, today's, by default): the tabs screen is given the
+    /// insets it will rest at from its first build. The window's own top inset is read from the
+    /// window when the screen is made (today it arrives a main-queue turn after the screen is in
+    /// its window, so a page under a host bar is first laid out a navigation bar's height too low:
+    /// 174 pt then 120 pt on an iPhone 17 Pro, the open bench 2026-12-11), and nothing is built at
+    /// a size of zero. `placed`: that, and no screen is built before the view is in its window
+    /// (there it has no safe area yet: a page built at a top of 78 pt, then again at its own 120 pt).
+    static let pageInsetsKey = "devswitch.tabs.pageInsets"
+    private static let pageInsets: String = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_PAGE_INSETS"] { return asked }
+        #endif
+        return UserDefaults.standard.string(forKey: pageInsetsKey) ?? ""
+    }()
+    static let settlesPageInsets = pageInsets == "settled" || pageInsets == "placed"
+    static let waitsForWindow = pageInsets == "placed"
+
     static let on = "on"
     static let off = "off"
 

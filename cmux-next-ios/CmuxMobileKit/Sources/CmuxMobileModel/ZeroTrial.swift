@@ -16,6 +16,20 @@ public enum ZeroTrial {
         ("chat.roomEdge", "glide"),
         ("chat.streamTail", "ahead"),
         ("chat.streamEnd", "ahead"),
+        // Read once a launch (`RestFix`): these four apply from the next launch after the flip.
+        ("tabs.stillsAtRest", "hold"),
+        ("workspaces.pageReads", "listed"),
+        ("workspaces.scopeRead", "once"),
+        ("resources.diskRead", "away"),
+        ("chat.openLand", "resting"),
+        // Read once a launch.
+        ("chat.nativeKinds", "sized"),
+        ("chat.editedCard", "reserved"),
+        ("chat.openArrival", "rise"),
+        ("chat.openEmpty", "known"),
+        ("chat.discloseRows", "spring"),
+        ("chat.relayoutHold", "reader"),
+        ("chat.readerClamp", "live"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"

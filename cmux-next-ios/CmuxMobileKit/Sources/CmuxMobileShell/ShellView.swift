@@ -125,7 +125,7 @@ struct ShellView: View {
         .modifier(BillingDemoSheet(billing: billing))
         .modifier(LinkOverlayHost(store: shell.store))
         #endif
-        .cmuxMobileToast($shell.toast)
+        .cmuxMobileToast($shell.toast, screen: shell.toastScreen)
         .modifier(LiveCallHost(shell: shell))
         .sheet(item: $shell.shareURL) { item in
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
@@ -264,6 +264,10 @@ struct ShellView: View {
             ChatBenchLaunch.openIfRequested(shell)
             // `CMUX_MOBILE_CHAT_OPEN_BENCH=N`: the stress chats open and close by themselves (the chat open bench).
             ChatOpenBenchLaunch.runIfRequested(shell)
+            // The tabs screen's body passes, as counts in the performance dashboard's samples.
+            WorkspacePageProbe.install()
+            // `CMUX_MOBILE_REST_BENCH=all|only:PHASE`: what the main thread runs while nothing on screen changes.
+            RestBench.runIfRequested(shell)
             await DebugLaunch.run(selectTab: { if $0 == .feed { shell.showFeedForDemo() } else { shell.tab = $0 } })
             #endif
         }
@@ -461,6 +465,14 @@ private struct LiveCallHost: ViewModifier {
                 ChiefMessenger.shared.compose = nil
                 ChiefMessenger.shared.composeText = nil
             }
+    }
+}
+
+extension ShellModel {
+    /// What the shell shows under its top toast: the tab and each tab's stack depth. A toast that
+    /// stays up moves under the new screen's bar when it changes (``View/cmuxMobileToast(_:screen:)``).
+    var toastScreen: AnyHashable {
+        [tab.rawValue, String(chiefPath.count), String(workspacesPath.count), String(feedPath.count), String(settingsPath.count)]
     }
 }
 #endif

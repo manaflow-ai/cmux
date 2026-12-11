@@ -1,6 +1,7 @@
 import CmuxAgentQuestion
 import CmuxMobileDiff
 import CmuxMobileMarkdown
+import CmuxMobileModel
 import Foundation
 
 /// One cell of the agent chat transcript: the session line, a prompt bubble, one block
@@ -296,6 +297,32 @@ final class ChatTranscriptBuilder {
         return out
     }
 
+    /// `devswitch.chat.editedCard` `reserved` (`CMUX_MOBILE_CHAT_EDITED_CARD` says it for one DEBUG launch).
+    static var reservesEditedCard: Bool {
+        #if DEBUG
+        if let bench = benchEditedCard { return bench == "reserved" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.editedCard")) == "reserved"
+    }
+    #if DEBUG
+    private static let benchEditedCard = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_EDITED_CARD"]
+    #endif
+
+    /// The turn's edited-files card before its diff is made: one file per path in first-edit order
+    /// (`AgentTurn.diffFiles`'s order), no lines. Its height is the finished card's; the counts are
+    /// not drawn (`ChatNativeWidgets.editedFiles`).
+    static func pendingChanges(_ turn: AgentTurn) -> DiffChangeSet? {
+        var seen = Set<String>()
+        var files: [DiffFile] = []
+        for edit in turn.edits where seen.insert(edit.path).inserted {
+            files.append(DiffFile(path: edit.path, status: edit.oldText == nil ? .added : .modified, lines: [], hasFullContext: false))
+        }
+        return files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turn.id)", title: "Changes", subtitle: pendingSubtitle, files: files)
+    }
+
+    /// What marks a card made by `pendingChanges` (a change set's subtitle is not drawn on the card).
+    nonisolated static let pendingSubtitle = "This turn (diff pending)"
+
     private func buildTurn(_ turn: AgentTurn, context: ChatTurnContext) -> (rows: [ChatRow], waitsForDiff: Bool) {
         var rows: [ChatRow] = []
         var waits = false
@@ -497,6 +524,11 @@ final class ChatTranscriptBuilder {
                 break
             case .none:
                 waits = true
+                // `devswitch.chat.editedCard` `reserved`: the card stands where it will, at its height
+                // (one line per file, which the edits' paths say), until the diff lands in place.
+                if Self.reservesEditedCard, let pending = Self.pendingChanges(turn) {
+                    add("f-\(turnID)", .editedFiles(pending), gap: nextGap + 4)
+                }
             }
         }
         // The turn's footer, as the Mac's (turns.ts `isEmptyFooter`): a turn that said nothing and ran
@@ -538,8 +570,11 @@ final class ChatTranscriptBuilder {
 /// Which transcript rows UIKit draws (`ChatNativeLayout`); the rest stay SwiftUI.
 enum ChatNativeEligibility {
     /// A kind with a native layout (math blocks need the web renderer).
-    static func isCandidate(_ kind: ChatRow.Kind) -> Bool {
+    static func isCandidate(_ kind: ChatRow.Kind, more: Bool = false) -> Bool {
         switch kind {
+        // `devswitch.chat.nativeKinds` at `more`: the person's own steered message, as their prompt
+        // (another agent's is a card).
+        case .steer(let message): more && message.incoming == nil
         case .sessionStart, .prompt, .thought, .tool, .toolGroup, .edit, .editedFiles, .actions, .worked: true
         case .block(_, let block): if case .math = block.kind { false } else { true }
         default: false
@@ -551,9 +586,9 @@ enum ChatNativeEligibility {
     /// row, group or thought shows its SwiftUI view. `isOpen` reads a disclosure by key.
     /// `isSettling`: a disclosure the person just tapped, opening or closing (`ChatDisclosures.settle`):
     /// its row is SwiftUI until the animation completes.
-    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, isOpen: (String) -> Bool?,
+    static func drawsNatively(_ row: ChatRow, accessibilitySize: Bool, wrapCode: Bool = false, more: Bool = false, isOpen: (String) -> Bool?,
                               isSettling: (String) -> Bool = { _ in false }) -> Bool {
-        guard !accessibilitySize, isCandidate(row.kind) else { return false }
+        guard !accessibilitySize, isCandidate(row.kind, more: more) else { return false }
         switch row.kind {
         case .tool(let call) where isSettling("tool-\(call.id)"): return false
         case .toolGroup(let calls, _) where isSettling("group-\(calls.first?.id ?? "")"): return false

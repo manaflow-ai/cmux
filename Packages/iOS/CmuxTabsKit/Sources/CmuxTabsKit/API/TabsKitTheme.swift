@@ -298,6 +298,8 @@ extension EnvironmentValues {
     /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
     /// (`ToolbarLayout.topLeading`).
     @Entry var tabsKitLeadingCorner: CGSize = .zero
+    /// The host's bottom bar under the tabs view is on its way out (`tabsKitBottomBarLeaves`).
+    @Entry var tabsKitBottomBarLeaves: Bool = false
 }
 
 extension View {
@@ -322,6 +324,15 @@ private struct HistoryGlyphTint: ViewModifier {
 
     func body(content: Content) -> some View {
         content.foregroundStyle(enabled ? AnyShapeStyle(theme.colors.label) : AnyShapeStyle(.tertiary))
+    }
+}
+
+extension View {
+    /// The host's own bottom bar (a root tab bar) under this tabs view has been asked to hide and has
+    /// not left yet: with `devswitch.tabs.pageInsets` at `placed` the pages are laid out for the
+    /// window's own bottom inset, where they rest once it is gone. Without the switch it does nothing.
+    public func tabsKitBottomBarLeaves(_ leaves: Bool) -> some View {
+        environment(\.tabsKitBottomBarLeaves, leaves)
     }
 }
 #endif

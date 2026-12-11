@@ -19,7 +19,13 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// UIKit's room for the window's top-leading corner (`onLeadingCornerRoomChange`); nil until read.
     @State private var cornerRoom: CGFloat?
     /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
-    @State private var windowTop: CGFloat?
+    /// With `devswitch.tabs.pageInsets` at `settled` it starts as the key window's.
+    @State private var windowTop: CGFloat? = TabsKitDevSwitch.settlesPageInsets ? WindowTopInsetProbe.keyWindowTop() : nil
+    /// `settled` only: the stand-in drawn before the view is in its window said it is in one now. A
+    /// screen whose safe area is zero inside its window (a host that ignores it) is built then.
+    @State private var placed = false
+    /// The host's bottom bar is on its way out (`tabsKitBottomBarLeaves`).
+    @Environment(\.tabsKitBottomBarLeaves) private var bottomBarLeaves
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -46,9 +52,26 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // Under a host bar the safe area's top is the bar's bottom; the kit's row is in
                     // the bar's row, so it lays out against the window's own top (the status bar).
                     let hostBarTop = theme.metrics.hostBar && theme.metrics.barEdge == .top ? windowTop : nil
+                    #if DEBUG
+                    let _ = TabsKitBodyProbe.inputs("tabs outerTop\(Int(outer.safeAreaInsets.top)) outerBottom\(Int(outer.safeAreaInsets.bottom)) kb\(Int(kb)) windowTop\(windowTop.map { String(Int($0)) } ?? "nil") h\(Int(full.size.height))")
+                    #endif
+                    // `settled`: no screen is built for a size of zero. `placed`: nor before the view is
+                    // in its window, where it has no safe area yet though the window has one (the open
+                    // bench, 2026-12-11: a page built at a top of 78 pt, then again at its own 120 pt).
+                    // `placed`: while the host's bottom bar is on its way out, the bottom the pages rest at
+                    // once it is gone (the window's own), read now: this closure runs again when the
+                    // safe area changes.
+                    let restingBottom = TabsKitDevSwitch.waitsForWindow && bottomBarLeaves ? WindowTopInsetProbe.keyWindowBottom() : nil
+                    let unplaced = TabsKitDevSwitch.settlesPageInsets && (full.size.height <= 0 || full.size.width <= 0
+                        || (TabsKitDevSwitch.waitsForWindow && !placed && (windowTop ?? 0) > 0
+                            && outer.safeAreaInsets.top <= 0 && outer.safeAreaInsets.bottom <= 0))
+                    if unplaced {
+                        Color.clear.onWindowTopInsetChange { _ in placed = true }
+                    } else {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
-                               safeBottom: outer.safeAreaInsets.bottom,
+                               hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
+                               safeBottom: restingBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
@@ -58,6 +81,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                                      theme.metrics.cornerToClear(full.containerCornerInsets.topLeading, room: cornerRoom))
                         .onLeadingCornerRoomChange { cornerRoom = $0 }
                         .onWindowTopInsetChange { top in if theme.metrics.hostBar { windowTop = top } }
+                    }
                 }
                 .ignoresSafeArea()
             }
@@ -81,6 +105,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let isRequestingCloseAll: Binding<Bool>?
     let size: CGSize
     let safeTop: CGFloat
+    /// The bottom of the host's navigation bar (`TabsKitTheme.Metrics.hostBar`): the safe area's
+    /// top under it. 0 without a host bar. Read live: the page and the grid share the one bar, so
+    /// a rotation on the page is already in it when the grid opens.
+    var hostBarBottom: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     /// A regular width and height: grid cards take the page's aspect (`OverviewLayout.wholePageCards`).
@@ -244,7 +272,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var overviewLayout: OverviewLayout {
         OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
                        pinned: pinnedCount, safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards,
-                       coveredLeading: coveredLeading)
+                       coveredLeading: coveredLeading, barBottom: hostBarBottom)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -255,6 +283,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TabsKitBodyProbe.note("TabsScreen")
+        #endif
         let layout = toolbarLayout
         ZStack(alignment: .topLeading) {
             overview
@@ -932,7 +963,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if let id = newTabZoomID, id == zoomTabId {
             guard newTabZoom.fromLoneSlot else { return newTabZoom.rect(in: fullRect) }
             let lone = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: 1,
-                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                                      safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
@@ -1073,7 +1104,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
         let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount,
-                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards)
+                                  safeLeading: safeLeading, safeTrailing: safeTrailing, wholePageCards: wholePageCards, barBottom: hostBarBottom)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()

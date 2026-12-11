@@ -191,8 +191,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var stackReports = 0
     /// Holds the opening rows undrawn (`holdOpeningRows`); nil when none are held.
     private var openHold: FrameClock.Token?
-    private var openHoldTicks = 0
-    private var openHoldEnds: CFTimeInterval = 0
+    private var openHoldBegan: CFTimeInterval = 0
+    /// What the composer stack and the first rows did as the chat opened, sent once (`chat.openTrace`).
+    private var openTrace = OpenTrace()
+    private struct OpenTrace {
+        var began = CACurrentMediaTime()
+        var stack: [(at: CFTimeInterval, from: CGFloat, to: CGFloat)] = []
+        var rowsAt: CFTimeInterval?
+        var stackAtRows: CGFloat = 0
+        var placedEmpty = false
+        var sent = false
+        /// A second of display frames after the rows: the gap from the newest row's bottom to the stack's top.
+        var token: FrameClock.Token?
+        var firstGap: CGFloat?
+        /// The gap as the last layout pass left it, not yet taken by a display frame.
+        var pendingGap: CGFloat?
+        var gapMin = CGFloat.greatestFiniteMagnitude
+        var gapMax = -CGFloat.greatestFiniteMagnitude
+        var hidden = 0
+    }
     /// How long the opening rows wait for the composer at most (6 frames at 60 Hz).
     private static let openHoldSeconds: CFTimeInterval = 0.1
     #endif
@@ -216,6 +233,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard appInBackground || CACurrentMediaTime() - appCameBackAt < Self.foregroundLandSeconds else { return false }
         return DevSwitch.chatForegroundLand.current() == "atOnce"
     }
+    /// `chat.openArrival` `rise`: a turn began under rows already drawn while the chat lands at once
+    /// (`landsAtOnceUntil`): the chat rises to it, until that rise ends.
+    private var risesInOpen = false
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -251,6 +271,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
         list.reloaded = { [weak self] in self?.keepTopIntent() }
+        list.turnBegan = { [weak self] in
+            // Rows that have been on screen for a few frames (the window began when they were placed):
+            // before that nothing of the chat was drawn at its old place, and it lands as it opens.
+            guard let self, self.positionedInitially, self.surface.following else { return }
+            let since = CACurrentMediaTime() - (self.landsAtOnceUntil - ChatFollowChase.openSeconds)
+            if since > 0.05, since < ChatFollowChase.openSeconds { self.risesInOpen = true }
+            #if DEBUG
+            ChatShiftRecorder.cause(String(format: "began since=%.3f rises=%d", since, self.risesInOpen ? 1 : 0))
+            #endif
+        }
         list.onReopen = { [weak self] in
             guard let self else { return }
             self.endFoldHold(force: true)
@@ -566,6 +596,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The open bench's composer steps drive this chat's composer.
         ChatOpenTrace.surface = surface
         if shiftRecorder == nil { shiftRecorder = ChatShiftRecorder.startIfWanted(shiftPort()) }
+        // A chat that stays empty says what its composer did too.
+        if shiftRecorder != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.openTrace.rowsAt == nil else { return }
+                self.sendOpenTrace()
+            }
+        }
         // `CMUX_MOBILE_CHAT_BENCH=1`: the scroll bench drives this transcript once it has loaded.
         if ChatScrollBench.isRequested { ChatScrollBench.start(benchPort()) }
         #endif
@@ -686,6 +724,30 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         CGPoint(x: 0, y: max(-pinnedTop, contentHeight + pinnedBottom - view.bounds.height))
     }
 
+    /// `devswitch.chat.readerClamp` is `live`: a reader who does not follow is kept inside the
+    /// list's content height with every change so far counted, never a smaller one. `heard`: inside
+    /// the height of the transcript's last layout pass (`contentHeight`). A reload that puts rows
+    /// in above the reader moves the offset down by their height, and until the transcript's next
+    /// pass that height is the old one: a layout pass of this controller in between cut a reader
+    /// within that height of the newest row back to the old end (the scroll bench, 2026-12-11: a
+    /// disclosure tapped as a chat's older rows went in, 2,506 pt).
+    static var clampsToLiveHeight: Bool { ChatTranscriptList.clampsReaderToLiveHeight }
+
+    /// `chat.readerClamp` at `live`: the reader is more than 80 pt above the newest row by the list's
+    /// height now. Rows measured taller above a reader move the offset down by what they grew before
+    /// this controller hears the new height: by the old one the reader looked to be at the newest
+    /// row, was taken to follow it, and was thrown there (the scroll bench, 2026-12-11: a reader two
+    /// screens up in a 600-row chat after a text size change, back on the newest row).
+    private var awayByLiveHeight: Bool {
+        guard Self.clampsToLiveHeight else { return false }
+        return list.layout.liveContentHeight + pinnedBottom - view.bounds.height - scrollView.contentOffset.y > 80
+    }
+
+    /// The content height a reader's offset is kept inside (`clampsToLiveHeight`).
+    private var rangeHeight: CGFloat {
+        Self.clampsToLiveHeight ? max(contentHeight, list.layout.liveContentHeight) : contentHeight
+    }
+
     private var distanceFromBottom: CGFloat {
         // The list ends before the chat's newest turn (newer turns wait on disk): its end is not
         // the bottom, and resting there follows nothing.
@@ -797,7 +859,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
                 && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
             if !bouncing {
-                let pinned = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                let pinned = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top,
+                                                  maxOffset: max(bottomOffset.y, rangeHeight + pinnedBottom - view.bounds.height))
                 #if DEBUG
                 notePlace("clamp", by: pinned - (y + bottomDelta))
                 #endif
@@ -818,12 +881,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let target = bottomOffset.y
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
-        let landsAtOnce = reducesMotion() || view.window == nil || CACurrentMediaTime() < landsAtOnceUntil
+        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen)
             // Mounted beside the tab on screen, or just back from there with two seconds of the
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
             || landsBackFromBackground
         if landsAtOnce, chase?.mode != .jump {
+            #if DEBUG
+            // A landing of more than a snap, and which rule asked for it (`ChatShiftRecorder`'s cause).
+            if target - y > 40 {
+                ChatShiftRecorder.cause(String(format: "land %.0f win=%.2f off=%d shown=%.2f rm=%d", Double(target - y), landsAtOnceUntil - CACurrentMediaTime(),
+                                               surface.pageOffScreen ? 1 : 0, min(9, CACurrentMediaTime() - surface.pageShownAt), reducesMotion() ? 1 : 0))
+            }
+            #endif
             stopChase()
             #if DEBUG
             notePlace(view.window == nil || surface.pageOffScreen || appInBackground ? "landHidden" : "land", by: target - y)
@@ -917,6 +987,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     private func landAtOnceForAWhile() {
         landsAtOnceUntil = CACurrentMediaTime() + ChatFollowChase.openSeconds
+        risesInOpen = false
     }
 
     private func startChase(_ mode: ChatFollowChase.Mode) {
@@ -941,6 +1012,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         #if DEBUG
         if let chase { noteMotion("chase", detail: "stop \(chase.mode)") }
         #endif
+        // The rise to a turn that began as the chat opened is over (`risesInOpen`): what is left of
+        // the open window lands at once again.
+        if chase != nil { risesInOpen = false }
         chase = nil
     }
 
@@ -1041,6 +1115,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             landAtOnceForAWhile()
             #if DEBUG
             holdOpeningRows()
+            noteOpeningRows()
             #endif
         }
         contentHeight = height
@@ -1064,20 +1139,23 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// or more after the rows were drawn, and a following chat rides the stack: every row moves by
     /// the difference in one frame (46 to 47 pt down in every bench run). Held, the rows are first
     /// drawn in the frame the stack's height lands, or after ``openHoldSeconds`` when none comes.
-    /// Not held when nothing says a height is on its way.
+    /// Held only when a height is on its way: the stack has not said one, says another than the
+    /// transcript uses, or the chat was placed empty and its history came by replay (the empty
+    /// chat's composer collapses then). A chat that opens with its rows and its composer in place
+    /// is not held.
     private func holdOpeningRows() {
-        guard ChatListEngine.landsOpenTogether, openHold == nil, view.window != nil, !surface.composerFocused else { return }
+        guard ChatListEngine.landsOpenTogether, openHold == nil, view.window != nil, !surface.composerFocused,
+              placement == .external || dockHost != nil else { return }
         let unsaid = surface.drawnStackHeight == nil
         let behind = surface.stackHeight.map { abs($0 - stackHeight) > 0.5 } ?? false
-        guard unsaid || behind || list.store.lastChangeWasReplay else { return }
+        let collapses = positionedInitially && list.store.lastChangeWasReplay
+        guard unsaid || behind || collapses else { return }
         scrollView.alpha = 0
-        openHoldTicks = 0
-        openHoldEnds = CACurrentMediaTime() + Self.openHoldSeconds
-        ChatShiftRecorder.cause("openhold" + (unsaid ? " unsaid" : behind ? " behind" : " replay"))
+        openHoldBegan = CACurrentMediaTime()
+        ChatShiftRecorder.cause("openhold" + (unsaid ? " unsaid" : behind ? " behind" : " collapses"))
         openHold = FrameClock.shared.subscribe { [weak self] _ in
-            guard let self else { return }
-            self.openHoldTicks += 1
-            if CACurrentMediaTime() >= self.openHoldEnds { self.showOpeningRows("time") }
+            guard let self, CACurrentMediaTime() >= self.openHoldBegan + Self.openHoldSeconds else { return }
+            self.showOpeningRows("time")
         }
     }
 
@@ -1087,7 +1165,72 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         openHold = nil
         scrollView.alpha = 1
         ChatShiftRecorder.cause("openshow " + why)
-        ChatPerfSignal.event("chat.openHold", "\(why) \(openHoldTicks)")
+        // How the hold ended and how long the rows waited.
+        ChatPerfSignal.event("chat.openHold", String(format: "%@ %dms", why, Int(((CACurrentMediaTime() - openHoldBegan) * 1000).rounded())))
+    }
+
+    /// The chat's first rows are in: the stack's height they are placed on, and a second of frames to see what
+    /// the stack and the rows do next. Only while the shift recorder is wanted.
+    private func noteOpeningRows() {
+        guard openTrace.rowsAt == nil, !openTrace.sent, ChatShiftRecorder.isWanted else { return }
+        openTrace.rowsAt = CACurrentMediaTime()
+        openTrace.stackAtRows = stackHeight
+        openTrace.placedEmpty = positionedInitially
+        openTrace.token = FrameClock.shared.subscribe { [weak self] _ in self?.openTraceFrame() }
+        scrollView.openLaidOut = { [weak self] in self?.openTracePass() }
+    }
+
+    /// A layout pass of the transcript ended: where the newest row's bottom is against the stack's top as the
+    /// stack last said it. The content gap when the rows rest on the stack; more is a gap over it, less is rows
+    /// under it. Read here, not at the display's tick: between a reload and its layout pass the offset is new and
+    /// the content is not.
+    private func openTracePass() {
+        guard openTrace.rowsAt != nil, !openTrace.sent, let top = surface.bottomStackTop, view.window != nil else { return }
+        let stackTop = view.convert(CGPoint(x: 0, y: top), from: nil).y
+        let rowsBottom = scrollView.frame.minY + scrollView.contentSize.height - scrollView.contentOffset.y
+        openTrace.pendingGap = stackTop - rowsBottom
+    }
+
+    /// The display's tick: what the passes since the last one left is the frame it takes.
+    private func openTraceFrame() {
+        guard let rows = openTrace.rowsAt else { return }
+        if scrollView.alpha <= 0.01 {
+            openTrace.hidden += 1
+        } else if let gap = openTrace.pendingGap {
+            if openTrace.firstGap == nil { openTrace.firstGap = gap }
+            openTrace.gapMin = min(openTrace.gapMin, gap)
+            openTrace.gapMax = max(openTrace.gapMax, gap)
+        }
+        openTrace.pendingGap = nil
+        if CACurrentMediaTime() >= rows + 1 { sendOpenTrace() }
+    }
+
+    /// `chat.openTrace`: `rows=` late (the chat was placed empty first), first or none; `on=` the stack's height
+    /// the rows were placed on; `now=` its height a second later; `run=` a turn is running; `gap0=` the gap from the
+    /// newest row to the stack in the first frame the rows were drawn, `gap=` its range over the second, `hid=`
+    /// frames the rows were held undrawn; `before=` and `after=` the stack's height changes before and after the
+    /// rows, each with its time from the rows (from the page's start when none came). A change after the rows
+    /// moves every row of a following chat in one frame.
+    private func sendOpenTrace() {
+        guard !openTrace.sent else { return }
+        openTrace.sent = true
+        if let token = openTrace.token { FrameClock.shared.unsubscribe(token) }
+        openTrace.token = nil
+        scrollView.openLaidOut = nil
+        let zero = openTrace.rowsAt ?? openTrace.began
+        var before: [String] = [], after: [String] = []
+        for change in openTrace.stack {
+            let text = String(format: "%.0f>%.0f@%+dms", Double(change.from), Double(change.to), Int(((change.at - zero) * 1000).rounded()))
+            if let rows = openTrace.rowsAt, change.at > rows { after.append(text) } else { before.append(text) }
+        }
+        let kind = openTrace.rowsAt == nil ? "none" : openTrace.placedEmpty ? "late" : "first"
+        var text = String(format: "rows=%@ on=%.0f now=%.0f run=%d", kind, Double(openTrace.stackAtRows), Double(stackHeight), list.store.isRunning ? 1 : 0)
+        if let first = openTrace.firstGap {
+            text += String(format: " gap0=%.0f gap=%.0f..%.0f", Double(first), Double(openTrace.gapMin), Double(openTrace.gapMax))
+        }
+        text += " hid=\(openTrace.hidden) before=" + (before.isEmpty ? "-" : before.suffix(3).joined(separator: ","))
+        text += " after=" + (after.isEmpty ? "-" : after.prefix(4).joined(separator: ","))
+        ChatPerfSignal.event("chat.openTrace", text)
     }
     #endif
 
@@ -1147,7 +1290,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// stack) does the offset glide into range, on the disclosure's spring.
     private func holdFoldLine(top: CGFloat, bottom: CGFloat, headerBottom: CGFloat) {
         let lowest = -top
-        let highest = max(lowest, contentHeight + bottom - view.bounds.height)
+        let highest = max(lowest, rangeHeight + bottom - view.bounds.height)
         let y = scrollView.contentOffset.y
         let target = min(max(lowest, y), highest)
         if abs(target - y) > 0.5 {
@@ -1195,11 +1338,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func stackHeightFrame(_ height: CGFloat) {
         #if DEBUG
         stackReports += 1
+        // The stack has said its height, the one the transcript uses or another: the opening rows show.
+        defer { showOpeningRows("stack") }
         #endif
         guard abs(stackHeight - height) > 0.01 else { return }
         #if DEBUG
         ChatShiftRecorder.cause(String(format: "stack#%d %.0f->%.0f said%.0f", stackReports, stackHeight, height, surface.stackHeight ?? -1))
-        defer { showOpeningRows("stack") }
+        if !openTrace.sent, openTrace.stack.count < 12 { openTrace.stack.append((CACurrentMediaTime(), stackHeight, height)) }
         #endif
         stackHeight = height
         dockContainer?.interactiveHeight = height
@@ -1550,7 +1695,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
+        } else if !away, !awayByLiveHeight, surface.find?.currentMatch == nil, !topIntent, !topOwed {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             // Nor while the reader's ask for the top stands: a page that goes in above them moves
@@ -2124,7 +2269,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// Reduce Motion: a jump lands at once, with the transcript shown
     /// throughout. Tests set it.
-    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+    var reducesMotion: () -> Bool = {
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION=1`: the follow moves as on a phone, on a simulator whose
+        // Reduce Motion is on (the fleet's are: a bench run there landed every new turn at once).
+        if ChatListEngine.benchFollowMotion { return false }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
 
     /// Each step the chase draws, with the time it covers (its frame's, at most
     /// `ChatFollowChase.maxFrameSeconds`): the follow's speed by its own clock (tests).
@@ -2243,6 +2395,20 @@ extension ChatTranscriptController {
             goesToTop: { [weak self] in self?.topIntent ?? false },
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
+            },
+            setZoomStep: { [weak self] step in
+                guard let self else { return }
+                ChatDisplayPreferences.shared.update(self.list.store.summary) { $0.zoomStep = step }
+            },
+            rotate: { [weak self] landscape in
+                guard let scene = self?.view.window?.windowScene else {
+                    ChatScrollBench.rotateRefused = "no window scene"
+                    return
+                }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait)) { @Sendable error in
+                    let message = String(describing: error)
+                    Task { @MainActor in ChatScrollBench.rotateRefused = message }
+                }
             })
     }
 

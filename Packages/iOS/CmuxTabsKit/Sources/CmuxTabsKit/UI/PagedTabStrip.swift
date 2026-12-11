@@ -221,6 +221,9 @@ struct PagedTabStrip: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = TabsKitBodyProbe.note("PagedTabStrip")
+        #endif
         let p = paging
         // Where the row is drawn: following a page swipe, or at its own offset.
         let rowX = rowOffset(p)

@@ -672,6 +672,10 @@ public struct AgentChatTranscript: View {
 
     public var body: some View {
         let _ = ChatOpenTrace.count("body.transcript")
+        #if DEBUG
+        let _ = ListApplyProbe.shared.count("chat.transcript.body")
+        let _ = ChatPerfSignal.count("chat.transcript.body")
+        #endif
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
         transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)
     }
@@ -945,7 +949,9 @@ public struct AgentChatBottomStack: View {
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else {
                     let replying = store.pendingPermission != nil && surface.replyInsteadOfPermission
-                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $composerFocused, collapsible: store.hasTurns,
+                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $composerFocused,
+                                 collapsible: store.hasTurns || (ChatListEngine.opensResting && store.isLoadingHistory && !store.awaitsFirstPrompt
+                                                                 && !(ChatListEngine.knowsEmptyAtOpen && store.opensEmpty)),
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,

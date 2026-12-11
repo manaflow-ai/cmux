@@ -142,6 +142,8 @@ struct ChatNativeLayout: @unchecked Sendable {
                                     height: 8 + size.height + 20)
         case .block(_, let block):
             return make(block.kind, expanded: expanded, width: width, styles: styles, wrapCode: environment.wrapCode)
+        case .steer where !ChatListEngine.moreNativeKinds:
+            return nil
         default:
             return ChatNativeWidgets(width: width, styles: styles).make(kind, id: id, expanded: expanded)
         }

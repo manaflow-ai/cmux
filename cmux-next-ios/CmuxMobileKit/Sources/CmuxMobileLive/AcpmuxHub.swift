@@ -107,12 +107,15 @@ public final class AcpmuxHub {
     /// Tells the Mac which chats are open (`_cmux/open_chats`): it sends every row of those as
     /// it comes and the rows of the others at most once every few seconds (cmux-mobile-host
     /// `acpmux_row_pace.rs`), and a chat named here gets its held row at once. Runs when a chat
-    /// gains its first reader or loses its last, and when the link comes up (`again`). A Mac
+    /// gains its first reader or loses its last, and when the link comes up with a chat on it
+    /// (`again`: its chats attach again). A Mac
     /// from before this answers "Method not found", which changes nothing: it treats every chat
     /// this phone attached as open.
     func openChatsChanged(again: Bool = false) {
-        if again { openTold = nil }
-        guard !tellingOpen, isReady, connection != nil else { return }
+        // A new link with no chat on it yet has nothing to say: the Mac treats a chat as open
+        // only once this phone attaches or names it, and none is attached on a new channel.
+        if again { openTold = liveSources.isEmpty ? [] : nil }
+        guard !tellingOpen, isReady, connection != nil, openChats != openTold else { return }
         tellingOpen = true
         Task { [weak self] in
             // The newest set last: a change during a telling is told after it, in order.
@@ -789,6 +792,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
     private var attached = false
+    /// The hub's row of the chat says it has no turn (``AcpmuxSession/isKnownEmpty``). Read from the
+    /// hub each time: its list may come after the chat opens, and the row changes when a turn begins.
+    /// Not cut off at the attach: between the attach's reply and the store hearing that the history
+    /// is read, the chat is as empty as before (cut there, one open in six drew the collapsed
+    /// composer for a frame, the open runs 2026-12-11).
+    public var opensEmpty: Bool { hub?.sessions[sessionID]?.isKnownEmpty == true }
     /// The phone started this session moments ago (``AcpmuxHub/noteStartedHere(_:)``).
     public var isStarting: Bool { hub?.startedHere.contains(sessionID) == true }
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }

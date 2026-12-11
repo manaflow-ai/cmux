@@ -2,6 +2,7 @@ import Foundation
 #if os(iOS)
 import CmuxSpinner
 import CmuxTabsKit
+import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileScreenSharing
@@ -144,11 +145,20 @@ public struct WorkspaceScreen: View {
 
     /// A pushed page's Back and Tabs are the navigation bar's own items (`TabsKitTheme.Metrics.hostBar`),
     /// so a push or pop morphs the list's bar into the page's and back, as Mail's and Conductor's do
-    /// (Aziz, 2026-12-06). A split view's detail keeps the kit's own row: its Back is the sidebar toggle.
-    private var hostBar: Bool { splitDetail == nil }
+    /// (Aziz, 2026-12-06). A split view's detail (iPhone Duo's inner display) has the same bar on iOS 27,
+    /// with the sidebar toggle where Back is: its items line up with the list's bar and, in landscape,
+    /// join the tab bar's side strip, as Safari's do. Before iOS 27 the detail keeps the kit's own row.
+    private var hostBar: Bool { Self.usesHostBar(splitDetail: splitDetail != nil) }
+
+    static func usesHostBar(splitDetail: Bool) -> Bool {
+        guard splitDetail else { return true }
+        if #available(iOS 27.0, *) { return true }
+        return false
+    }
 
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid, isRequestingCloseAll: $requestsCloseAll)
+            .modifier(RestingBottomBar())
             .tabsKitTheme(tabsTheme)
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
@@ -175,7 +185,7 @@ public struct WorkspaceScreen: View {
             }
             .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationBarOwned(hostBar ? .visible : .hidden)
-            .modifier(WorkspaceHostBar(source: source, shown: hostBar, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
+            .modifier(WorkspaceHostBar(source: source, shown: hostBar, splitDetail: splitDetail, showsGrid: $showsGrid, requestsCloseAll: $requestsCloseAll))
             // The back swipe: from the leading edge only, ahead of the page's own drags there.
             .background(WorkspaceBackSwipe())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
@@ -431,17 +441,22 @@ public final class WorkspaceDemoDirector {
 struct WorkspaceHostBar: ViewModifier {
     let source: WorkspaceTabsSource
     let shown: Bool
+    /// Beside the list (iPhone Duo's inner display): no Back, the sidebar toggle in its place.
+    var splitDetail: WorkspaceSplitDetail? = nil
     @Binding var showsGrid: Bool
     @Binding var requestsCloseAll: Bool
 
     func body(content: Content) -> some View {
+        #if DEBUG
+        let _ = WorkspacePageProbe.note("ws.hostbar.body")
+        #endif
         if shown {
             content
                 // On the page the bar shows no title at all: the strip is in its place, and a title (or
                 // a principal item) in the bar's middle is a control of the bar that took the strip's
                 // touches. The grid shows the workspace and its Mac line there. The title still names
                 // the page for VoiceOver and the back menu.
-                .navigationTitle(source.workspace?.title ?? "")
+                .navigationTitle(source.titledWorkspace?.title ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(removing: showsGrid ? nil : .title)
                 // The strip, and the grid's More, sit in the bar's row: the bar keeps only its own
@@ -449,6 +464,18 @@ struct WorkspaceHostBar: ViewModifier {
                 .background(NavigationBarPassThroughMarker())
                 .navigationBarBackButtonHidden(showsGrid && source.isSelectingTabs)
                 .toolbar {
+                    // The split's detail is its stack's root, so it has no Back: the list's toggle
+                    // takes Back's place, on the page and in the grid, as Safari's sidebar button does.
+                    if let splitDetail, !(showsGrid && source.isSelectingTabs) {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                source.leaveForList(.toggle)
+                            } label: {
+                                Label(splitDetail.toggleLabel, systemImage: WorkspaceSplitDetail.toggleSymbol)
+                            }
+                            .accessibilityIdentifier("workspace.sidebarToggle")
+                        }
+                    }
                     if showsGrid {
                         ToolbarItem(placement: .principal) {
                             WorkspaceGridTitle(source: source, shown: true)
@@ -499,7 +526,7 @@ struct WorkspaceGridTitle: View {
 
     var body: some View {
         VStack(spacing: 1) {
-            Text(source.workspace?.title ?? "").font(.headline)
+            Text(source.titledWorkspace?.title ?? "").font(.headline)
                 .accessibilityIdentifier("workspace.grid.title")
             Text(WorkspaceGridHeader.macLine(source)).font(.footnote).foregroundStyle(theme.colors.label2.color)
         }
@@ -602,5 +629,67 @@ struct WorkspaceGridHeader: View {
         return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
+
+extension WorkspaceTabsSource {
+    /// `devswitch.workspaces.pageReads` at `listed` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=page` or `all`).
+    static let readsListed = RestFix.on(.workspacesPageReads, "listed", forced: "page")
+
+    /// The workspace a bar or header names. `workspace` looks it up among the store's workspaces,
+    /// so a body that reads it re-runs on every row any Mac changes: the bar over an open page was
+    /// evaluated again, with its title and toolbar items, each time a Mac said anything (a chat at
+    /// rest on a real phone: a pass of the tabs screen every 5 s, 12 to 20 ms each, 2026-12-11).
+    /// At `listed` it is the workspace as the tabs screen lists it, which changes only with this
+    /// workspace's own title, Mac, folder, branch or screens (`listedWorkspace`).
+    var titledWorkspace: Workspace? { Self.readsListed ? listedWorkspace : workspace }
+}
+
+#if DEBUG
+/// The rest bench hears the tabs screen's body passes through the list probe's counts.
+/// `devswitch.tabs.pageInsets` `placed`: tells the tabs kit the root tab bar under it is on its way out
+/// (`cmuxRootTabBarHidden`, false unless the switch is on), so its pages rest on the window's own bottom.
+private struct RestingBottomBar: ViewModifier {
+    @Environment(\.cmuxRootTabBarHidden) private var hidden
+
+    func body(content: Content) -> some View {
+        content.tabsKitBottomBarLeaves(hidden)
+    }
+}
+
+public enum WorkspacePageProbe {
+    @MainActor public static func install() {
+        TabsKitBodyProbe.onBody = { note("tabs.body.\($0)") }
+        TabsKitBodyProbe.onInputs = { ChatOpenTrace.note($0) }
+    }
+
+    /// The tabs an open workspace shows changed: which tab (the one on screen or another) and which
+    /// of its fields, by name only, as an event on the performance dashboard's timeline. A phone's
+    /// samples then say what the Mac changed in the second the tabs screen ran its bodies.
+    @MainActor static func changed(from old: [TabsKitTab], to new: [TabsKitTab], active: String?) {
+        var parts: [String] = []
+        if old.map(\.id) != new.map(\.id) { parts.append("list \(old.count)>\(new.count)") }
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for tab in new {
+            guard let was = before[tab.id], was != tab else { continue }
+            var fields: [String] = []
+            if was.title != tab.title { fields.append("title") }
+            if was.subtitle != tab.subtitle { fields.append("subtitle") }
+            if was.systemImage != tab.systemImage { fields.append("image") }
+            if fields.isEmpty { fields.append("other") }
+            parts.append("\(tab.id == active ? "active" : "other"): \(fields.joined(separator: ","))")
+        }
+        note("tabs.changed")
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.event"), object: nil,
+                                        userInfo: ["name": "tabs.changed", "detail": parts.prefix(4).joined(separator: "; ")])
+    }
+
+    /// A body pass, for the list probe's counts (a bench) and the performance dashboard's (a phone's
+    /// samples say which second the tabs screen ran its bodies in while nothing on it changed).
+    @MainActor static func note(_ name: String) {
+        ListApplyProbe.shared.count(name)
+        NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": 1.0])
+    }
+}
+#endif
 
 #endif

@@ -11,7 +11,7 @@ extension WorkspaceTabsSource {
 
     /// The workspace's Mac has a link up (or the app tracks no links, as in mock data).
     var macLinkUp: Bool {
-        guard let macID = workspace?.macID, let connection = store.macConnection[macID] else { return true }
+        guard let macID = titledWorkspace?.macID, let connection = store.macConnection[macID] else { return true }
         return connection == .connected
     }
 

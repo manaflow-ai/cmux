@@ -27,6 +27,15 @@ struct ChatNativeWidgets {
         case .prompt(let text, let attachments, _, _):
             // A reply's leading quote draws as a quote (muted, behind a bar) in SwiftUI's `UserBubble`.
             return attachments.isEmpty && NextStepAsk.replyQuote(text) == nil ? prompt(text, id: id, expanded: expanded) : nil
+        case .steer(let message):
+            // The person's own steered message draws as their prompt does (`UserBubble`, the same
+            // call in `ChatRowView`); another agent's is a card (`devswitch.chat.nativeKinds`).
+            // Its SwiftUI row sizes the bubble against the cell (the column and its two 20 pt
+            // margins: 80% of 402 pt on a phone, where the native prompt's is 80% of the column's
+            // 362), and the row is a whole number of points tall (a measured row's height is
+            // rounded up): both kept, so the row draws where it did.
+            return message.incoming == nil && message.attachments.isEmpty && NextStepAsk.replyQuote(message.text) == nil
+                ? prompt(message.text, id: id, expanded: expanded, container: width + 40, wholePoints: true) : nil
         case .thought(_, let isLive):
             guard !isLive, case .thought(let words, _) = kind else { return nil }
             return header(symbol: "brain", symbolColor: .secondaryLabel, title: "Thought",
@@ -123,9 +132,9 @@ struct ChatNativeWidgets {
     /// radius 20, at most 80% of the column (`UserBubble.maxWidth`), on the trailing edge. Past
     /// twenty lines it folds (`PromptFold`): those lines, the last faded, and Show more in the
     /// bubble's bottom; opened (`expanded`), all of it and Show less.
-    private func prompt(_ prompt: String, id: String, expanded: Bool) -> Layout {
+    private func prompt(_ prompt: String, id: String, expanded: Bool, container: CGFloat? = nil, wholePoints: Bool = false) -> Layout {
         let attributed = text(prompt, styles.font(.body), .cmuxMobileChatBubbleText, lineBreak: .byWordWrapping, lineSpacing: 4)
-        let maxText = UserBubble.maxWidth(in: width) - 32
+        let maxText = min(UserBubble.maxWidth(in: container ?? width), width) - 32
         let cut = PromptFold.cut(attributed, width: maxText)
         let shown = cut.map { expanded ? attributed : PromptFold.folded(attributed, at: $0, width: maxText) } ?? attributed
         // The height UILabel draws: n lines 4 pt apart, a fallback font's taller line (emoji, CJK in
@@ -153,7 +162,7 @@ struct ChatNativeWidgets {
             drawn.hits.append(.init(frame: CGRect(x: x, y: rowY - 4, width: bubble.width, height: bubble.height - rowY + 4),
                                     hit: .toggle(PromptFold.key(rowID: id)), label: words, isDisclosure: !expanded))
         }
-        return Layout(content: .drawn(drawn), height: bubble.height)
+        return Layout(content: .drawn(drawn), height: wholePoints ? ceil(bubble.height) : bubble.height)
     }
 
     // MARK: Tool rows
@@ -361,9 +370,14 @@ struct ChatNativeWidgets {
         let titleSize = size(title)
         drawn.texts.append(.init(text: title, frame: CGRect(x: x, y: mid - titleSize.height / 2, width: titleSize.width, height: titleSize.height)))
         x += titleSize.width + 8
-        let countText = counts(additions: changes.additions, deletions: changes.deletions)
+        // A card whose diff is still being made (`ChatTranscriptBuilder.pendingChanges`) has its
+        // files and no line of them: it draws no counts until the diff lands.
+        let pending = changes.subtitle == ChatTranscriptBuilder.pendingSubtitle
+        let countText = pending ? NSAttributedString() : counts(additions: changes.additions, deletions: changes.deletions)
         let countSize = size(countText)
-        drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        if !pending {
+            drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        }
         var chevron = chevronSymbol()
         chevron.frame.origin = CGPoint(x: width - 16 - chevron.frame.width, y: mid - chevron.frame.height / 2)
         drawn.symbols.append(chevron)
@@ -382,8 +396,8 @@ struct ChatNativeWidgets {
             // The viewed mark is drawn by the cell (it changes without the layout).
             drawn.viewedMarks.append((drawn.symbols.count, fileIndex))
             placeSymbol(&drawn, file.status == .added ? "doc.badge.plus" : "doc.text", fixed(13), .secondaryLabel, x: 16, width: 18, midY: rowMid)
-            let rowCounts = counts(additions: file.additions, deletions: file.deletions)
-            let rowCountSize = size(rowCounts)
+            let rowCounts = pending ? NSAttributedString() : counts(additions: file.additions, deletions: file.deletions)
+            let rowCountSize = pending ? size(counts(additions: 0, deletions: 0)) : size(rowCounts)
             let nameX: CGFloat = 16 + 18 + 10
             let available = width - 16 - rowCountSize.width - 4 - 10 - nameX
             let name = text(file.fileName, mono, .label, lineBreak: .byTruncatingMiddle)
@@ -397,8 +411,10 @@ struct ChatNativeWidgets {
                 drawn.texts.append(.init(text: folder, frame: CGRect(x: nameX + widths.name + 10, y: rowMid - folderHeight / 2,
                                                                       width: widths.folder, height: folderHeight)))
             }
-            drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
-                                                                     width: rowCountSize.width, height: rowCountSize.height)))
+            if !pending {
+                drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
+                                                                         width: rowCountSize.width, height: rowCountSize.height)))
+            }
             drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .openDiff(fileID: file.id),
                                     label: "\(file.fileName), \(file.additions) additions, \(file.deletions) deletions", file: fileIndex))
             y += 44

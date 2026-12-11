@@ -11,10 +11,13 @@ import Foundation
 enum ChatBenchLaunch {
     static func openIfRequested(_ shell: ShellModel, environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard environment["CMUX_MOBILE_CHAT_BENCH"] == "1" else { return }
+        // `CMUX_MOBILE_CHAT_BENCH_LISTED=1`: the chat opens once the hub has the Mac's list of chats, as when a
+        // person opens it from the Workspaces list (without it the bench opens it before the list is read).
+        let waitsForList = environment["CMUX_MOBILE_CHAT_BENCH_LISTED"] == "1"
         Task { @MainActor in
             // The seeded chats open on the stress Mac once its hub is bound (`StressCodexLink`).
             for _ in 0..<200 {
-                if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) }),
+                if StressCodexLink.isReady, !waitsForList || StressCodexLink.isListed, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) }),
                    let tab = workspace.tabs.first(where: \.isAgent) {
                     shell.store.requestOpen(tabID: tab.id, in: workspace.id)
                     shell.tab = .workspaces
