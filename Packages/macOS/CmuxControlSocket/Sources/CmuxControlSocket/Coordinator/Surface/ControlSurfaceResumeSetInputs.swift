@@ -26,6 +26,8 @@ public struct ControlSurfaceResumeSetInputs: Sendable, Equatable {
     public let launchCommand: ControlAgentLaunchCommand?
     /// Last provider permission mode captured by an agent hook.
     public let permissionMode: String?
+    /// Last hook-observed Antigravity model, re-applied as `--model` on restore.
+    public let modelName: String?
     /// Whether automatic resume is requested (already gated: `true` only for the
     /// `agent-hook` source with `auto_resume == true`).
     public let autoResume: Bool
@@ -59,7 +61,8 @@ public struct ControlSurfaceResumeSetInputs: Sendable, Equatable {
         permissionMode: String?,
         autoResume: Bool,
         remoteWorkspaceID: UUID?,
-        resumeEvidenceProvenance: String? = nil
+        resumeEvidenceProvenance: String? = nil,
+        modelName: String? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -70,6 +73,7 @@ public struct ControlSurfaceResumeSetInputs: Sendable, Equatable {
         self.environment = environment
         self.launchCommand = launchCommand
         self.permissionMode = permissionMode
+        self.modelName = modelName
         self.autoResume = autoResume
         self.resumeEvidenceProvenance = resumeEvidenceProvenance
         self.remoteWorkspaceID = remoteWorkspaceID
