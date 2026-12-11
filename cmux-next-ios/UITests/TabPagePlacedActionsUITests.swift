@@ -33,6 +33,9 @@ final class TabPagePlacedActionsUITests: XCTestCase {
     /// `devswitch.tabs.pageBuild` `next`: a page's own views come a frame after its tabs screen.
     @MainActor func testPlacedPagesBuiltNextFrameAct() { walk("placed", pageBuild: "next") }
 
+    /// The tabs this walk closed.
+    private var closed = Set<String>()
+
     @MainActor
     private func walk(_ mode: String, pageBuild: String? = nil) {
         // Names the screenshots and messages: "placed", "placed-next".
@@ -115,6 +118,7 @@ final class TabPagePlacedActionsUITests: XCTestCase {
             close.tap()
             confirmClose(app)
             XCTAssertTrue(waitFor(6) { !self.chip(app, "t-strip-docs").exists }, "\(insets): Close Tab closes the web page\n\(app.debugDescription)")
+            closed.insert("t-strip-docs")
             pause(1.0)
             let after = chipIDs(app)
             print("CMUX_PLACED_ACTIONS \(insets): close web page: before=\(before) after=\(after)")
@@ -219,9 +223,9 @@ final class TabPagePlacedActionsUITests: XCTestCase {
         let all = ["t-strip-wellbeing", "t-strip-ho", "t-strip-greeting", "t-strip-zsh", "t-strip-docs", "t-strip-long"]
         for _ in 0..<6 {
             if target.exists, target.isSelected { return true }
-            // The tabs still open, in the pane's order.
-            let open = Set(chipIDs(app))
-            let order = all.filter { open.contains($0) }
+            // The tabs still open, in the pane's order (the strip only has the chips near the active one,
+            // so the test keeps its own list of what it closed).
+            let order = all.filter { !closed.contains($0) }
             let strip = app.descendants(matching: .any)["tabs.strip"].firstMatch
             let active = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
                 .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
