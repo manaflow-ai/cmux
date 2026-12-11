@@ -109,9 +109,9 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// reads through the card.
     public static let lightCardLiftCeiling = 0.92
     /// Secondary text on a light card over a picture: WCAG AA (4.5:1) and a margin for the card's ink film.
-    public static let cardSecondaryContrast = 4.6
+    public static let cardSecondaryContrast = 4.7
     /// Tertiary text on a light card over a picture: 3:1 and the same margin.
-    public static let cardTertiaryContrast = 3.1
+    public static let cardTertiaryContrast = 3.2
 
     /// The least a light theme's card lifts over a picture (``lightCardLift(_:tint:)``): Claude Light's, where 9.6%
     /// of the picture still reads through the card.
