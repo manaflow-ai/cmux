@@ -82,3 +82,5 @@ enum AccountDeleteStrings {
                "This permanently deletes your cmux account, your Cloud machines and their disks, your vault sessions and backups, your paired devices, and teams where you're the only member. Active subscriptions are canceled. Shared teams stay. This can't be undone.")
     }
 }
+// warm-slot edit probe 2026-12-11
+// warm-slot edit probe 2026-12-11
