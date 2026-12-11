@@ -160,6 +160,35 @@ mod tests {
         assert_eq!(&frame(false, &text).await[..], text.as_bytes());
     }
 
+    /// What compressing every chat row costs the Mac: run with `--ignored --nocapture` for the
+    /// numbers (microseconds per row, and the CPU share at 100 rows a second).
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn what_a_row_costs_to_compress() {
+        for kb in [1usize, 2, 4, 8, 12, 15] {
+            let mut text = row_notice();
+            let pad = "The tests pass and the change is ready for review. ";
+            while text.len() < kb << 10 {
+                text.insert_str(text.len() - 3, pad);
+            }
+            let rounds = 2000;
+            let started = std::time::Instant::now();
+            let mut out = 0;
+            for _ in 0..rounds {
+                out = envelope(&text).map_or(text.len(), |bytes| bytes.len());
+            }
+            let micros = started.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+            println!(
+                "ROW-COST text={} envelope={} ratio={:.2} micros={:.1} cpu_at_100_per_s={:.3}%",
+                text.len(),
+                out,
+                out as f64 / text.len() as f64,
+                micros,
+                micros * 100.0 / 1e6 * 100.0
+            );
+        }
+    }
+
     #[test]
     fn only_deflate_is_asked_for() {
         assert!(asked(&serde_json::json!({"compression": "deflate"})));
