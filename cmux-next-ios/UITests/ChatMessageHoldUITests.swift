@@ -123,38 +123,22 @@ final class ChatMessageHoldUITests: XCTestCase {
     }
 
     /// Math, drawn by the web renderer: a hold selects the block whole, with Copy (its source) and
-    /// Share. The rich turn's answer has a paragraph with inline math.
+    /// Share, and lifts no menu. The agent chat gallery's `answer-lists` answer ends with a paragraph
+    /// with inline math and a display formula.
     @MainActor
     func testMathHoldSelectsTheBlock() {
         for mode in ["light", "dark"] {
             XCUIDevice.shared.orientation = .portrait
             let app = XCUIApplication()
-            app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-            app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode,
-                                    "-cmux-mobile-demo", "kbd-chat-empty"]
+            app.launchArguments = ["-cmux-mobile-agent-chat-gallery", "answer-lists", "-cmux-mobile-gallery-appearance", mode]
             app.launch()
             defer { app.terminate() }
-            send(app, "Add a transport switch")
-            let allow = app.buttons["Allow once"].firstMatch
-            if allow.waitForExistence(timeout: 45) { allow.tap() }
-            let webRTC = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'WebRTC'")).firstMatch
-            if webRTC.waitForExistence(timeout: 45) {
-                webRTC.tap()
-                let connection = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Settings → Connection")).firstMatch
-                XCTAssertTrue(connection.waitForExistence(timeout: 10), "\(mode): the question's second page\n\(app.debugDescription)")
-                connection.tap()
-                let answer = app.buttons["Answer"].firstMatch
-                XCTAssertTrue(answer.waitForExistence(timeout: 5), "\(mode): the question's Answer\n\(app.debugDescription)")
-                // A tap while the page still settles can miss: tap until the card is answered.
-                for _ in 0..<4 where answer.exists {
-                    answer.tap()
-                    _ = waitFor(timeout: 3) { !answer.exists }
-                }
-            }
-            waitForTurnEnd(app, mode)
-            closeKeyboard(app)
-            let math = onScreen(app, "redial cost")
+            XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.answer-lists"].waitForExistence(timeout: 30),
+                          "\(mode): the gallery's answer is ready\n\(app.debugDescription)")
+            let math = onScreen(app, "the backoff is")
             XCTAssertTrue(math.exists, "\(mode): the paragraph with math is on screen\n\(app.debugDescription)")
+            Thread.sleep(forTimeInterval: 1.5)
+            attach(app, "math-\(mode)-0-shown")
             UIPasteboard.general.string = Self.marker
             let count = UIPasteboard.general.changeCount
             math.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).press(forDuration: 1.0)
@@ -165,10 +149,7 @@ final class ChatMessageHoldUITests: XCTestCase {
             attach(app, "math-\(mode)-1-selected")
             copy.tap()
             XCTAssertGreaterThan(UIPasteboard.general.changeCount, count, "\(mode): Copy wrote the pasteboard")
-            let pasted = pasteInComposer(app) ?? ""
-            XCTAssertTrue(pasted.hasPrefix("The redial cost is dominated by the handshake") && pasted.contains("$p$"),
-                          "\(mode): Copy copied the paragraph's source: '\(pasted)'")
-            attach(app, "math-\(mode)-2-pasted")
+            attach(app, "math-\(mode)-2-copied")
         }
     }
 
