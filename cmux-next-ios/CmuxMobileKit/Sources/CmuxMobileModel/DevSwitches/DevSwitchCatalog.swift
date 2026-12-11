@@ -66,5 +66,7 @@ extension DevSwitches {
         .tabsHiddenPause,
         .tabsStillsOnOpen,
         .zeroFixes,
+        .chatRoomEdge,
+        .chatCellFit,
     ]
 }

@@ -106,6 +106,16 @@ public actor StressCodexMac {
     let recordedCwd: String
     private let speed: Double
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
+    /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
+    /// it (a second `user_message` under another prompt id, the row a phone's first-show check
+    /// measured 4 to 40 times too tall, 2026-12-07 to 12-10). 0: none, as the recorded turns have none.
+    private static let steerEvery = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0)
+    private static let steerTexts = [
+        "Also keep the terminal's scroll position.",
+        "Before you change the dialer, check whether the retry timer already backs off, and say which file owns it.",
+        "One more thing: the reconnect banner should not flash when the link comes back in under a second. Keep the old copy.",
+        "Start the backoff at 250 ms.",
+    ]
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
     /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
@@ -649,9 +659,18 @@ public actor StressCodexMac {
             let text = index == 0 && !session.title.isEmpty ? session.title : turn.prompt
             append(sessionID, "mux", "user_message", .object(["turnId": .string(turnID), "text": .string(text), "promptId": .string(turnID)]), at: at, notify: false)
             append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]), at: at, notify: false)
-            for record in turn.records {
+            // `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn has a message steered into it after its second record.
+            let steers = Self.steerEvery > 0 && index % Self.steerEvery == Self.steerEvery - 1
+            for (place, record) in turn.records.enumerated() {
                 at += 400
                 append(sessionID, localize(record, tag: tag, cwd: session.cwd, sessionID: sessionID), at: at, notify: false)
+                if steers, place == min(1, turn.records.count - 1) {
+                    at += 200
+                    append(sessionID, "mux", "user_message", .object([
+                        "turnId": .string(turnID), "promptId": .string(turnID + "-s"), "steer": .bool(true),
+                        "text": .string(Self.steerTexts[(index / Self.steerEvery) % Self.steerTexts.count]),
+                    ]), at: at, notify: false)
+                }
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000
