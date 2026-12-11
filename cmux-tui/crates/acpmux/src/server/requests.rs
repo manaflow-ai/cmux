@@ -2347,7 +2347,7 @@ async fn dispatch_method(
             }
             // A `$/cancel_request` of this request stops its prompt, and the prompt runs on to
             // its turn's end, never dropped half way (`prompt_cancel.rs`).
-            let stop = super::prompt_cancel::PromptStop::new(hub, &s, reader);
+            let stop = super::prompt_cancel::PromptStop::new(hub, conn, &params, &s, reader);
             opts.on_accepted = stop.watch(opts.on_accepted.take());
             let hub = hub.clone();
             let run = async move {
@@ -3136,8 +3136,9 @@ async fn dispatch_method(
             }
             reply
         }
-        name if super::account_sign_in::METHODS.contains(&name) => {
-            heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
+        // Recorded in the account lifecycle around the sign-in itself (`account_lifecycle.rs`).
+        name if super::account_sign_in::lifecycle::handles(name) => {
+            heap(|| super::account_sign_in::lifecycle::handle(hub, conn, name, &params)).await
         }
         method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;

@@ -231,7 +231,7 @@ pub enum SessionCmd {
         /// Why, for the move's log.
         #[arg(long)]
         reason: Option<String>,
-        /// Accepted and ignored: a move is never asked of anyone, so there is nothing to wait for.
+        /// Accepted: the move always answers once the chat has landed.
         #[arg(long, hide = true)]
         wait: bool,
     },

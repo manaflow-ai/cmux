@@ -7,16 +7,21 @@
 //!   (`record_leave_intent`), before the reply and before anything waits: never queued behind an
 //!   earlier change's enroll or its retry wait, which the app may not outlive.
 //! - Then, one change after another: the leave (`leave_if_auto`, only that account's sign-in
-//!   join), then the enroll for the person signed in, with one retry [`RETRY_WAIT`] later when the
-//!   hub did not answer. A change while the retry waits ends the wait; the retry goes only while
-//!   that person is still signed in.
+//!   join), then the enroll for the person signed in, tried again while the hub does not answer:
+//!   first [`RETRY_WAIT`] later, each wait after doubling up to [`RETRY_WAIT_MAX`], at most
+//!   [`ENROLL_ATTEMPTS`] enrolls (about half an hour). A hub that misses one or two calls at a
+//!   machine's start (pair-e2e run 48698467284 attempt 2: neither Mac joined in 422 s while both
+//!   apps were signed in) no longer leaves the machine out until the app reconnects. A change
+//!   while a retry waits ends the wait; a retry goes only while that person is still signed in.
 //! - The first change this daemon sees decides with no history: signed out leaves as `previous`
 //!   (the app's account before, if it knew one; else acpmux leaves as the accounts it recorded),
 //!   and signed in only enrolls (an enroll that finds the last person's sign-in join finishes
 //!   that leave itself). The same person again changes nothing, unless that person's enroll is
 //!   not done: a report with no access token (signing in publishes the person before its token
-//!   can be read), or an enroll the hub did not answer twice. Then the same person with a token
-//!   enrolls (after the work queued before it); none goes twice for one sign-in once one answered.
+//!   can be read), or an enroll the hub did not answer [`ENROLL_ATTEMPTS`] times. Then the same
+//!   person with a token enrolls (after the work queued before it); none goes twice for one
+//!   sign-in once one answered. The same person with a token while that person's enroll waits to
+//!   retry hands the retry the new token, and the retry goes at once.
 //!
 //! The app sends the signed-in person again whenever its acpmux connection comes back, taken or
 //! not: a daemon that restarted lost the enroll it took (the token is never on disk), and the
@@ -32,13 +37,26 @@ use tokio::sync::{Notify, watch};
 use zeroize::Zeroizing;
 
 use super::Conn;
-use crate::cli::cloud_join::{EnrollOutcome, EnrollRequest};
+use crate::cloud_join::{EnrollOutcome, EnrollRequest};
 use crate::hub::Hub;
 use crate::no_panic::LockExt;
 use crate::rpc::RpcError;
 
-/// The wait before an enroll the hub did not answer goes once more.
+/// The wait before an enroll the hub did not answer goes again; each later wait doubles.
 pub(crate) const RETRY_WAIT: Duration = Duration::from_secs(30);
+/// The longest wait between two enrolls of one sign-in: 4 x [`RETRY_WAIT`].
+pub(crate) const RETRY_WAIT_MAX: Duration = Duration::from_secs(120);
+/// The enrolls one sign-in makes while the hub does not answer: with [`RETRY_WAIT`] 30 s, the last
+/// goes 1650 s (27.5 min) after the first.
+pub(crate) const ENROLL_ATTEMPTS: u32 = 16;
+const _: () = assert!(RETRY_WAIT_MAX.as_secs() == 4 * RETRY_WAIT.as_secs());
+
+/// The wait before retry `retry` (1 is the first) of an enroll, `base` the first wait: doubling
+/// from `base`, never above 4 x `base`.
+pub(crate) fn retry_wait(base: Duration, retry: u32) -> Duration {
+    let doublings = retry.saturating_sub(1).min(2);
+    base.saturating_mul(1 << doublings)
+}
 
 type Boxed<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -84,6 +102,9 @@ struct State {
     /// The sign-in whose enroll with a token is queued or running: the same person again, with a
     /// token, waits for it rather than queueing another.
     in_flight: Option<u64>,
+    /// The newest access token the app sent for sign-in `session`: an enroll's retry mints with it,
+    /// never with one a resend has since replaced (a token can expire within the retries).
+    access: Option<Zeroizing<String>>,
     /// The last change's work: done once it holds true (or its task is gone).
     last: Option<watch::Receiver<bool>>,
 }
@@ -130,6 +151,12 @@ impl Follow {
         }
     }
 
+    /// The newest access token of sign-in `session`, when it is still the signed-in person's.
+    fn access(&self, session: u64) -> Option<Zeroizing<String>> {
+        let state = self.state.lock_or_recover();
+        (state.session == session).then(|| state.access.clone()).flatten()
+    }
+
     /// Sign-in `session`'s queued enroll ended, answered or not.
     fn enroll_ended(&self, session: u64) {
         let mut state = self.state.lock_or_recover();
@@ -162,9 +189,17 @@ impl Follow {
                 let (Some(user), Some(access)) = (user_id, access) else {
                     return Accepted { recorded: None, leave: false, enroll: false };
                 };
-                if state.enrolled == Some(session) || state.in_flight == Some(session) {
+                if state.enrolled == Some(session) {
                     return Accepted { recorded: None, leave: false, enroll: false };
                 }
+                if state.in_flight == Some(session) {
+                    // That enroll's next retry mints with this token, and goes now.
+                    state.access = Some(access);
+                    drop(state);
+                    self.changed.notify_waiters();
+                    return Accepted { recorded: None, leave: false, enroll: false };
+                }
+                state.access = Some(access.clone());
                 state.in_flight = Some(session);
                 let (done, watching) = watch::channel(false);
                 let before = state.last.replace(watching);
@@ -184,6 +219,7 @@ impl Follow {
             state.current = user_id.clone();
             state.session += 1;
             state.in_flight = (user_id.is_some() && access.is_some()).then_some(state.session);
+            state.access = user_id.is_some().then(|| access.clone()).flatten();
             let (done, watching) = watch::channel(false);
             let before = state.last.replace(watching);
             (leave, leaving, before, done, state.session)
@@ -230,8 +266,8 @@ impl Follow {
         access: Zeroizing<String>,
     ) {
         let follow = Arc::clone(self);
-        // At most one leave and two enrolls, each bounded by the hub client's deadlines, and one
-        // retry wait; ends with them, or with the daemon's scope.
+        // At most one leave and ENROLL_ATTEMPTS enrolls, each bounded by the hub client's
+        // deadlines, and their retry waits; ends with them, or with the daemon's scope.
         let _task = scope.spawn_named("machine-signed-in", async move {
             ended(before).await;
             if let Some(leaving) = leave {
@@ -243,10 +279,11 @@ impl Follow {
         });
     }
 
-    /// Sign-in `session`'s enroll for `user` unless one was answered, once more after
-    /// [`RETRY_WAIT`] when the hub did not answer, while it is still the signed-in person's.
+    /// Sign-in `session`'s enroll for `user` unless one was answered, again after each
+    /// [`retry_wait`] while the hub does not answer, at most [`ENROLL_ATTEMPTS`] times, while it is
+    /// still the signed-in person's.
     async fn enroll(&self, port: &dyn Port, session: u64, user: String, access: Zeroizing<String>) {
-        for attempt in 0..2 {
+        for attempt in 0..ENROLL_ATTEMPTS {
             if attempt > 0 {
                 let changed = self.changed.notified();
                 tokio::pin!(changed);
@@ -255,7 +292,7 @@ impl Follow {
                     return;
                 }
                 tokio::select! {
-                    () = tokio::time::sleep(self.retry_wait) => {}
+                    () = tokio::time::sleep(retry_wait(self.retry_wait, attempt)) => {}
                     () = &mut changed => {}
                 }
                 if !self.needs_enroll(session) {
@@ -265,8 +302,9 @@ impl Follow {
             if self.enrolled(session) {
                 return;
             }
-            let outcome = port.enroll(user.clone(), access.clone()).await;
-            tracing::info!(?outcome, "sign-in enroll");
+            let access = self.access(session).unwrap_or_else(|| access.clone());
+            let outcome = port.enroll(user.clone(), access).await;
+            tracing::info!(?outcome, attempt, "sign-in enroll");
             if outcome != EnrollOutcome::Unavailable {
                 self.enroll_done(session);
                 return;
@@ -285,7 +323,7 @@ impl Port for Daemon {
     fn record(&self, account: String) -> Boxed<'_, bool> {
         Box::pin(async move {
             // Signed out now: this change is the newest the app sent.
-            let recorded = crate::cli::cloud_join::record_leave_intent(&account, None).await;
+            let recorded = crate::cloud_join::record_leave_intent(&account, None).await;
             if let Err(e) = &recorded {
                 tracing::info!("sign-out: the account was not recorded: {e:#}");
             }
@@ -295,7 +333,7 @@ impl Port for Daemon {
 
     fn leave(&self, account: Option<String>) -> Boxed<'_, ()> {
         Box::pin(async move {
-            let leave = crate::cli::cloud_join::leave_if_auto(account.as_deref());
+            let leave = crate::cloud_join::leave_if_auto(account.as_deref());
             super::machine_enroll::leave_transition(&self.hub, leave).await;
         })
     }
@@ -303,7 +341,7 @@ impl Port for Daemon {
     fn enroll(&self, user: String, access: Zeroizing<String>) -> Boxed<'_, EnrollOutcome> {
         Box::pin(async move {
             let request = EnrollRequest { user_id: Some(user), ..self.request.clone() };
-            let enroll = crate::cli::cloud_join::enroll_self(request, access);
+            let enroll = crate::cloud_join::enroll_self(request, access);
             let hub = &self.hub;
             super::machine_enroll::enroll_transition(hub, enroll, || {
                 super::machine_enroll::relay_on_disk(hub)
@@ -327,7 +365,7 @@ pub(super) async fn signed_in(
     let id = |key: &str| -> Result<Option<String>, RpcError> {
         text(key)
             .map(|value| {
-                crate::cli::cloud_join::safe_id(value)
+                crate::cloud_join::safe_id(value)
                     .ok_or_else(|| RpcError::invalid_params(format!("{key} is malformed")))
             })
             .transpose()
