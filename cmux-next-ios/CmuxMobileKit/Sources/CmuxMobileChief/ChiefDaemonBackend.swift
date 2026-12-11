@@ -49,9 +49,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     public var failureLog: ChiefFailureLog { core.failureLog }
 
     /// The newest page a connection reads with its first snapshot: the phone store's page
-    /// (`ConversationStore.defaultPageSize`). The history sync pages by it too, so after a
-    /// reconnect with fewer new messages than this it reads nothing more.
-    public static let newestPageSize = ConversationStore.defaultPageSize
+    /// (`ConversationStore.defaultPageSize`, a main-actor value this one must equal: a test holds
+    /// them together). The history sync pages by it too, so after a reconnect with fewer new
+    /// messages than this it reads nothing more.
+    public static let newestPageSize = 50
 
     /// The link service of the Chief owner (cmux-mobile-host `chief`).
     public static let service = "chief"

@@ -115,6 +115,11 @@ import Testing
         backend.close()
     }
 
+    /// The connection's snapshot is the store's first page only while both ask for as many messages.
+    @Test @MainActor func theConnectionReadsTheStoresPage() {
+        #expect(ChiefDaemonBackend.newestPageSize == ConversationStore.defaultPageSize)
+    }
+
     @Test func bytesAreKeptOnlyUnderTheirOwnHashAndWithinTheLimit() {
         let kept = ChiefAttachmentBytes(byteLimit: 10)
         let (a, b, c) = (Data([1, 2, 3, 4]), Data([5, 6, 7, 8]), Data([9, 10, 11, 12]))
