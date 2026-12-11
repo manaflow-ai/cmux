@@ -34,13 +34,32 @@ key="$(ZIG_PRINT_TREE_KEY=1 bash "$repo/scripts/install-zig-ci.sh")"
 fake_tree() { # DIR VERSION
   mkdir -p "$1/$name/lib/std"
   echo "// fixture" > "$1/$name/lib/std/std.zig"
-  printf '#!/bin/sh\n[ "$1" = version ] && echo %s\n' "$2" > "$1/$name/zig"
+  printf '%s\n' "$2" > "$1/$name/version"
+  if [[ "${3:-}" == bad-lib-dir ]]; then
+    : > "$1/$name/bad-lib-dir"
+  fi
+  cat > "$1/$name/zig" <<'EOF'
+#!/bin/sh
+root="$(CDPATH= cd -- "$(dirname "$0")" && pwd -P)"
+case "${1:-}" in
+  version) cat "$root/version" ;;
+  env)
+    if [ -f "$root/bad-lib-dir" ]; then
+      printf '{"lib_dir":"/missing-zig-lib"}\n'
+    else
+      printf '{"lib_dir":"%s/lib"}\n' "$root"
+    fi
+    ;;
+  *) cat "$root/version" ;;
+esac
+EOF
   chmod 755 "$1/$name/zig"
 }
 objects="$TMP/bucket/v1/Linux-X64/objects"
 mkdir -p "$objects"
 fake_tree "$TMP/good" 99.99.99
-tar -czf "$objects/$key.tar.gz" -C "$TMP/good" .
+fake_tree "$TMP/incomplete" 99.99.99 bad-lib-dir
+tar -czf "$objects/$key.tar.gz" -C "$TMP/incomplete" .
 fake_tree "$TMP/other" 1.0.0
 mkdir -p "$TMP/bucket/v1/Linux-ARM64/objects"
 tar -czf "$TMP/bucket/v1/Linux-ARM64/objects/$key.tar.gz" -C "$TMP/other" .
@@ -51,6 +70,10 @@ server_pid=$!
 for _ in $(seq 50); do curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && break; sleep 0.1; done  # sleep-ok: server start
 
 # A hit installs the tree and downloads nothing.
+out="$(RUNNER_TEMP="$TMP/incomplete-install" ZIG_TREE_R2_URL="http://127.0.0.1:$port" bash "$repo/scripts/install-zig-ci.sh" 2>&1)" \
+  && fail "an incomplete cached tree installed: $out"
+grep -q "is not a reviewed zig" <<<"$out" || fail "an incomplete lib_dir was not rejected: $out"
+tar -czf "$objects/$key.tar.gz" -C "$TMP/good" .
 out="$(RUNNER_TEMP="$TMP/hit" ZIG_TREE_R2_URL="http://127.0.0.1:$port" bash "$repo/scripts/install-zig-ci.sh" 2>&1)" \
   || fail "a cached tree did not install: $out"
 grep -q "restored the patched tree $key" <<<"$out" || fail "the hit did not say so: $out"

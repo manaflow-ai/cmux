@@ -187,7 +187,7 @@ except Exception:
 '
 }
 
-zig_has_required_version() {
+zig_required_lib_dir() {
   local zig_path="$1"
   local zig_lib_dir
   [ -x "$zig_path" ] || return 1
@@ -195,6 +195,13 @@ zig_has_required_version() {
   zig_lib_dir="$(read_zig_lib_dir "$zig_path" || true)"
   [ -n "$zig_lib_dir" ] || return 1
   [ -f "$zig_lib_dir/std/std.zig" ] || return 1
+  printf '%s\n' "$zig_lib_dir"
+}
+
+zig_has_required_version() {
+  local zig_path="$1"
+  local zig_lib_dir
+  zig_lib_dir="$(zig_required_lib_dir "$zig_path")" || return 1
   # An unpatched install of a Zig that needs the std fix is not reused; a
   # verified copy is installed instead (never an in-place edit of another install).
   zig_std_is_reviewed "$zig_lib_dir" || {
@@ -282,14 +289,13 @@ pinned_zig_sha256() {
 kept_zig_is_valid() {
   local root="$1"
   local pinned
+  local zig_lib_dir
   pinned="$(pinned_zig_sha256)"
   [ -n "$pinned" ] || return 1
   [ -f "$root/$ZIG_KEEP_MARKER" ] || return 1
   [ "$(cat "$root/$ZIG_KEEP_MARKER" 2>/dev/null || true)" = "$pinned" ] || return 1
-  [ -f "$root/lib/std/std.zig" ] || return 1
-  zig_std_is_reviewed "$root/lib" || return 1
-  [ -x "$root/zig" ] || return 1
-  [ "$("$root/zig" version 2>/dev/null || true)" = "$ZIG_REQUIRED" ]
+  zig_lib_dir="$(zig_required_lib_dir "$root/zig")" || return 1
+  zig_std_is_reviewed "$zig_lib_dir"
 }
 
 if [ -n "$ZIG_KEEP_DIR" ] && kept_zig_is_valid "$ZIG_KEEP_DIR/$ZIG_NAME"; then
@@ -372,6 +378,7 @@ restore_zig_tree_from_bucket() {
   [ -n "$ZIG_TREE_R2_URL" ] || return 1
   [ -f "$SCRIPT_DIR/ci/r2-cache.sh" ] || return 1
   local key
+  local zig_lib_dir
   key="$(zig_tree_key)" || return 1
   local dest="${ZIG_WORK_ROOT}/tree-cache"
   local started="$SECONDS"
@@ -383,8 +390,7 @@ restore_zig_tree_from_bucket() {
     rm -rf "$dest"
     return 1
   fi
-  if [ "$("$tree/zig" version 2>/dev/null || true)" != "$ZIG_REQUIRED" ] || [ ! -f "$tree/lib/std/std.zig" ] \
-      || ! zig_std_is_reviewed "$tree/lib"; then
+  if ! zig_lib_dir="$(zig_required_lib_dir "$tree/zig")" || ! zig_std_is_reviewed "$zig_lib_dir"; then
     echo "the cached zig tree ${key} is not a reviewed zig ${ZIG_REQUIRED}; downloading the tarball" >&2
     rm -rf "$dest"
     return 1
@@ -402,17 +408,18 @@ restore_zig_tree_from_bucket() {
 use_fleet_zig_tree() {
   [ -n "$ZIG_FLEET_TOOLS_DIR" ] || return 1
   local tree="${ZIG_FLEET_TOOLS_DIR%/}/zig-${ZIG_REQUIRED}"
+  local zig_lib_dir
   if [ ! -x "$tree/zig" ]; then
     if [ -d "$ZIG_FLEET_TOOLS_DIR" ]; then
       echo "no fleet-prebaked zig ${ZIG_REQUIRED} at ${tree}; downloading it" >&2
     fi
     return 1
   fi
-  if [ "$("$tree/zig" version 2>/dev/null || true)" != "$ZIG_REQUIRED" ] || [ ! -f "$tree/lib/std/std.zig" ]; then
+  if ! zig_lib_dir="$(zig_required_lib_dir "$tree/zig")"; then
     echo "the fleet zig tree ${tree} is not a complete zig ${ZIG_REQUIRED}; downloading it" >&2
     return 1
   fi
-  if zig_std_is_reviewed "$tree/lib"; then
+  if zig_std_is_reviewed "$zig_lib_dir"; then
     echo "zig ${ZIG_REQUIRED}: using the fleet-prebaked tree ${tree} (no download)"
     publish_zig_for_later_steps "$tree/zig"
     exit 0

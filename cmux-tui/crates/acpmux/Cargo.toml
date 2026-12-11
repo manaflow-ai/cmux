@@ -447,3 +447,8 @@ required-features = ["hub-carrier"]
 name = "hub_move_manifest_e2e"
 path = "tests/hub_move_manifest_e2e.rs"
 required-features = ["hub-carrier"]
+
+# Keep the CI target name while the stand-in tests share one hermetic binary.
+[[test]]
+name = "permission_matrix"
+path = "tests/stand_in_tests/main.rs"
