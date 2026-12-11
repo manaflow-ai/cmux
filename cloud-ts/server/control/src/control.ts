@@ -970,7 +970,6 @@ export class Control {
   private clearWorkloadWaiters(machineId?: string) {
     for (const [reqId, w] of [...this.workloadWaiters]) {
       if (machineId !== undefined && w.machineId !== machineId) continue;
-      this.workloadWaiters.delete(reqId);
       clearTimeout(w.timer);
       w.finish(null);
     }
