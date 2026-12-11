@@ -4,9 +4,10 @@ Leo, 2026-12-09: "it's all just too slow. you should just keep building and veri
 uploading/downloading from github all the time".
 
 On an owned Mac the fleet git shim serves actions/checkout from /Users/Shared/cmux-build-fleet/git/cmux.git.
-When that mirror already holds the run's commit, the "Github token for git" step (the first step of every
-Mac job) writes CMUX_SRC_LOCAL=1, and "Download the build source" is skipped: the checkout reads the local
-mirror instead of a 369 MB artifact from GitHub's artifact store.
+When the verified, non-repairing mirror holds the resolved build commit, the token step writes CMUX_SRC_LOCAL=1, and
+"Download the build source" is skipped. The probe checks the build SHA rather than the workflow SHA, which can differ
+on RC and replay jobs. It disables lazy fetching and network protocols, resets stale local-hit flags, and retains the
+existing artifact/checkout recovery on a miss or a mirror repair.
 
 Measured on nightly 48480828322 (2026-12-10): the download timed out at its 5 min bound in the signer (both
 attempts) and in the signed-app verifier, and each job then checked out from the
