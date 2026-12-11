@@ -409,7 +409,7 @@ jobs:
     timeout-minutes: 50
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-decide-no-build-when-no-app-input-changed.md
-      should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' && steps.decide.outputs.should_build || 'false' }}
+      should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
@@ -511,7 +511,6 @@ jobs:
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
-            /scripts/nightly/rc-redundant-run.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -535,7 +534,6 @@ jobs:
             /scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
             /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
-            /scripts/nightly/rc-redundant-run.sh
             /scripts/ci/git_fetch_retry.py
             /scripts/ci/nightly_version.py
             /scripts/cmux-next/safe_storage_keys.py
@@ -633,17 +631,6 @@ jobs:
         with:
           script: return await require('./scripts/ci/nightly-steps/decide.cjs')({require, __original_require__, github, octokit, getOctokit, context, core, exec, glob, io})
 
-      - name: Skip purely redundant RC build for an exact SHA already active or green
-        id: rc-redundant
-        # Why: docs/ci/nightly-workflow-notes/2026-12-11-rc-no-cancel-zero-network-early-gates.md
-        if: ${{ !cancelled() && startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/rc/dry/') && steps.decide.outputs.should_build == 'true' && steps.decide.outputs.should_publish == 'true' && steps.decide.outputs.force != 'true' && steps.decide.outputs.build_only != 'true' && steps.decide.outputs.fast_build != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ steps.decide-spare-token.outputs.token || github.token }}
-          HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
-        run: bash -e scripts/nightly/rc-redundant-run.sh
-
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-shadow-the-app-input-digest.md
       - name: Shadow the app-input digest
         id: app-input-digest
@@ -653,6 +640,9 @@ jobs:
         env:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
+          SKIP_UNCHANGED_APP: ${{ vars.NIGHTLY_SKIP_UNCHANGED_APP }}
+          FORCE: ${{ steps.decide.outputs.force }}
+          EVENT_NAME: ${{ github.event_name }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
 
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
@@ -5364,7 +5354,7 @@ jobs:
       - name: Download nightly variant artifacts (parallel)
         id: variants-parallel
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 40 || 10 }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN_SPARES: &pool-spares-5 ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
@@ -7467,14 +7457,6 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-tag-outcome.sh
       - *x101
       - *release-the-nightly-next-publi
-      - name: Hand the Mac to a newer nightly-next push after the feed
-        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT"
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          TIP_SHA: *same-tip-sha-12
-          REPOSITORY: ${{ github.repository }}
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
       - name: "Shadow: compare the fresh unsigned manifest with the golden Release compile"
         if: steps.upload_next_appcasts.outputs.feed_written == 'true' && steps.golden-shadow-capture.outputs.manifest != '' && !env.LEFT_SLOT
         continue-on-error: true
@@ -7484,11 +7466,6 @@ jobs:
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
           SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
-      - name: Bundle size budget
-        if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
-        continue-on-error: true
-        timeout-minutes: 5
-        run: bash scripts/ci/nightly-steps/inline-26-bundle-size-budget.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7531,6 +7508,20 @@ jobs:
       - *x49
       - *x41
       - *x50
+      # Read the live tip after the required uploads so a push during those uploads can skip the optional tail.
+      - name: Hand the Mac to a newer nightly-next push after the feed
+        if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT"
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TIP_SHA: *same-tip-sha-12
+          REPOSITORY: ${{ github.repository }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/newer-push-waiting.sh"
+      - name: Bundle size budget
+        if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        continue-on-error: true
+        timeout-minutes: 5
+        run: bash scripts/ci/nightly-steps/inline-26-bundle-size-budget.sh
       # Why: docs/ci/nightly-workflow-notes/refuse-stray-processes-before-the-notary-key.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence

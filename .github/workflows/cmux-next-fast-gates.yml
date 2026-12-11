@@ -2249,7 +2249,9 @@ jobs:
     name: compile typescript (the routed workspaces typecheck)
     needs: [compile-route, resolve, ci-infra-overlay]
     if: ${{ !cancelled() && (needs.compile-route.outputs.ts_workspaces != '' || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.ts_workspaces != '') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # The m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint alone peaks at 7.7 GiB RSS
+    # and was SIGKILLed on an 8 GiB overflow runner ("Linting could not start", tests/test_ci_compile_ts_runner_fits.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'workflow_dispatch' && 'cmux-need-gate' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || fromJSON('["cmux-linux","cmux-m"]') }}
     timeout-minutes: 40  # setup about 5 min, then the typecheck step's own 28
     permissions:
       contents: read
