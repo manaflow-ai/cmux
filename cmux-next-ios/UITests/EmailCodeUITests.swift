@@ -16,6 +16,7 @@ final class EmailCodeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-email", "lucas@cmux.com", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Check your email"].waitForExistence(timeout: 30), "code step\n\(app.debugDescription)")

@@ -25,6 +25,7 @@ final class TerminalLeaveHangUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_PING_LOG"] = hangLog
         app.launchEnvironment["CMUX_MOBILE_PING_MS"] = "50"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let field = app.textViews["terminal.composer.field"]
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the zsh page\n\(app.debugDescription)")

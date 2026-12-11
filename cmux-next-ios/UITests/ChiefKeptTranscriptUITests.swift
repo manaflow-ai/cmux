@@ -45,6 +45,7 @@ final class ChiefKeptTranscriptUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"]
         if slowHistory { app.launchArguments.append("-cmux-mobile-chief-slow-history") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

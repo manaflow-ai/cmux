@@ -76,6 +76,7 @@ final class CloudChatsListUITests: XCTestCase {
     private func launch(_ scene: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-paged-screen", scene, "-cmux-mobile-paged-lab-clean"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

@@ -193,6 +193,7 @@ final class AgentChatsStatusLineUITests: XCTestCase {
     private func open(_ scenario: String, _ look: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-paged-screen", "agentchats:\(scenario)", "-cmux-mobile-gallery-appearance", look]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

@@ -94,6 +94,7 @@ final class TerminalKeyboardTUIResizeUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileTerminalDemo", "-CmuxMobileTerminalDemoEmbedded",
                                 "-CmuxMobileTerminalDemoMac", "-CmuxMobileTerminalDemoRowCodes",
                                 "-CmuxMobileTerminalDemoPhases", phase] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let probe = app.staticTexts["debug.terminal-demo"]

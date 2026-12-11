@@ -390,6 +390,7 @@ final class MacFolderBrowserBarUITests: XCTestCase {
         if agents { app.launchArguments.append("-cmux-mobile-agent-chats") }
         if slow { app.launchArguments.append("-cmux-mobile-folders-slow") }
         if let size { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(element(app, "folders.sheet").waitForExistence(timeout: 30), "the folder browser opens\n\(app.debugDescription)")

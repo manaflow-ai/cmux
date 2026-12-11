@@ -469,6 +469,7 @@ private final class Run {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-cmux-mobile-kbd-pin-trace", "-UIPreferredContentSizeCategoryName", size]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         self.test = test
         self.look = look
@@ -1149,6 +1150,7 @@ private final class SystemKeyboardSettings {
 
     private func openKeyboardPage() -> Bool {
         settings.terminate()
+        settings.launchArguments += ZeroArm.arguments
         settings.launch()
         for (label, next) in [("General", "Keyboard"), ("Keyboard", "Keyboards")] {
             let row = settings.staticTexts[label].firstMatch

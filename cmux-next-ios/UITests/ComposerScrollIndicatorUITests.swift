@@ -207,6 +207,7 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo, "-cmux-mobile-kbd-pin-trace",
                                 "-cmux-mobile-scroll-indicator-probe"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)
         XCTAssertTrue(app.staticTexts["debug.kbd-pin"].waitForExistence(timeout: 30), "the app's keyboard pin probe")

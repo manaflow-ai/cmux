@@ -203,6 +203,7 @@ final class GestureConflictUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (k, v) in env { app.launchEnvironment[k] = v }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         addTeardownBlock { app.terminate() }
         return app

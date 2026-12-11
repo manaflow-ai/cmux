@@ -419,6 +419,7 @@ extension XCTestCase {
                                 "-cmux-mobile-keybar-reset", "-cmux-mobile-term-no-intro"]
         if let start { app.launchArguments += ["-cmux-mobile-keybar-offset", start] }
         if hidden { app.launchArguments += ["-cmux-mobile-keybar-edges", "hidden"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let customize = app.buttons["terminal.key.customize"]
         XCTAssertTrue(customize.waitForExistence(timeout: 30), "\(look): key row\n\(app.debugDescription)")

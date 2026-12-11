@@ -42,6 +42,7 @@ final class RefreshHapticUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", mode]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }
@@ -67,6 +68,7 @@ final class RefreshHapticUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmux-mobile-paged-screen", "agentchats:instant", "-cmux-mobile-gallery-appearance", mode]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let row = app.descendants(matching: .any)["agentChats.row.chat-0"]
@@ -85,6 +87,7 @@ final class RefreshHapticUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "feed",
                                 "-devswitch.features.feed", "on", "-cmuxMobile.settings.appearance", mode]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }
@@ -105,6 +108,7 @@ final class RefreshHapticUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REFRESH_LEDGER"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "settings",
                                 "-cmux-mobile-settings-page", "devices", "-cmuxMobile.settings.appearance", mode]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }

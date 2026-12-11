@@ -18,6 +18,7 @@ struct PagedLabDriver {
     static func launch(_ lab: String, extra: [String] = [], test: XCTestCase) -> PagedLabDriver {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-paged-lab", lab] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return PagedLabDriver(app: app, test: test)
     }

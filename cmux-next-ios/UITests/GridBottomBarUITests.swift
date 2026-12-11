@@ -43,6 +43,7 @@ final class GridBottomBarUITests: XCTestCase {
                                     "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                     "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                     "-devswitch.shell.toolbarPlacement", placement]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup()
             guard openWorkspace(app, c.workspace) else {

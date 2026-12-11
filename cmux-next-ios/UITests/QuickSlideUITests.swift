@@ -333,6 +333,7 @@ final class QuickSlideUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.tabs.quickSlide", mode,
                                 "-devswitch.shell.toolbarPlacement", placement]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

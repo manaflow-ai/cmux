@@ -46,6 +46,7 @@ final class ApprovalNotificationCaptureUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.permissionPush()
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         // The stand-in asks for notification permission first on a fresh simulator.
@@ -66,6 +67,7 @@ final class ApprovalNotificationCaptureUITests: XCTestCase {
             // banners for a chat that is not open), and the banner is pulled down.
             app.terminate()
             app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.permissionPush()
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             let match = NSPredicate(format: "label CONTAINS[c] %@", "Claude Code")
             let banner = springboard.descendants(matching: .any).matching(identifier: "NotificationShortLookView").matching(match).firstMatch

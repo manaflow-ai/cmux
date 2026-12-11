@@ -28,6 +28,7 @@ final class OfflineMidScrollUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_SIGNALS"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let choose = app.scrollViews["setup.teams.choose"]

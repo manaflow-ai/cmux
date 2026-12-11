@@ -12,6 +12,7 @@ final class TopBarGalleryUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmux-mobile-topbar-variant", variant]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup()
             let row = app.buttons["workspace.row.ws-cmux"]

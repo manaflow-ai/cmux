@@ -154,6 +154,7 @@ final class ToolbarPlacementUITests: XCTestCase {
                                 "-devswitch.shell.toolbarPlacement", placement,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.appearance", appearance]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["Back"].firstMatch.waitForExistence(timeout: 20), "\(p) Back\n\(app.debugDescription)")
@@ -193,6 +194,7 @@ final class ToolbarPlacementUITests: XCTestCase {
         if largest {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         // `ws-strip` (a build with horizontal tabs' mock data), else the mock `cmux` workspace.

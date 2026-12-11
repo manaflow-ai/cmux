@@ -7,6 +7,7 @@ final class ConnectMacStepsUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmux-mobile-demo", "connect-mac-no-account"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

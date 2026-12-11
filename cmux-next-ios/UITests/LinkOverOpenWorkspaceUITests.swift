@@ -30,6 +30,7 @@ final class LinkOverOpenWorkspaceUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tabbar-probe"]
         // The top bar's paged strip: its chips say which tab the page is on.
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         if !restore {

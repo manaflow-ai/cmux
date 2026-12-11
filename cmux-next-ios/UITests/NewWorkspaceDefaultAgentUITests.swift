@@ -82,6 +82,7 @@ final class NewWorkspaceDefaultAgentUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
         app.passFirstRunSetup()

@@ -10,6 +10,7 @@ final class SignedOutBannerUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmux-mobile-tab", "workspaces", "-cmux-mobile-banner-demo", "signed-out"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

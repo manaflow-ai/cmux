@@ -8,6 +8,7 @@ final class OfflineWorkspaceAlertUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

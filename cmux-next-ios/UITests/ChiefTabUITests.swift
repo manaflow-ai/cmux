@@ -506,6 +506,7 @@ final class ChiefTabUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.chief.aiSharingConsent", "YES"]
         app.launchArguments += arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

@@ -36,6 +36,7 @@ final class PermissionsOnboardingUITests: UIStateCaptureCase {
         XCUIDevice.shared.appearance = look.device
         let app = XCUIApplication()
         app.launchArguments += Self.demo(variant, extra) + ["-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look.rawValue]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(C.any(app, "permissions.page.\(variant)").waitForExistence(timeout: 30), "\(variant) page\n\(app.debugDescription)")
         return app

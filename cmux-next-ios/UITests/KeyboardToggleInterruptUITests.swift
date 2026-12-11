@@ -22,6 +22,7 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-kbd-toggles", "-cmux-mobile-kbd-pin-trace"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let field = app.textViews["terminal.composer.field"]

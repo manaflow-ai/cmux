@@ -57,6 +57,7 @@ final class TerminalHostGridNoteCaptureUITests: XCTestCase {
                 app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
                                         "-CmuxMobileTerminalDemo", "-CmuxMobileHostGridDemo", scene.spec]
                 if scene.embedded { app.launchArguments.append("-CmuxMobileTerminalDemoEmbedded") }
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 let probe = app.staticTexts["debug.terminal-demo"]
                 XCTAssertTrue(probe.waitForExistence(timeout: 30), "\(scene.id): the terminal demo did not open")

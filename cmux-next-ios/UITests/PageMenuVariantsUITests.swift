@@ -53,6 +53,7 @@ final class PageMenuVariantsUITests: XCTestCase {
         // A terminal and an agent chat have no ≡ here: the hook opens their page menu as the tab
         // settles (TabsView).
         if kind != "browser" { app.launchArguments.append("-tabs-kit-demo-page-menu") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         log = []
         defer {

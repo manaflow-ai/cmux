@@ -379,6 +379,7 @@ final class PagedListUITests: XCTestCase {
     private func launch(_ lab: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-paged-lab", lab] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

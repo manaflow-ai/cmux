@@ -27,6 +27,7 @@ final class ChiefMessageShapesUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-cmux-mobile-chief-shapes", "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
         if !photoBytes { app.launchArguments.append("-cmux-mobile-chief-shapes-nobytes") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
         XCTAssertTrue(app.cells["conversation.message.msg_local_15"].waitForExistence(timeout: 15), "the shapes scene\n\(app.debugDescription)")

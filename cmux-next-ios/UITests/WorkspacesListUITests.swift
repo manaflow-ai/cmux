@@ -15,6 +15,7 @@ final class WorkspacesListUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // First run of mock data: pick the team whose Macs hold the workspaces.
         app.passFirstRunSetup()

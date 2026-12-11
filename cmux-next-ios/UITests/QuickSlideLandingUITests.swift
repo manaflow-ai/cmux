@@ -190,6 +190,7 @@ final class QuickSlideLandingUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.tabs.quickSlide", "dock",
                                 "-devswitch.tabs.quickSlideLanding", landing]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

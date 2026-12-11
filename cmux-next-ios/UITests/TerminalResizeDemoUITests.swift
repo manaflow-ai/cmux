@@ -18,6 +18,7 @@ final class TerminalResizeDemoUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-CmuxMobileResizeDemo"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let probe = app.staticTexts["debug.resize-demo"]

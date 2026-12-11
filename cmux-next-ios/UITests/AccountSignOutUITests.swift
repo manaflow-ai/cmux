@@ -165,6 +165,7 @@ final class AccountSignOutUITests: XCTestCase {
                                 // The app's own Appearance setting wins over the device's.
                                 "-cmuxMobile.settings.appearance", look]
         if let page { app.launchArguments += ["-cmux-mobile-settings-page", page] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 3), app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }

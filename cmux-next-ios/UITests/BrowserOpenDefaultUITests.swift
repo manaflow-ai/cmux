@@ -12,6 +12,7 @@ final class BrowserOpenDefaultUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "settings", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.browserOpenDefault", "automatic"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
         app.passFirstRunSetup()
@@ -44,6 +45,7 @@ final class BrowserOpenDefaultUITests: XCTestCase {
             for kind in ["public", "html", "signin", "localhost", "private", "blank", "macfile", "unreadable"] {
                 let app = XCUIApplication()
                 app.launchArguments += ["-cmux-mobile-browser-placement", kind, "-cmuxMobile.settings.browserOpenDefault", choice]
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 XCTAssertTrue(app.otherElements["browser.placement.caption"].waitForExistence(timeout: 15)
                               || app.staticTexts.firstMatch.waitForExistence(timeout: 5), "\(choice) \(kind)")

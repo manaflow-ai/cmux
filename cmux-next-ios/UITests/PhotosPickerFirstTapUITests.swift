@@ -41,6 +41,7 @@ final class PhotosPickerFirstTapUITests: UIStateCaptureCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue] + args
             for (key, value) in env { app.launchEnvironment[key] = value }
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             _ = app.wait(for: .runningForeground, timeout: 20)
             Self.pause(settle)

@@ -30,6 +30,8 @@ final class TabPagePlacedActionsUITests: XCTestCase {
     @MainActor func testPlacedPagesAct() { walk("placed") }
     @MainActor func testSettledPagesAct() { walk("settled") }
     @MainActor func testFollowPagesAct() { walk("follow") }
+    /// The mode the stored switches pick (a person's flip of "Chat Zero: All Fixes", or none): lane V2.
+    @MainActor func testStoredSwitchPagesAct() { walk("stored") }
     /// `devswitch.tabs.pageBuild` `next`: a page's own views come a frame after its tabs screen.
     @MainActor func testPlacedPagesBuiltNextFrameAct() { walk("placed", pageBuild: "next") }
 
@@ -43,13 +45,15 @@ final class TabPagePlacedActionsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_TABS_PAGE_INSETS"] = mode
+        // `stored`: no launch environment says the mode; the stored switch alone does (`ZeroArm`).
+        if mode != "stored" { app.launchEnvironment["CMUX_MOBILE_TABS_PAGE_INSETS"] = mode }
         // The app follows the system's appearance, so the device's change below is a live theme change.
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", "system",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
         if let pageBuild { app.launchArguments += ["-devswitch.tabs.pageBuild", pageBuild] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()

@@ -673,6 +673,7 @@ final class AppReviewGateUITests: XCTestCase {
         // with Safari closed.
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         if safari.state != .notRunning { safari.terminate() }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         if signedIn && setupComplete {
             // The first mock run may still ask for a team.

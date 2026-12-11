@@ -125,6 +125,7 @@ final class UnfinishedFeaturesUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-devswitch.features.screenSharing", screenSharing]
         app.launchArguments += Self.otherSwitches.flatMap { ["-devswitch.features.\($0)", "off"] } + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

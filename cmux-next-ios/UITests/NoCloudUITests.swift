@@ -100,6 +100,7 @@ final class NoCloudUITests: XCTestCase {
             let app = XCUIApplication()
             app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = Self.cloudPush(look)
             configure(app, look, tab: "chief")
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup()
             let allow = springboard.alerts.buttons["Allow"].firstMatch
@@ -178,6 +179,7 @@ final class NoCloudUITests: XCTestCase {
     @MainActor private func launch(_ look: String, tab: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         configure(app, look, tab: tab, extra: extra)
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

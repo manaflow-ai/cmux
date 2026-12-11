@@ -74,6 +74,7 @@ final class MacStartingUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look,
                                 "-AppleInterfaceStyle", look == "dark" ? "Dark" : "Light",
                                 "-cmux-mobile-demo", demo]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

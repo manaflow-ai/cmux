@@ -269,6 +269,7 @@ final class AgentChatGalleryUITests: XCTestCase {
         if let category = Self.sizes[size] ?? nil {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
         }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let ready = app.descendants(matching: .any)["chatGallery.ready.\(id)"]
         if !ready.waitForExistence(timeout: 30) {
@@ -330,6 +331,7 @@ final class AgentChatGalleryUITests: XCTestCase {
     private func scenarioIDs() -> [String] {
         let app = XCUIApplication()
         app.launchArguments = ["-cmux-mobile-agent-chat-gallery"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let ids = app.descendants(matching: .any)["chatGallery.ids"]
         guard ids.waitForExistence(timeout: 30), let value = ids.value as? String else {

@@ -65,6 +65,7 @@ final class TerminalKeyRowFadeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         if let offset { app.launchArguments += ["-cmux-mobile-keybar-offset", String(offset)] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

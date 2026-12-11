@@ -300,6 +300,7 @@ final class ContentPagingUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-term-no-intro",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmuxMobile.settings.horizontalTabs", strip ? "<true/>" : "<false/>"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

@@ -162,6 +162,7 @@ final class ShellEndedOverlayUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", demo] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

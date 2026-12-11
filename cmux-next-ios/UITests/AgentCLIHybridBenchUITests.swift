@@ -65,6 +65,7 @@ class AgentCLIHybridBenchUITests: XCTestCase {
             "-CmuxMobileHybridBench", "-CmuxMobileHybridBenchFile", fixture(name),
             "-CmuxMobileHybridBenchMode", mode,
         ]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

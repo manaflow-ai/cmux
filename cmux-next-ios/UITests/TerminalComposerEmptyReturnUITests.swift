@@ -28,6 +28,7 @@ final class TerminalComposerEmptyReturnUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // The prompt at once (no scripted intro commands that would take the typed line).
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle", "-cmux-mobile-term-no-intro"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let field = app.textViews["terminal.composer.field"]
         let send = app.buttons["terminal.composer.send"]

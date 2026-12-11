@@ -444,6 +444,7 @@ final class TabDrawerUITests: XCTestCase {
                                 "-devswitch.shell.toolbarPlacement", "top"]
         if let size = Self.textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launchArguments += launchExtras
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

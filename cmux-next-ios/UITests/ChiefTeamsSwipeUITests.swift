@@ -274,6 +274,7 @@ final class ChiefTeamsSwipeUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.chief.aiSharingConsent", "YES"]
         if let demo { app.launchArguments += ["-cmux-mobile-demo", demo] } else { app.launchArguments += ["-cmux-mobile-tab", tab] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         if tab == "chief" {

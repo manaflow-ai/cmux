@@ -28,6 +28,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_TABS_FRAME_LOG"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let escape = app.buttons["terminal.key.escape"]
@@ -103,6 +104,7 @@ final class TabZoomFrameTimeUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let field = app.textViews["terminal.composer.field"]

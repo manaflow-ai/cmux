@@ -51,6 +51,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         // A fixed Feed with long bodies and no live traffic: only the test moves anything.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = stress
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = feedChipsAfterSetup(app)
 

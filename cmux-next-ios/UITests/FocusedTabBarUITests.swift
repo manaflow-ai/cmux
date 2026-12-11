@@ -47,6 +47,7 @@ final class FocusedTabBarUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
         // The Feed tab this test walks (FeedGate: hidden unless a DEV build's features.feed is on).
         app.launchArguments += ["-devswitch.features.feed", "on"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

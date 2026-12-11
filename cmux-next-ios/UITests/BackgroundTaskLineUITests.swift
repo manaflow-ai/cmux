@@ -145,6 +145,7 @@ final class BackgroundTaskLineUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", scene]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

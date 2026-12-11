@@ -242,6 +242,7 @@ final class ComposerSendTransitionUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmux-mobile-demo", demo,
                                 "-devswitch.features.voice", voice ? "on" : "off"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

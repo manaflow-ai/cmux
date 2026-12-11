@@ -142,6 +142,7 @@ final class ChatSelectTextUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode,
                                     "-cmux-mobile-demo", "kbd-chat-empty"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             let bar = app.buttons["agentChat.composer.collapsed"]
             XCTAssertTrue(bar.waitForExistence(timeout: 30), "the empty chat's composer\n\(app.debugDescription)")
@@ -239,6 +240,7 @@ final class ChatSelectTextUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode,
                                 "-cmux-mobile-demo", "disclosure-chat"] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

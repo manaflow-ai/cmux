@@ -34,6 +34,7 @@ final class ComposerNativePasteUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         // The agent chat shows its composer collapsed until tapped.

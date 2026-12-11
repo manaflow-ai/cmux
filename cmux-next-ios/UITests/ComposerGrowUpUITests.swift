@@ -18,6 +18,7 @@ final class ComposerGrowUpUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let field = app.textViews["terminal.composer.field"]
@@ -31,6 +32,7 @@ final class ComposerGrowUpUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let field = app.textViews["chat.composer.field"]

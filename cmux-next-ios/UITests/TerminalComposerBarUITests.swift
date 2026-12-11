@@ -48,6 +48,7 @@ final class TerminalComposerBarUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         // Text on the clipboard before launch, as after a copy in another app.
         UIPasteboard.general.string = "echo composer-bar"
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 
@@ -76,6 +77,7 @@ final class TerminalComposerBarUITests: XCTestCase {
         // known, non-strict failure, so the shots come when the app answers.
         XCTExpectFailure("the composer's main-thread stall after typing (cmux#56712)", options: .nonStrict()) {
             app.terminate()
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             XCTAssertTrue(field.waitForExistence(timeout: 30), "composer field after relaunch")
             Thread.sleep(forTimeInterval: 1.5)

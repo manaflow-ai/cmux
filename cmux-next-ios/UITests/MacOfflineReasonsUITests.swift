@@ -115,6 +115,7 @@ final class MacOfflineReasonsUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look,
                                 "-AppleInterfaceStyle", look == "dark" ? "Dark" : "Light",
                                 "-cmux-mobile-demo", demo] + args
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

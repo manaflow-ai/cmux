@@ -215,6 +215,7 @@ final class TabBarPressHideUITests: XCTestCase {
         if !badge { app.launchEnvironment["CMUX_MOBILE_MOCK_NO_ATTENTION"] = "1" }
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-tabbar-probe",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.buttons["Workspaces"].waitForExistence(timeout: 30), "the tab bar")

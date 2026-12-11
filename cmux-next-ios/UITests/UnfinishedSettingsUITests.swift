@@ -109,6 +109,7 @@ final class UnfinishedSettingsUITests: XCTestCase {
                                 "-cmuxMobile.settings.transport", "wireguard"]
         app.launchArguments += Self.switches.flatMap { ["-devswitch.features.\($0)", on ? "on" : "off"] }
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

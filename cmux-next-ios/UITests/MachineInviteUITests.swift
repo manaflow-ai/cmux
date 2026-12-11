@@ -17,6 +17,7 @@ final class MachineInviteUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_OPEN_URL"] = "https://cmux.com/pair?i=abcde-i2345"
         app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         let start = Date()
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let code = app.staticTexts["machineInvite.code"]
         XCTAssertTrue(code.waitForExistence(timeout: 30), "invite sheet\n\(app.debugDescription)")

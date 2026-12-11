@@ -49,11 +49,13 @@ class LaunchTTIUITests: XCTestCase {
     private func warm(_ flow: Flow) throws {
         let app = Self.makeApp()
         // One unmeasured launch: the app's caches and the OS's warm.
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.buttons[Self.chatWorkspace].waitForExistence(timeout: 60), "the stress list\n\(app.debugDescription)")
         var results: [[String: Double]] = []
         for _ in 0 ..< Self.warmIterations {
             app.terminate()
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             results.append(try run(flow, app: app))
         }
@@ -164,6 +166,7 @@ final class LaunchTTIColdUITests: LaunchTTIUITests {
     @MainActor
     private func cold(_ flow: Flow) throws {
         let app = Self.makeApp()
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = try run(flow, app: app)
     }

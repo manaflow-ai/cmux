@@ -65,6 +65,7 @@ final class PullToRefreshSlotUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", mode]
         if let demo { app.launchArguments += ["-cmux-mobile-demo", demo] }
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         defer { app.terminate() }

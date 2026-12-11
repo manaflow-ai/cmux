@@ -53,6 +53,7 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "start-on-send",
                                 "-cmuxMobile.settings.appearance", look]
         XCUIDevice.shared.orientation = .portrait
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         openComposer(app)
@@ -240,6 +241,7 @@ final class AgentHarnessSwitchUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-tab",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(waitFor(30) { self.activeChip(app) != nil }, "the workspace's tabs\n\(app.debugDescription)")
         pause(1.5)

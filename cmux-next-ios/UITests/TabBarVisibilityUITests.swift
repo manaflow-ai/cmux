@@ -37,6 +37,7 @@ final class TabBarVisibilityUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // The Feed tab shows only with its developer switch on (FeedHiddenUITests): this suite checks all four.
         app.launchArguments += ["-cmux-mobile-tab", tab, "-cmux-mobile-no-restore", "-devswitch.features.feed", "on"] + extraArguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // First run of mock data: pick the team.
         app.passFirstRunSetup()

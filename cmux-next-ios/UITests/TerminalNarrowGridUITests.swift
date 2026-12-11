@@ -248,6 +248,7 @@ final class TerminalNarrowGridUITests: XCTestCase {
                                 "-cmux-mobile-mock-mac-terminals", "pane", "-cmux-mobile-mock-mac-pane", "36x14",
                                 "-cmux-mobile-mock-mac-script", script, "-cmux-mobile-mock-mac-theme", look,
                                 "-cmux-edge-probe", "-cmux-mobile-term-no-intro", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(tabsButton(app).waitForExistence(timeout: 30), "the terminal page\n\(app.debugDescription)")
         // Attached and drawn: the Mac's PTY and the page's grids are in the probe.

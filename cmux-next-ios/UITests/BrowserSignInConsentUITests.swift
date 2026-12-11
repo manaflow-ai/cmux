@@ -236,6 +236,7 @@ final class BrowserSignInConsentUITests: XCTestCase {
     @MainActor private func launch(_ scene: String, look: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-signin", scene, "-cmuxMobile.settings.appearance", look] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

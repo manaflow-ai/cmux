@@ -189,6 +189,7 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
                 // The address capsule this test drives (Settings › Horizontal tabs off).
                 app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 let allow = springboard.alerts.buttons["Allow"].firstMatch
                 if allow.waitForExistence(timeout: 8) {

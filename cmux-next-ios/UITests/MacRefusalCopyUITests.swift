@@ -185,6 +185,7 @@ final class MacRefusalCopyUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REFUSAL"] = reason
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", "light", "-cmux-mobile-demo", demo]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

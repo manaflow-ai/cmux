@@ -761,6 +761,7 @@ final class FirstUserJourneyUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         }
         app.launchArguments += arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         if signedIn && setupComplete {
             let choose = app.scrollViews["setup.teams.choose"]

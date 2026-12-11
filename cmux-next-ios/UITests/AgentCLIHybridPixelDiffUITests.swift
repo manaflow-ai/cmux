@@ -48,6 +48,7 @@ final class AgentCLIHybridPixelDiffUITests: XCTestCase {
             "-CmuxMobileHybridBench", "-CmuxMobileHybridBenchFile", fixture(name),
             "-CmuxMobileHybridBenchMode", mode, "-CmuxMobileHybridBenchStillMs", String(atMs),
         ]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let result = app.staticTexts["hybrid-bench.result"]
         guard result.waitForExistence(timeout: 120) else {

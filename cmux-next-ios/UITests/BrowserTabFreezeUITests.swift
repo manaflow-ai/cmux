@@ -15,6 +15,7 @@ final class BrowserTabFreezeUITests: XCTestCase {
     func testTheGridCardHoldsOneFrameAndThePagePlaysAgain() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-events", "video"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let stream = app.descendants(matching: .any)["browser.stream"]

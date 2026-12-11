@@ -48,6 +48,7 @@ final class CloudChatsFlowUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()
@@ -105,6 +106,7 @@ final class CloudChatsFlowUITests: XCTestCase {
     func testCloudMachineConnectStates() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-recovery-gallery", "cloud"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         started = Date()

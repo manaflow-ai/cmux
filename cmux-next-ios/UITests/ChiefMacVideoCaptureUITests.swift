@@ -18,6 +18,7 @@ final class ChiefMacVideoCaptureUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-cmux-mobile-chief-mac-video", "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
         if before { app.launchArguments.append("-cmux-mobile-chief-mac-video-before") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
         XCTAssertTrue(app.cells["conversation.message.msg_local_10"].waitForExistence(timeout: 30),

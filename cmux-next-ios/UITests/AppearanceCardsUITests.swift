@@ -23,6 +23,7 @@ final class AppearanceCardsUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", selection,
                                 // Settings, scrolled to the Appearance section (DemoDriver).
                                 "-cmux-mobile-demo", "settings-middle"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup(appearTimeout: 1)
         return app

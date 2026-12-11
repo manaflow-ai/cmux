@@ -720,6 +720,7 @@ final class TerminalTabDockUITests: XCTestCase {
         if !script.isEmpty { app.launchEnvironment["CMUX_MOBILE_DEMO_TAB_SCRIPT"] = script }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-tabs", "-cmux-dock-probe",
                                 "-cmuxMobile.settings.appearance", look, "-cmuxMobile.settings.horizontalTabs", "<true/>"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["tabs.strip"].waitForExistence(timeout: 30), "\(look): the strip\n\(app.debugDescription)")
         return app

@@ -17,6 +17,7 @@ final class ChiefMarkdownQuoteCaptureUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                     "-cmux-mobile-chief-markdown-quote", "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             let field = app.textViews["conversation.composer.text"]
             XCTAssertTrue(field.waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")

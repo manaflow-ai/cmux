@@ -43,6 +43,7 @@ final class TerminalComposerAlwaysUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchEnvironment["CMUX_MOBILE_DEMO_TERMINAL_STATE"] = state
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-states"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             places[state] = try check(app, look: look, state: state)
             if state == "cold" {

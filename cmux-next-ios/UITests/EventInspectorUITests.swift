@@ -22,6 +22,7 @@ final class EventInspectorUITests: XCTestCase {
         if let edge { app.launchEnvironment["CMUX_MOBILE_LIST_EDGE"] = edge }
         if let after { app.launchEnvironment["CMUX_MOBILE_LIST_EDGE_AFTER"] = "\(after)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.navigationBars["Event Inspector"].waitForExistence(timeout: 40), "the inspector opens\n\(app.debugDescription)")
         return app

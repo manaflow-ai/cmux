@@ -30,6 +30,7 @@ final class BrowserBottomRowCaptureUITests: XCTestCase {
                                 "-devswitch.browser.keybar", "groups"]
         // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
         app.launchArguments += ["-cmuxMobile.settings.appearance", XCUIDevice.shared.appearance == .dark ? "dark" : "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["browser.stream"].waitForExistence(timeout: 20),
                       "browser page\n\(app.debugDescription)")

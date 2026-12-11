@@ -61,6 +61,7 @@ final class AgentChatAuditCopyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-cmux-mobile-agent-chat-gallery", id, "-cmux-mobile-gallery-appearance", look]
         if let category { app.launchArguments += ["-UIPreferredContentSizeCategoryName", category] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.\(id)"].waitForExistence(timeout: 30),
                       "the gallery's \(id) state never became ready")
