@@ -18,7 +18,7 @@ class OverlayCleanup(unittest.TestCase):
 
     def test_trap_survives_a_failed_remove(self):
         text = (ROOT / ".github/workflows/nightly.yml").read_text()
-        trap = next(l.strip() for l in text.splitlines() if l.strip().startswith("trap ") and "ci-infra overlay" in l and '$work' in l)
+        trap = next(l.strip() for l in text.splitlines() if l.strip().startswith("trap ") and "left for the runner hook" in l and '$work' in l)
         with tempfile.TemporaryDirectory() as d:
             script = f'set -euo pipefail\nrm() {{ echo "rm: cannot remove: Directory not empty" >&2; return 1; }}\nwork={d}\n{trap}\ntrue\n'
             r = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
