@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// The large part of a workspace row, read only for the workspaces in use: its tabs, its panes
 /// and its screens. Everything a list of every workspace sorts, groups, counts and draws a
