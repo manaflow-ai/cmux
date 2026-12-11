@@ -36,6 +36,8 @@ import unittest
 import yaml
 from pathlib import Path
 
+from workflow_jobs import without_ci_infra_overlay
+
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY_CRATES = ("cmux-tui", "cmux-tui-core", "cmux-tui-lib", "acpmux")
 
@@ -152,6 +154,13 @@ class ChannelOnlyThinTest(unittest.TestCase):
                                      SEED_PREFIX if file == SEED_WORKFLOW else MACHINE_PREFIX)
                     self.assertFalse(inputs.get("package_npm", True))
                     self.assertFalse(inputs.get("package_pypi", True))
+                elif (file, name) == ("cmux-tui-linux-bench.yml", "build"):
+                    # The isolated carrier benchmark uses fat builds and its own artifact names.
+                    self.assertEqual(inputs.get("artifact_prefix"), "bench-")
+                    self.assertFalse(inputs.get("package_npm", True))
+                    self.assertFalse(inputs.get("package_pypi", True))
+                    self.assertFalse(inputs.get("reuse_by_tree", True))
+                    self.assertEqual(inputs.get("retention_days"), 1)
                 else:
                     # A fat build's artifacts keep the names every shipped download reads.
                     self.assertEqual(inputs.get("artifact_prefix", ""), "")
@@ -212,20 +221,21 @@ class ChannelOnlyThinTest(unittest.TestCase):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
-            run_ids = [step["with"].get("run-id") for step in job["steps"]
-                       if "download-artifact" in str(step.get("uses", ""))]
+            # The ci-infra overlay is a separate same-run artifact, outside the thin-binary contract.
+            downloads = [step for step in without_ci_infra_overlay(job["steps"])
+                         if "download-artifact" in str(step.get("uses", ""))]
+            run_ids = [step["with"].get("run-id") for step in downloads]
             self.assertEqual(run_ids, ["${{ needs.plan.outputs.from_run || needs.%s || %sgithub.run_id }}" % (twin, own)])
             # This run's own artifacts take no token (the runtime service, not REST: run 45730730942);
             # the merged PR head's or the twin's run takes the App token.
-            tokens = [step["with"].get("github-token") for step in job["steps"]
-                      if "download-artifact" in str(step.get("uses", ""))]
+            tokens = [step["with"].get("github-token") for step in downloads]
             self.assertEqual(tokens, ["${{ (needs.plan.outputs.from_run != '' || needs.%s != '') && steps.app.outputs.token || '' }}" % twin])
         both = jobs["point-linux"]
         self.assertIn("build-x86_64", both["needs"])
         self.assertIn("build-aarch64", both["needs"])
         for job, pattern in ((early, "machine-channel-cmux-tui-x86_64-unknown-linux-musl"),
                              (both, "machine-channel-cmux-tui-*-unknown-linux-musl")):
-            downloads = [step["with"]["pattern"] for step in job["steps"]
+            downloads = [step["with"]["pattern"] for step in without_ci_infra_overlay(job["steps"])
                          if "download-artifact" in str(step.get("uses", ""))]
             self.assertEqual(downloads, [pattern])
             run = "\n".join(str(step.get("run", "")) for step in job["steps"])
@@ -286,7 +296,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/'))) && "), value)
+                self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
 
