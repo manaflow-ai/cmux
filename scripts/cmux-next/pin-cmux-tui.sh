@@ -344,11 +344,15 @@ exe_suffix() { [[ "$TARGET" == *-windows-* ]] && echo .exe || true; }
 tree_asset() { echo "cmux-tui-$TARGET$(exe_suffix)"; }
 tree_binary_file() { echo "cmux-tui$(exe_suffix)"; }
 
+# CMUX_TUI_TREE_STORE=DIR keeps the fetched trees in DIR/<key> instead of this checkout's target dir: one copy per
+# Mac, shared by every checkout on it (the warm slots set it, scripts/cmux-next/loop.py TREE_STORE). A tree key is
+# the hash of the cmux-tui source, so a key fetched once is never fetched again on that Mac.
 tree_dir() {
+  local root="${CMUX_TUI_TREE_STORE:-$repo_root/cmux-tui/target/hosted/tree}"
   if [[ "$TARGET" == "$GATE_TARGET" ]]; then
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1"
+    echo "$root/$1"
   else
-    echo "$repo_root/cmux-tui/target/hosted/tree/$1/$TARGET"
+    echo "$root/$1/$TARGET"
   fi
 }
 
@@ -2242,6 +2246,23 @@ resolve_newest_published_tree() {
 # run for the tip, or an active run of the same tree, exists; it fails at once
 # when none does (this job holds actions: read, so it starts no publisher), when
 # the publisher ends without publishing, or when the bound is hit.
+# Universal clients need the job-level verdict as well as the workflow state.
+# The workflow can remain "active" while unrelated sibling jobs finish, even
+# when every publisher is known unable to produce the required artifact.
+# Reuse the retry/fallback-aware classifier; stalls and unreadable results
+# are not terminal. Do not spend extra time waiting on API quota for this probe.
+universal_artifacts_wait_state() {
+  local sha="$1" state progress
+  state="$(artifacts_runs_state "$sha")"
+  if [[ "$state" == active ]]; then
+    progress="$(CMUX_TUI_TREE_RATE_LIMIT_WAIT_SECONDS=0 artifacts_run_progress "$sha")"
+    case "$progress" in
+      failed\ *) state="ended $progress" ;;
+    esac
+  fi
+  echo "$state"
+}
+
 resolve_newest_published_or_await_tip() {
   local wait_seconds rc=0 tip key state sha_file
   if [[ "${GITHUB_WORKFLOW_REF:-}" == */.github/workflows/nightly.yml@* ]]; then
@@ -2278,7 +2299,7 @@ resolve_newest_published_or_await_tip() {
       return "$vrc"
     }
     if ! arm64_only; then
-      state="$(artifacts_runs_state "$tip")"
+      state="$(universal_artifacts_wait_state "$tip")"
       if [[ "$state" != active && "$state" != unknown ]]; then
         rm -rf "$wait_dir"
         {
@@ -2300,7 +2321,7 @@ resolve_newest_published_or_await_tip() {
           exit 1
         fi
         if (( SECONDS >= next_check )); then
-          state="$(artifacts_runs_state "$tip")"
+          state="$(universal_artifacts_wait_state "$tip")"
           if [[ "$state" != active && "$state" != unknown ]]; then
             rm -rf "$wait_dir"
             echo "error: cmux-tui artifacts run for ${tip:0:12} ended without publishing a universal manifest (${state#ended })" >&2

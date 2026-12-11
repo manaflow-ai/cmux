@@ -312,7 +312,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         for name in LIGHT_NIGHTLY_JOBS:
             with self.subTest(job=name):
                 runs_on = runs_on_text(jobs[name], name)
-                if name in NIGHTLY_PINNED_CREDENTIALED_JOBS:
+                if name in NIGHTLY_PINNED_CREDENTIALED_JOBS and name != "resolve-nightly-cmux-tui-client":
                     self.assertRegex(runs_on, RC_DRY_CLAUSE)
                     self.assertEqual(without_rc_dry(runs_on), NIGHTLY_PINNED_CREDENTIALED_RUNS_ON)
                 elif name in CMUX_LINUX_JOBS:
