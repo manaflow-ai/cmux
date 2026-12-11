@@ -25,9 +25,10 @@ autofix at 22c399fcf71e (0355502c4020, 2026-12-06) wrote a graph from such a dum
 CmuxNextFeedbackTests, CmuxNextTerminalSharing and both wire-types plugins left the graph while the
 manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run by no check.
 
-Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach] [--dump FILE]
+Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix] [--dump FILE]
   --dump FILE  read dump-package JSON from FILE instead of running swift
   --reach     report potential reverse dependency reach as JSON, without writing the graph
+  --matrix    simulate every local target edit, including affected test targets, without compiling
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ import os
 import re
 import subprocess
 import sys
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -345,6 +347,49 @@ def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
     }
 
 
+def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
+    """Model every single local-target edit using the same edges as CI routing."""
+    targets = graph["targets"]
+    reverse: dict[str, set[str]] = {name: set() for name in targets}
+    for name, entry in targets.items():
+        for dependency in entry["targets"]:
+            if dependency not in reverse:
+                raise ValueError(f"{name}: missing dependency {dependency}")
+            reverse[dependency].add(name)
+    try:
+        tuple(TopologicalSorter({name: entry["targets"] for name, entry in targets.items()}).static_order())
+    except CycleError as error:
+        raise ValueError("target dependency cycle: " + " -> ".join(error.args[1])) from error
+    buildable = {name for name, entry in targets.items() if entry["kind"] in ("regular", "executable")}
+    tests = {name for name, entry in targets.items() if entry["kind"] == "test"}
+    swift = {path for path in tracked_paths if path.endswith(".swift")}
+    inventory = {
+        name: {path for path in swift if directory and path.startswith(directory.rstrip("/") + "/")}
+        for name in buildable for directory in (targets[name]["path"],)
+    }
+    rows = []
+    for changed in sorted(targets):
+        reached = {changed}
+        pending = [changed]
+        while pending:
+            new = reverse[pending.pop()] - reached
+            reached.update(new)
+            pending.extend(new)
+        affected = reached & buildable
+        files = set().union(*(inventory[name] for name in affected))
+        rows.append({
+            "changed_target": changed,
+            "affected_targets": sorted(reached),
+            "affected_buildable_targets": sorted(affected),
+            "affected_test_targets": sorted(reached & tests),
+            "affected_swift_files": len(files),
+        })
+    return {
+        "scope": "potential local target reach; tracked regular/executable Swift source inventory only; not actual compiler work or full CI job routing",
+        "cases": rows,
+    }
+
+
 def tracked_swift_inventory() -> list[str]:
     result = subprocess.run(
         ["git", "ls-files", "-z", "--", str(PACKAGE.relative_to(ROOT))],
@@ -358,6 +403,7 @@ def main(argv: list[str]) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="fail when the committed graph is stale")
     mode.add_argument("--reach", action="store_true", help="report potential local target invalidation without writing the graph")
+    mode.add_argument("--matrix", action="store_true", help="simulate every local target edit without compiling or writing the graph")
     parser.add_argument("--dump", type=Path, help="dump-package JSON to read instead of running swift")
     args = parser.parse_args(argv)
 
@@ -371,6 +417,14 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return REFUSED
+    if args.matrix:
+        try:
+            report = change_matrix(graph, tracked_swift_inventory())
+        except ValueError as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return REFUSED
+        print(json.dumps(report, indent=2))
+        return 0
     if args.reach:
         print(json.dumps(source_reach(graph, tracked_swift_inventory()), indent=2))
         return 0
