@@ -20,6 +20,19 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
 
     @MainActor
     func testInterruptedKeyboardTogglesAnimateTheComposer() throws {
+        try toggles(in: .light)
+    }
+
+    /// The composer's glass and the keyboard draw differently in dark: the same toggles.
+    @MainActor
+    func testInterruptedKeyboardTogglesAnimateTheComposerInDark() throws {
+        try toggles(in: .dark)
+    }
+
+    @MainActor
+    private func toggles(in appearance: XCUIDevice.Appearance) throws {
+        XCUIDevice.shared.appearance = appearance
+        defer { XCUIDevice.shared.appearance = .light }
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
