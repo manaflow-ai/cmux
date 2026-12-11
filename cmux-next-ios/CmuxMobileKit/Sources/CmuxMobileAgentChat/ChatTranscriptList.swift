@@ -108,13 +108,20 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// the answer's first line, 32 pt) leave it under the last row, inside the content, and growth
     /// fills it first. Shorter by those 4 or 6 pt, the content took the page down with it in the
     /// swap's frame, at every tool call and every answer's start (the scroll bench's `followfine`).
-    /// A loss of more than `endHoldMost` is no swap (a fold, rows taken out) and is let go.
-    var holdsEnd = false {
-        didSet { if oldValue, !holdsEnd, endRoom > 0 { markDirty(max(items.count - 1, 0)) } }
+    /// A loss of more than `endHoldMost` in one pass is no swap (a fold, rows taken out) and is let
+    /// go; the room never holds more than `endRoomMost`.
+    var holdsEnd = false
+    /// The room held so far stays until growth takes it (the reader still follows after the turn
+    /// ended): given back at the turn's end it took the page down by what was left of it.
+    var keepsEnd = false {
+        didSet { if oldValue, !keepsEnd, endRoom > 0 { markDirty(max(items.count - 1, 0)) } }
     }
     var endHoldMost: CGFloat = 64
+    var endRoomMost: CGFloat = 96
     /// The room held under the last row (`holdsEnd`).
     private(set) var endRoom: CGFloat = 0
+    /// The content's height by its rows alone, as of the last layout pass.
+    private var rowsEnd: CGFloat = 0
     /// Whether a cell's measurement of this row can be its height now: false while a disclosure
     /// change that moves this row's disclosures waits for the list's reload (a SwiftUI row reads
     /// its disclosures itself, so its cell may already draw the new state while its layout item is
@@ -306,13 +313,20 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
             y += heights[row]
         }
         let natural = items.isEmpty ? 0 : y + trailingGap + room.after
-        // `holdsEnd`: what the rows gave back stays under the last one.
-        if holdsEnd, natural > 0, contentHeight > natural + 0.01, contentHeight - natural <= endHoldMost {
-            endRoom = contentHeight - natural
+        // `holdsEnd`: what the rows gave back in this pass stays under the last one, and what they
+        // take is taken from it first, so the content's end stands still through both.
+        let lost = rowsEnd - natural
+        if natural > 0, rowsEnd > 0, holdsEnd || (keepsEnd && endRoom > 0) {
+            if lost <= 0 {
+                endRoom = max(0, endRoom + lost)
+            } else if holdsEnd, lost <= endHoldMost {
+                endRoom = min(endRoom + lost, endRoomMost)
+            }
         } else {
             endRoom = 0
-            contentHeight = natural
         }
+        rowsEnd = natural
+        contentHeight = natural + endRoom
     }
 
     override func prepare() {
@@ -2782,7 +2796,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #endif
         // `chat.followSteps`: the content's end holds while a turn streams under a reader who follows it.
-        layout.holdsEnd = loaded && runningTurn != nil && surface.following && Self.holdsStreamEnd
+        layout.keepsEnd = loaded && surface.following && Self.holdsStreamEnd
+        layout.holdsEnd = layout.keepsEnd && runningTurn != nil
         layout.setItems(items)
         #if DEBUG
         var before: (id: String, top: CGFloat, wasTop: CGFloat)?
