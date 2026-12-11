@@ -3,6 +3,19 @@
 
 use super::*;
 
+/// When a racer's far end answered and ended its link before the link carried a frame
+/// ([`LinkGroup::answered_without_link`]: the host's daemon was not taking links yet, a restart or
+/// an update), the next waves come after these gaps, one after each such end, instead of the
+/// round's wave gap. The path works, so each costs one cheap run through a live connection.
+const ANSWERED_WAVES: [Duration; 6] = [
+    Duration::from_millis(25),
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(200),
+    Duration::from_millis(200),
+];
+
 impl ClientConnection {
     /// Acquire the single reconnect owner while remaining interruptible by
     /// shutdown. A Tokio mutex queues waiters, so subscribing before the lock
@@ -205,7 +218,8 @@ impl ClientConnection {
     /// waves off.
     ///
     /// Timed waves slow down while nothing wakes the redial ([`wave_gap`], from `quiet_since`,
-    /// which a network change or an act seen here sets to now).
+    /// which a network change or an act seen here sets to now). A racer whose far end answered
+    /// and ended its link brings the next wave within [`ANSWERED_WAVES`].
     ///
     /// `stagger: None` dials the lead alone (no source, or `CMUX_REMOTE_REDIAL_RACE=0`).
     /// `resolved` gets the last route the source handed over, for the caller's next round.
@@ -264,9 +278,12 @@ impl ClientConnection {
         };
         let mut wave_at = wave.map(|wave| tokio::time::Instant::now() + wave_gap(wave, quiet()));
         let mut last_error = None;
+        let mut answered_waves = ANSWERED_WAVES.iter();
+        // A wave of `answered_waves` is due: the round waits for it even with nothing in flight.
+        let mut answered_wave_due = false;
         loop {
             let may_start = !sourced_out && !chain_pending && racing.len() < racers;
-            if flying.is_empty() && !chain_pending {
+            if flying.is_empty() && !chain_pending && !answered_wave_due {
                 if !may_start {
                     // Every route answered with a failure: the caller's backoff decides when
                     // to try again. Waves are for routes that say nothing.
@@ -303,6 +320,14 @@ impl ClientConnection {
                             last_error = Some(error);
                             // A failed route frees its place: the next one starts at once.
                             next_at = Some(tokio::time::Instant::now());
+                            if wave.is_some()
+                                && group.answered_without_link()
+                                && let Some(gap) = answered_waves.next()
+                            {
+                                let soon = tokio::time::Instant::now() + *gap;
+                                wave_at = Some(wave_at.map_or(soon, |at| at.min(soon)));
+                                answered_wave_due = true;
+                            }
                         }
                     }
                 }
@@ -382,6 +407,7 @@ impl ClientConnection {
                         {
                             AbortHandle::abort(&oldest);
                         }
+                        answered_wave_due = false;
                         let (handle, next) = pass(source, true);
                         wave_passes.push_back(handle);
                         passes.push(next);

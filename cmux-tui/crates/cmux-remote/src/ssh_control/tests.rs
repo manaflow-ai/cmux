@@ -82,6 +82,12 @@ NO_SOCKET_ONCE = {no_socket_once}
 HANG_FIRST = {hang_first}
 PROBE = {probe:?}
 args = sys.argv[1:]
+if "-G" in args:
+    # `ssh -G`: where the host is. Without a config file the dial does not probe.
+    if os.path.exists(LOG + ".config"):
+        sys.stdout.write(open(LOG + ".config").read())
+        sys.exit(0)
+    sys.exit(1)
 def option(name):
     found = None
     for index, value in enumerate(args):
@@ -533,28 +539,51 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
     assert_eq!(live.authentications(), 1, "reconnect preserves a live master");
 }
 
-/// Item: a master opened while the path was black-holed waited out TCP's SYN backoff after the
-/// path came back (the offline start: 16 s after the network returned). A hedged share starts
-/// another ssh beside the pending one, each with a short ConnectTimeout, and the first that
-/// authenticates wins; the hung one is ended.
+/// One login in flight per host: an unattended open whose login hangs starts no second ssh, for
+/// any number of runs that wait on it, and runs that give up (a wave takes a racer's place, a
+/// round ends) do not end the login: the share owns it.
 #[tokio::test]
-async fn a_hedged_open_does_not_wait_on_a_master_that_never_answers() {
+async fn an_unattended_open_keeps_one_login_in_flight_and_outlives_its_runs() {
     let fake = FakeSsh::new(Mode::HangFirst);
     let share = SshConnectionShare::new().with_unattended_dials();
     let target = fake.target();
 
-    let opened = tokio::time::timeout(Duration::from_secs(5), share.client_arguments(&target))
-        .await
-        .expect("the open waited on the master that never answers");
+    for _ in 0..3 {
+        let waited = tokio::time::timeout(Duration::from_millis(700), async {
+            let (first, second) =
+                tokio::join!(share.client_arguments(&target), share.client_arguments(&target));
+            (first.is_ok(), second.is_ok())
+        })
+        .await;
+        assert!(waited.is_err(), "the hung login answered");
+    }
 
-    let arguments = opened.unwrap();
-    assert!(control_path(&arguments).exists());
-    assert_eq!(fake.authentications(), 2, "{:?}", fake.lines());
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
+    let master = fake.master_pid().expect("the login started");
+    assert!(process_running(master), "a run that gave up ended the login");
     let timeouts = std::fs::read_to_string(fake.log.with_extension("log.timeouts")).unwrap();
-    assert!(
-        timeouts.lines().all(|timeout| timeout == MASTER_HEDGE_CONNECT_SECS.to_string()),
-        "{timeouts}"
-    );
+    assert_eq!(timeouts.trim(), MASTER_DIAL_CONNECT_SECS.to_string());
+}
+
+/// No login into a path that does not reach the host: the dial probes the host's ssh port first,
+/// and a run that waited [`dial::UNREACHED_WAIT`] fails with the probe's reason, which a link
+/// redials (a transient failure). TEST-NET-1 (RFC 5737) reaches no host.
+#[tokio::test]
+async fn an_unattended_open_logs_in_only_once_the_host_answers() {
+    let fake = FakeSsh::new(Mode::Serve { delay_ms: 0 });
+    std::fs::write(fake.log.with_extension("log.config"), "hostname 192.0.2.1\nport 22\n").unwrap();
+    let share = SshConnectionShare::new().with_unattended_dials();
+
+    let opened = tokio::time::timeout(
+        dial::UNREACHED_WAIT + Duration::from_secs(5),
+        share.client_arguments(&fake.target()),
+    )
+    .await
+    .expect("the run waited past its bound");
+
+    let error = opened.expect_err("a host that does not answer opened");
+    assert!(error.is_transient(), "{error}");
+    assert_eq!(fake.authentications(), 0, "{:?}", fake.lines());
 }
 
 /// An unhedged share (the default) still opens one master: a second would prompt a person

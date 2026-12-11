@@ -27,6 +27,9 @@ async fn close_lets_the_remote_command_observe_eof_before_reaping_ssh() {
         stderr: None,
         forwarding: None,
         proof: None,
+        login: StdMutex::new(None),
+        framed: AtomicBool::new(false),
+        answered: Arc::new(AtomicBool::new(false)),
     };
 
     link.close().await.unwrap();

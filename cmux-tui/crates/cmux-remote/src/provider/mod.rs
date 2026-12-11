@@ -243,6 +243,13 @@ pub trait LinkGroup: Send + Sync {
     /// fresh instead of opening a stream on a connection that waits out its idle timeout on a
     /// dead path. A no-op for a group that opens its socket with each link.
     fn abandon(&self) {}
+    /// The far end answered this group's newest link and ended it before the link carried a
+    /// frame (an ssh run whose remote command exited: the host's daemon was not taking links
+    /// yet, a restart or an update). The path works, so a redial tries again within moments
+    /// instead of waiting for its next wave. `false` for a group that cannot tell.
+    fn answered_without_link(&self) -> bool {
+        false
+    }
 }
 
 /// Returns an endpoint label safe for diagnostics and user-facing status.

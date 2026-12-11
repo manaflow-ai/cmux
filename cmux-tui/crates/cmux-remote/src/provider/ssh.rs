@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, watch};
 
 use crate::link::{FrameLink, LinkError};
 use crate::observability::{TransportPathKind, TransportPathSnapshot, TransportSnapshot};
@@ -172,6 +172,7 @@ impl TransportProvider for SshProvider {
             closed: AtomicBool::new(false),
             slow_banner: AtomicBool::new(false),
             last_stderr: StdMutex::new(None),
+            answered: Arc::new(AtomicBool::new(false)),
             probe_in_link: request
                 .routing
                 .get(ROUTING_SSH_PROBE_LINK)
@@ -226,6 +227,9 @@ struct SshLinkGroup {
     /// The connect asked for the probe folded into the link ([`ROUTING_SSH_PROBE_LINK`]): the
     /// first open runs `remote-probe --json` and then `remote-link` in one remote exec.
     probe_in_link: bool,
+    /// The newest link's run exited with the remote command's own status before it carried a
+    /// frame ([`LinkGroup::answered_without_link`]).
+    answered: Arc<AtomicBool>,
 }
 
 impl SshLinkGroup {
@@ -236,10 +240,11 @@ impl SshLinkGroup {
     /// A redial round dials groups beside one another and beside the link's own group
     /// (`ClientConnection::race_redial`), and the first whose handshake ends wins. Through the
     /// master they found they would all wait on one TCP connection: one the network dropped
-    /// still looks alive until its keepalive gives up. So a redial opens a new master (hedged:
-    /// a fresh SYN every stagger, the first that authenticates wins) unless the master it finds
-    /// is known to reach the host now, and a relink after it rides that master: one ssh login
-    /// for each recovery, not one for the redial and one for the relink.
+    /// still looks alive until its keepalive gives up. So a redial opens a new master (the
+    /// share's one dial for the host: it waits until the host's ssh port answers, then logs in
+    /// once) unless the master it finds is known to reach the host now, and a relink after it
+    /// rides that master: one ssh login for each recovery, not one for the redial and one for
+    /// the relink.
     fn redials_through_a_new_master(&self, generation: u64, target: &SshTarget) -> bool {
         generation > 0 && self.config.connection_share.fresh_dials(target)
     }
@@ -321,17 +326,19 @@ impl LinkGroup for SshLinkGroup {
             extra_args: self.config.extra_args.clone(),
         };
         let redial = self.redials_through_a_new_master(request.generation, &target);
-        let run = self
-            .config
-            .connection_share
+        self.answered.store(false, Ordering::Release);
+        let share = &self.config.connection_share;
+        let run = share
             .shared_run(&target, &connect_timeout, redial.then_some(began))
             .await
             .map_err(|error| master_open_error(&error, request.generation))?;
-        let (mut extra_args, proof) = match run {
-            Some(run) => (run.arguments, Some(run.proof)),
+        // A run with no master logs in on its own: it holds the host's login slot until its
+        // login ended (its first frame, or its end), so it never logs in beside another.
+        let (mut extra_args, proof, login) = match run {
+            Some(run) => (run.arguments, Some(run.proof), None),
             // ssh could not listen on a control socket: a redial still dials on its own.
-            None if redial => (own_connection_arguments(), None),
-            None => (Vec::new(), None),
+            None if redial => (own_connection_arguments(), None, share.login_slot(&target).await),
+            None => (Vec::new(), None, share.login_slot(&target).await),
         };
         extra_args.extend(connect_timeout);
         extra_args.extend(self.config.extra_args.iter().cloned());
@@ -398,7 +405,14 @@ impl LinkGroup for SshLinkGroup {
             stderr,
             forwarding,
             proof,
+            login: StdMutex::new(login),
+            framed: AtomicBool::new(false),
+            answered: self.answered.clone(),
         }))
+    }
+
+    fn answered_without_link(&self) -> bool {
+        self.answered.load(Ordering::Acquire)
     }
 
     async fn close(&self) -> Result<(), ProviderError> {
@@ -420,6 +434,13 @@ struct SshProcessLink {
     /// remote command's own exit status, proves the master reaches the host, so the redial that
     /// follows keeps it.
     proof: Option<MasterProof>,
+    /// The host's login slot, while this run logs in on its own (no master): let go at its
+    /// first frame or its end.
+    login: StdMutex<Option<OwnedSemaphorePermit>>,
+    /// A frame came from the host.
+    framed: AtomicBool,
+    /// The group's [`SshLinkGroup::answered`].
+    answered: Arc<AtomicBool>,
 }
 
 /// The last [`STDERR_TAIL_BYTES`] an `ssh` run wrote to its stderr, read
@@ -570,8 +591,14 @@ impl SshProcessLink {
             Ok(None) => tokio::time::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
             Err(_) => return None,
         };
-        if let (Some(proof), Some(code)) = (&self.proof, status.code()) {
-            proof.run_exited(code);
+        if let Some(code) = status.code() {
+            if let Some(proof) = &self.proof {
+                proof.run_exited(code);
+            }
+            // ssh exits 255 for its own failures; any other status is the remote command's.
+            if code != 255 && !self.framed.load(Ordering::Acquire) {
+                self.answered.store(true, Ordering::Release);
+            }
         }
         exit_words(status)
     }
@@ -630,9 +657,13 @@ impl FrameLink for SshProcessLink {
                 if let Some(proof) = &self.proof {
                     proof.heard();
                 }
+                if !self.framed.swap(true, Ordering::AcqRel) {
+                    self.login.lock().unwrap_or_else(PoisonError::into_inner).take();
+                }
                 Ok(Some(frame))
             }
             ended => {
+                self.login.lock().unwrap_or_else(PoisonError::into_inner).take();
                 // A forwarded stderr is written out first; a captured one
                 // (and the run's exit, either way) goes into the error.
                 self.forwarded().await;

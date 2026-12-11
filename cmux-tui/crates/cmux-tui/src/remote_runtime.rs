@@ -898,7 +898,11 @@ async fn run_client(
             Some(path) => path,
             None => default_client_socket(&options.state_dir, options.session)?,
         };
-        let sidecars = link_sidecars::PendingSidecars::start(&local_socket).await;
+        let sidecars = link_sidecars::PendingSidecars::start(
+            &local_socket,
+            options.ssh.connection_share.reachability(),
+        )
+        .await;
         // A redial round's later dials stop riding a master opened before a network change.
         options.ssh.connection_share.follow_network(sidecars.network());
         if recovering && sidecars.answers() {
@@ -908,7 +912,7 @@ async fn run_client(
         }
         let link = link_life::Link::connecting();
         let (connection, route) =
-            dial_first_connection(&options, shutdown.clone(), sidecars.cell(), sidecars.network())
+            dial_first_connection(&options, shutdown.clone(), sidecars.cell(), sidecars.wakes())
                 .await?;
         if *shutdown.borrow() {
             let _ = connection.close().await;
@@ -988,7 +992,7 @@ async fn run_client(
                         &relink,
                         shutdown.clone(),
                         sidecars.cell(),
-                        sidecars.network(),
+                        sidecars.wakes(),
                     )
                     .await,
                 )
@@ -2141,8 +2145,8 @@ impl ReconnectRouteAttempt<Arc<dyn LinkGroup>> for RuntimeReconnectRouteAttempt<
         // A master lost with the network authenticates again here, out of the attempt budget:
         // a person may be typing a password, and a 15 s cut would kill ssh and prompt again each
         // attempt. A redial whose runs cannot prompt opens its master in the group's open instead
-        // (`SshConnectionShare::fresh_dials`): that open is hedged and bounded by the attempt,
-        // and opening one here would hold every fresh dial of the round behind one TCP connect.
+        // (`SshConnectionShare::fresh_dials`): that open is the share's one dial for the host,
+        // which every racer of the round waits on and no racer's end cancels.
         if endpoint.scheme() == "ssh" && !ssh_fresh_dials(&endpoint, &self.options.ssh) {
             tokio::select! {
                 result = open_shared_ssh_connection(&endpoint, &self.options.ssh) => {

@@ -8,9 +8,12 @@
 //! The host here is a real daemon behind a stand-in ssh. The stand-in emulates what OpenSSH
 //! does with `ControlMaster`/`ControlPath` (a master listens on its control socket; a run whose
 //! control socket answers goes through it; any other run connects on its own) and writes one
-//! line for each connection that authenticates (`login-master`, `login-direct`) and each run
-//! through a master (`mux`). The remote command runs on this machine; its `remote-link` pipes
-//! stdio to the daemon's socket, as the real one does.
+//! line for each connection that authenticates (`login-master`, `login-direct`), when its login
+//! ended (`ready`), and each run through a master (`mux`). A login that starts while an earlier
+//! one of this host is still logging in (started, not ready, its process alive) writes
+//! `overlap`: never more than one login in flight per host, whatever the outage. The remote
+//! command runs on this machine; its `remote-link` pipes stdio to the daemon's socket, as the
+//! real one does.
 
 use super::*;
 use cmux_remote::admin::{AdminRequest, call_admin, link_admin_socket};
@@ -20,10 +23,13 @@ use cmux_remote::daemon::{DaemonSessionPolicy, UnixServer};
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
 const STAND_IN_SSH: &str = r#"#!/usr/bin/env python3
-import os, signal, socket, sys, time
+import fcntl, os, signal, socket, subprocess, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 WITH_VALUE = set("BbcDEeFIiJLlmOoPpQRSWw")
 args = sys.argv[1:]
+if "-G" in args:
+    # `ssh -G`: no host address to probe, so the share's dial logs in without probing.
+    sys.exit(1)
 options = {}
 i = 0
 while i < len(args):
@@ -52,6 +58,35 @@ def note(word):
     with open(os.path.join(here, "ssh.log"), "a") as log:
         log.write(f"{word} {os.getpid()} {time.monotonic():.3f}\n")
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                           capture_output=True, text=True).stdout.strip()
+    return bool(state) and not state.startswith("Z")
+
+def login(word):
+    # Under a lock, so two logins that start together both see each other.
+    with open(os.path.join(here, "ssh.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        started, ended = [], set()
+        try:
+            with open(os.path.join(here, "ssh.log")) as log:
+                for line in log:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[0] in ("login-master", "login-direct"):
+                        started.append(parts[1])
+                    elif len(parts) >= 2 and parts[0] == "ready":
+                        ended.add(parts[1])
+        except FileNotFoundError:
+            pass
+        for pid in started:
+            if pid not in ended and alive(int(pid)):
+                note("overlap-with-" + pid)
+        note(word)
+
 def unreachable():
     note("unreachable")
     sys.stderr.write("ssh: connect to host stub-host port 22: Network is unreachable\n")
@@ -62,10 +97,21 @@ path = options.get("controlpath", "none")
 if options.get("controlmaster", "no") == "yes":
     if cut:
         unreachable()
-    note("login-master")
-    # A slow path: a login takes longer than a hedged open's 750 ms stagger.
-    if os.path.exists(os.path.join(here, "slow-login")):
-        time.sleep(1.2)
+    login("login-master")
+    # A login that never ends (a host stuck in its authentication): the first after the file
+    # appears hangs.
+    try:
+        os.rename(os.path.join(here, "hang-login"), os.path.join(here, "hung-login"))
+        while True:
+            signal.pause()
+    except FileNotFoundError:
+        pass
+    # A slow path: a login takes the file's seconds.
+    try:
+        with open(os.path.join(here, "slow-login")) as slow:
+            time.sleep(float(slow.read().strip() or "1.2"))
+    except FileNotFoundError:
+        pass
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(path)
     listener.listen(64)
@@ -76,6 +122,7 @@ if options.get("controlmaster", "no") == "yes":
             os._exit(0)
     signal.signal(signal.SIGTERM, end)
     local = options.get("localcommand", "")
+    note("ready")
     if local.startswith("echo "):
         sys.stdout.write(local[5:] + "\n")
         sys.stdout.flush()
@@ -97,7 +144,11 @@ if through and cut:
     sys.exit(255)
 if not through and cut:
     unreachable()
-note("mux" if through else "login-direct")
+if through:
+    note("mux")
+else:
+    login("login-direct")
+    note("ready")
 # One word is a shell line (a folded probe); words are run as they are, so this process
 # becomes the remote command and a kill of it ends the command.
 if len(command) == 1:
@@ -272,6 +323,34 @@ impl StandInHost {
     fn restore(&self) {
         fs::remove_file(self.path("cut")).unwrap();
     }
+
+    /// No login started while another of this host was in flight.
+    fn assert_one_login_in_flight(&self) {
+        let overlaps: Vec<String> =
+            self.log().into_iter().filter(|line| line.starts_with("overlap")).collect();
+        assert!(overlaps.is_empty(), "logins in flight at once: {overlaps:?}; {:?}", self.log());
+    }
+
+    /// The link's state word (`connected`, `reconnecting`, ...).
+    async fn link_state(&self) -> String {
+        let admin = link_admin_socket(&self.path("client.sock"));
+        let response = call_admin(&admin, &AdminRequest::LinkState).await.unwrap();
+        response
+            .result
+            .and_then(|result| result.get("state").and_then(|state| state.as_str().map(str::to_owned)))
+            .unwrap_or_default()
+    }
+
+    /// Waits (bounded) until the link is not connected: it saw its carrier go.
+    async fn await_not_connected(&self) {
+        tokio::time::timeout(HANG_GUARD, async {
+            while self.link_state().await == "connected" {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the link did not see its carrier go");
+    }
 }
 
 async fn start(options: ClientRuntimeOptions) -> ClientRuntimeHandle {
@@ -307,9 +386,8 @@ async fn a_slow_link_start_after_a_long_cut_costs_one_ssh_login() {
     logins_after_a_long_cut(Slow::LinkStart).await;
 }
 
-/// On a path where a login takes 1.2 s, longer than a hedged open's 750 ms stagger, the open
-/// after a long cut waits for the login it started (the share knows the path's login time from
-/// the first connect) instead of starting a second login beside it.
+/// On a path where a login takes 7 s, many redial waves long, the redial after a long cut waits
+/// for the one login in flight instead of starting another beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_login_after_a_long_cut_costs_one_ssh_login() {
     logins_after_a_long_cut(Slow::Login).await;
@@ -324,24 +402,25 @@ enum Slow {
 
 async fn logins_after_a_long_cut(slow: Slow) {
     let host = StandInHost::new();
-    if slow == Slow::Login {
-        fs::write(host.path("slow-login"), b"").unwrap();
-    }
     let lease = Duration::from_millis(400);
     let (server, _clients) = host.serve("daemon.sock", lease).await;
-    let runtime = start(host.options()).await;
+    let mut options = host.options();
+    if slow == Slow::Login {
+        options.reconnect.attempt_timeout = Duration::from_secs(15);
+    }
+    let runtime = start(options).await;
     let mut sessions = runtime.subscribe_sessions();
     await_ready(&host).await;
-    // The first connect's master open is hedged: a stand-in that starts slowly (a cold
-    // interpreter on a busy machine) gets a second ssh beside the first after 750 ms.
-    assert!(host.count_since(0, "login") >= 1, "the first connect: {:?}", host.log());
+    assert_eq!(host.count_since(0, "login"), 1, "the first connect: {:?}", host.log());
 
     host.cut();
     // A fixed outage, four leases long: the daemon gives the session up meanwhile.
     tokio::time::sleep(lease * 4).await;
     let mark = host.log().len();
-    if slow == Slow::LinkStart {
-        fs::write(host.path("slow"), b"").unwrap();
+    match slow {
+        Slow::Nothing => {}
+        Slow::LinkStart => fs::write(host.path("slow"), b"").unwrap(),
+        Slow::Login => fs::write(host.path("slow-login"), b"7").unwrap(),
     }
     host.restore();
     // A person's act ends any backoff at once.
@@ -360,6 +439,86 @@ async fn logins_after_a_long_cut(slow: Slow) {
     let after = &host.log()[mark..];
     assert_eq!(host.count_since(mark, "login"), 1, "logins after the cut: {after:?}");
     assert!(host.count_since(mark, "mux") >= 2, "the redial and the relink: {after:?}");
+    host.assert_one_login_in_flight();
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// A carrier drop (the connection dies, the session stays held): the resume costs one login,
+/// and no login starts beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_carrier_drop_keeps_one_login_in_flight() {
+    let host = StandInHost::new();
+    let lease = cmux_remote::daemon::DEFAULT_RESUME_LEASE;
+    let (server, _clients) = host.serve("daemon.sock", lease).await;
+    let runtime = start(host.options()).await;
+    await_ready(&host).await;
+    let mark = host.log().len();
+
+    host.cut();
+    host.await_not_connected().await;
+    host.restore();
+    await_ready(&host).await;
+    assert_eq!(host.link_state().await, "connected");
+
+    let after = &host.log()[mark..];
+    assert_eq!(host.count_since(mark, "login"), 1, "logins after the drop: {after:?}");
+    host.assert_one_login_in_flight();
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// A link that starts while the host cannot be reached dials one login at a time until it can,
+/// then logs in once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_offline_start_keeps_one_login_in_flight() {
+    let host = StandInHost::new();
+    let lease = cmux_remote::daemon::DEFAULT_RESUME_LEASE;
+    let (server, _clients) = host.serve("daemon.sock", lease).await;
+    fs::write(host.path("cut"), b"").unwrap();
+    let starting = tokio::spawn(start(host.options()));
+    // A fixed offline time, many redial attempts long.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!starting.is_finished(), "the link started with no host: {:?}", host.log());
+    host.restore();
+    let runtime = starting.await.unwrap();
+    await_ready(&host).await;
+
+    assert_eq!(host.count_since(0, "login"), 1, "logins: {:?}", host.log());
+    host.assert_one_login_in_flight();
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// A login that never ends (a host stuck in its authentication) holds the host's one login slot
+/// until the share's unattended login timeout ends it; only then does the next login start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hung_login_keeps_one_login_in_flight() {
+    let host = StandInHost::new();
+    let lease = cmux_remote::daemon::DEFAULT_RESUME_LEASE;
+    let (server, _clients) = host.serve("daemon.sock", lease).await;
+    let runtime = start(host.options()).await;
+    await_ready(&host).await;
+    let mark = host.log().len();
+
+    host.cut();
+    host.await_not_connected().await;
+    fs::write(host.path("hang-login"), b"").unwrap();
+    host.restore();
+    let admin = link_admin_socket(&host.path("client.sock"));
+    // The hung login's 30 s, and the next login.
+    let response =
+        call_admin(&admin, &AdminRequest::AwaitReady { within_ms: 60_000 }).await.unwrap();
+    assert!(response.ok, "the link was not ready: {:?}", response.error);
+    assert_eq!(host.link_state().await, "connected", "{:?}", host.log());
+
+    let after = &host.log()[mark..];
+    assert!(host.path("hung-login").exists(), "no login hung: {after:?}");
+    assert_eq!(host.count_since(mark, "login"), 2, "the hung login and the next: {after:?}");
+    host.assert_one_login_in_flight();
 
     tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
     server.shutdown().await.unwrap();
@@ -390,6 +549,7 @@ async fn a_daemon_restart_costs_no_ssh_login() {
     let after = &host.log()[mark..];
     assert_eq!(host.count_since(mark, "login"), 0, "logins after the restart: {after:?}");
     assert!(host.count_since(mark, "mux") >= 2, "the redial and the relink: {after:?}");
+    host.assert_one_login_in_flight();
 
     tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
     second.shutdown().await.unwrap();

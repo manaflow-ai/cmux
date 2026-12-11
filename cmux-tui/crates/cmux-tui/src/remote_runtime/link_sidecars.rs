@@ -23,6 +23,11 @@ use tokio::sync::watch;
 /// link are two phases, and a receiver taken in the second would mark that change as seen).
 pub(super) struct PendingSidecars {
     watch: NetworkWatch,
+    /// What wakes a dial or the link: every network change, and every time the SSH share's dial
+    /// saw the host's path come back with no network event (`SshConnectionShare::reachability`).
+    wakes: NetworkWatch,
+    /// Moved to [`LinkSidecars`] by [`PendingSidecars::attach`].
+    merge: Option<tokio::task::JoinHandle<()>>,
     changes: watch::Receiver<u64>,
     cell: Arc<LinkCell>,
     ports: Arc<LinkPorts>,
@@ -33,14 +38,24 @@ pub(super) struct PendingSidecars {
 impl PendingSidecars {
     /// Watch the kernel's network changes and serve the link's state beside `local_socket`. A
     /// link socket that cannot be bound (a path too long, a leased path) leaves the link working
-    /// without it.
-    pub(super) async fn start(local_socket: &Path) -> Self {
-        Self::start_with(NetworkWatch::start(), local_socket).await
+    /// without it. `reachability`: the SSH share's count of paths that came back.
+    pub(super) async fn start(
+        local_socket: &Path,
+        reachability: Option<watch::Receiver<u64>>,
+    ) -> Self {
+        Self::start_with(NetworkWatch::start(), local_socket, reachability).await
     }
 
     /// [`PendingSidecars::start`] on a given watch (a test signals a manual one).
-    pub(super) async fn start_with(watch: NetworkWatch, local_socket: &Path) -> Self {
-        let changes = watch.subscribe();
+    pub(super) async fn start_with(
+        watch: NetworkWatch,
+        local_socket: &Path,
+        reachability: Option<watch::Receiver<u64>>,
+    ) -> Self {
+        let wakes = NetworkWatch::manual();
+        let changes = wakes.subscribe();
+        let merge =
+            Some(tokio::spawn(merge_wakes(watch.subscribe(), reachability, wakes.clone())));
         let cell = LinkCell::new();
         let ports = LinkPorts::new();
         #[cfg(unix)]
@@ -52,6 +67,8 @@ impl PendingSidecars {
         let _ = local_socket;
         Self {
             watch,
+            wakes,
+            merge,
             changes,
             cell,
             ports,
@@ -73,9 +90,15 @@ impl PendingSidecars {
         &self.cell
     }
 
-    /// Every network change from [`PendingSidecars::start`] on, for the first dial.
+    /// Every network change from now on, for the SSH share (a master opened before one is not
+    /// fresh).
     pub(super) fn network(&self) -> watch::Receiver<u64> {
         self.watch.subscribe()
+    }
+
+    /// Every wake ([`PendingSidecars::wakes`]) from now on, for the first dial.
+    pub(super) fn wakes(&self) -> watch::Receiver<u64> {
+        self.wakes.subscribe()
     }
 
     /// The first connect succeeded: the link's socket answers for `connection` from now on, its
@@ -91,7 +114,10 @@ impl PendingSidecars {
         let changes = self.changes.clone();
         let forward = tokio::spawn(network_watch::forward(changes, Arc::downgrade(connection)));
         LinkSidecars {
-            watch: self.watch.clone(),
+            // Held so the kernel watch, which the merge reads, lives as long as the link.
+            _watch: self.watch.clone(),
+            wakes: self.wakes.clone(),
+            merge: self.merge.take(),
             forward,
             ports_relinks: tokio::task::JoinSet::new(),
             cell: self.cell.clone(),
@@ -104,6 +130,9 @@ impl PendingSidecars {
 
 impl Drop for PendingSidecars {
     fn drop(&mut self) {
+        if let Some(merge) = &self.merge {
+            merge.abort();
+        }
         // A first dial cancelled midway: every waiter returns. A failed one keeps its reason, and
         // after `attach` [`LinkSidecars`] owns the close.
         if matches!(
@@ -118,7 +147,9 @@ impl Drop for PendingSidecars {
 /// Ends the forwarding, closes the link's port forwards and unlinks the link socket when
 /// dropped.
 pub(super) struct LinkSidecars {
-    watch: NetworkWatch,
+    _watch: NetworkWatch,
+    wakes: NetworkWatch,
+    merge: Option<tokio::task::JoinHandle<()>>,
     forward: tokio::task::JoinHandle<()>,
     /// The port forwards' moves to the newest session (`LinkPorts::relink`), beside the
     /// session's serving: a terminal does not wait for the forwards' routes. They run one after
@@ -136,9 +167,9 @@ impl LinkSidecars {
         &self.cell
     }
 
-    /// Network changes from now on, for a relink's dial.
-    pub(super) fn network(&self) -> watch::Receiver<u64> {
-        self.watch.subscribe()
+    /// Wakes (network changes, paths that came back) from now on, for a relink's dial.
+    pub(super) fn wakes(&self) -> watch::Receiver<u64> {
+        self.wakes.subscribe()
     }
 
     /// A relink connected a new session: the link's socket answers for `connection`, its port
@@ -164,7 +195,7 @@ impl LinkSidecars {
         });
         self.forward.abort();
         self.forward = tokio::spawn(network_watch::forward(
-            self.watch.subscribe(),
+            self.wakes.subscribe(),
             Arc::downgrade(connection),
         ));
     }
@@ -173,6 +204,9 @@ impl LinkSidecars {
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
+        if let Some(merge) = &self.merge {
+            merge.abort();
+        }
         self.ports_relinks.abort_all();
         self.cell.close();
     }
@@ -204,4 +238,33 @@ pub(super) fn write_tunnel_route(socket: &Path, route: &str) -> Option<PathBuf> 
     #[cfg(not(unix))]
     fs::write(&record, route).ok()?;
     Some(record)
+}
+
+/// Signals `wakes` for every change of `network` and of `reachability`, until both end.
+async fn merge_wakes(
+    mut network: watch::Receiver<u64>,
+    mut reachability: Option<watch::Receiver<u64>>,
+    wakes: NetworkWatch,
+) {
+    loop {
+        tokio::select! {
+            changed = network.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+            }
+            changed = async {
+                match reachability.as_mut() {
+                    Some(reachability) => reachability.changed().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                if changed.is_err() {
+                    reachability = None;
+                    continue;
+                }
+            }
+        }
+        wakes.signal();
+    }
 }

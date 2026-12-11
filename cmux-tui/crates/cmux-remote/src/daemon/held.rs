@@ -23,11 +23,15 @@ use super::{RemoteDaemon, ServerConnection};
 pub const MAX_HELD_SESSIONS: usize = 8;
 
 impl ServerConnection {
-    /// When this session's lease ends and the generation it lost, while it is held. `None` too
-    /// while its lifecycle is busy (a client resuming it holds it across the replay).
+    /// When this session's lease ends and the generation it lost, while it is held, a client
+    /// resuming it or not. Read from the diagnostics, which every change of the lease writes
+    /// under the lifecycle lock, so a session whose lifecycle is busy (a resume holds it across
+    /// the replay) still counts: the limit is hard. While held, the diagnostics' generation is
+    /// the one it lost (only a resume that succeeded moves it, and that ends the hold).
     fn held(&self) -> Option<(Instant, u64)> {
-        let lifecycle = self.lifecycle.try_lock().ok()?;
-        Some((lifecycle.resume_deadline?, lifecycle.disconnected_generation?))
+        let diagnostics =
+            self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Some((diagnostics.resume_deadline?, diagnostics.generation))
     }
 }
 
@@ -46,25 +50,27 @@ impl RemoteDaemon {
     }
 
     /// Ends the oldest held sessions until at most `keep` are held. A session that a client is
-    /// resuming (registering, [`Self::registering`]) is skipped and not counted: it is about to
-    /// be held no more. A session ends only if it is still held at the generation it lost, and
+    /// resuming (registering, [`Self::registering`]) counts as held but is never ended: its
+    /// client is back. A session ends only if it is still held at the generation it lost, and
     /// its registration lock is taken for the close, so a resume that starts meanwhile waits and
     /// then finds it closed. Returns how many ended.
     pub(super) async fn release_held_beyond(&self, keep: usize) -> usize {
+        let mut count = 0_usize;
         let mut held = Vec::new();
         for connection in self.connections().await {
-            if let Some((deadline, generation)) = connection.held()
-                && !self.registering(&connection).await
-            {
-                held.push((deadline, generation, connection));
+            if let Some((deadline, generation)) = connection.held() {
+                count += 1;
+                if !self.registering(&connection).await {
+                    held.push((deadline, generation, connection));
+                }
             }
         }
-        if held.len() <= keep {
+        if count <= keep {
             return 0;
         }
         // Every lease is as long, so the earliest deadline is the session held longest.
         held.sort_by_key(|(deadline, _, _)| *deadline);
-        let over = held.len() - keep;
+        let over = count - keep;
         let mut ended = 0;
         for (_, generation, connection) in held {
             if ended == over {
