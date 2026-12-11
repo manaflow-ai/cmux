@@ -226,19 +226,26 @@ public final class MobileKeyboardDock: NSObject {
         keyboardCurve = curve
         settleUntil = keyboardAnimationEnd + Self.settleWindow
         settleFrame = view.convert(view.bounds, to: window)
-        settleLink?.preferredFrameRateRange = .default
+        // A frame read per display refresh up to 60 Hz: enough to catch a view that settles.
+        let rate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        settleLink?.preferredFrameRateRange = rate
         guard settleLink == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(settleTick(_:)))
+        link.preferredFrameRateRange = rate
         link.add(to: .main, forMode: .common)
         settleLink = link
     }
 
     /// Whether a transform on the view or an ancestor holds it off the place
-    /// its frames give it in the window (a sheet over it shrinks it back).
+    /// its frames give it in the window, vertically (a sheet over it shrinks
+    /// it back). A sideways slide moves nothing the keyboard's overlap reads.
     private func heldOffItsPlace(_ view: UIView, in window: UIWindow) -> Bool {
+        func movesVertically(_ t: CATransform3D) -> Bool {
+            abs(t.m22 - 1) > 0.0001 || abs(t.m42) > 0.01 || abs(t.m12) > 0.0001 || abs(t.m32) > 0.0001
+        }
         var current: UIView? = view
         while let v = current, v !== window {
-            if !CATransform3DIsIdentity(v.layer.transform) || !CATransform3DIsIdentity(v.layer.sublayerTransform) { return true }
+            if movesVertically(v.layer.transform) || movesVertically(v.layer.sublayerTransform) { return true }
             current = v.superview
         }
         return false
@@ -258,9 +265,6 @@ public final class MobileKeyboardDock: NSObject {
             stopSettling()
             return
         }
-        // A drag places the guide itself; its end and the next notification re-read the keyboard.
-        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag else { return }
-        let frame = view.convert(view.bounds, to: window)
         if CACurrentMediaTime() >= settleUntil {
             // Past the window: keep watching, slowly, only while a transform holds the view off its place.
             guard keyboard.isShown, heldOffItsPlace(view, in: window) else {
@@ -269,6 +273,9 @@ public final class MobileKeyboardDock: NSObject {
             }
             link.preferredFrameRateRange = CAFrameRateRange(minimum: 4, maximum: 15, preferred: 10)
         }
+        // A drag places the guide itself; its end and the next notification re-read the keyboard.
+        guard !systemTop.isActive, !holdingAfterDrag, !fingerDrag else { return }
+        let frame = view.convert(view.bounds, to: window)
         guard let was = settleFrame else {
             settleFrame = frame
             return

@@ -103,8 +103,6 @@ final class NewMessageKeyboardUITests: XCTestCase {
                         attach("\(look)-5b-picker-closed-bar-hidden")
                         XCTAssertFalse(keyboard.exists && keyboard.frame.height > 0 && bar.exists,
                                        "\(look): back from the picker, the bar is under the keyboard: bar \(bar.frame), keyboard \(keyboard.frame)")
-                    }
-                    if !closed {
                         // Still up: pull the picker's sheet down by its top edge, as a person closes it.
                         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
                         top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
