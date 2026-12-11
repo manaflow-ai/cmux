@@ -7159,6 +7159,16 @@ jobs:
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
 
+      # try-upload, `payload --machine-path` and the try-file keep in cmux-machine-channel-point.sh live in
+      # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
+      # failed `invalid choice: 'try-upload'` (run 48798944253). tree-preflight needs ci-infra-overlay.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
 
