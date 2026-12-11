@@ -216,6 +216,34 @@ struct AgentPaneChromiumMoveTests {
         parking.removeFromSuperview()
     }
 
+    /// The common switch: a tab switch away parks the chat drawn (``AgentPageDrawnParking``), never hidden, and the
+    /// switch back shows it in place in its first layout, with no frame wait. The owed frame of a page hidden in its
+    /// pane must add none here.
+    @Test func aDrawnParkedChatComesBackWithNoFrameWait() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let host = CoveredPane(frame: root.bounds)
+        root.addSubview(host)
+        host.addSubview(view)
+        view.frame = host.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        try #require(AgentPageDrawnParking.park(view), "the chat was not kept drawn")
+        #expect(view.page?.hiddenSinceDrawn == false, "a drawn park counted as hidden")
+        let waitsBefore = sizeWaits(page)
+
+        try #require(AgentPageDrawnParking.install(view, in: host, at: host.bounds, fills: true, cover: host))
+        #expect(!view.movedPageWaits, "the switch back waits for a frame")
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway, "the switch back holds the chat out of its pane")
+        #expect(sizeWaits(page) == waitsBefore, "the switch back asked the page for a frame")
+    }
+
     @Test func aReservedPageWaitsForItsFrameEvenWhenItsNativeSizeAlreadyMatches() async throws {
         let (view, page) = try await parkedChromiumPage()
         view.placeMovedChromiumPage(requiringFrame: true)
