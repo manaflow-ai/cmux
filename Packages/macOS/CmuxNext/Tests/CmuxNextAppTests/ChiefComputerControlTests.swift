@@ -14,7 +14,8 @@ struct ChiefComputerControlTests {
     // MARK: `cloud computer-control` through the registry
 
     static func services() -> AppServices {
-        let services = CloudListMachinesTests.services()
+        let services = MachineIconTests.services()
+        AppActions.bind(services) // every action bound, as the app binds them at launch
         services.cloud.computerControl.now = { 1_700_000_000_000 }
         return services
     }
@@ -44,23 +45,37 @@ struct ChiefComputerControlTests {
         #expect(fields["reason"] == nil)
     }
 
-    /// The Chief asks the person (its tool runs as the CLI), the profile and its next `status` see
-    /// the person holding it with the reason, and the Chief's own hand_back ends its ask.
+    /// A person who took over keeps it: automation cannot hand it back to the Chief; the person can.
+    @Test func onlyThePersonGivesBackWhatThePersonTookOver() async throws {
+        let services = Self.services()
+        let machine = Self.machine(), store = services.cloud.computerControl
+        try store.perform(.takeOver, machine: machine, byPerson: true)
+        #expect(store.state(.machine(machine))?.holder == .human)
+
+        let refused = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .cli)
+        #expect(refused.fields == nil)
+        #expect(refused.refusal?.hasPrefix("computer.user_origin_required") == true)
+        #expect(store.state(.machine(machine))?.holder == .human)
+
+        // A later ask from the Chief changes nothing while the person drives.
+        _ = await Self.run(services, ["machine": .string(machine), "action": .string("request_human"), "reason": .string("x")], origin: .cli)
+        #expect(store.state(.machine(machine))?.reason == nil)
+
+        try store.perform(.handBack, machine: machine, byPerson: true)
+        #expect(store.state(.machine(machine))?.holder == .chief)
+    }
+
+    /// The Chief asks the person: the lease reads the person holding it with the reason, the next `status` sees it,
+    /// and the Chief's own hand_back ends its ask. The ask is made at the store: the action takes none for a machine
+    /// the app does not list, and it lists none since Cloud v1 went (#76577).
     @Test func theChiefAsksThePersonAndEndsItsOwnAsk() async throws {
         let services = Self.services()
-        let machine = Self.machine()
-        _ = MachineIconTests.cloudMachine(services, id: machine)
-        let source = try #require(services.chiefComputerControlSource(agent: nil, machine: machine))
+        let machine = Self.machine(), store = services.cloud.computerControl
         var changes = 0
-        let token = source.observe { changes += 1 }
+        let token = store.observe(.machine(machine)) { changes += 1 }
 
-        let asked = await Self.run(services, ["machine": .string(machine), "action": .string("request_human"),
-                                              "reason": .string("  Sign in to Gmail  ")], origin: .cli)
-        let fields = try #require(asked.fields, "refused: \(asked.refusal ?? "")")
-        #expect(fields["holder"] == .string("human"))
-        #expect(fields["since_ms"] == .int(1_700_000_000_000))
-        #expect(fields["reason"] == .string("Sign in to Gmail"))
-        #expect(source.state() == HomeChiefComputerControlState(holder: .human, sinceMs: 1_700_000_000_000, reason: "Sign in to Gmail"))
+        let asked = try store.perform(.requestHuman, machine: machine, reason: "  Sign in to Gmail  ", byPerson: false)
+        #expect(asked == HomeChiefComputerControlState(holder: .human, sinceMs: 1_700_000_000_000, reason: "Sign in to Gmail"))
         #expect(changes == 1)
 
         let status = await Self.run(services, ["machine": .string(machine), "action": .string("status")], origin: .mcp)
@@ -68,30 +83,29 @@ struct ChiefComputerControlTests {
 
         let released = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .cli)
         #expect(released.fields?["holder"] == .string("chief"), "refused: \(released.refusal ?? "")")
-        #expect(source.state()?.holder == .chief)
+        #expect(store.state(.machine(machine))?.holder == .chief)
         #expect(changes == 2)
         withExtendedLifetime(token) {}
     }
 
-    /// A person who took over keeps it: automation cannot hand it back to the Chief; the person can.
-    @Test func onlyThePersonGivesBackWhatThePersonTookOver() async throws {
+    /// While the person holds a machine's computer the lease refuses automation (the Chief's tool runs as the CLI, an
+    /// agent as MCP) with `computer.human_has_control` and lets the person's own gesture pass; once given back,
+    /// automation passes too. The Cloud v1 actions that asked it (exec, file writes, a chat start on a machine) went
+    /// with #76577; this holds the rule they asked, for whatever acts on a machine next.
+    @Test func theLeaseRefusesAutomationWhileThePersonHolds() throws {
         let services = Self.services()
-        let machine = Self.machine()
-        let source = try #require(services.chiefComputerControlSource(agent: nil, machine: machine))
-        try await source.takeOver()
-        #expect(source.state()?.holder == .human)
-
-        let refused = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .cli)
-        #expect(refused.fields == nil)
-        #expect(refused.refusal?.hasPrefix("computer.user_origin_required") == true)
-        #expect(source.state()?.holder == .human)
-
-        // A later ask from the Chief changes nothing while the person drives.
-        _ = await Self.run(services, ["machine": .string(machine), "action": .string("request_human"), "reason": .string("x")], origin: .cli)
-        #expect(source.state()?.reason == nil)
-
-        try await source.handBack()
-        #expect(source.state()?.holder == .chief)
+        let machine = Self.machine(), store = services.cloud.computerControl
+        try store.perform(.takeOver, machine: machine, byPerson: true)
+        for origin in [ActionOrigin.cli, .mcp] {
+            let run = ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), arguments: [:], origin: origin)
+            #expect(store.heldRefusal(run, machine: machine)?.hasPrefix("computer.human_has_control") == true, "\(origin)")
+        }
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: true) }
+        #expect(throws: ChiefComputerControlStore.Refusal.humanHasControl) { try store.checkNotHeld(machine: machine, byPerson: false) }
+        try store.perform(.handBack, machine: machine, byPerson: true)
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: false) }
+        // A machine nobody took over is the Chief's.
+        #expect(throws: Never.self) { try store.checkNotHeld(machine: Self.machine(), byPerson: false) }
     }
 
     /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): another client (the person's phone,
@@ -100,10 +114,8 @@ struct ChiefComputerControlTests {
     @Test func anotherClientChangesTheLeaseAsThisMacsAutomationDoes() async throws {
         let services = Self.services()
         let machine = Self.machine()
-        _ = MachineIconTests.cloudMachine(services, id: machine)
-        let asked = await Self.run(services, ["machine": .string(machine), "action": .string("request_human"),
-                                              "reason": .string("Sign in")], origin: .remote)
-        #expect(asked.fields?["holder"] == .string("human"), "refused: \(asked.refusal ?? "")")
+        // The Chief's ask, as the store holds it (the app lists no machine to ask about through the action).
+        try services.cloud.computerControl.perform(.requestHuman, machine: machine, reason: "Sign in", byPerson: false)
         let status = await Self.run(services, ["machine": .string(machine), "action": .string("status")], origin: .remote)
         #expect(status.fields?["holder"] == .string("human"))
         let released = await Self.run(services, ["machine": .string(machine), "action": .string("hand_back")], origin: .remote)
@@ -134,9 +146,8 @@ struct ChiefComputerControlTests {
     /// invocation says `user`: it cannot give back what the person took over.
     @Test func aNestedRunInsideAutomationIsNotThePerson() async throws {
         let services = Self.services()
-        let machine = Self.machine()
-        let source = try #require(services.chiefComputerControlSource(agent: nil, machine: machine))
-        try await source.takeOver()
+        let machine = Self.machine(), store = services.cloud.computerControl
+        try store.perform(.takeOver, machine: machine, byPerson: true)
         let refusal = ActionRunScope.$current.withValue(ActionRunScope(origin: .cli, allowsViewChange: false)) {
             services.registry.capturingRefusal {
                 _ = services.registry.perform("cloud.computerControl", invocation: ActionInvocation(
@@ -144,7 +155,7 @@ struct ChiefComputerControlTests {
             }
         }
         #expect(refusal != nil)
-        #expect(source.state()?.holder == .human)
+        #expect(store.state(.machine(machine))?.holder == .human)
     }
 
     /// Only the person takes over: the Chief's take_over (CLI, MCP) is refused with
@@ -158,45 +169,6 @@ struct ChiefComputerControlTests {
             #expect(answer.refusal?.hasPrefix("computer.user_origin_required") == true, "\(origin): \(answer.refusal ?? "")")
         }
         #expect(services.cloud.computerControl.state(.machine(machine)) == .chief)
-    }
-
-    /// While the person holds a machine's computer, automation (the Chief's tool runs as the CLI, an
-    /// agent as MCP) may not exec there, write its files or start a chat on it: refused with
-    /// `computer.human_has_control`, as the Worker refuses a Cloud Chief's exec on its own sandbox.
-    @Test func automationCannotExecWriteOrChatOnAComputerThePersonHolds() async throws {
-        let services = Self.services()
-        let machine = Self.machine()
-        _ = MachineIconTests.cloudMachine(services, id: machine)
-        let source = try #require(services.chiefComputerControlSource(agent: nil, machine: machine))
-        try await source.takeOver()
-        let runs: [(ActionID, [String: ActionValue])] = [
-            ("cloudExec", ["command": .string("echo hi")]),
-            ("cloudFileWrite", ["path": .string("/tmp/x"), "contents": .string("x")]),
-            ("cloudFileMkdir", ["path": .string("/tmp/d")]),
-            ("cloudFileRemove", ["path": .string("/tmp/x")]),
-            ("cloudStartSession", ["agent": .string("claude")]),
-        ]
-        for (id, arguments) in runs {
-            let invoke = try #require(services.registry.action(for: id)?.invoke, "\(id) is not bound")
-            for origin in [ActionOrigin.cli, .mcp] {
-                var work: [ActionWork] = []
-                let refusal = services.registry.capturingRefusal {
-                    work = services.registry.capturingRun {
-                        invoke(ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), arguments: arguments, origin: origin))
-                    }.work
-                }
-                #expect(refusal?.hasPrefix("computer.human_has_control") == true, "\(id) from \(origin): \(refusal ?? "not refused")")
-                #expect(work.isEmpty, "\(id) from \(origin) started work")
-            }
-        }
-        // The person's own gesture passes the lease; once given back, automation passes it too.
-        let store = services.cloud.computerControl
-        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: true) }
-        #expect(throws: ChiefComputerControlStore.Refusal.humanHasControl) { try store.checkNotHeld(machine: machine, byPerson: false) }
-        try await source.handBack()
-        #expect(throws: Never.self) { try store.checkNotHeld(machine: machine, byPerson: false) }
-        // A machine nobody took over is the Chief's.
-        #expect(throws: Never.self) { try store.checkNotHeld(machine: Self.machine(), byPerson: false) }
     }
 
     /// A machine's hold ends by itself ten minutes after the person's last input, computed when read
@@ -282,17 +254,6 @@ struct ChiefComputerControlTests {
         store.apply(agent: Self.agent, state: HomeChiefComputerControlState(holder: .human, sinceMs: 20), entitled: nil)
         store.apply(agent: Self.agent, state: .chief, entitled: nil)
         #expect(store.state(.agent(Self.agent)) == .chief, "a reset lease (since_ms 0) lands")
-    }
-
-    /// A Cloud machine's source opens its desktop and also types the popup screen's input on the machine
-    /// (`HomeChiefComputerRoute.machineInputCommand` through the machine API, #51244; keys and paste, #68980).
-    @Test func aMachineSourceOpensTheDesktopAndSendsInputOnTheMachine() throws {
-        let services = Self.services()
-        let source = try #require(services.chiefComputerControlSource(agent: nil, machine: Self.machine()))
-        #expect(source.send != nil)
-        #expect(source.openInteractive != nil)
-        #expect(services.chiefComputerControlSource(agent: nil, machine: nil) == nil)
-        #expect(services.chiefComputerControlSource(agent: "not an agent", machine: nil) == nil)
     }
 
     // MARK: The sandbox routes against a stub transport

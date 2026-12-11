@@ -56,6 +56,7 @@ afterEach(() => {
 type Hooks = {
   answer: (method: string, params: any) => Promise<unknown>;
   emit: (target: string, step: unknown) => void;
+  seq: number;
 };
 
 /// The pane on chat `a`, read through its last record, against a daemon that answers the first
@@ -67,6 +68,8 @@ async function paneOnReturn(lastReturn: (readThrough: number) => { since: number
   const a = mockSessions[0]!.sessionId;
   const views: any[] = [];
   let readThrough = -1;
+  // acpmux's cursor when the person read further on another client.
+  let elsewhere: number | undefined;
   let away = false;
   let daemon: Hooks | undefined;
   class Daemon extends MockAcpmuxSocket {
@@ -83,12 +86,13 @@ async function paneOnReturn(lastReturn: (readThrough: number) => { since: number
         }
         if (method !== "_acpmux/view" || params.sessionId !== a) return answer(method, params);
         views.push(params);
+        const cursor = elsewhere === undefined ? {} : { readThrough: elsewhere };
         if (!params.visible) away = true;
         else if (away && params.attending !== false) {
           away = false;
-          return { lastReturn: lastReturn(readThrough) };
+          return { lastReturn: lastReturn(readThrough), ...cursor };
         }
-        return {};
+        return params.visible && params.attending !== false ? cursor : {};
       };
     }
   }
@@ -111,7 +115,10 @@ async function paneOnReturn(lastReturn: (readThrough: number) => { since: number
     resetChatRowsReceiver();
   };
   pane = { done };
-  return { a, client, views, readThrough, turnEnds };
+  const readElsewhere = (seq: number) => {
+    elsewhere = seq;
+  };
+  return { a, client, views, readThrough, turnEnds, readElsewhere, logEnd: () => daemon!.seq };
 }
 
 test("a return whose turn ended while the page was frozen draws the line from acpmux's count", async () => {
@@ -156,3 +163,26 @@ test("an older return acpmux still keeps draws no line over what the page alread
   await turns();
   expect(run.client.since).toBeUndefined();
 });
+
+// Review of cmux#75845: the person read what came on their phone while this page was hidden. Its own
+// cursor and acpmux's kept return both still put the line above replies they had read.
+async function returnReadElsewhere(frozen: boolean) {
+  const run = await paneOnReturn((readThrough) => ({ since: readThrough, turns: 1 }));
+  show("hidden");
+  expect(await settle(() => run.views.some((view) => view.visible === false))).toBe(true);
+  if (!frozen) run.turnEnds();
+  await turns();
+  // The phone read to the log's end: the turn's three records, which a frozen page has not had yet.
+  run.readElsewhere(run.logEnd() + (frozen ? 3 : 0));
+  show("visible");
+  expect(await settle(() => run.views.some((view) => view.visible && view.attending !== false))).toBe(true);
+  await turns();
+  if (frozen) run.turnEnds();
+  await turns();
+  expect(run.client.since).toBeUndefined();
+  expect(run.client.rows.has("sinceDivider")).toBe(false);
+}
+
+test("a return the person read on another client draws no line, frozen", () => returnReadElsewhere(true));
+
+test("a return the person read on another client draws no line, read while hidden", () => returnReadElsewhere(false));

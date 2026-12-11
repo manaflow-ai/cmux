@@ -223,7 +223,7 @@ final class RemoteHoverToolbar: NSView {
         let placeholder = NSMenuItem(title: RemoteViewStrings.displayPlaceholder, action: nil, keyEquivalent: "")
         placeholder.isEnabled = false
         menu.addItem(placeholder)
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: 4), in: displayButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: displayButton, gap: PopupPlacement.defaultGap), in: displayButton)
     }
 
     /// More: Keep Toolbar Shown, checked while it is on.
@@ -233,7 +233,7 @@ final class RemoteHoverToolbar: NSView {
         keep.state = keepsShown ? .on : .off
         keep.setAccessibilityIdentifier("remote.keepToolbarShown")
         menu.addItem(keep)
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: 4), in: moreButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: moreButton, gap: PopupPlacement.defaultGap), in: moreButton)
     }
 
     /// Presses More › Keep Toolbar Shown (tests).
@@ -249,7 +249,7 @@ final class RemoteHoverToolbar: NSView {
             item.state = preset == quality ? .on : .off
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: 4), in: qualityButton)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: qualityButton, gap: PopupPlacement.defaultGap), in: qualityButton)
     }
 }
 

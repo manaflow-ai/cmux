@@ -643,19 +643,58 @@ pub fn last_person_ms(memory_db: &Path) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
+/// The nightly memory review's default model on a Claude route.
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+
+/// Resolves the nightly memory review's model for `route`:
+/// - `explicit` (`OPTCHAT_MEMORY_REVIEW_MODEL`) when set and compatible with `route.family`,
+/// - `DEFAULT_CLAUDE_MODEL` on a Claude route,
+/// - `route.model` (the turns' model, else `None` for the harness's default) on non-Claude routes.
+pub fn model_for_route(
+    explicit: Option<&str>,
+    route: &crate::compactor_follow::Route,
+) -> Option<String> {
+    if let Some(m) =
+        crate::compactor::sanitize_model_for_family(route.family, explicit.map(str::to_owned))
+    {
+        return Some(m);
+    }
+    if route.family == crate::acpmux::Family::Claude {
+        Some(DEFAULT_CLAUDE_MODEL.to_owned())
+    } else {
+        crate::compactor::sanitize_model_for_family(route.family, route.model.clone())
+    }
+}
+
+/// Human-readable label recorded in `DreamRecord.model`.
+pub fn model_label(model: Option<&str>, harness: Option<&str>) -> String {
+    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        return m.to_owned();
+    }
+    match harness.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => format!("{h}/default"),
+        None => "default".to_owned(),
+    }
+}
+
 /// The review on the host's deny-all compactor sessions (the reaction
 /// classifier's one-shot path).
 pub struct JudgeDream {
     pub judge: std::sync::Arc<dyn crate::brain::ReactionJudge>,
-    pub model: String,
+    /// Resolves `(harness, model)` atomically for each call against the active
+    /// compactor route so a concurrent harness switch can never pair one
+    /// family's model with another family's harness.
+    pub pick_route: std::sync::Arc<dyn Fn() -> (Option<String>, Option<String>) + Send + Sync>,
 }
 
 impl DreamModel for JudgeDream {
     fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+        let (harness, model) = (self.pick_route)();
         self.judge
             .judge_priced(&crate::brain::reaction_wake::JudgeAsk {
-                harness: None,
-                model: self.model.clone(),
+                harness,
+                model,
+                effort: None,
                 prompt: format!("{system}\n\n{prompt}"),
             })
     }
@@ -668,7 +707,7 @@ pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(600)
 /// no review yet backfills its whole chat), then every `CHECK_EVERY`.
 pub fn spawn_nightly(
     model: std::sync::Arc<dyn DreamModel>,
-    model_name: String,
+    model_name: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
     files: std::sync::Arc<MemoryFiles>,
     memory_db: std::path::PathBuf,
     person: std::path::PathBuf,
@@ -683,10 +722,11 @@ pub fn spawn_nightly(
                 let now = chrono::Local::now().fixed_offset();
                 if due(&files, now, last_person_ms(&memory_db)) {
                     let profile = std::fs::read_to_string(&person).ok();
+                    let label = model_name();
                     let began = std::time::Instant::now();
                     match run(
                         model.as_ref(),
-                        &model_name,
+                        &label,
                         &files,
                         &memory_db,
                         profile.as_deref(),
@@ -695,7 +735,7 @@ pub fn spawn_nightly(
                         Ok(a) => {
                             note_result(&files, false, now.timestamp_millis());
                             log(&format!(
-                                "memory review: {} written, {} removed, {} dropped in {:.0}s",
+                                "memory review ({label}): {} written, {} removed, {} dropped in {:.0}s",
                                 a.written.len(),
                                 a.deleted.len(),
                                 a.dropped.len(),
@@ -705,7 +745,7 @@ pub fn spawn_nightly(
                         Err(e) => {
                             note_result(&files, true, now.timestamp_millis());
                             log(&format!(
-                                "memory review failed: {e}; it backs off (1 h, doubling)"
+                                "memory review ({label}) failed: {e}; it backs off (1 h, doubling)"
                             ))
                         }
                     }
@@ -716,5 +756,56 @@ pub fn spawn_nightly(
         });
     if let Err(e) = spawned {
         log(&format!("memory review: no thread ({e})"));
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::acpmux::Family;
+    use crate::compactor_follow::Route;
+
+    #[test]
+    fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {
+        let claude = Route {
+            harness: "claude".into(),
+            family: Family::Claude,
+            model: Some("claude-haiku-5-5".into()),
+        };
+        assert_eq!(
+            model_for_route(None, &claude).as_deref(),
+            Some("claude-opus-5-5")
+        );
+        assert_eq!(
+            model_for_route(Some("claude-sonnet-5-5"), &claude).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+
+        let codex = Route {
+            harness: "codex".into(),
+            family: Family::Codex,
+            model: Some("gpt-6.1-sol".into()),
+        };
+        assert_eq!(model_for_route(None, &codex).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(
+            model_for_route(Some("claude-opus-5-5"), &codex).as_deref(),
+            Some("gpt-6.1-sol")
+        );
+        assert_eq!(
+            model_for_route(Some("gpt-5.5-mini"), &codex).as_deref(),
+            Some("gpt-5.5-mini")
+        );
+
+        let agy = Route {
+            harness: "antigravity".into(),
+            family: Family::Other,
+            model: None,
+        };
+        assert_eq!(model_for_route(None, &agy), None);
+        assert_eq!(model_for_route(Some("claude-opus-5-5"), &agy), None);
+        assert_eq!(
+            model_label(None, Some("antigravity")),
+            "antigravity/default"
+        );
     }
 }
