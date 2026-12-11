@@ -310,13 +310,10 @@ public actor StressCodexMac {
             reply(id, .object([:]))
         case "_acpmux/attachment":
             // An event turn's prompt image, late (`StressCodexEvents.imageDelayMs`): the row is on screen first.
-            let asked = Date()
-            print("CHATBENCH note image asked \(params["id"]?.stringValue ?? "-")")
             guard let data = Self.eventImage(params["id"]?.stringValue ?? "") else { return reply(id, .object([:])) }
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(Self.imageDelayMs))
                 await self?.reply(id, .object(["data": .string(data)]))
-                print("CHATBENCH note image served after \(Int(Date().timeIntervalSince(asked) * 1000)) ms, \(data.count) base64 bytes")
             }
         default:
             reply(id, .object([:]))

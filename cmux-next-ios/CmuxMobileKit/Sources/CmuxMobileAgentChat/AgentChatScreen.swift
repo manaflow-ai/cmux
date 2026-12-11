@@ -1324,9 +1324,13 @@ struct SentAttachments: View {
         .task(id: picture?.id) {
             guard let picture else { return }
             var data = picture.data ?? fetched[picture.id]
+            let asked = CACurrentMediaTime()
             if data == nil, let loaded = await loader.load(picture) {
                 fetched[picture.id] = loaded
                 data = loaded
+                // An image that came after its row was on screen, and how long after (DEBUG counters).
+                ChatPerfSignal.count("chat.imageFetched")
+                ChatPerfSignal.count("chat.imageFetchMs", (CACurrentMediaTime() - asked) * 1000)
             }
             guard let data, decoded[picture.id] == nil else { return }
             if let image = await thumbnails.decode(picture, data: data, side: side) { decoded[picture.id] = image }
