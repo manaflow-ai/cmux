@@ -214,17 +214,7 @@ jobs:
           echo "::error title=cmux-tui pin ref rejected::cmux-tui-pin-* refs are not a publisher. Land the reviewed change, then re-run after a trusted feat-cmux-next publication. A fleet build can bundle its own daemon without publishing it."
           exit 1
 
-  # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
-  # On 2026-11-18 at 06:35Z 418 runs of this workflow sat queued, the oldest since
-  # 11-17 22:00Z, each waiting for a Blacksmith Linux runner only to run tree-preflight.
-  # 164 of them (39%) were already superseded: 77 at a branch head that had moved, 62 of
-  # a deleted branch, 25 at a head no open pull request had. tree-preflight's own stale
-  # step found that only after its runner came. The same check runs here first, on the
-  # one-minute control pool (RUNNER_POOLS.linux_2: the 2 vCPU size started its jobs in a
-  # median 23 s while GitHub-hosted Ubuntu waited a median 3 h, scripts/ci/linux_pool_spill.py);
-  # it reads branch heads over git and holds no secret. Trunk and integration pushes (but
-  # feat-cmux-next-*, for the branch-inputs step), which the check never supersedes, skip this job and go straight to tree-preflight. A failed
-  # or slow gate answers "not superseded": tree-preflight then runs and checks again.
+  # Why: docs/ci/cmux-tui-artifacts-workflow-notes/superseded-push-gate.md
   # UNASKED_PUSH_NO_RUNNER (GitHub Zero phase 0, 2026-12-04): a branch push nobody asked to build takes no runner at
   # all. With CMUX_TUI_BRANCH_ON_REQUEST on (the default), cmux_tui_superseded_push.py keeps an ordinary branch's push
   # only for the trailer Cmux-Daemon-Tests: run or an earlier cmux-next dispatch of the same commit; every other push
@@ -1957,6 +1947,8 @@ jobs:
       cancel-in-progress: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
+    env:
+      GH_HTTP_DEADLINE_S: "60"
     permissions: {}
     steps:
       - name: Say why the Linux legs stopped
@@ -2120,33 +2112,8 @@ jobs:
           needs.tree-preflight.outputs.run_macos == 'true' &&
           (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') }}
     needs: [tree-preflight, tree-owner-wait]
-    # One group per run (cx-73f2). With one group per tree key (7eb3671d1832)
-    # GitHub kept one running and one pending build per key and replaced the
-    # pending one with each newer same-key build: on 2026-10-11 the pending
-    # builds of runs 38126073200 (358d010c4e8f) and 38126198087, whose daemon
-    # tests passed, were cancelled at 08:50:25 and 08:53:06, and run
-    # 38126360971, whose daemon tests failed, was kept. A replaced build is a
-    # lost publish. Same-key dedupe is the owner election (tree-preflight,
-    # tree-owner-wait).
-    #
-    # BRANCH_BUILD_SUPERSEDED: a push to any other branch (the push-gate's
-    # branches: not main, feat-cmux-next, nightly-next, release-next,
-    # feat-cmux-next-*, next-batch/*, rc/* or a pin) shares one build group per
-    # branch, and a newer push's build cancels the older push's running build.
-    # Only the build: it writes nothing to R2 (publish and publish-tree, which
-    # write the write-once prefixes, keep their per-run groups, so no upload
-    # stops halfway), and the cancelled run's notify-unpublished-tree hands the
-    # key to a run that deferred to it. A newer push with the same tree key
-    # defers to the older run in tree-owner-wait and never reaches this group,
-    # so that build keeps running. On 2026-11-13..19 the builds of these
-    # branches ran 622 min/day after their branch had a newer push. Undo: set
-    # cancel-in-progress back to false.
-    # A dispatch on such a branch shares the same group (DISPATCH_SUPERSEDED):
-    # since #53129 a pull request head's tree is built by the hot verify rust
-    # look's dispatch, not its push, and on 2026-11-24 05:10-10:00Z 5,991 of
-    # the 12,606 runner-min of those dispatch runs went to a head its branch
-    # had already moved past (a newer head's dispatch on the same branch). The
-    # look of an older head is stale anyway: the newer head gets its own look.
+    # Why: docs/ci/cmux-tui-artifacts-workflow-notes/build-concurrency.md (cx-73f2,
+    # BRANCH_BUILD_SUPERSEDED, DISPATCH_SUPERSEDED). Undo the branch cancel: cancel-in-progress back to false.
     concurrency:
       group: cmux-tui-build-${{ (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
       cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}

@@ -2961,6 +2961,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/fast-tier-fleet-mac-submit.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3744,6 +3745,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -4303,6 +4305,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -5619,6 +5622,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -6077,6 +6081,7 @@ jobs:
             scripts/ci/fleet_client_fetch.py
             scripts/ci/cmux-next-steps/dev-release-fleet-wait.sh
             scripts/ci/reset-stale-submodules.sh
+            scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
