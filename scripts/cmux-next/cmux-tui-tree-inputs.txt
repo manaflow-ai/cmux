@@ -70,8 +70,12 @@ blob Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sou
 tree Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d
 blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
 blob Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
+blob Resources/cmux-cli-path/bash/agent-shims.bash
+blob Resources/cmux-cli-path/fish/agent-shims.fish
 blob Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish
 blob Resources/cmux-cli-path/zsh/.zshenv
+blob Resources/cmux-cli-path/zsh/agent-shims.zsh
+blob Resources/cmux-cli-path/zsh/omz-update.zsh
 blob backend/catalog/cloud-operations.json
 blob backend/packages/home-core/conformance/conversation-cases.json
 blob backend/packages/home-core/conformance/conversation-import-cases.json

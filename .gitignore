@@ -69,8 +69,10 @@ tmp-*/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
 
-# Local dogfood scratch (screenshots, recordings) — never commit
-artifacts/
+# Local dogfood scratch (screenshots, recordings) — never commit. Keep this
+# anchored because macOS case-folding otherwise ignores tracked Artifacts/
+# source directories in nested packages.
+/artifacts/
 # ...except the Artifacts page's source.
 !/webviews/src/pages/artifacts/
 
@@ -185,3 +187,7 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 /schemas/settings/two-tone-fixture.json
 # The CI reachability map: build output of scripts/ci/reach_map.py build.
 /ci/reach-map.json
+# The steps' derived read maps (`inputs_from`): ci_steps.load builds them from the tree (BUILT_INPUTS); --write of
+# python_tests_reading_changes.py / shell_guards_reading_changes.py writes them here only for a look.
+/ci/test-reads.txt
+/ci/shell-guard-reads.txt

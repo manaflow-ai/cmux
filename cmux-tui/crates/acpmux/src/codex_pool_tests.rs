@@ -292,6 +292,8 @@ fn unanswered_requests_are_sent_again_or_answered_with_an_error() {
     let (to_server, to_chat) = rejoin.server_ended(true);
     let sent: Vec<&Value> = to_server.iter().map(|m| &m["id"]).collect();
     assert_eq!(sent, [&json!(3), &json!(2)], "{to_server:?}");
+    // Client-originated resumes may request the transcript; keep their params intact.
+    assert_eq!(to_server[1], resume);
     let errored: Vec<&Value> = to_chat.iter().map(|m| &m["id"]).collect();
     assert_eq!(errored, [&json!(1), &json!(4)], "{to_chat:?}");
     assert!(to_chat.iter().all(|m| m["error"]["message"] == UNANSWERED));
@@ -309,11 +311,13 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(t["params"]["cwd"], "/w");
     assert_eq!(t["params"]["sandbox"], "read-only");
     assert_eq!(t["params"]["approvalPolicy"], "never");
+    assert_eq!(t["params"]["excludeTurns"], true);
     assert!(t["params"].get("ephemeral").is_none());
     let set = &t["params"]["config"]["shell_environment_policy"]["set"];
     assert_eq!(set["S"], "1");
     assert_eq!(set["ACPMUX_SESSION_ID"], "chat");
     let sub = resumes.iter().find(|r| r["params"]["threadId"] == "sub").unwrap();
+    assert_eq!(sub["params"]["excludeTurns"], true);
     assert_eq!(
         sub["params"]["config"]["shell_environment_policy"]["set"]["ACPMUX_SESSION_ID"],
         "chat"
@@ -328,8 +332,14 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(next["params"]["approvalPolicy"], "never");
 }
 
+/// Held by a test that frees a seat and by one that starts processes: a child between its fork
+/// and its exec still holds a copy of every lock this process has open, so a seat freed at that
+/// moment reads as taken until the exec.
+static SEATS_AND_SPAWNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("h");
     let mut seats: Vec<Seat> =
@@ -342,6 +352,35 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
     seats.remove(0);
     assert_eq!(take_seat(&home, 501, "k", Some("c32")).unwrap().shard, 1);
     assert_eq!(take_seat(&home, 501, "k", Some("new")).unwrap().shard, 0);
+}
+
+#[test]
+fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let first = shard_socket(&home, 501, "capacity", 0);
+    let seat_dir = first.parent().unwrap();
+    private_dir(seat_dir).unwrap();
+    let total = MAX_SHARDS * SHARD_CHATS;
+    let mut locks = Vec::with_capacity(total - 1);
+    for shard in 0..MAX_SHARDS {
+        for slot in 0..SHARD_CHATS {
+            if shard == MAX_SHARDS - 1 && slot == SHARD_CHATS - 1 {
+                continue;
+            }
+            let path = seat_dir.join(format!("capacity-{shard}.seat{slot}"));
+            locks.push(try_lock(&path).unwrap().unwrap());
+        }
+    }
+
+    let last = take_seat(&home, 501, "capacity", Some("last")).unwrap();
+    assert_eq!(last.shard, MAX_SHARDS - 1);
+    let refused = match take_seat(&home, 501, "capacity", Some("overflow")) {
+        Ok(_) => panic!("the pool admitted a chat past its capacity"),
+        Err(error) => error,
+    };
+    assert!(refused.to_string().contains("all 128 shared Codex app-servers"), "{refused}");
 }
 
 #[test]
@@ -423,34 +462,104 @@ fn a_trip_holds_for_the_cooldown_and_then_lets_the_pool_back() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-/// The relay's reap of the keeper it started (`connect_or_start`) ends when the keeper does: the
-/// thread waits on that one child and nothing else, so it cannot outlive it.
+/// A live relay's `ACPMUX_CODEX_POOL_THREAD_ENV` (cmux NIGHTLY f41fd1174ed1, 2026-12-06): the
+/// daemon makes the list before the agent host adds its mark and before the profile's env adds
+/// the workspace, so neither is on it.
+const LISTED: &str = "ACPMUX_BIN,ACPMUX_ENV,ACPMUX_HOME,ACPMUX_SESSION_ID,ACPMUX_SESSION_NAME,\
+                      ACPMUX_SESSION_TMPDIR,ACPMUX_SESSION_TOKEN,ACPMUX_SESSION_TOKEN_SOCKET,\
+                      ACPMUX_SOCKET,CMUX_AGENT_SESSION,CMUX_BROWSER_HOST_SOCKET,TMPDIR,\
+                      XDG_RUNTIME_DIR";
+
+/// A chat's launch env as its relay gets it: every chat's account and config, and its own
+/// session, host mark and workspace.
+fn launch_of(session: &str, nonce: &str, workspace: &str) -> SplitEnv {
+    split_env(env(&[
+        ("CODEX_HOME", "/h/.codex"),
+        ("HOME", "/h"),
+        ("PATH", "/bin"),
+        ("ACPMUX_SESSION_ID", session),
+        ("ACPMUX_SESSION_NAME", session),
+        ("CMUX_AGENT_SESSION", session),
+        ("TMPDIR", "/tmp/its-own"),
+        ("ACPMUX_HOST_NONCE", nonce),
+        ("CMUX_WORKSPACE_ID", workspace),
+        (THREAD_ENV, LISTED),
+    ]))
+}
+
+/// 113 chats ran 113 servers: each launch's key held its host's mark and its workspace. The two
+/// are the chat's own, so launches that differ only there share a key, the server's env names
+/// neither (a server that carried one chat's mark would end with that chat's leftovers,
+/// `agent_host::end_left_behind`), and each chat's threads still carry its own.
+#[test]
+fn chats_that_differ_only_in_host_mark_and_workspace_share_a_server() {
+    let a = launch_of("chat-a", "nonce-a", "ws-a");
+    let b = launch_of("chat-b", "nonce-b", "ws-b");
+    assert_eq!(a.server, b.server);
+    let args = vec!["app-server".to_owned()];
+    assert_eq!(key(501, "codex", &args, &a.server), key(501, "codex", &args, &b.server));
+    assert_eq!(a.server, env(&[("CODEX_HOME", "/h/.codex"), ("HOME", "/h"), ("PATH", "/bin")]));
+    for (split, nonce, workspace) in [(&a, "nonce-a", "ws-a"), (&b, "nonce-b", "ws-b")] {
+        for method in ["thread/start", "thread/resume", "thread/fork"] {
+            let mut msg = json!({"id": 1, "method": method, "params": {"threadId": "t"}});
+            Filter::default().from_client(&mut msg, &split.thread);
+            let set = &msg["params"]["config"]["shell_environment_policy"]["set"];
+            assert_eq!(set["ACPMUX_HOST_NONCE"], nonce, "{method}: {msg}");
+            assert_eq!(set["CMUX_WORKSPACE_ID"], workspace, "{method}: {msg}");
+        }
+        // A rejoin's resumes on a new server too.
+        let threads: HashSet<String> = ["t".to_owned()].into();
+        let resumes = Rejoin::default().resumes(&threads, &split.thread);
+        let set = &resumes[0]["params"]["config"]["shell_environment_policy"]["set"];
+        assert_eq!(set["ACPMUX_HOST_NONCE"], nonce, "{resumes:?}");
+        assert_eq!(set["CMUX_WORKSPACE_ID"], workspace, "{resumes:?}");
+    }
+}
+
+/// The marks a chat's processes are found and ended by never reach a shared server, listed or
+/// not: a relay with no list at all (started another way) keeps them out of it too.
+#[test]
+fn a_chats_marks_are_its_own_whatever_the_list_says() {
+    let split = split_env(env(&[
+        ("CODEX_HOME", "/h/.codex"),
+        ("ACPMUX_HOST_NONCE", "nonce"),
+        ("ACPMUX_SESSION_ID", "chat"),
+        ("ACPMUX_SESSION_NAME", "name"),
+        ("ACPMUX_BG_TASK", "task"),
+        ("CMUX_WORKSPACE_ID", "ws"),
+    ]));
+    assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
+    for mark in crate::starter_session_marks::STARTER_SESSION_MARKS {
+        assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
+    }
+    assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));
+    // The account and the launch still key the server.
+    assert!(!chats_own("CODEX_HOME") && !chats_own("PATH") && !chats_own("HOME"));
+}
+
+/// The keeper is no child of the relay (`codex_pool_start.rs`), so the relay knows it by the
+/// pid its starter prints: a starter that names none is an error (the next way to start is
+/// tried, or the chat runs its own), and a keeper that ended is heard by its pid.
 #[cfg(unix)]
 #[test]
-fn the_keepers_reap_thread_ends_when_the_keeper_exits() {
-    use std::time::{Duration, Instant};
-    // As `start_keeper` starts and holds it: a session of its own, detached.
-    let mut keeper = cmux_process::Command::new("/bin/sh")
-        .args(["-c", "sleep 1"])
-        .stdin(cmux_process::Stdio::null())
-        .stdout(cmux_process::Stdio::null())
-        .stderr(cmux_process::Stdio::null())
-        .new_session()
-        .spawn()
-        .unwrap();
-    keeper.detach(KEEPER_OUTLIVES);
-    let pid = keeper.id() as libc::pid_t;
-    let reap = children::reap_when_it_ends(keeper).expect("the reap thread starts");
-    assert!(!reap.is_finished(), "the reap thread ended while the keeper still ran");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !reap.is_finished() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(reap.is_finished(), "the reap thread was still waiting 5 s after the keeper's exit");
-    reap.join().unwrap();
-    // Reaped by that thread, not left a zombie: the pid is no child of this process any more.
-    // SAFETY: waitpid with WNOHANG and no status pointer on this test's own child's pid.
-    assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) }, -1);
+fn the_relay_knows_the_keeper_by_the_pid_its_starter_prints() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let starter = |script: &str| {
+        let mut cmd = cmux_process::Command::new("/bin/sh");
+        cmd.args(["-c", script])
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::null());
+        start::started(&mut cmd)
+    };
+    assert_eq!(starter("echo 4242").unwrap(), 4242);
+    assert!(starter("exit 3").is_err(), "a starter that failed named a keeper");
+    assert!(starter("echo no-scope").is_err(), "a starter that printed no pid named a keeper");
+    assert!(start::runs(std::process::id()));
+    let mut ended = cmux_process::Command::new("/bin/sh").args(["-c", "exit 0"]).spawn().unwrap();
+    let pid = ended.id();
+    ended.wait().unwrap();
+    assert!(!start::runs(pid), "a reaped process read as a running keeper");
 }
 
 /// On Linux without `pidfd_open` (before 5.3, or a sandbox that refuses it) `wait_timeout` has no

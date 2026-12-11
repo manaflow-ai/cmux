@@ -49,7 +49,7 @@ REPOS AND ENVIRONMENTS (cloud-ts env --help)
   start-chat --environment ENV             Boot from an environment's snapshot
   repo ls [MACHINE]                         The checkouts on a machine
   env ls | new | show | update | build | log | rm
-  github status | connect | repos | thread | login | logout
+  github status | connect | repos | thread | logout
 
 ACCOUNT (cloud-ts login --help)
   login         Sign in: a device code in the browser, or --email with a password
@@ -82,7 +82,7 @@ const CHAT = `usage: cloud-ts start-chat [--prompt TEXT | TEXT | -- TEXT] [--age
                            [--effort low|medium|high|xhigh|max] [--mode MODE]
                            [--machine NAME|ID | --name NAME] [--size sm|md|lg|xl|2xl]
                            [--cwd DIR | --repo OWNER/NAME[@REF]|URL [--ref REF]] [--environment ENV]
-                           [--git-token-file PATH] [--github-token-file PATH]
+                           [--git-token-file PATH]
                            [--chat-name NAME] [--no-pool] [--wait] [--timeout DURATION] [--timings] [--json]
        cloud-ts chat send [THREAD|last] TEXT [-w] [--timeout DURATION] [--json]
        cloud-ts chat state [THREAD|last] [--wait SECONDS] [--json]
@@ -116,7 +116,6 @@ its first prompt in one request. Without a machine it takes a warm spare or make
   --environment ENV  The environment (env_ id or name): a new machine boots from its snapshot, with
                      the repo and its dependencies in place; --ref picks another branch
   --git-token-file PATH     A git credential for this chat's clone and session only
-  --github-token-file PATH  Your own GitHub token, carried for this chat only ("use my login")
   --chat-name NAME   The chat's name
   --no-pool          Boot a new machine even when a warm spare waits
   -w, --wait         Wait for the turn to end and print the reply
@@ -235,7 +234,7 @@ const ENV = `usage: cloud-ts env ls [--json]
        cloud-ts env rm ENV --yes
        cloud-ts repo ls [MACHINE]
        cloud-ts github status [--refresh] | connect | repos [QUERY] | disconnect INSTALLATION_ID
-       cloud-ts github thread [THREAD|last] | login [THREAD|last] --github-token-stdin | logout [THREAD|last]
+       cloud-ts github thread [THREAD|last] | logout [THREAD|last]
 
 An environment is a repo, a setup script and env vars, built once: a machine boots, clones the
 repo, runs the script and is snapshotted. \`start-chat --environment ENV\` boots from that
@@ -246,10 +245,10 @@ ref, setup, env or size rebuilds it; chats keep booting from the old snapshot me
   env log       The newest build's log; --follow tails a running build
   --spares N    Machines kept booted from the snapshot, so a new chat claims one with no boot
 
-github connect prints the page that installs the GitHub App for your team. After that a
-\`start-chat --repo OWNER/NAME\` clones with a short-lived token for that one repo, and git and gh
-on the machine ask for a fresh one each time. github login carries your own GitHub token for one
-chat instead (kept in the control plane's memory only).
+github connect prints the page that installs the GitHub App for your team. After that, git and gh
+on the machine authenticate through transparent network-boundary egress (or the opt-in repo-scoped
+Mac reverse proxy) with zero raw GitHub tokens ever entering the Cloud VM. github logout disables
+the Mac reverse proxy for one chat.
 `;
 
 export function help(topic: string | undefined): string {

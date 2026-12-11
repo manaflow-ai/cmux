@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextSettingsWindow
+import UiSettingsScenes
 import Foundation
 import UiShellShootKit
 
@@ -17,14 +17,5 @@ struct UiSettingsHostMain {
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        // `keeping:` holds the playground for the shot and opens a new one per shot (the shooter draws only windows a
-        // scene opens). An unlabeled multi-statement closure matched both `open:` and `keeping:` (ui shells build run
-        // 46298684086).
-        [UiShellScene(name: "density-overlay", module: "CmuxNextSettingsWindow", keeping: {
-            let playground = DensityOverlayPlaygroundWindow()
-            playground.show()
-            return [playground]
-        })]
-    }
+    static func scenes() -> [UiShellScene] { UiSettingsScenes.all() }
 }

@@ -133,8 +133,18 @@ pub const SYSTEM_PROCESS_PREFIXES: &[&str] = &["cmux-tui", "__terminal"];
 /// most named busy process `claude`, then `opencode`. The agent's children (a build, a test, a dev
 /// server it started) still count by their own CPU, and an agent a person runs in a terminal
 /// counts as any process does.
-pub const AGENT_PROCESSES: &[&str] =
-    &["claude", "codex", "codex-acp", "opencode", "gemini", "pi", "cursor-agent", "amp"];
+pub const AGENT_PROCESSES: &[&str] = &[
+    "claude",
+    "codex",
+    "codex-acp",
+    "opencode",
+    "gemini",
+    "pi",
+    "cursor-agent",
+    "amp",
+    // Warmed claude-agent-acp under bun (cmux#77188).
+    "node-MainThread",
+];
 
 /// The chat launcher's `comm`: an agent it started, through no shell and no terminal host, is a
 /// chat's agent.

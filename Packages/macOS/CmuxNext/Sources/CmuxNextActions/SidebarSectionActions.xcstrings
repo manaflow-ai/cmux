@@ -1710,127 +1710,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add Chief to Sidebar"
+            "value": "Show Chief"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chiefをサイドバーに追加"
+            "value": "Chiefを表示"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "إضافة Chief إلى الشريط الجانبي"
+            "value": "إظهار Chief"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dodaj Chief u bočnu traku"
+            "value": "Prikaži Chief"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Føj Chief til sidepanelet"
+            "value": "Vis Chief"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief zur Seitenleiste hinzufügen"
+            "value": "Chief einblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Añadir Chief a la barra lateral"
+            "value": "Mostrar Chief"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ajouter Chief à la barre latérale"
+            "value": "Afficher Chief"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Aggiungi Chief alla barra laterale"
+            "value": "Mostra Chief"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "បន្ថែម Chief ទៅរបារចំហៀង"
+            "value": "បង្ហាញ Chief"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "사이드바에 Chief 추가"
+            "value": "Chief 보기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Legg til Chief i sidepanelet"
+            "value": "Vis Chief"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dodaj Chief do paska bocznego"
+            "value": "Pokaż Chief"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Adicionar Chief à barra lateral"
+            "value": "Mostrar Chief"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Добавить Chief в боковую панель"
+            "value": "Показать Chief"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เพิ่ม Chief ในแถบด้านข้าง"
+            "value": "แสดง Chief"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief'i kenar çubuğuna ekle"
+            "value": "Chief'i göster"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Додати Chief на бічну панель"
+            "value": "Показати Chief"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Thêm Chief vào thanh bên"
+            "value": "Hiện Chief"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "将 Chief 添加到边栏"
+            "value": "显示 Chief"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "將 Chief 加入側邊欄"
+            "value": "顯示 Chief"
           }
         }
       }
@@ -1841,127 +1841,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove Chief from Sidebar"
+            "value": "Hide Chief"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chiefをサイドバーから削除"
+            "value": "Chiefを非表示"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "إزالة Chief من الشريط الجانبي"
+            "value": "إخفاء Chief"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ukloni Chief iz bočne trake"
+            "value": "Sakrij Chief"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fjern Chief fra sidepanelet"
+            "value": "Skjul Chief"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief aus der Seitenleiste entfernen"
+            "value": "Chief ausblenden"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Quitar Chief de la barra lateral"
+            "value": "Ocultar Chief"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Retirer Chief de la barre latérale"
+            "value": "Masquer Chief"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Rimuovi Chief dalla barra laterale"
+            "value": "Nascondi Chief"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ដក Chief ចេញពីរបារចំហៀង"
+            "value": "លាក់ Chief"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "사이드바에서 Chief 제거"
+            "value": "Chief 숨기기"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fjern Chief fra sidepanelet"
+            "value": "Skjul Chief"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Usuń Chief z paska bocznego"
+            "value": "Ukryj Chief"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Remover Chief da barra lateral"
+            "value": "Ocultar Chief"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Убрать Chief из боковой панели"
+            "value": "Скрыть Chief"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "นำ Chief ออกจากแถบด้านข้าง"
+            "value": "ซ่อน Chief"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Chief'i kenar çubuğundan kaldır"
+            "value": "Chief'i gizle"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Прибрати Chief з бічної панелі"
+            "value": "Сховати Chief"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Xóa Chief khỏi thanh bên"
+            "value": "Ẩn Chief"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "从边栏移除 Chief"
+            "value": "隐藏 Chief"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "從側邊欄移除 Chief"
+            "value": "隱藏 Chief"
           }
         }
       }

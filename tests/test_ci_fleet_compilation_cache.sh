@@ -21,6 +21,15 @@ for setting in \
   grep -Fq "$setting" "$SCRIPT" || fail "$SCRIPT must pass $setting"
 done
 
+# Xcode 27.2 crashes replaying a cached batch job's diagnostics: where the
+# cache is on, Swift jobs compile one file each; elsewhere batch mode stays.
+batch_settings="$(CMUX_FLEET_CAS_SETTINGS=/nonexistent bash "$SCRIPT" | grep -E '^(SWIFT_ENABLE_BATCH_MODE|CMUX_CI_SWIFT_BATCH_WHEN_CACHE_)')"
+[ "$batch_settings" = "$(printf '%s\n' \
+  'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))' \
+  'CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO' \
+  'CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES')" ] \
+  || fail "$SCRIPT must turn Swift batch mode off where the compilation cache is on, got: $batch_settings"
+
 # A moved checkout root must map too, or a dependency package's compile jobs
 # miss the cache (they read the checkout outside their own project directory).
 root_out="$(CMUX_FLEET_CAS_REPO_ROOT=/tmp/fleet-root CMUX_FLEET_CAS_ROOT=/nonexistent bash "$SCRIPT")"
