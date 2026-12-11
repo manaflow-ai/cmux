@@ -1677,7 +1677,7 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["merge"], git(work, "rev-parse", "HEAD"))
         self.assertEqual(self.outputs()["checks"], "false")  # it changes no input of the webviews checks
-        self.assertEqual(self.outputs()["ratchet"], "false")  # cmux-tui-spec's clippy job ran it on this merge
+        self.assertEqual(self.outputs()["ratchet"], "false")  # the landing dispatch judges it
         self.assertNotIn("head_sha", self.outputs(), "head and base come from resolve, not from here")
 
     PANIC_ROWS = {"acpmux": {"unwrap_used": 3, "indexing_slicing": 700, "arithmetic_side_effects": 1430},
@@ -1714,16 +1714,17 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(self.outputs()["ratchet"], "true")
         self.assertIn("acpmux", result.stderr)
 
-    def test_a_row_lowered_for_another_crate_reruns_nothing(self):
+    def test_a_row_lowered_for_another_crate_still_judges_the_changed_one(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        cmux_tui__indexing_slicing=800)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.outputs()["ratchet"], "false")
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("acpmux", result.stderr)
+        self.assertNotIn("cmux-tui,", result.stderr)
 
-    def test_a_lowered_tracked_lint_reruns_nothing(self):
-        # arithmetic_side_effects only warns, so a PR over its lowered row cannot turn the base red.
-        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
-                                       acpmux__arithmetic_side_effects=1400)
+    def test_a_non_rust_file_in_a_crate_runs_nothing(self):
+        # A README cannot move a crate's clippy counts.
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/README.md": "notes\n"}, acpmux__indexing_slicing=693)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "false")
 
@@ -1760,7 +1761,7 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
-        self.assertEqual(self.outputs()["ratchet"], "false", "nothing lowered yet")
+        self.assertEqual(self.outputs()["ratchet"], "true", "the pull request changes cmux-tui")
         seed = self.seed
         rows = json.loads(self.panic_baseline())
         del rows["crates"]["cmux-tui"]
