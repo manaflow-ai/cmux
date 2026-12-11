@@ -317,8 +317,11 @@ final class ChatTranscriptBuilder {
         for edit in turn.edits where seen.insert(edit.path).inserted {
             files.append(DiffFile(path: edit.path, status: edit.oldText == nil ? .added : .modified, lines: [], hasFullContext: false))
         }
-        return files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turn.id)", title: "Changes", subtitle: "This turn", files: files)
+        return files.isEmpty ? nil : DiffChangeSet(id: "turn-\(turn.id)", title: "Changes", subtitle: pendingSubtitle, files: files)
     }
+
+    /// What marks a card made by `pendingChanges` (a change set's subtitle is not drawn on the card).
+    nonisolated static let pendingSubtitle = "This turn (diff pending)"
 
     private func buildTurn(_ turn: AgentTurn, context: ChatTurnContext) -> (rows: [ChatRow], waitsForDiff: Bool) {
         var rows: [ChatRow] = []

@@ -792,9 +792,12 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
     private var attached = false
-    /// The hub's row of the chat says it has no turn (``AcpmuxSession/isKnownEmpty``); until the
-    /// attach, which says for itself. Read from the hub each time: its list may come after the chat opens.
-    public var opensEmpty: Bool { !attached && hub?.sessions[sessionID]?.isKnownEmpty == true }
+    /// The hub's row of the chat says it has no turn (``AcpmuxSession/isKnownEmpty``). Read from the
+    /// hub each time: its list may come after the chat opens, and the row changes when a turn begins.
+    /// Not cut off at the attach: between the attach's reply and the store hearing that the history
+    /// is read, the chat is as empty as before (cut there, one open in six drew the collapsed
+    /// composer for a frame, the open runs 2026-12-11).
+    public var opensEmpty: Bool { hub?.sessions[sessionID]?.isKnownEmpty == true }
     /// The phone started this session moments ago (``AcpmuxHub/noteStartedHere(_:)``).
     public var isStarting: Bool { hub?.startedHere.contains(sessionID) == true }
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }

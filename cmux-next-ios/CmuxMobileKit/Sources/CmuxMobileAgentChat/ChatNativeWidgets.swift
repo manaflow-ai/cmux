@@ -363,7 +363,7 @@ struct ChatNativeWidgets {
         x += titleSize.width + 8
         // A card whose diff is still being made (`ChatTranscriptBuilder.pendingChanges`) has its
         // files and no line of them: it draws no counts until the diff lands.
-        let pending = changes.files.allSatisfy { $0.lines.isEmpty }
+        let pending = changes.subtitle == ChatTranscriptBuilder.pendingSubtitle
         let countText = pending ? NSAttributedString() : counts(additions: changes.additions, deletions: changes.deletions)
         let countSize = size(countText)
         if !pending {
