@@ -126,7 +126,7 @@ function shareMap<V>(previous: ReadonlyMap<string, V>, next: ReadonlyMap<string,
 }
 
 export type Write =
-  | { kind: "set"; key: string; value: unknown }
+  | { kind: "set"; key: string; value: unknown; also?: readonly { key: string; value: unknown }[] }
   | { kind: "reset"; key: string }
   | { kind: "resetAll" };
 
@@ -143,7 +143,7 @@ export function optimistic(data: ScopeData, write: Write): ScopeData {
       customized: JSON.stringify(value) !== JSON.stringify(row.default),
     });
   };
-  if (write.kind === "set") apply(write.key, write.value);
+  if (write.kind === "set") for (const edit of [write, ...(write.also ?? [])]) apply(edit.key, edit.value);
   else if (write.kind === "reset") apply(write.key, rows.get(write.key)?.default);
   else for (const [key, row] of rows) if (!rowsByKey.get(key)?.kept_on_reset_all) apply(key, row.default);
   return { ...data, rows };

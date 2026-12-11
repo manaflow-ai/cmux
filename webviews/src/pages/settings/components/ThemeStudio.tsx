@@ -25,7 +25,7 @@ import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import { revealRow } from "../keyboard";
 import { rowsByKey } from "../schema";
-import { managedOf, valueOf, type WriteResult } from "../store";
+import { managedOf, valueOf } from "../store";
 import { t, text } from "../strings";
 import {
   configThemeColors,
@@ -250,14 +250,19 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
   };
   // Save an explicit follow mode after the terminal write succeeds: resetting would restore
   // an App Theme supplied by the active theme file.
-  const pickWholeApp = (onPick: (name: string | null) => void | Promise<unknown>) => async (name: string | null) => {
-    const result = (await onPick(name)) as WriteResult | undefined;
-    if (result && !result.ok) return result;
+  // A theme with it goes as one write (one reload), so the preview the click commits stays on screen:
+  // two writes reloaded twice, the first ending the preview with the App Theme still unwritten, and
+  // the app flashed back to the old App Theme between them (Leo 2026-12-11).
+  const pickWholeApp = (specFor: (name: string | null) => ThemeSpec | null) => async (name: string | null) => {
+    const next = specFor(name);
+    if (next) return store.set(THEME_KEY, formatThemeSpec(next), [{ key: APP_THEME_KEY, value: "followTerminal" }]);
+    const result = await write(null);
+    if (!result.ok) return result;
     return store.set(APP_THEME_KEY, "followTerminal");
   };
   const paired = spec?.kind === "pair";
   const current = (side: "light" | "dark") => (spec ? themeFor(spec, side, fallbackName) : null);
-  const picker = (id: string, value: string | null, onPick: (name: string | null) => void | Promise<unknown>) => (
+  const picker = (id: string, value: string | null, specFor: (name: string | null) => ThemeSpec | null) => (
     <ThemePicker
       value={value}
       names={names}
@@ -266,19 +271,22 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
       disabled={disabled}
       configLabel={configLabel}
       configColors={configColors}
-      onPick={wholeAppOn ? pickWholeApp(onPick) : onPick}
+      onPick={wholeAppOn ? pickWholeApp(specFor) : (name) => write(specFor(name))}
       onPreview={previewTerminal}
       custom={custom}
       favorites={starred.favorites}
       onToggleFavorite={starred.toggle}
     />
   );
-  const pickSide = (side: "light" | "dark") => (name: string | null) => {
-    const other = side === "light" ? "dark" : "light";
-    const keep = current(other) ?? (other === "light" ? DEFAULT_LIGHT : DEFAULT_DARK);
-    const chosen = name ?? (side === "light" ? DEFAULT_LIGHT : DEFAULT_DARK);
-    return write({ kind: "pair", light: side === "light" ? chosen : keep, dark: side === "dark" ? chosen : keep });
-  };
+  const sideSpec =
+    (side: "light" | "dark") =>
+    (name: string | null): ThemeSpec => {
+      const other = side === "light" ? "dark" : "light";
+      const keep = current(other) ?? (other === "light" ? DEFAULT_LIGHT : DEFAULT_DARK);
+      const chosen = name ?? (side === "light" ? DEFAULT_LIGHT : DEFAULT_DARK);
+      return { kind: "pair", light: side === "light" ? chosen : keep, dark: side === "dark" ? chosen : keep };
+    };
+  const pickSide = (side: "light" | "dark") => (name: string | null) => write(sideSpec(side)(name));
   const report = app ? contrastReport(app) : [];
   const lowest = (token: string) =>
     Math.min(...report.filter((pair) => pair.token === token).map((pair) => pair.ratio)).toFixed(1);
@@ -362,7 +370,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                     title={side === "light" ? t("settingsPage.theme.light") : t("settingsPage.theme.dark")}
                     menu={themeMenu}
                   >
-                    {picker(ids[side], current(side), pickSide(side))}
+                    {picker(ids[side], current(side), sideSpec(side))}
                   </StudioRow>
                 ))
               ) : (
@@ -377,7 +385,7 @@ export function ThemeStudio({ focus = null }: { focus?: string | null } = {}) {
                   menu={themeMenu}
                 >
                   {picker(ids.theme, spec?.kind === "single" ? spec.name : null, (name) =>
-                    write(name ? { kind: "single", name } : null),
+                    name ? { kind: "single", name } : null,
                   )}
                 </StudioRow>
               )}
