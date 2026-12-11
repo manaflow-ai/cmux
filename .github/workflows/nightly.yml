@@ -6921,7 +6921,13 @@ jobs:
         run: |
           ws="${GITHUB_WORKSPACE:-$PWD}"
           if [ ! -d "$ws/.git" ] || ! git -C "$ws" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1; then
-            echo "runner workspace: no checkout yet (the warm checkout below fetches it)"; exit 0
+            if [ -d "$ws/.git" ]; then
+              echo "::warning title=runner workspace reset::incomplete .git without HEAD commit in ${ws}; clearing so warm checkout clones fresh"
+              find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+            else
+              echo "runner workspace: no checkout yet (the warm checkout below fetches it)"
+            fi
+            exit 0
           fi
           why=""
           if ! git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null; then why="HEAD's tree is not readable (objects missing)"
@@ -6931,7 +6937,20 @@ jobs:
             why="HEAD has scripts/ci and the working tree does not"
           fi
           if [ -n "$why" ]; then
-            echo "::error title=runner workspace corrupt::runner workspace corrupt on ${RUNNER_NAME%%-*} (${RUNNER_NAME}): ${why} in ${ws}; the next nightly-next pick skips this host"
+            # Self-heal before hard-failing: restore HEAD's tree+index if objects are readable, else clear the corrupt
+            # workspace so warm-checkout.sh clones fresh from the host mirror. Only fail if recovery itself fails.
+            if git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null \
+                && git -C "$ws" -c core.hooksPath=/dev/null reset -q --hard HEAD 2>/dev/null \
+                && [ -f "$ws/.git/index" ] && { ! git -C "$ws" cat-file -e HEAD:scripts/ci 2>/dev/null || [ -d "$ws/scripts/ci" ]; }; then
+              echo "::warning title=runner workspace recovered::recovered corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) via git reset --hard HEAD"
+              exit 0
+            fi
+            find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
+            if [ ! -e "$ws/.git" ]; then
+              echo "::warning title=runner workspace reset::cleared corrupt workspace on ${RUNNER_NAME%%-*} (${RUNNER_NAME}) (${why}) so warm checkout clones fresh"
+              exit 0
+            fi
+            echo "::error title=runner workspace corrupt::runner workspace corrupt on ${RUNNER_NAME%%-*} (${RUNNER_NAME}): ${why} in ${ws} (recovery failed); the next nightly-next pick skips this host"
             exit 1
           fi
           echo "runner workspace: whole (HEAD $(git -C "$ws" rev-parse --short HEAD), index present, scripts/ci present)"
@@ -7018,6 +7037,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           LOOP_RETRY: *same-loop-retry-47
           SUPERSEDE_SKIP: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_SKIP }}
+          PREBUILT_APP: ${{ needs.nightly-next-build.result == 'success' && needs.nightly-next-build.outputs.app_sha256 != '' && '1' || '' }}
           IN_SLOT: 1
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/resolve-leave-build-slot.sh"
