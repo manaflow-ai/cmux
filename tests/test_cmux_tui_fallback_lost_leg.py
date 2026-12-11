@@ -105,7 +105,7 @@ def leg(target: str, conclusion: str | None, failed_step: str | None = None, job
 
 @unittest.skipIf(shutil.which("jq") is None, "jq runs the step's --jq filters (GitHub's runners have it)")
 class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
-    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None) -> tuple[dict, str, str]:
+    def run_plan(self, built, jobs=None, build_result="failure", logs=None, attempt="1", base_stubs=None, mac_live_only=False) -> tuple[dict, str, str]:
         """built=None: the artifacts read fails (the fake gh answers an unrouted path with exit 1)."""
         step = plan_step()
         with tempfile.TemporaryDirectory() as temp:
@@ -133,7 +133,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                 "HOME": temp,
                 "GITHUB_OUTPUT": str(output),
-                "GITHUB_REF": "refs/heads/feat-cmux-next",
+                "GITHUB_REF": "refs/heads/lane/try-mac" if mac_live_only else "refs/heads/feat-cmux-next",
                 "GITHUB_SHA": "a" * 40,
                 "FAKE_GH_ROUTES": str(temp_path / "routes.json"),
                 "FAKE_GH_LOG": str(log),
@@ -144,6 +144,7 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
                 "RUN_ID": "100",
                 "RUN_ATTEMPT": attempt,
                 "BUILD_RESULT": build_result,
+                "MAC_LIVE_ONLY": "1" if mac_live_only else "",
                 "BRANCH_PUSH": "",
             }
             for name in step["env"]:
@@ -152,6 +153,20 @@ class FallbackIgnoresALostLinuxLeg(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
             return values, result.stdout, log.read_text()
+
+    def test_mac_live_try_build_needs_no_linux_artifacts(self) -> None:
+        values, out, log = self.run_plan(["aarch64-apple-darwin"], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "", out)
+        self.assertEqual(values.get("recovered"), "true", out)
+        self.assertNotIn("/jobs", log)
+        self.assertNotIn("build failed too", out)
+
+        # A failed Mac leg still gets its normal retry even when Linux was
+        # intentionally omitted. The fixture supplies the real workflow input.
+        values, out, _ = self.run_plan([], mac_live_only=True)
+        self.assertEqual(values.get("target_set"), "macos-arm64", out)
+        self.assertEqual(values.get("builder"), "mac", out)
+        self.assertNotIn("build failed too", out)
 
     def test_a_cancelled_linux_leg_still_plans_the_macos_fallback(self) -> None:
         # Run 44942698705: x86_64 musl cancelled 60 s in, aarch64 musl built, the macOS link failed.
