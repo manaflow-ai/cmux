@@ -611,8 +611,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{mark} move/{m['scenario']}: exit {m['exit']}, {m['virtual_s']:.0f} s virtual"
                   + (f"  [replays {m['replays']}]" if m.get("replays") and args.verbose else ""))
             if args.verbose:
-                for line in m["said"]:
-                    print(f"       {line[:200]}")
+                for line in m["said"]:  # the step's own workflow commands, shown, never run by this job's runner
+                    print(f"       {line[:200].replace('::', ': :', 2)}")
         for line in story:
             print(f"chain {line}")
         for f in findings:
