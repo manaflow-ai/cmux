@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -355,6 +356,32 @@ class ProfileBudget(unittest.TestCase):
         self.assertTrue(dep.exists())
         self.assertTrue(own.exists())
 
+    def test_alternating_trees_keep_each_others_units(self):
+        # keep-warm builds the tip, a push builds a PR on an older base, keep-warm builds the tip again: with one
+        # mark the push's budget dropped the tip's units and the next tip build recompiled 202 crates.
+        stale = self.put("deps/libstale-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        tip = self.put("deps/libaws_lc_sys-bbbbbbbbbbbbbbbb.rlib", 4, 20)
+        pr = self.put("deps/libaws_lc_sys-cccccccccccccccc.rlib", 4, 10)
+        old = loop.time.time() - 600
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % tip)
+        os.utime(tip, (old, old))  # the tip build ten minutes ago
+        (self.prof / loop.LIVE_STAMP).write_text(f"{old}\n")
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % pr)  # then the push
+        self.assertEqual(loop.live_marks(self.prof)[0], old)
+        loop.budget_profile(self.p, [], cap_gb=4 / 1024)  # 4 MiB budget, 12 MiB present
+        self.assertFalse(stale.exists())
+        self.assertTrue(tip.exists())
+        self.assertTrue(pr.exists())
+
+    def test_marks_keep_the_last_builds_only(self):
+        self.prof.mkdir(parents=True)
+        f = self.put("deps/libx-dddddddddddddddd.rlib", 1, 0)
+        for _ in range(loop.LIVE_BUILDS + 2):
+            loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % f)
+        self.assertEqual(len(loop.live_marks(self.prof)), loop.LIVE_BUILDS)
+        (self.prof / loop.LIVE_STAMP).write_text("1796940000.5\n")  # a stamp from before LIVE_BUILDS
+        self.assertEqual(loop.live_since(self.prof), 1796940000.5)
+
 
 class CasCounts(unittest.TestCase):
     def test_xcode_27_2_remarks_count(self):
@@ -398,5 +425,159 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class WindowServerProbe(unittest.TestCase):
+    def test_hang_is_unhealthy_and_alarms(self):
+        with tempfile.TemporaryDirectory() as d:
+            state, alarm = Path(d) / "ws.json", Path(d) / "alarm.jsonl"
+            hung = lambda: loop.windowserver_probe(timeout=0.5, argv=["/bin/sleep", "30"])
+            with mock.patch.object(loop, "log"):
+                res = loop.windowserver_check(state_path=state, alarm_log=alarm, probe=hung)
+            self.assertFalse(res["ok"])
+            self.assertLess(res["seconds"], 10)
+            self.assertEqual(len(alarm.read_text().splitlines()), 1)
+            with mock.patch.object(loop, "log"), mock.patch.object(loop, "WS_ALARM_LOG", alarm):
+                self.assertIn("WindowServer", loop.windowserver_unmet(state_path=state, probe=hung))
+
+    def test_any_exit_is_an_answer(self):
+        res = loop.windowserver_probe(timeout=5, argv=["/bin/sh", "-c", "echo no display; exit 1"])
+        self.assertTrue(res["ok"])
+
+    def test_gate_clears_once_it_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / "ws.json"
+            self.assertIsNone(loop.windowserver_unmet(state_path=state))  # never probed: no gate
+            state.write_text('{"ok": false, "detail": "hung"}')
+            answers = lambda: loop.windowserver_probe(timeout=5, argv=["/usr/bin/true"])
+            self.assertIsNone(loop.windowserver_unmet(state_path=state, probe=answers))
+            self.assertIn('"ok": true', state.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
+
+class PushPreemptsKeepWarm(unittest.TestCase):
+    def _apply(self, owner, background=False):
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def busy(p, state, o, wait_s, slot):
+            seen["wait_s"] = wait_s
+            raise Stop
+
+        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(loop, "slot_paths", return_value={"cache": Path(d)}), \
+                mock.patch.object(loop, "load_state", return_value={"ready": True}), \
+                mock.patch.object(loop, "live_lease", return_value=None), \
+                mock.patch.object(loop, "host_idle", return_value=True), \
+                mock.patch.object(loop, "preempt_keep_warm", return_value="stopped keep-warm build 1") as pre, \
+                mock.patch.object(loop, "Busy", side_effect=busy):
+            with self.assertRaises(Stop):
+                loop.remote_apply(args)
+        return pre.called, seen["wait_s"]
+
+    def test_a_push_stops_the_rewarm_and_waits_for_the_lock(self):
+        self.assertEqual(self._apply("lane/x"), (True, 30))
+
+    def test_keep_warm_and_background_never_preempt(self):
+        self.assertEqual(self._apply(loop.KEEP_WARM_OWNER), (False, 0))
+        self.assertEqual(self._apply("lane/x", background=True), (False, 0))
+
+
+class CargoOverlap(unittest.TestCase):
+    """The daemons' cargo build runs beside the app build; the bundle phase waits on its marker."""
+
+    def _paths(self, d, supports=True):
+        checkout = Path(d) / "checkout"
+        (checkout / "scripts/cmux-next").mkdir(parents=True)
+        body = 'wait for "$CMUX_NEXT_TUI_BIN_READY"' if supports else "cp \"$CMUX_NEXT_TUI_BIN\" dest"
+        (checkout / "scripts/cmux-next/bundle-cmux-tui.sh").write_text(body)
+        return {"cache": Path(d), "checkout": checkout}
+
+    def _resolve(self, supports, overlap=True, cargo=None):
+        with tempfile.TemporaryDirectory() as d:
+            p = self._paths(d, supports)
+            state = {}
+            with mock.patch.object(loop, "git", return_value="f" * 40), \
+                    mock.patch.object(loop, "build_env", return_value={}), \
+                    mock.patch.object(loop, "run", return_value=mock.Mock(returncode=1, stdout="")), \
+                    mock.patch.object(loop, "cargo_build", side_effect=cargo or (lambda p, s: 12.0)) as cb:
+                loop.resolve_daemons(p, state, overlap=overlap)
+                job = state.get("_cargo_job")
+                if job:
+                    job.thread.join(10)
+                    marker = job.ready.read_text()
+                else:
+                    marker = None
+            return state["daemons"], job, marker, cb.call_count
+
+    def test_unpublished_tree_builds_cargo_beside_the_app(self):
+        daemons, job, marker, calls = self._resolve(supports=True)
+        self.assertEqual((daemons, marker, calls), ("local", "ok\n", 1))
+        self.assertIsNotNone(job)
+        self.assertGreaterEqual(job.join(), 0.0)
+
+    def test_an_older_tree_builds_cargo_first(self):
+        daemons, job, marker, calls = self._resolve(supports=False)
+        self.assertEqual((daemons, job, calls), ("local", None, 1))
+
+    def test_overlap_off_builds_cargo_first(self):
+        daemons, job, marker, calls = self._resolve(supports=True, overlap=False)
+        self.assertEqual((daemons, job, calls), ("local", None, 1))
+
+    def test_a_cargo_failure_reaches_the_marker_and_the_join(self):
+        def boom(p, s):
+            raise RuntimeError("cargo build exited 101: error[E0425]")
+        daemons, job, marker, calls = self._resolve(supports=True, cargo=boom)
+        self.assertTrue(marker.startswith("error: cargo build exited 101"))
+        with self.assertRaisesRegex(RuntimeError, "E0425"):
+            job.join()
+
+    def test_join_cargo_records_its_seconds(self):
+        job = mock.Mock()
+        job.join.return_value = 512.5
+        state, phases = {"_cargo_job": job}, {}
+        loop.join_cargo(state, phases)
+        self.assertEqual(phases, {"cargo": 512.5})
+        self.assertNotIn("_cargo_job", state)
+
+
+class BundleWaitsForCargo(unittest.TestCase):
+    """bundle-cmux-tui.sh's CMUX_NEXT_TUI_BIN_READY wait, run as its own snippet."""
+
+    def _snippet(self):
+        text = Path(ROOT, "scripts/cmux-next/bundle-cmux-tui.sh").read_text()
+        start = text.index('if [[ -n "${CMUX_NEXT_TUI_BIN:-}" && -n "${CMUX_NEXT_TUI_BIN_READY:-}" ]]; then')
+        end = text.index("\nfi\n", start) + 4
+        return "set -euo pipefail\nclear_outputs() { :; }\n" + text[start:end] + "echo copied\n"
+
+    def _run(self, marker_text, delay, wait="20"):
+        with tempfile.TemporaryDirectory() as d:
+            marker = Path(d, "ready")
+            env = dict(os.environ, CMUX_NEXT_TUI_BIN=str(Path(d, "bin")), CMUX_NEXT_TUI_BIN_READY=str(marker),
+                       CMUX_NEXT_TUI_BIN_READY_WAIT_SECONDS=wait)
+            proc = subprocess.Popen(["bash", "-c", self._snippet()], env=env, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True)
+            if marker_text is not None:
+                time.sleep(delay)
+                marker.write_text(marker_text)
+            out, _ = proc.communicate(timeout=30)
+            return proc.returncode, out
+
+    def test_waits_for_ok(self):
+        rc, out = self._run("ok\n", 1.5)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("copied", out)
+
+    def test_a_failed_cargo_fails_the_phase(self):
+        rc, out = self._run("error: cargo build exited 101\n", 0.5)
+        self.assertEqual(rc, 1)
+        self.assertIn("failed: error: cargo build exited 101", out)
+        self.assertNotIn("copied", out)
+
+    def test_bounded(self):
+        rc, out = self._run(None, 0, wait="2")
+        self.assertEqual(rc, 1)
+        self.assertIn("did not finish in 2s", out)

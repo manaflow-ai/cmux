@@ -190,8 +190,17 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             .github/workflows/
             .github/actions/
             .github/actionlint.yaml
@@ -1226,8 +1235,17 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
