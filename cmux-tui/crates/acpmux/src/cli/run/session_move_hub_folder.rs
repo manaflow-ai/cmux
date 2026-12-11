@@ -69,36 +69,39 @@ fn read_here(
     pushed: Option<String>,
 ) -> Result<Option<Read>> {
     let mut members: Vec<(&'static str, Vec<u8>)> = Vec::new();
-    let mut meta = json!({});
+    // The `folderPull` body (not request `_meta`: protocol tests read `meta.set` as a `_meta` key).
+    let mut pull = json!({});
     let mut sent: Vec<(&'static str, Value)> = Vec::new();
     let mut carry_base = None;
     match folder {
         // Not in a git checkout: its files go too, never the home folder itself.
-        Folder::Plain { .. } if top.is_none() && cwd != home => match files::pack_folder(None, cwd)? {
-            files::Packed::Files(bytes) => {
-                sent.push(("filesCopied", json!(bytes.len())));
-                members.push(("files", bytes));
-                meta.set("files", json!(true));
+        Folder::Plain { .. } if top.is_none() && cwd != home => {
+            match files::pack_folder(None, cwd)? {
+                files::Packed::Files(bytes) => {
+                    sent.push(("filesCopied", json!(bytes.len())));
+                    members.push(("files", bytes));
+                    pull.set("files", json!(true));
+                }
+                files::Packed::TooBig(n) if named => eprintln!(
+                    "move: {} is {n} bytes packed, over the {} a move carries: its files stay here",
+                    cwd.display(),
+                    files::MAX_BYTES
+                ),
+                files::Packed::TooBig(n) => bail!(
+                    "{} is {n} bytes packed, over the {} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
+                    cwd.display(),
+                    files::MAX_BYTES
+                ),
+                files::Packed::Missing => {}
             }
-            files::Packed::TooBig(n) if named => eprintln!(
-                "move: {} is {n} bytes packed, over the {} a move carries: its files stay here",
-                cwd.display(),
-                files::MAX_BYTES
-            ),
-            files::Packed::TooBig(n) => bail!(
-                "{} is {n} bytes packed, over the {} a move carries: pass --cwd to run the chat in a folder that is already there, or send the folder with `cmux link seed`",
-                cwd.display(),
-                files::MAX_BYTES
-            ),
-            files::Packed::Missing => {}
-        },
+        }
         // No origin: the repository goes itself, as over ssh.
         Folder::Bundle { .. } => {
             let top = top.ok_or_else(|| anyhow!("its checkout did not read"))?;
             let (commit, bytes) = read_bundle(None, top)?;
             sent.push(("commit", json!(commit)));
             sent.push(("bundled", json!(true)));
-            meta.set("bundle", json!({"commit": commit}));
+            pull.set("bundle", json!({"commit": commit}));
             members.push(("bundle", bytes));
             if dirty && carries {
                 carry_base = Some(commit);
@@ -108,13 +111,14 @@ fn read_here(
         _ => {}
     }
     if let (Some(base), Some(top)) = (carry_base, top) {
-        let read = carry::snapshot_excluding(&|script, input| run_here(script, input), top, true, &[])?;
+        let read =
+            carry::snapshot_excluding(&|script, input| run_here(script, input), top, true, &[])?;
         carry::check_base(&read, &base)?;
         sent.push(("uncommittedCarried", read.record()));
         for (name, part) in CARRY_MEMBERS.iter().copied().zip(carry_parts(&read)) {
             members.push((name, part.to_vec()));
         }
-        meta.set("carry", json!({"base": read.base}));
+        pull.set("carry", json!({"base": read.base}));
     }
     if members.is_empty() {
         return Ok(None);
@@ -133,7 +137,7 @@ fn read_here(
     let handed = Handed(path);
     std::fs::write(&handed.0, &bytes)
         .with_context(|| format!("writing the folder's contents to {}", handed.0.display()))?;
-    Ok(Some(Read { handed, meta, sent }))
+    Ok(Some(Read { handed, meta: pull, sent }))
 }
 
 #[cfg(all(test, acpmux_tests_cli, unix))]
