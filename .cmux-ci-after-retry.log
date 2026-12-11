@@ -1,0 +1,33 @@
+cmux-ci test: the snapshot leaves out 6 untracked file(s): only HEAD, tracked edits and staged files ship (`git add -N PATH` or --include-untracked PATH sends a new file)
+cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/86ce48eb2d35442d8a3296248aff1d26.json
+cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
+cmux-ci test: bundle 10c7a6cbb68ad098df9a1df9fd9380f0372cc9d1ffa3fcc384324653e657373d (10464 bytes, self-contained) for snapshot e76e427adab62b9844644e83ff55cd39afa54754
+cmux-ci test: fleet job aac85801cb12bf5f4693a718 on the Linux pool, an owned Mac when no pool VM takes it; log: cmux-ci log aac85801cb12bf5f4693a718
+cmux-ci: waiting for job aac85801cb12bf5f4693a718 up to 7200 s (deadline 2026-12-11T09:13Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job aac85801cb12bf5f4693a718 deadline 2026-12-11T07:58Z: its placement SLO 2026-12-11T07:43:45Z + its class p90 run time 8m49s
+aac85801cb12bf5f4693a718 state=queued worker=unassigned total_seconds=0.25 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+aac85801cb12bf5f4693a718 state=leased worker=cmux-linux-pool-1211-070114-5a93a5ef total_seconds=18.74 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job aac85801cb12bf5f4693a718 deadline 2026-12-11T07:39Z: started 2026-12-11T07:14Z + its declared timeout 15m00s + 10m00s
+aac85801cb12bf5f4693a718 state=running worker=cmux-linux-pool-1211-070114-5a93a5ef total_seconds=20.53 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job aac85801cb12bf5f4693a718 running on cmux-linux-pool-1211-070114-5a93a5ef after 1m00s; still waiting (deadline 2026-12-11T07:39Z)
+cmux-ci: job aac85801cb12bf5f4693a718 deadline 2026-12-11T07:58Z: its placement SLO 2026-12-11T07:43:45Z + its class p90 run time 8m49s
+aac85801cb12bf5f4693a718 state=failed worker=cmux-linux-pool-1211-070114-5a93a5ef total_seconds=118.29 queue_and_setup_seconds=20.91 execution_seconds=97.38 free_gib=118.62->117.58
+error=exit status 2
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=91.96 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 2"
+  phase=job_end_cleanup seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (10 lines)
+Cloning into '/srv/cmux-ci/work/src-slots/0/src/ghostty-next'...
+From https://github.com/manaflow-ai/ghostty-next
+ * branch            75b1fa096ece582a98cc4e8b2dbc32beb3d8281b -> FETCH_HEAD
+Submodule path 'ghostty-next': checked out '75b1fa096ece582a98cc4e8b2dbc32beb3d8281b'
+fast checks on the build fleet: cmux-linux-pool-1211-070114-5a93a5ef source=e76e427adab62b9844644e83ff55cd39afa54754
+bash: -c: option requires an argument
+command failed: exit status 2
+job aac85801cb12bf5f4693a718 failed: exit status 2
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/86ce48eb2d35442d8a3296248aff1d26.fleet-aac85801cb12bf5f4693a718.log (18 lines; --verbose or AGENT_VERBOSE=1 prints it)
+cmux-ci test: FAILURE source=94a6331fcf93725d85f30079e02fe768c3543722 snapshot_sha=e76e427adab62b9844644e83ff55cd39afa54754 fleet=linux-pool job=aac85801cb12bf5f4693a718
+cmux-ci test: this verdict ran on the build fleet during a GitHub Actions stall: it is not merge evidence
+cmux-ci test: exit 1: the command failed, or the run ended with no verdict. stage=start host=this host receipt=none. Next: read the output above; cmux-ci test

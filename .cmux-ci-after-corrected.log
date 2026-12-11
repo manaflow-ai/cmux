@@ -1,0 +1,11 @@
+cmux-ci test: the snapshot leaves out 7 untracked file(s): only HEAD, tracked edits and staged files ship (`git add -N PATH` or --include-untracked PATH sends a new file)
+cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/bc506ddafc4e4fb8b200659fcee07e82.json
+cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
+cmux-ci test: bundle 504b7531b744617cc8174b5e1cd85cffea4054f7c323ae8a9a01cce821127f9b (10464 bytes, self-contained) for snapshot f2c5d7cf1ebde50ac4b3bd13dbf0c174f9d778d5
+cmux-ci test: fleet job da754b9b58da1c9db6b67ee4 on the Linux pool, an owned Mac when no pool VM takes it; log: cmux-ci log da754b9b58da1c9db6b67ee4
+cmux-ci: waiting for job da754b9b58da1c9db6b67ee4 up to 7200 s (deadline 2026-12-11T09:17Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T08:02Z: its placement SLO 2026-12-11T07:47:27Z + its class p90 run time 8m49s
+da754b9b58da1c9db6b67ee4 state=queued worker=unassigned total_seconds=0.22 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+da754b9b58da1c9db6b67ee4 state=leased worker=cmux-linux-pool-1211-070742-0b30cca5 total_seconds=15.64 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T07:42Z: started 2026-12-11T07:17Z + its declared timeout 15m00s + 10m00s
+da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070742-0b30cca5 total_seconds=16.24 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
