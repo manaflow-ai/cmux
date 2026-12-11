@@ -2588,8 +2588,8 @@ jobs:
         env:
           TIP_SHA: ${{ needs.decide.outputs.head_sha }}
           GH_TOKEN: ${{ github.token }}
-          # Why: docs/ci/nightly-workflow-notes/cmux-tui-tree-search-commits-50.md
-          CMUX_TUI_TREE_SEARCH_COMMITS: "50"
+          # Why: docs/ci/nightly-workflow-notes/cmux-tui-tree-search-commits-300.md
+          CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
         run: bash scripts/ci/nightly-steps/resolve-tree-pending.sh
@@ -2598,7 +2598,7 @@ jobs:
         id: resolve
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && steps.pending.outputs.tree_pending != 'true'
         env:
-          CMUX_TUI_TREE_SEARCH_COMMITS: "50"
+          CMUX_TUI_TREE_SEARCH_COMMITS: "300"
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
           TRACK: ${{ needs.decide.outputs.track }}
