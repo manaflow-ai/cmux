@@ -49,7 +49,7 @@ import {
 import type { HistoryStore } from "./store";
 import { HISTORY_ACTORS, HISTORY_RANGES, type HistoryEntry } from "./types";
 import { focusRoute } from "../../ui/focusRoute";
-import { type LinkClick, linkClick, opensNewTab } from "../shared/linkClick";
+import { type LinkClick, linkClick } from "../shared/linkClick";
 
 type OpenMenu = { session: number; x: number; y: number; items: PageMenuItem[]; returnFocus: HTMLElement | null };
 
@@ -503,9 +503,9 @@ const HistoryRow = memo(function HistoryRow({
       data-size={rowSize(entry)}
       data-entry={entry.id}
       style={{ transform: `translateY(${top}px)` }}
-      onClick={(event) => (opensNewTab(event) ? onOpenClick(entry, linkClick(event)) : onSelect(entry))}
+      onClick={(event) => (event.metaKey ? onOpenClick(entry, linkClick(event)) : onSelect(entry))}
       onAuxClick={(event) => {
-        if (opensNewTab(event)) onOpenClick(entry, linkClick(event));
+        if (event.button === 1) onOpenClick(entry, linkClick(event));
       }}
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault(); // no autoscroll on a middle click

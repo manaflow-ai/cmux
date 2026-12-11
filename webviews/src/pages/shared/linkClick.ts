@@ -21,8 +21,3 @@ interface ClickFacts {
 export function linkClick(event: ClickFacts): LinkClick {
   return { button: event.button === 1 ? 2 : 0, command: event.metaKey, shift: event.shiftKey, option: event.altKey };
 }
-
-/** A middle click, or a Command click: Chrome opens the link in a new tab. */
-export function opensNewTab(event: ClickFacts): boolean {
-  return event.button === 1 || (event.button === 0 && event.metaKey);
-}
