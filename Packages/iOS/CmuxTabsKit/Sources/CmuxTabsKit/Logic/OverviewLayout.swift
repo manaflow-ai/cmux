@@ -32,6 +32,14 @@ struct OverviewLayout: Equatable, Sendable {
     /// (`seenMinX` on) and the card, so it never brings the empty page from under the list into
     /// view at the list's edge. 0: the page is seen whole.
     var coveredLeading: CGFloat = 0
+    /// The bottom of a host's navigation bar over the grid (`TabsKitTheme.Metrics.hostBar`), in
+    /// screen points; 0 without one. The grid's first row starts `barClearance` below it: under
+    /// a host bar `safeTop` is the window's own top, and where that is 0 (iPhone Duo's inner
+    /// display in landscape, its status bar in the side strip) the bar's title row is taller than
+    /// the 60 pt the first row keeps below the safe area. On iPhone the bar ends 54 pt below the
+    /// window's top, so the first row starts where it did.
+    var barBottom: CGFloat = 0
+    static let barClearance: CGFloat = 6
 
     static let pinnedHeight: CGFloat = 30
 
@@ -122,7 +130,7 @@ struct OverviewLayout: Equatable, Sendable {
     /// Card top of the first row (122 on a 62 pt safe area).
     var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
-    var pinnedTop: CGFloat { safeTop + 60 }
+    var pinnedTop: CGFloat { max(safeTop + 60, barBottom + Self.barClearance) }
     var pinnedRows: Int { (pinned + 1) / 2 }
     var barRect: CGRect {
         let bottom = size.height - max(safeBottom, 20) - 4
@@ -233,8 +241,9 @@ struct OverviewLayout: Equatable, Sendable {
     /// top controls and the bottom bar.
     func isFullyVisible(_ index: Int, offset: CGFloat) -> Bool {
         let r = screenFrame(index, offset: offset)
-        // Below the top controls: 4 pt under the safe area, one bar control tall.
-        return r.minY >= safeTop + 4 + Self.control && r.maxY + Self.titleRow <= barRect.minY
+        // Below the top controls: 4 pt under the safe area, one bar control tall, and below a
+        // host's bar.
+        return r.minY >= max(safeTop + 4 + Self.control, barBottom) && r.maxY + Self.titleRow <= barRect.minY
     }
 
     /// Scroll offset before zooming a page into card `index` (page -> grid,

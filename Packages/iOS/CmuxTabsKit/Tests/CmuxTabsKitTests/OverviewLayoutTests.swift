@@ -294,4 +294,25 @@ struct OverviewLayoutTests {
         let locations = g.pageFadeStops(shown: 1).map { $0.location }
         #expect(locations == locations.sorted())
     }
+
+    /// Under a host's navigation bar the grid starts below the bar. iPhone Duo's inner display in
+    /// landscape: the window's top inset is 0 (the status bar is in the side strip) and the bar
+    /// with the workspace's title and subtitle ends at 82 pt, so the first row starts at 88, not
+    /// 60 under the subtitle. On iPhone the bar ends 54 pt below the window's top and nothing moves.
+    @Test func gridStartsBelowAHostBar() {
+        let duo = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4,
+                                 safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+        #expect(duo.card(0).minY == 88)
+        #expect(duo.topEdgeBand == 88)
+        #expect(!duo.isFullyVisible(0, offset: 10))
+        let pinned = OverviewLayout(size: CGSize(width: 951, height: 669), safeTop: 0, safeBottom: 20, count: 4, pinned: 2,
+                                    safeLeading: 320, safeTrailing: 84, wholePageCards: true, barBottom: 82)
+        #expect(pinned.pinnedTop == 88)
+        let iphone = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5,
+                                    barBottom: 62 + 54)
+        let plain = OverviewLayout(size: CGSize(width: 402, height: 874), safeTop: 62, safeBottom: 34, count: 5)
+        #expect(iphone.card(0) == plain.card(0) && iphone.card(0).minY == 122)
+        #expect(iphone.topEdgeBand == plain.topEdgeBand)
+        #expect(iphone.isFullyVisible(0, offset: 0) && plain.isFullyVisible(0, offset: 0))
+    }
 }
