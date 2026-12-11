@@ -59,7 +59,7 @@ def code_lines(text):
             yield number, line
             start = HEREDOC.search(line)
             if start:
-                ending = start.group(2)
+                ending = start.group(3)
 
 
 def heredoc_body_lines(text):
