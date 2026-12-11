@@ -706,3 +706,15 @@ class OntoBaseLanePushes(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", f"{second}^1"), self.tip)
         self.assertEqual(out.get("onto_base"), self.tip)
         self.assertEqual(self.git("diff", "--name-only", first, second), "lane.txt")
+
+
+class OntoBaseFromAnotherLane(OntoBaseLanePushes):
+    def test_slot_on_another_lane_merges_onto_its_fork_point(self):
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.git("checkout", "-qb", "other")
+        other = self.commit("other.txt", "o")
+        out = {}
+        merged = loop.onto_base(self.p, {"built_sha": other, "slot": "a"}, self.lane2, out)
+        fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
+        self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
+        self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
