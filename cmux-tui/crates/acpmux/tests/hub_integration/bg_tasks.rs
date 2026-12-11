@@ -21,6 +21,7 @@ async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
 #[tokio::test]
 async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "event wait").await;
     let gate = r.dir.join("wait-gate");
     assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
@@ -59,6 +60,7 @@ async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
 #[tokio::test]
 async fn bg_wait_command_supervisor_bounds_the_task() {
     let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
     let id = new_session(&mut r.c, "wait deadline").await;
     let started =
         r.c.request(
