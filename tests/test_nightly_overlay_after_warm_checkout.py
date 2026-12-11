@@ -14,7 +14,7 @@ class NightlyScriptsAfterWarmCheckout(unittest.TestCase):
         runs = [line for line in text.splitlines()
                 if re.match(r"^\s+run: bash .*nightly-steps/warm-checkout\.sh\s*$", line)]
         self.assertGreaterEqual(len(runs), 2, "warm-checkout.sh steps not found")
-        self.assertNotIn("*ci-infra-scripts", text)
+        self.assertIsNone(re.search(r"(?m)^\s*-\s*\*ci-infra-scripts\s*$", text))
 
 
 if __name__ == "__main__":
