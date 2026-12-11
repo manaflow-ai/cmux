@@ -8,7 +8,6 @@
   "backend.yml:workerd-changes",
   "bench-baselines-nightly.yml:record-mac-fleet",
   "billing-nightly.yml:alert",
-  "chat-move-nightly-readback.yml:readback-fleet",
   "ci-compile-attribution.yml:report",
   "ci-macos.yml:admission-placement",
   "ci-macos.yml:late-placement",

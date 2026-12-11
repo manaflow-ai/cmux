@@ -748,10 +748,6 @@
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "chat-move-nightly-readback.yml#readback-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cloud-move-matrix.yml#matrix-fleet": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."

@@ -9,6 +9,11 @@ name: cmux-tui Linux build bench
 # feat-cmux-next, as cmux-machine-channel.yml does).
 
 on:
+  push:
+    branches:
+      - feat-cmux-next
+    paths:
+      - .github/workflows/cmux-tui-linux-bench.yml
   workflow_dispatch:
     inputs:
       runner:
