@@ -232,6 +232,13 @@ function drawPinRows(thread: HTMLElement, rows: Pinned, x: number): void {
 
 /// The live line `thread` holds pinned now, if any: its translate is the pin's while it is held, so
 /// a motion's settle (VirtualTranscript.tsx `settleMotion`) leaves it on. O(1).
+/// Whether drawing the pin can move `row` on its own (its inline translate): the live row and the rows
+/// read over it. Any other row moves only with the thread. O(1).
+export function pinMovesRow(thread: HTMLElement | null, row: Element): boolean {
+  const rows = thread ? pinned.get(thread) : undefined;
+  return rows !== undefined && (rows.live === row || rows.listed.has(row));
+}
+
 export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefined {
   return thread ? pinned.get(thread)?.live : undefined;
 }

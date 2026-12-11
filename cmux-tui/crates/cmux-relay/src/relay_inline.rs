@@ -161,7 +161,7 @@ impl Relay {
                 }
                 control = self.read_authenticated_control(reader, peer) => {
                     match control? {
-                        RelayControl::Ping { nonce } => {
+                        RelayControl::Ping { nonce, .. } => {
                             self.touch_standby(peer.id, slot).await;
                             peer.send_control(RelayControl::Pong { nonce })
                                 .map_err(ConnectionEnd::Failed)?;

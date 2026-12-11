@@ -1,0 +1,38 @@
+{
+  "build": "1234567890",
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "bundle_commit": "aaaaaaa",
+  "pairs": 1,
+  "history_rows": 0,
+  "history_limit": 400,
+  "timeout_s": 15,
+  "samples": [
+    {
+      "pair": 1,
+      "route": "local",
+      "status": "painted",
+      "selection_ms": 150.1,
+      "pane_ms": 140,
+      "mark": "chat-open painted ms=140 kind=cold steps=handshake,connected kept_tail=false late=false engine=cef session=<fixture> seen=true launch_ms=3000",
+      "history_rpc_ms": 4,
+      "history_events": 15
+    },
+    {
+      "pair": 1,
+      "route": "peer",
+      "status": "painted",
+      "selection_ms": 220.2,
+      "pane_ms": 200,
+      "mark": "chat-open painted ms=200 kind=cold steps=handshake,connected kept_tail=false late=false engine=cef session=<fixture> seen=true launch_ms=4000",
+      "history_rpc_ms": 5,
+      "history_events": 15
+    }
+  ],
+  "remote_route": "loopback_ws_warm",
+  "render_breakdown": null,
+  "peer_setup": {
+    "connect_rpc_ms": 21,
+    "daemon_wait_ms": 18,
+    "list_all_ms": 4
+  }
+}

@@ -148,21 +148,7 @@ public struct TeamAppearance: Hashable, Sendable, Codable {
 public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     public let id: String
     public var name: String
-    /// Whether the Mac is up, for every screen: the cmux service lists it online, or this phone
-    /// holds a live link to it. A live link is proof the service's presence can lag (a signaling
-    /// socket reset, a stale heartbeat), so no screen says a Mac is offline while the phone is
-    /// talking to it (Aziz, 2026-11-26: "im also getting this in several screens despite my mac
-    /// being connected"). Setting it sets ``listedOnline``.
-    public var isOnline: Bool {
-        get { listedOnline || linked }
-        set { listedOnline = newValue }
-    }
-    /// What the cmux service last said (its presence), alone. The link machine reads this: a
-    /// dropped link to a Mac the service lists offline means the Mac is gone.
-    public var listedOnline: Bool
-    /// This phone's link to the Mac is up now (``AppStore/macConnection`` is `.connected`).
-    /// The store keeps it; never saved.
-    public var linked = false
+    public var isOnline: Bool
     public var lastSeenAt: Date?
     /// Who registered the Mac (nil when not known: mock data, older snapshots).
     public var ownerUserID: String?
@@ -170,29 +156,35 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
     /// build of one account on one Mac. Lists do not group by it (``MacRoster``
     /// lists each build as its own Mac). Nil when the Mac never said (an older host).
     public var machineID: String?
-    /// How long the cmux service had not heard the Mac's heartbeat when it last said, in ms,
-    /// kept only past the service's freshness bound (``MacReachability/lateQuiet(_:)``) (PROTOCOL.md "Mac freshness") and rounded
-    /// down to 10 s, so a healthy Mac's every poll changes nothing. Nil: fresh, offline or unknown.
-    public var quietMs: Int?
-    /// The device kind used by the shared glyph table (nil from older Workers).
-    public var deviceKind: String?
-
-    // Saved snapshots keep the service's presence under its old key; `linked` is not saved.
-    private enum CodingKeys: String, CodingKey {
-        case id, name
-        case listedOnline = "isOnline"
-        case lastSeenAt, ownerUserID, machineID, quietMs
-    }
+    /// Why the Mac is offline, as it said before it let go (``MacOfflineReason``); nil while it is
+    /// online and for a Mac that went away without saying.
+    public var offlineReason: MacOfflineReason?
 
     public init(id: String, name: String, isOnline: Bool, lastSeenAt: Date? = nil, ownerUserID: String? = nil,
-                machineID: String? = nil, quietMs: Int? = nil, deviceKind: String? = nil) {
+                machineID: String? = nil, offlineReason: MacOfflineReason? = nil) {
         self.id = id
         self.name = name
-        self.listedOnline = isOnline
+        self.isOnline = isOnline
         self.lastSeenAt = lastSeenAt
         self.ownerUserID = ownerUserID
         self.machineID = machineID
-        self.quietMs = isOnline ? MacReachability.lateQuiet(quietMs) : nil
-        self.deviceKind = deviceKind
+        self.offlineReason = offlineReason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, isOnline, lastSeenAt, ownerUserID, machineID, offlineReason
+    }
+
+    /// A snapshot from an older build has no reason, and one from a newer build may name a reason this
+    /// build does not know: both read as none, never as a snapshot that fails to load.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isOnline = try c.decode(Bool.self, forKey: .isOnline)
+        lastSeenAt = try c.decodeIfPresent(Date.self, forKey: .lastSeenAt)
+        ownerUserID = try c.decodeIfPresent(String.self, forKey: .ownerUserID)
+        machineID = try c.decodeIfPresent(String.self, forKey: .machineID)
+        offlineReason = MacOfflineReason(wire: try? c.decodeIfPresent(String.self, forKey: .offlineReason))
     }
 }

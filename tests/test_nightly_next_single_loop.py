@@ -25,7 +25,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import workflow_jobs  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT = (ROOT / ".github" / "workflows" / "nightly.yml").read_text()
+from nightly_workflow_text import nightly_text  # noqa: E402  (decide's script lives in scripts/ci/nightly-steps/decide.cjs)
+
+TEXT = nightly_text()
 DOC = yaml.safe_load(TEXT)
 JOBS = DOC["jobs"]
 failures: list[str] = []
@@ -48,12 +50,38 @@ else:
             failures.append(f"retry-nightly-next must run only after a failed nightly-next build ({term})")
     if (retry.get("permissions") or {}).get("actions") != "write":
         failures.append("retry-nightly-next dispatches nightly.yml: it needs actions: write")
+    steps = retry.get("steps", [])
+    mint_index = next((i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"), None)
+    if mint_index is None:
+        failures.append("retry-nightly-next must mint a release App token before dispatching")
+    else:
+        mint = steps[mint_index]
+        if mint.get("uses") != "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1":
+            failures.append("retry-nightly-next must use the pinned release App token action")
+        token_permissions = mint.get("with") or {}
+        if token_permissions.get("permission-actions") != "write":
+            failures.append("retry-nightly-next's release App token needs actions: write")
+        if token_permissions.get("permission-contents") != "read":
+            failures.append("retry-nightly-next's release App token needs contents: read")
+    install_index = next((i for i, step in enumerate(steps) if "gh_app_token.sh --install" in str(step.get("run", ""))), None)
+    if install_index is None:
+        failures.append("retry-nightly-next must install the release App gh wrapper")
+    elif mint_index is not None and install_index <= mint_index:
+        failures.append("retry-nightly-next must install the release App gh wrapper after minting it")
+    else:
+        install_env = steps[install_index].get("env") or {}
+        if "steps.retry-gh-app-token.outputs.token" not in str(install_env.get("GH_APP_TOKEN", "")):
+            failures.append("retry-nightly-next must pass the minted release App token to the gh wrapper")
+        if install_env.get("GH_FALLBACK_TOKEN") != "${{ github.token }}":
+            failures.append("retry-nightly-next must keep github.token as the gh wrapper fallback")
     body = "\n".join(str(step.get("run", "")) for step in retry.get("steps", []))
     # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
     for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
         body += "\n" + (ROOT / script).read_text()
-    for piece in ("git/ref/heads/nightly-next", '"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
-                  "gh workflow run nightly.yml"):
+    # The head read may be the API ref, the step's ref_sha helper (git ls-remote, then the API) or cmux-gh's cache.
+    if not any(read in body for read in ("git/ref/heads/nightly-next", "ref_sha nightly-next", "cmux-gh")):
+        failures.append("retry-nightly-next must check the head, cap at two and dispatch (read the nightly-next head)")
+    for piece in ('"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=", "gh workflow run nightly.yml"):
         if piece not in body:
             failures.append(f"retry-nightly-next must check the head, cap at two and dispatch ({piece})")
     # A push can land between the head check and the dispatch and lose its pending place to the retry;

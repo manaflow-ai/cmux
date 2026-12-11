@@ -11,11 +11,18 @@
  * A VM is deleted only when all of these hold:
  *  - its metadata says `cmux_env` is this Worker's environment and `cmux_id` is a cmux VM id, and its slug is exactly the
  *    one a create of that id uses (`cmux-vm-<environment>-vm-<id>`): it is ours;
- *  - it is `paused` or `stopped`: a running, starting or pausing VM is never deleted, whatever its age;
+ *  - it is `paused` or `stopped` (a running one goes only by the lifetime rule below);
  *  - its creation, last update and last network activity are all at least IDLE_DELETE_MS old: nothing has started,
  *    paused, resized or reached it for that long, the provider auto-delete's own "gone this long without running";
  *  - read again by its exact provider id right before the delete, it still meets every rule above (a start since the
  *    listing protects it).
+ *
+ * Or, past its maximum lifetime: ours as above, `running`, `paused` or `stopped`, and created at least MAX_AGE_MS ago,
+ * whatever it did since (Leo, 2026-12-03: "get freestyle to 0 used", "just stop using freestyle", "im saying for OUR
+ * OWN CASES. WE GET RID OF OUR OWN."). The idle rule never took a running VM, so staging's and development's running
+ * VMs past their ttl or age lived forever (176 running at 2026-12-04 01:40Z). This is the provider-side half of
+ * cmux-platform's staging/development CLOUD_DEFAULT_TTL_HOURS (6 h, CLOUD_TEST_REAP_HOURS's): the provider does not
+ * report a VM's ttl, so every staging VM is held to the one lifetime. A starting or pausing VM waits for its next run.
  *
  * Only exact provider ids are deleted, never a slug pattern; the listing is complete before anything is deleted. The
  * ownership row settles as any provider-deleted VM's does (README, "If the provider deleted it first"). It runs only in
@@ -29,11 +36,14 @@ import { orphanSlug } from "./orphan-sweep.ts";
 
 /** How long a VM must have gone without running: cmux#60081's NON_PRODUCTION_AUTO_DELETE_SECONDS, 24 h. */
 export const IDLE_DELETE_MS = 24 * 3600 * 1000;
+/** A staging VM's maximum lifetime from its create, in any settled state: 6 h, CLOUD_TEST_REAP_HOURS's. */
+export const MAX_AGE_MS = 6 * 3600 * 1000;
 const PAGE_SIZE = 50;
 /** 2,000 VMs per run; a larger account is finished by later runs (the report says the listing was cut short). */
 const MAX_PAGES = 40;
 const CMUX_VM_ID = /^vm_[0-9a-hjkmnp-tv-z]{26}$/u;
 const IDLE_STATES: ReadonlySet<string> = new Set(["paused", "stopped"]);
+const AGED_STATES: ReadonlySet<string> = new Set(["running", "paused", "stopped"]);
 
 const ListedVm = Schema.Struct({
   id: Schema.String,
@@ -56,6 +66,8 @@ export interface IdleVm {
   readonly state: string;
   /** The latest of created, updated and last network activity: when the VM last did anything. */
   readonly lastUsedAt: string;
+  /** Why it goes: unused for IDLE_DELETE_MS (`idle`), or created more than MAX_AGE_MS ago (`age`). */
+  readonly reason: "idle" | "age";
 }
 
 export interface IdleSweepReport {
@@ -89,7 +101,7 @@ const idleOf = (environment: string, vm: ListedVm, nowMs: number): IdleVm | null
   if (metadata["cmux_env"] !== environment) return null;
   const cmuxId = metadata["cmux_id"];
   if (cmuxId === undefined || !CMUX_VM_ID.test(cmuxId) || vm.slug !== orphanSlug(environment, cmuxId)) return null;
-  if (!IDLE_STATES.has(vm.state)) return null;
+  if (!IDLE_STATES.has(vm.state) && !AGED_STATES.has(vm.state)) return null;
   const created = Date.parse(vm.createdAt);
   if (!Number.isFinite(created)) return null;
   let last = created;
@@ -100,8 +112,10 @@ const idleOf = (environment: string, vm: ListedVm, nowMs: number): IdleVm | null
     if (!Number.isFinite(ms)) return null;
     last = Math.max(last, ms);
   }
-  if (nowMs - last < IDLE_DELETE_MS) return null;
-  return { upstreamId: vm.id, cmuxId, tenant: metadata["cmux_tenant"] ?? null, state: vm.state, lastUsedAt: new Date(last).toISOString() };
+  const idle = IDLE_STATES.has(vm.state) && nowMs - last >= IDLE_DELETE_MS;
+  const aged = AGED_STATES.has(vm.state) && nowMs - created >= MAX_AGE_MS;
+  if (!idle && !aged) return null;
+  return { upstreamId: vm.id, cmuxId, tenant: metadata["cmux_tenant"] ?? null, state: vm.state, lastUsedAt: new Date(last).toISOString(), reason: idle ? "idle" : "age" };
 };
 
 export const sweepIdleVms = (config: UpstreamConfig, options: IdleSweepOptions) =>

@@ -1473,16 +1473,88 @@ def fetch_verified_notes(build, bases, public_key):
     return None
 
 
+def _strict_b64decode(text):
+    if not isinstance(text, str) or not text or len(text) % 4 != 0:
+        raise ValueError("not canonical base64")
+    raw = base64.b64decode(text.encode("ascii"), validate=True)
+    if base64.b64encode(raw).decode("ascii") != text:
+        raise ValueError("non-canonical base64")
+    return raw
+
+
+def _keys_file_for_content_key(tmp, public_key, pq_public_key=None, pq_required=False):
+    raw = _strict_b64decode(public_key.strip())
+    if len(raw) != 32:
+        raise ValueError("content public key must be 32 raw bytes")
+    key_id = hashlib.sha256(raw).hexdigest()[:16]
+    entry = {"id": key_id, "ed25519": base64.b64encode(raw).decode("ascii")}
+    if pq_public_key:
+        pq_raw = _strict_b64decode(pq_public_key.strip())
+        if len(pq_raw) != 2592:
+            raise ValueError("ML-DSA-87 public key must be 2592 raw bytes")
+        pq_id = hashlib.sha256(pq_raw).hexdigest()[:16]
+        entry["ml_dsa_87"] = {"id": pq_id, "key": base64.b64encode(pq_raw).decode("ascii"),
+                              "required": bool(pq_required)}
+    keys_path = os.path.join(tmp, "content-keys.json")
+    with open(keys_path, "w", encoding="utf-8") as handle:
+        json.dump({"keys": [entry]}, handle)
+    return keys_path
+
+
+def sign_envelope(args):
+    """Sign a JSON payload as a hybrid cmux-signed-envelope using web-ota-pointer.py."""
+    ptr = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-ota-pointer.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys_path = _keys_file_for_content_key(tmp, args.public_key, args.pq_public_key, args.pq_required)
+        cmd = [sys.executable, ptr, "sign", "--payload", args.payload, "--key", args.key,
+               "--keys", keys_path, "--out", args.out]
+        if args.pq_key:
+            cmd += ["--pq-key", args.pq_key]
+        env = dict(os.environ)
+        if not env.get("CMUX_PQ_SIGNING_KEY") and env.get("CONTENT_SIGNING_PQ_PEM"):
+            env["CMUX_PQ_SIGNING_KEY"] = env["CONTENT_SIGNING_PQ_PEM"]
+        subprocess.run(cmd, env=env, check=True)
+    print(args.out)
+
+
+def verify_envelope(args):
+    """Verify a hybrid cmux-signed-envelope against the content-signing key."""
+    ptr = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web-ota-pointer.py")
+    with tempfile.TemporaryDirectory() as tmp:
+        keys_path = _keys_file_for_content_key(tmp, args.public_key, args.pq_public_key, args.pq_required)
+        cmd = [sys.executable, ptr, "verify", "--pointer", args.file, "--keys", keys_path]
+        if args.purpose:
+            cmd += ["--purpose", args.purpose]
+        if args.allow_expired:
+            cmd.append("--allow-expired")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            print("BAD SIGNATURE", file=sys.stderr)
+            return 1
+    print("verified")
+    return 0
+
+
 def verified(path, public_key):
-    """Whether path + ".sig" is a valid Ed25519 signature of path by public_key (raw, base64)."""
-    der = bytes.fromhex("302a300506032b6570032100") + base64.b64decode(public_key)
+    """Whether path + ".sig" is a valid canonical Ed25519 signature of path by public_key (raw, base64)."""
+    try:
+        key_raw = _strict_b64decode(public_key.strip())
+        if len(key_raw) != 32:
+            return False
+        with open(path + ".sig", encoding="utf-8") as f:
+            sig_raw = _strict_b64decode(f.read().strip())
+        if len(sig_raw) != 64:
+            return False
+    except (OSError, ValueError):
+        return False
+    der = bytes.fromhex("302a300506032b6570032100") + key_raw
     with tempfile.TemporaryDirectory() as tmp:
         key_der, key_pem, sig = (os.path.join(tmp, n) for n in ("pub.der", "pub.pem", "sig.bin"))
         with open(key_der, "wb") as f:
             f.write(der)
         subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", key_der, "-out", key_pem], check=True, capture_output=True)
-        with open(path + ".sig") as f, open(sig, "wb") as out:
-            out.write(base64.b64decode(f.read().strip()))
+        with open(sig, "wb") as out:
+            out.write(sig_raw)
         return subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", key_pem, "-rawin", "-in", path,
                                "-sigfile", sig], capture_output=True).returncode == 0
 
@@ -1581,9 +1653,24 @@ def main():
     s = sub.add_parser("sign")
     s.add_argument("--key", required=True)
     s.add_argument("files", nargs="+")
+    se = sub.add_parser("sign-envelope")
+    se.add_argument("--key", required=True)
+    se.add_argument("--public-key", required=True)
+    se.add_argument("--pq-key")
+    se.add_argument("--pq-public-key")
+    se.add_argument("--pq-required", action="store_true")
+    se.add_argument("--payload", required=True)
+    se.add_argument("--out", required=True)
     v = sub.add_parser("verify")
     v.add_argument("--public-key", required=True)
     v.add_argument("file")
+    ve = sub.add_parser("verify-envelope")
+    ve.add_argument("--public-key", required=True)
+    ve.add_argument("--pq-public-key")
+    ve.add_argument("--pq-required", action="store_true")
+    ve.add_argument("--purpose")
+    ve.add_argument("--allow-expired", action="store_true")
+    ve.add_argument("file")
     c = sub.add_parser("check")
     c.add_argument("--notes", required=True)
     for command in (b, a, p):
@@ -1594,7 +1681,8 @@ def main():
     if args.cmd in ("build", "appcast", "prs"):
         load_private_names(args.private_names)
     return {"build": build, "appcast": appcast, "prs": prs, "index": index, "since": since, "backfill": backfill,
-            "sign": sign, "verify": verify, "check": check, "pr-index": pr_index}[args.cmd](args) or 0
+            "sign": sign, "sign-envelope": sign_envelope, "verify": verify, "verify-envelope": verify_envelope,
+            "check": check, "pr-index": pr_index}[args.cmd](args) or 0
 
 
 if __name__ == "__main__":

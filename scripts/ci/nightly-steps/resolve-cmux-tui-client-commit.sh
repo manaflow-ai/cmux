@@ -16,11 +16,16 @@ set -euo pipefail
 # tree of the same daemon-capabilities.json (older-tree-for-tip.sh); NIGHTLY 4633054079301 (app e0381fe)
 # then shipped cmux-tui f02f04ed, from before `cmux carrier supervise-hub` (https://github.com/manaflow-ai/cmux/pull/66520), and no Cloud machine
 # connected. No older tree: prepare-require-cmux-tui-client.sh fails a bundle whose tree is not the app's.
+# RC and universal tracks require both arm64 and x86_64 macOS slices from the
+# resolved cmux-tui manifest (never pick an arm64-only feat-cmux-next manifest).
+if [[ "${TRACK:-}" == rc || " ${NIGHTLY_COMPILE_ARCHS:-} " == *" x86_64 "* ]]; then
+  export CMUX_TUI_TREE_REQUIRE_X86_64=1
+fi
 # Prints commit=, key=, source_commit=, tip_key=, behind= and
 # behind_hours= lines and writes them to the step summary.
 resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"
 printf '%s\n' "$resolved"
-grep -Eq '^commit=[0-9a-f]{40}$' <<<"$resolved"
-grep -Eq '^source_commit=[0-9a-f]{40}$' <<<"$resolved"
-grep -Eq '^key=[0-9a-f]{40}$' <<<"$resolved"
+grep -Eq '^commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Eq '^source_commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Eq '^key=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
 printf '%s\n' "$resolved" >> "$GITHUB_OUTPUT"

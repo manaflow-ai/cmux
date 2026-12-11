@@ -54,6 +54,8 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     nonisolated static let pageKinds: Set<String> = [
         "page-load", "visibility", "transcript-mount", "transcript-replace", "remount", "reply-unpainted",
         "long-frame", "frames", "focus-lost", "first-load", "host-line", "fold-copy-orphan",
+        // A web swap's probe (graceful-swap.py reads it) and an undeclared layout move (motionAudit.ts).
+        "swap", "layout-undeclared",
     ]
     nonisolated static let maximumPageEvents = 32
 

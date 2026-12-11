@@ -7,7 +7,7 @@ use crate::store::{EventRecord, HistoryRef, LocalStore, SessionMeta, Store};
 const SEGMENT: u64 = 64 * 1024;
 
 fn hub(store: Box<dyn Store>) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -59,6 +59,15 @@ fn cold(sessions: &Path, id: &str) -> usize {
             rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".zst")).count()
         })
         .unwrap_or(0)
+}
+
+/// `000000` goes cold too unless the setting is false.
+#[test]
+fn the_history_setting_is_on_unless_false() {
+    assert!(history_of(&json!({})));
+    assert!(history_of(&json!({"agents.chats.coldSegmentsHistory": true})));
+    assert!(!history_of(&json!({"agents.chats.coldSegmentsHistory": false})));
+    assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
 }
 
 /// Off unless the settings say so, at level 3 unless they name one from 1 to 19; flat and

@@ -59,10 +59,14 @@ public actor LocalHostPressureSource: HostPressureSource {
 /// only when the level changes (`HostPressureTracker`).
 ///
 /// Memory pressure comes from `DispatchSource.makeMemoryPressureSource`
-/// (event-driven). Load and swap, and acpmux's verdict, are read on one
-/// timer every `interval` (15 s), never per frame. Stop condition: `stop()`,
+/// (event-driven). Load and swap, and acpmux's verdict, have no event: they are
+/// read once as it starts (a window's indicator subscribes again each time
+/// its window comes back into sight), then again only on a memory pressure
+/// event or a `refresh()`, never on a timer: the 15 s read it
+/// had woke the idle app and asked its acpmux for `_acpmux/status` every 15 s
+/// (cmux20-bench 2026-12-02). Stop condition: `stop()`,
 /// which the app calls when its last window closes or it quits; cleanup:
-/// it cancels the dispatch source, the timer and any read in flight, and ends
+/// it cancels the dispatch source and any read in flight, and ends
 /// the run, so a hop or a level change already queued from it is dropped.
 public actor HostPressureMonitor {
     public typealias Change = @MainActor @Sendable (HostPressureLevel, HostBudgetVerdict) -> Void
@@ -74,13 +78,11 @@ public actor HostPressureMonitor {
     }
 
     private let source: any HostPressureSource
-    private let interval: Duration
     private let deliver: Delivery
     private let queue = DispatchQueue(label: "com.cmux.host-pressure", qos: .utility)
     private var tracker: HostPressureTracker
-    /// The memory pressure source; nil where Dispatch has none (Linux), where the 15 s read alone samples it.
+    /// The memory pressure source; nil where Dispatch has none (Linux), where only the start and `refresh()` read.
     private var memorySource: (any DispatchSourceProtocol)?
-    private var timer: (any DispatchSourceTimer)?
     private var eventPressure: HostMemoryPressure?
     private var reading: Task<HostBudgetVerdict, Never>?
     private var onChange: Change?
@@ -89,24 +91,29 @@ public actor HostPressureMonitor {
     /// hop or a main-actor delivery from an earlier run sees a newer number
     /// and does nothing (read from the main actor too, hence the lock).
     private let run = OSAllocatedUnfairLock(initialState: 0)
-    /// Off in tests, which drive `read()` and `memoryPressureChanged(_:)` themselves.
+    /// Off in tests, which drive `read()` and `memoryPressureChanged(_:)` themselves: no source and no first read.
     private let ticks: Bool
 
-    public init(source: any HostPressureSource, interval: Duration = .seconds(15), calmSamples: Int = 2, ticks: Bool = true,
+    /// `calmSamples`: calm reads in a row before the level drops. One by default: with no timer, a read comes from an
+    /// event (a memory pressure change, the app becoming active), never twice in a row by itself.
+    public init(source: any HostPressureSource, calmSamples: Int = 1, ticks: Bool = true,
                 deliver: @escaping Delivery = HostPressureMonitor.mainActorHop) {
         self.source = source
-        self.interval = interval
         self.deliver = deliver
         self.ticks = ticks
         tracker = HostPressureTracker(calmSamples: calmSamples)
     }
 
     public var isRunning: Bool { running }
+    /// Whether a repeating timer reads the host (tests): never.
+    var hasRepeatingTimer: Bool { false }
+    /// Returns once a read in flight has applied (tests).
+    func settled() async { _ = await reading?.value }
     public var level: HostPressureLevel { tracker.level }
     /// The newest verdict (the popover's numbers).
     public var verdict: HostBudgetVerdict? { tracker.verdict }
 
-    /// Starts the source and the timer (idempotent); the first read runs now. `isCurrent` is
+    /// Starts the memory pressure source (idempotent); the first read runs now. `isCurrent` is
     /// checked on the actor before anything starts: a caller whose stop overtook this start
     /// returns false, and nothing starts.
     public func start(while isCurrent: @Sendable () -> Bool = { true }, onChange: @escaping Change) {
@@ -119,50 +126,39 @@ public actor HostPressureMonitor {
             return state
         }
         guard ticks else { return }
-        (memorySource, timer) = Self.makeSources(for: self, generation: generation, queue: queue, interval: interval)
+        memorySource = Self.makeMemorySource(for: self, generation: generation, queue: queue)
+        // task-owner: the first read of this run; it ends when applied, and stop() cancels the read itself
+        Task { await self.read(generation: generation) }
     }
 
     /// The live run's number (tests drive the hops with it).
     var generation: Int { run.withLock { $0 } }
 
-    /// The memory pressure source and the timer, built outside the actor:
-    /// their handlers run on `queue` and only hop into the monitor.
-    private nonisolated static func makeSources(for monitor: HostPressureMonitor, generation: Int, queue: DispatchQueue,
-                                                interval: Duration)
-        -> ((any DispatchSourceProtocol)?, any DispatchSourceTimer) {
+    /// The memory pressure source, built outside the actor: its handler runs on `queue` and only hops into the
+    /// monitor.
+    private nonisolated static func makeMemorySource(for monitor: HostPressureMonitor, generation: Int,
+                                                     queue: DispatchQueue) -> (any DispatchSourceProtocol)? {
         #if canImport(Darwin)
         let memory = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
         memory.setEventHandler { [weak monitor, weak memory] in
             guard let monitor, let event = memory?.data else { return }
             let pressure: HostMemoryPressure = event.contains(.critical) ? .critical : event.contains(.warning) ? .warn : .normal
-            // task-owner: one hop per kernel event into the monitor; it ends when the event is applied
+            // task-owner: one hop per kernel event into the monitor; it ends when the event's read is applied
             Task { await monitor.memoryPressureChanged(pressure, generation: generation) }
         }
         memory.activate()
+        return memory
         #else
-        let memory: (any DispatchSourceProtocol)? = nil
+        return nil
         #endif
-        // wakeup-allow: load and swap have no event; one 15 s read with 2 s leeway, cancelled by stop()
-        let tick = DispatchSource.makeTimerSource(queue: queue)
-        let seconds = Double(interval.components.seconds) + Double(interval.components.attoseconds) / 1e18
-        tick.schedule(deadline: .now(), repeating: seconds, leeway: .seconds(2))
-        tick.setEventHandler { [weak monitor] in
-            guard let monitor else { return }
-            // task-owner: one hop per tick; the read itself is `reading`, which stop() cancels
-            Task { await monitor.read(generation: generation) }
-        }
-        tick.activate()
-        return (memory, tick)
     }
 
-    /// Cancels the dispatch source, the timer and a read in flight.
+    /// Cancels the dispatch source and a read in flight.
     public func stop() {
         running = false
         run.withLock { $0 += 1 }
         memorySource?.cancel()
         memorySource = nil
-        timer?.cancel()
-        timer = nil
         reading?.cancel()
         reading = nil
         onChange = nil
@@ -175,7 +171,8 @@ public actor HostPressureMonitor {
         running && (generation.map { $0 == self.generation } ?? true)
     }
 
-    /// One timer tick: acpmux's verdict, else the local one.
+    /// One read: acpmux's verdict, else the local one. It runs as the monitor starts, on each memory pressure event
+    /// and on `refresh()`.
     func read(generation: Int? = nil) async {
         guard isLive(generation), reading == nil else { return }
         let generation = self.generation
@@ -194,11 +191,18 @@ public actor HostPressureMonitor {
         apply(eventPressure.map { verdict.with(pressure: $0) } ?? verdict)
     }
 
-    func memoryPressureChanged(_ pressure: HostMemoryPressure, generation: Int? = nil) {
+    /// A memory pressure event: its level applies at once over the last verdict, then a read brings load and swap of
+    /// this moment (they have no event of their own).
+    func memoryPressureChanged(_ pressure: HostMemoryPressure, generation: Int? = nil) async {
         guard isLive(generation) else { return }
         eventPressure = pressure
-        guard let last = tracker.verdict else { return }
-        apply(last.with(pressure: pressure))
+        if let last = tracker.verdict { apply(last.with(pressure: pressure)) }
+        await read(generation: generation)
+    }
+
+    /// Reads the host now (a caller that knows the person looks again). No timer calls it.
+    public func refresh() async {
+        await read()
     }
 
     private func apply(_ verdict: HostBudgetVerdict) {

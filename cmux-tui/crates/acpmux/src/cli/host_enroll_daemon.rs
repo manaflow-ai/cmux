@@ -162,7 +162,7 @@ fn sandbox(r: &dyn Remote, result: StepResult, bwrap: Option<&str>, fix: bool) -
     let Some(state) = bwrap.filter(|s| passed && *s != "ok") else { return result };
     if fix
         && state == "missing"
-        && hosts::run(r, &super::super::host_sandbox::install_script()).is_ok()
+        && hosts::run(r, &crate::cli::host_sandbox::install_script()).is_ok()
     {
         let detail = format!(
             "{}; installed bubblewrap, so sessions from other machines run sandboxed here",
@@ -170,13 +170,13 @@ fn sandbox(r: &dyn Remote, result: StepResult, bwrap: Option<&str>, fix: bool) -
         );
         return StepResult { state: StepState::Fixed, detail, ..result };
     }
-    let detail = format!("{}; {}", result.detail, super::super::host_sandbox::detail(state));
+    let detail = format!("{}; {}", result.detail, crate::cli::host_sandbox::detail(state));
     let command = r
-        .exec(&super::super::host_sandbox::fix_script(), None)
+        .exec(&crate::cli::host_sandbox::fix_script(), None)
         .ok()
         .filter(|out| out.ok)
         .map(|out| out.stdout);
-    let fix = format!("On {}: {}", r.host(), super::super::host_sandbox::fix(command.as_deref()));
+    let fix = format!("On {}: {}", r.host(), crate::cli::host_sandbox::fix(command.as_deref()));
     StepResult { state: StepState::Warn, detail, fix: Some(fix), ..result }
 }
 

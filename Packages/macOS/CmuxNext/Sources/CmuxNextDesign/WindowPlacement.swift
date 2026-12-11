@@ -27,6 +27,10 @@ public struct WindowPlacement {
     public static var noActivate = false
     /// Offset between windows that would otherwise open on the same spot.
     public nonisolated static let cascadeStep: CGFloat = 24
+    /// A new shell window's size when it has no saved frame (a fresh launch, a new person's first window
+    /// after the cmux 2.0 walk), centered by ``frame(size:parentFrame:visible:cascade:)`` and kept inside
+    /// the visible frame: a landscape window on every display, portrait ones included.
+    public nonisolated static let newWindowSize = CGSize(width: 1100, height: 720)
 
     // MARK: Pure rules
 
@@ -112,19 +116,35 @@ public struct WindowPlacement {
 
     // MARK: AppKit
 
+    @MainActor
+    private final class SlideState {
+        var inFlight: Bool
+        var restored = false
+        init(inFlight: Bool) { self.inFlight = inFlight }
+    }
+
     /// Puts tool window `window` and the shell window showing `pane` side by side: the shell window goes
     /// directly below `window` without the keys (it stays key and in front), and `window` slides off
     /// `pane` (``sideStep(_:clearing:in:)``, per the app's motion setting). The answer puts `window` back
-    /// where it was, while it is still where this put it (the person did not move it).
+    /// where it was, while it is still sliding there or still where this put it (the person did not move it).
     public static func sideBySide(_ window: NSWindow, besidePane pane: NSView) -> @MainActor () -> Void {
         guard let shell = pane.window, shell !== window, shell.isVisible, !shell.isMiniaturized, window.isVisible else { return {} }
         shell.order(.below, relativeTo: window.windowNumber)
         let avoid = shell.convertToScreen(pane.convert(pane.bounds, to: nil)), before = window.frame
         guard let visible = window.screen?.visibleFrame, let origin = sideStep(before, clearing: avoid, in: visible) else { return {} }
         let placed = CGRect(origin: origin, size: before.size)
-        let slide = { @MainActor (window: NSWindow, frame: CGRect) in Motion.overlays.animateTimed(.panel, in: window.contentView) { window.animator().setFrame(frame, display: true) } }
-        slide(window, placed)
-        return { [weak window] in if let window, window.isVisible, window.frame == placed { slide(window, before) } }
+        let animates = Motion.canAnimate(in: window.contentView) && Motion.overlays.duration(.panel, in: window.contentView?.window) > 0
+        let state = SlideState(inFlight: animates)
+        let slide = { @MainActor (window: NSWindow, frame: CGRect, done: (@MainActor @Sendable () -> Void)?) in
+            Motion.overlays.animateTimed(.panel, in: window.contentView, { window.animator().setFrame(frame, display: true) }, completion: done)
+        }
+        slide(window, placed) { state.inFlight = false }
+        return { [weak window] in
+            guard !state.restored, let window, window.isVisible, state.inFlight || window.frame == placed else { return }
+            state.restored = true
+            state.inFlight = false
+            slide(window, before, nil)
+        }
     }
 
     /// Whether a shell window's frame is constrained to a screen: not while no display is connected.

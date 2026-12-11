@@ -19,13 +19,31 @@ cd "$root/cmux-tui"
 # Match the cmux-tui-artifacts job environment so the extracted gate stays identical to CI.
 export CARGO_INCREMENTAL=0 CMUX_GHOSTTY_SRC="" GHOSTTY_ZIG_SOURCE=ghostty-next
 unset CMUX_ZIG ZIG
+# A small VM disk (a 67 GB loop volume held 4.9 GB at start) fills with the test binaries' debug info: job 147935090938
+# (artifacts run 48195657000) had 62 GiB free at the floor check and lost its compile to "No space left on device"
+# 14 min in (rustc-LLVM IO failure, ld Bus error), so the daemon-tests marker for that tree never came. Under
+# CMUX_DAEMON_TESTS_SLIM_BELOW_GIB (default 100) free GiB on the target's volume, build the tests with line tables
+# only, which cuts each test binary by a few times; a roomy runner keeps full debug info and its warm cache.
+# A caller's CARGO_PROFILE_DEV_DEBUG wins.
+slim_below="${CMUX_DAEMON_TESTS_SLIM_BELOW_GIB:-100}"
+free_gib=$(df -Pk "$root/cmux-tui" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }' || true)
+if [[ -z "${CARGO_PROFILE_DEV_DEBUG:-}" && "$slim_below" =~ ^[0-9]+$ && "$free_gib" =~ ^[0-9]+$ ]] && (( free_gib < slim_below )); then
+  export CARGO_PROFILE_DEV_DEBUG=line-tables-only
+  echo "cmux_next tests: ${free_gib} GiB free here (under ${slim_below}); building the test binaries with line tables only, not full debug info"
+fi
 # The acpmux lib test rustc alone peaked at 19.8 GiB (max RSS, `cargo test -p acpmux --no-run -j1`, run 46182122708),
 # past this job's memory.max of 14 GiB, so it was SIGKILLed at every job count (runs 46173475162, 46179078616: jobs
 # 3, 2, then 1). It is already opt-level 0. Without line tables and with 16 codegen units in place of 256 the same
 # build peaked at 11.4 GiB (run 46185372934). Only this gate's build changes; Cargo.toml's dev profile is untouched,
 # and a caller's own value wins.
-export CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG="${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
-export CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS="${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+# They go to cargo as `--config` arguments: cargo reads no environment variable for a [profile.*.package.NAME] entry,
+# so the exports this script had (CARGO_PROFILE_DEV_PACKAGE_ACPMUX_*) never reached acpmux (rustc 1.95: the acpmux
+# units kept line tables and 256 codegen units; cmuxterm-hq docs/handbook/release-build-is-one-thread.md). The test
+# profile inherits the dev profile's package entries, so `cargo test` gets them.
+acpmux_profile_config=(
+  --config "profile.dev.package.acpmux.debug=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG:-0}"
+  --config "profile.dev.package.acpmux.codegen-units=${CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS:-16}"
+)
 log_dir="${RUNNER_TEMP:-$(mktemp -d)}"
 # Bound cargo's parallel rustc by memory, the rule scripts/ci/cargo-groups.sh uses: one job per
 # CARGO_GROUPS_GIB_PER_GROUP (4) GiB of the lesser of the cgroup's memory.max and MemAvailable, at least 1, at most
@@ -91,11 +109,22 @@ if [[ -n "$giant_lock" ]]; then
 fi
 log="$log_dir/cmux-next-tests.txt"
 
+# This gate's own output root is cmux-tui/target. A runner that kept earlier builds there ran out of disk ("No space
+# left on device", cmux-tui artifacts jobs 148265160005 and 148252848943, 2026-12-09) and no tree got its daemon-tests
+# marker, so the feat-cmux-next channel stood on 50f274197 for 25 h. Below CMUX_NEXT_TESTS_MIN_FREE_GIB (default 30)
+# free on the target's filesystem, drop that directory before building; again after an attempt that ran out of disk.
+free_gib_at_target() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print int($4 / 1048576) }'; }
+clean_own_target() { if [[ -d target ]]; then echo "cmux_next tests: cleaning cmux-tui/target ($1)" >&2; cargo clean 2>/dev/null || rm -rf target; fi; }
+free_now=$(free_gib_at_target . || true)
+if [[ "$free_now" =~ ^[0-9]+$ ]] && ((free_now < ${CMUX_NEXT_TESTS_MIN_FREE_GIB:-30})); then clean_own_target "${free_now} GiB free"; fi
+
 # Only the members whose sources name cmux_next_ (the filter matches the
 # test path, so no other member can hold one): skips the test binaries of
 # every other member. Falls back to --workspace.
-read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
+read -r -a members < <(printf '%s\n' "$(../scripts/ci/cmux-next-daemon-test-packages.sh)")
 echo "cmux_next_ test members: ${members[*]}"
+# The acpmux profile arguments ride with the package list into the one cargo test call below.
+members+=("${acpmux_profile_config[@]}")
 # Only the acpmux lib test shards that hold a cmux_next_ test (crates/acpmux/build.rs `test_shards`):
 # the lib test rustc compiled all ~305k lines of the crate's test modules with the lib and peaked
 # past a 16 GiB machine; the cmux_next_ tests sit in one shard. Prints nothing when it cannot place a
@@ -154,6 +183,19 @@ for attempt in 1 2 3; do
     fi
     echo "::error::cargo test ran no cmux_next_ test (the filter matched nothing)" >&2
     exit 1
+  fi
+  # Only a Cargo fetch failure, a SIGKILLed rustc or a full disk is retried (cmux#52064's rule, which the move into
+  # this script in cmux#51800 dropped): a completed test failure and any unknown failure are terminal, the first log
+  # and status kept (a repeat of an assertion cost 4.65 min a run). cmux-next-member-tests.sh keeps the same words.
+  if ! grep -qE 'signal: 9, SIGKILL|No space left on device' "$log" && {
+    grep -q 'test result: FAILED' "$log" \
+      || ! grep -qiE 'spurious network error|failed to download|unable to update registry|failed to (fetch|get|query)|could not resolve host|couldn.t resolve host|connection (reset|refused|timed out)|operation timed out|ssl (connect )?error|http2 error|early eof|download of .* failed|registry index .*(failed|error)' "$log"
+  }; then
+    echo "::error::cmux_next_ daemon tests failed with a result that is not a Cargo fetch failure; not retried (first log and status kept)" >&2
+    exit "$status"
+  fi
+  if [[ "$status" -ne 0 ]] && grep -q 'No space left on device' "$log"; then
+    clean_own_target "attempt $attempt ran out of disk"
   fi
   if [[ "$attempt" -lt 3 ]]; then
     # A rustc the kernel SIGKILLed (no error[...] line) fails the same way at the same -j: halve the jobs.

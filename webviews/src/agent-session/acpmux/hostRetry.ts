@@ -175,7 +175,7 @@ export function troubleSinceAfterLoss(since: number | undefined, upForMs: number
 
 /// How long handshakes may keep failing while the host is recovering (update handoff, daemon
 /// starting or restarting, a start that lost the lock race) before the pane says so. Until then it
-/// shows nothing: no card, header status or button (Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD").
+/// shows nothing: no card, header status or button (Leo, 2026-10-29: "Stop showing nonsense on load").
 /// 25 s: a daemon after an update answered 10 s after the first failed handshake in the logged
 /// timeline (#27283), so past 25 s is a failure. Retries continue past it; a connect clears the line.
 export const HOST_ERROR_DEADLINE_MS = 25_000;
@@ -240,7 +240,7 @@ export const RETRY_FIRST_MS = 250;
 /// How long a connection stays up before its loss restarts the backoff. A sooner drop (daemon
 /// crashing after attach, a socket the bridge replaces, a liveness check giving up) was no
 /// recovery: the pane reconnected every 250 ms and redrew the chat each time (Leo's NIGHTLY,
-/// 2026-11-12: "this loop is just so fundamentally f***ing stupid").
+/// 2026-11-12: "this loop is just so fundamentally stupid").
 export const CONNECTION_STABLE_MS = 30_000;
 /// Longest wait between reconnects to a daemon that keeps dropping the pane soon after connect
 /// (same as direct.ts `RECONNECT_MAX_MS`).

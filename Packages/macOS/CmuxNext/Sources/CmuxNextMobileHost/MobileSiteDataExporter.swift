@@ -13,15 +13,20 @@ public struct MobileSiteDataExporter {
         public let url: String?
         public let navigation: UInt64?
         public let isLoading: Bool
+        /// The documents the tab committed (`BrowserTabState.commits`). A load that started and finished between two
+        /// samples leaves the URL, `navigation` (nil again) and `isLoading` as they were; only this count moves, so a
+        /// same-URL reload during the cookie or storage read still discards the export.
+        public let commits: Int
 
         public init(profileID: String, incognito: Bool, agentsProfile: Bool,
-                    url: String?, navigation: UInt64?, isLoading: Bool) {
+                    url: String?, navigation: UInt64?, isLoading: Bool, commits: Int) {
             self.profileID = profileID
             self.incognito = incognito
             self.agentsProfile = agentsProfile
             self.url = url
             self.navigation = navigation
             self.isLoading = isLoading
+            self.commits = commits
         }
     }
 
@@ -50,7 +55,9 @@ public struct MobileSiteDataExporter {
 
     public func read(_ request: MobileHostSiteDataRequest) async throws -> MobileHostSiteData {
         let initial = snapshot()
-        guard !initial.incognito, !initial.agentsProfile else { throw MobileSiteDataExportError.privateProfile }
+        // Incognito pages stay hidden from other devices. The Agents profile is the person's too and goes like any
+        // other (T45, Aziz 2026-12-06: "everything should be allowed by default").
+        guard !initial.incognito else { throw MobileSiteDataExportError.privateProfile }
         func checkPage() throws {
             guard isCurrent(), snapshot() == initial, initial.url == request.url, !initial.isLoading else {
                 throw MobileSiteDataExportError.pageChanged

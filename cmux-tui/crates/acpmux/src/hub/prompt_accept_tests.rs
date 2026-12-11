@@ -16,7 +16,7 @@ async fn chat() -> (Arc<Hub>, Arc<Session>) {
 
 async fn chat_with_store(store: Option<Box<dyn crate::store::Store>>) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -216,6 +216,7 @@ async fn dropping_an_unaccepted_turn_lock_wait_retires_its_queue_count() {
         admitted: false,
         after_turn: false,
         steer_on_start: false,
+        agent_steer: false,
         answer_due: None,
     };
     let mut accept = |_| panic!("the prompt has not reached acceptance");

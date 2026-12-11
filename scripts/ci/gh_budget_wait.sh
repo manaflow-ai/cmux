@@ -46,7 +46,12 @@ REAL_GH=gh # --install writes the real gh's path here
 
 set -u
 
-ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
+# The ledger is this job's alone: a self-hosted runner can keep $RUNNER_TEMP across jobs (2026-12-03: an
+# earlier job's 08:31Z deadline left in it cut RFD 0135 gates (move) at 09:30Z, run 47076421035), so the
+# directory is keyed by the runner's per-job RUNNER_TRACKING_ID (else run, attempt and job). job_deadline.py
+# ledger_dir() is the same; tests/test_job_deadline_ledger_scoped.py holds every copy to it.
+ledger_job="${RUNNER_TRACKING_ID:-${GITHUB_RUN_ID:+$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-}}}"
+ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait${ledger_job:+/job-$ledger_job}"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 # Seconds a wait leaves before the job's deadline, for the call itself and the steps after it.
 leave="${GH_BUDGET_WAIT_LEAVE_SECONDS:-90}"
@@ -156,7 +161,7 @@ log_wait() {
 # this copy is inlined because --install runs a copy of this file from the runner's temp directory).
 job_deadline() {
   local best="" at
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; do
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in ('' | *[!0-9]*) ;; (*) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$best" ] || [ "$at" -lt "$best" ]; then best="$at"; fi
   done

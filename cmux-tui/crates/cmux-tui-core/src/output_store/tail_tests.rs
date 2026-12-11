@@ -95,3 +95,33 @@ fn a_tail_that_ends_inside_an_oversized_upload_still_restores_its_text() {
     let _ = fs::remove_dir_all(&directory);
     assert!(text.contains("after-snapshot"), "the tail's text was dropped: {text:?}");
 }
+
+/// FEEDBACK 9b: in snapshot (tail) mode a read keeps what the in-memory tail
+/// keeps. Bytes from before the tail that wait for the writer are gone from
+/// memory after its next pass (at most [`super::super::TAIL_FLUSH_INTERVAL`]),
+/// so serving them made the oldest byte of a read from 0 depend on the
+/// writer's timing: one read started at 0, the next one at the tail.
+#[test]
+fn a_tail_mode_read_starts_at_the_tail_while_bytes_wait_for_the_writer() {
+    use super::super::{OUTPUT_TAIL_BYTES, OutputStore};
+    let store = OutputStore::new(None);
+    store.set_tail_enabled(true);
+    let id = id();
+    let generation: std::sync::Arc<str> = std::sync::Arc::from("g");
+    let mut printed = 0u64;
+    for line in 0..20_000 {
+        let bytes = format!("{line}\r\n");
+        store.append(&id, &generation, bytes.as_bytes(), None);
+        printed += bytes.len() as u64;
+    }
+    assert!(printed > OUTPUT_TAIL_BYTES as u64);
+    let tail_start = printed - OUTPUT_TAIL_BYTES as u64;
+    for max_bytes in [4096, 12_000, 1 << 20] {
+        let window = store.read_after(&id, 0, max_bytes).unwrap();
+        assert_eq!(window.start_offset, tail_start, "max_bytes {max_bytes}");
+    }
+    let whole = store.read_after(&id, 0, 1 << 20).unwrap();
+    assert_eq!(whole.next_offset, printed);
+    assert_eq!(whole.bytes.len(), OUTPUT_TAIL_BYTES);
+    assert!(!whole.truncated);
+}

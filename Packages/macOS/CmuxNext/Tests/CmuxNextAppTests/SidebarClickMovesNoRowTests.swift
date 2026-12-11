@@ -59,36 +59,86 @@ struct SidebarClickMovesNoRowTests {
         list.displayed.rows.compactMap { if case let .workspace(id) = $0.key { id } else { nil } }
     }
 
-    /// A collapsed group draws its selected member as its one row. Selecting a row outside it used to drop that
-    /// row, so every row below it, the clicked one too, moved up under the pointer.
-    @Test func selectingARowOutsideACollapsedGroupMovesNoRow() {
-        let group = SidebarGroup(id: GroupID("g"), name: "g", color: .purple, isCollapsed: true, workspaces: [Self.ws("b1"), Self.ws("b2")])
+    /// A collapsed group draws its header and no member, the active workspace's row neither (user, 2026-12-08: "if
+    /// the group is collapsed everything in it should be hidden, no exceptions, not even the active workspace").
+    /// Selecting a row outside it, selecting a member inside it and laying the list out again move no row and open
+    /// no group; opening the group brings every member back with the active one marked, and folding it again takes
+    /// the active row away with the others.
+    @Test func aCollapsedGroupHidesItsActiveMemberAndASelectionMovesNoRow() {
+        let g = GroupID("g")
+        let (a, b1, b2, c, d) = (WorkspaceID("a"), WorkspaceID("b1"), WorkspaceID("b2"), WorkspaceID("c"), WorkspaceID("d"))
+        let group = SidebarGroup(id: g, name: "g", color: .purple, isCollapsed: true, workspaces: [Self.ws("b1"), Self.ws("b2")])
         let model = SidebarModel(sections: [
             SidebarSection(kind: .machine(Self.machine), nodes: [.workspace(Self.ws("a")), .group(group), .workspace(Self.ws("c")), .workspace(Self.ws("d"))]),
-        ], activeWorkspaceID: WorkspaceID("b1"))
+        ], activeWorkspaceID: b1)
         let (sidebar, window) = Self.sidebar(model)
         defer { window.close() }
-        let before = Self.tops(sidebar.list)
-        #expect(before[.workspace(WorkspaceID("b1"))] != nil, "the collapsed group does not draw its selected member")
+        let list = sidebar.list
+        let folded: [SidebarRowKey] = [.workspace(a), .group(g), .workspace(c), .workspace(d)]
+        func keys() -> [SidebarRowKey] { list.displayed.rows.map(\.key) }
+        let before = Self.tops(list)
+        #expect(keys() == folded, "the collapsed group draws a row for its active member: \(keys())")
+        #expect(list.selectedRowKey == .group(g), "the header does not stand for the workspace its group hides")
 
-        model.selectedItem = .workspace(WorkspaceID("c"))
+        // Another workspace is focused: the row that was never drawn stays away, and no row moves.
+        model.selectedItem = .workspace(c)
         sidebar.renderNow()
-        #expect(Self.tops(sidebar.list) == before, "a click moved rows: \(before) became \(Self.tops(sidebar.list))")
-        #expect(sidebar.list.selectedRowKey == .workspace(WorkspaceID("c")))
+        #expect(Self.tops(list) == before, "selecting outside the group moved rows: \(before) became \(Self.tops(list))")
+        #expect(list.selectedRowKey == .workspace(c))
 
-        model.selectedItem = .workspace(WorkspaceID("a"))
+        // A member is selected while its group is folded (a key, the palette, a notification and the CLI all set
+        // this one property): no row, and the group stays closed.
+        model.selectedItem = .workspace(b2)
         sidebar.renderNow()
-        #expect(Self.tops(sidebar.list) == before, "a second click moved rows")
+        #expect(Self.tops(list) == before, "selecting a member of a collapsed group drew a row: \(keys())")
+        #expect(model.group(g)?.isCollapsed == true, "selecting a member opened its collapsed group")
+        #expect(list.selectedRowKey == .group(g))
 
-        // A later full layout (any structural set) draws the same rows: the group keeps the member it showed.
-        sidebar.list.reload(animated: false, fromModel: true)
-        #expect(Self.tops(sidebar.list) == before, "the next layout dropped the member the group showed")
+        // Leaving it, and a later full layout (any structural set), draw the same rows: the group keeps no member.
+        model.selectedItem = .workspace(a)
+        sidebar.renderNow()
+        #expect(Self.tops(list) == before, "leaving the hidden member drew a row: \(keys())")
+        list.reload(animated: false, fromModel: true)
+        #expect(Self.tops(list) == before, "the next layout drew a member of the collapsed group: \(keys())")
 
-        // Folding the group again forgets it: only the active row (none here) stays.
-        model.setGroupCollapsed(GroupID("g"), false)
-        model.setGroupCollapsed(GroupID("g"), true)
-        sidebar.list.reload(animated: false, fromModel: true)
-        #expect(sidebar.list.displayed.row(for: .workspace(WorkspaceID("b1"))) == nil, "a refolded group still shows the member left behind")
+        // Opened, the group lists every member, with the active one marked.
+        model.selectedItem = .workspace(b2)
+        sidebar.renderNow()
+        model.setGroupCollapsed(g, false)
+        #expect(keys() == [.workspace(a), .group(g), .workspace(b1), .workspace(b2), .workspace(c), .workspace(d)], "opened: \(keys())")
+        #expect(list.selectedRowKey == .workspace(b2), "the opened group does not mark its active member")
+
+        // Folded with the active member inside, its row leaves in the fold's own splice, with the others.
+        model.setGroupCollapsed(g, true)
+        #expect(keys() == folded, "the fold kept a member row: \(keys())")
+        #expect(list.selectedRowKey == .group(g))
+        list.reload(animated: false, fromModel: true)
+        #expect(Self.tops(list) == before, "the layout after the fold differs from the fold's own rows")
+    }
+
+    /// Up and Down from a workspace its collapsed group hides step from the group's place: Down selects the row under
+    /// the group, Up the row above it. The hidden workspace is no stop of its own, and without the group standing
+    /// for it the walk started over at the list's first or last row.
+    @Test func arrowsStepFromTheGroupThatHidesTheActiveWorkspace() throws {
+        let g = GroupID("g")
+        let group = SidebarGroup(id: g, name: "g", color: .purple, isCollapsed: true, workspaces: [Self.ws("b1"), Self.ws("b2")])
+        let steps: [(key: Int, code: UInt16, lands: String)] = [(NSDownArrowFunctionKey, 125, "c"), (NSUpArrowFunctionKey, 126, "a2")]
+        for step in steps {
+            let model = SidebarModel(sections: [
+                SidebarSection(kind: .machine(Self.machine), nodes: [.workspace(Self.ws("a")), .workspace(Self.ws("a2")), .group(group),
+                                                                    .workspace(Self.ws("c")), .workspace(Self.ws("d"))]),
+            ], activeWorkspaceID: WorkspaceID("b1"))
+            let (sidebar, window) = Self.sidebar(model)
+            defer { window.close() }
+            let text = String(Character(try #require(UnicodeScalar(step.key))))
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                      windowNumber: window.windowNumber, context: nil, characters: text,
+                                                      charactersIgnoringModifiers: text, isARepeat: false, keyCode: step.code))
+            #expect(SidebarGroupKeys(list: sidebar.list).handle(event, flags: []), "the list left the arrow to the window")
+            #expect(model.activeWorkspaceID == WorkspaceID(step.lands),
+                    "the arrow went to \(String(describing: model.activeWorkspaceID)), not to \(step.lands)")
+            #expect(model.group(g)?.isCollapsed == true, "the arrow opened the group")
+        }
     }
 
     /// A change nobody asked for that lands in the same turn as a click (an agent's reorder) waits while the

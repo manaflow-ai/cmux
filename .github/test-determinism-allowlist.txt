@@ -41,7 +41,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentPageStaysInWindowTests.swift
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BackgroundAccessoryPolicyTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BrowserEngineStateRestoreTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClearBrowsingDataTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
-Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMoveTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdNSlowDaemonKeepsWorkspaceTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdTSpamKeepsNewTabsTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
@@ -216,7 +215,6 @@ Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabRapidPairTests.swift	sleep-
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TerminalLaunchFrameKeeperTests.swift	sleep-then-assert	debt from #32384 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/ChiefOwnerEnvironmentLazyTests.swift	sleep-then-assert	debt from #33231 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
 Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/TerminalAttachVisibilityWireTests.swift	sleep-then-assert	debt from #32518 (landed while this step was red on the base); replace the fixed sleep with event-driven readiness
-tests/test_ci_fast_checks_runner.py	assert-on-duration	debt from #33652 (landed while this step was red on the base); assert the overlap by events, not elapsed time
 tests/test_scroll_measurement_metrics.py	assert-on-duration	debt from #33471 (landed while this step was red on the base); a fixture metric, not a wall-clock bound, but the rule cannot tell
 webviews/test/inbox-sender-mark.test.tsx	sleep-then-assert	debt from #32892 (landed while this step was red on the base); await the render, not a zero-delay timer
 webviews/test/sent-video-tile.test.tsx	sleep-then-assert	debt from #32697 (landed while this step was red on the base); await the render, not a zero-delay timer

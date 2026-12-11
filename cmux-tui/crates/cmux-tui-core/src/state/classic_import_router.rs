@@ -610,7 +610,18 @@ impl Mux {
         let (save, error) = match resumed {
             Some(save) => (Some(save), None),
             None => match read::read(&finder, None, &places.home) {
-                Ok(save) => (save, None),
+                Ok(save) => {
+                    if let Some(ref found) = save {
+                        for (path, err) in &found.skipped {
+                            self.report_internal_diagnostic(format!(
+                                "classic_import.plan: skipped unreadable candidate {} ({err}); fell back to {}",
+                                path.display(),
+                                found.source.path
+                            ));
+                        }
+                    }
+                    (save, None)
+                }
                 Err(error) => (None, Some(error.to_string())),
             },
         };

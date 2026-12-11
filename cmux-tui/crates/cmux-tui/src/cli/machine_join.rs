@@ -54,8 +54,10 @@ use cmux_json::JsonSet as _;
 pub(super) const DEFAULT_ORIGIN: &str = cmux_cloud_environment::PRODUCTION_PLATFORM;
 #[cfg(test)]
 const TOKEN_ENV: &str = "CMUX_CLOUD_ACCESS_TOKEN";
+// timeout: one platform request of a machine command; past it the command fails with a message.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// A list merge (`machine list`, `device list`) costs at most this.
+// timeout: past it the list shows its other rows and says the platform's were not read.
 pub(super) const LIST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How often `machine add --wait` reads the credentials list.
 const WAIT_EVERY: Duration = Duration::from_secs(2);
@@ -565,13 +567,12 @@ impl Platform {
     ) -> Result<Self, Failure> {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| internal(&e))?;
+        let mut rt = tokio::runtime::Builder::new_current_thread();
+        let runtime = rt.enable_all().build().map_err(|e| internal(&e))?;
         let space =
             cmux_build_space::headers().map_err(|e| Failure::new("build_space", e.to_string()))?;
         let client = cmux_egress::client_builder("cmux_tui::cli::machine_join")
+            .connect_timeout(timeout.min(Duration::from_secs(10)))
             .default_headers(space)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
@@ -792,6 +793,7 @@ const KNOWN_CODES: &[&str] = &[
     "policy.refused",
     "validation.invalid",
     "machine.not_found",
+    "machine.unauthorized",
     "machines.not_found",
     "machine.revoked",
     "join.expired",

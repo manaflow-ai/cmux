@@ -1,0 +1,13 @@
+{
+  "caption": "Turn on Annotate Page and point at a part of a React page: it names the component.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A browser workspace, shown and focused", "rpc": {"method": "action.run", "params": {"action": "newBrowserWorkspace", "focus": true}}, "wait": 4},
+    {"title": "A React page", "rpc": {"method": "debug.omnibar_type", "params": {"text": "https://react.dev/", "commit": true}}, "wait": 5},
+    {"title": "Annotate Page on", "rpc": {"method": "action.run", "params": {"action": "toggleBrowserDesignMode", "focus": true}}, "wait": 2.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 1, 0.72]
+}

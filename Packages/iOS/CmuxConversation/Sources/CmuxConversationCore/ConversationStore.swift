@@ -56,6 +56,9 @@ public final class ConversationStore {
     public private(set) var hasLoadedNewest = false
     public private(set) var typingParticipantIDs: [String] = []
     public private(set) var connection: ConversationConnectionState = .connecting
+    /// Decides what a failed send becomes (``ConversationSendOutbox``): waiting for the link, or Not
+    /// Delivered. Nil: every failed send is Not Delivered.
+    public weak var sendOutbox: (any ConversationSendOutbox)?
     /// Everything from others at or below this seq has been read.
     public private(set) var lastReadSeq = 0
     /// Messages from others after `lastReadSeq` (including ones above the loaded window).
@@ -496,6 +499,15 @@ public final class ConversationStore {
             return false
         }
         let incoming = absorbPoll(serverMessage)
+        // A local copy of a message the service already has (a page or an event named it while the
+        // copy was kept aside: a first load, a row carried from another store, a resend's row put
+        // back) is done: one row. The client id is the message's idempotency key: two messages
+        // never share one, so a copy under an acknowledged key is that message.
+        if incoming.seq == nil, !incoming.isScheduled, let clientID = incoming.clientMessageID,
+           messages.contains(where: { $0.clientMessageID == clientID && $0.seq != nil && !$0.isScheduled }) {
+            sendOutbox?.delivered(clientID: clientID)
+            return false
+        }
         if let clientID = incoming.clientMessageID {
             if incoming.isScheduled {
                 // A late scheduled snapshot of a message that already went out.
@@ -525,8 +537,12 @@ public final class ConversationStore {
             changingMessages(from: index) { messages[index] = merged(existing: messages[index], incoming: incoming) }
             indexByID[pendingID] = nil
             indexByID[incoming.id] = index
-            // Acknowledged now: it sorts by seq, no longer by its failure anchor.
-            if incoming.seq != nil { failedAnchorSeq[pendingID] = nil }
+            // Acknowledged now: it sorts by seq, no longer by its failure anchor, and the
+            // outbox sends it no more (the answer to a resend, an event or a page named it).
+            if incoming.seq != nil {
+                failedAnchorSeq[pendingID] = nil
+                sendOutbox?.delivered(clientID: clientID)
+            }
             sortAndReindexUnlessInPlace(index)
             return false
         }
@@ -545,6 +561,12 @@ public final class ConversationStore {
             var attachment = attachment
             if attachment.localData == nil, offset < existing.attachments.count {
                 attachment.localData = existing.attachments[offset].localData
+            }
+            // A video's poster too: the one made on this phone stays until the owner's copy is read.
+            if attachment.kind == .video, attachment.video?.poster == nil, offset < existing.attachments.count,
+               let poster = existing.attachments[offset].video?.poster {
+                if attachment.video == nil { attachment.video = existing.attachments[offset].video }
+                attachment.video?.poster = poster
             }
             return attachment
         }
@@ -575,7 +597,7 @@ public final class ConversationStore {
         switch delivery {
         case nil: return -1
         case .failed: return 0
-        case .sending: return 1
+        case .sending, .waiting: return 1
         case .sent: return 2
         case .delivered: return 3
         case .read: return 4
@@ -583,8 +605,8 @@ public final class ConversationStore {
     }
 
     static func maxDelivery(_ lhs: ConversationDelivery?, _ rhs: ConversationDelivery?) -> ConversationDelivery? {
-        // An acknowledgment always clears a local failure; otherwise never regress.
-        if case .failed = lhs, rhs != nil { return rhs }
+        // An acknowledgment always clears a local failure or wait; otherwise never regress.
+        if lhs?.isFailed == true || lhs?.isWaiting == true, rhs != nil { return rhs }
         return deliveryRank(rhs) >= deliveryRank(lhs) ? rhs : lhs
     }
 
@@ -1182,12 +1204,13 @@ public final class ConversationStore {
         } + files.enumerated().map { offset, file in
             ConversationAttachment(
                 id: "local:\(clientID):file:\(offset)",
-                kind: .file,
-                width: 0,
-                height: 0,
+                kind: file.video == nil ? .file : .video,
+                width: file.video?.width ?? 0,
+                height: file.video?.height ?? 0,
                 url: nil,
                 localData: file.data,
-                file: file.info
+                file: file.info,
+                video: file.video
             )
         }
         let pending = ConversationMessage(
@@ -1220,13 +1243,34 @@ public final class ConversationStore {
               let clientID = message.clientMessageID,
               let index = indexByID[message.id] else { return }
         messages[index].delivery = .sending
-        messages[index].uploadProgress = nil
         // Try Again is a send made now: the row leaves its failed place for
         // the bottom, with the other sends in flight.
         messages[index].sentAt = Date()
         failedAnchorSeq[message.id] = nil
         sortAndReindex()
         notify(.live(insertedRowIDs: [], sentByMe: true))
+        transmitAgain(message, clientID: clientID)
+    }
+
+    /// Sends a message that waits for the link (``ConversationDelivery/waiting(_:)``) again, under
+    /// its own client id, so the service answers a copy it already has with that copy. The outbox
+    /// asks for it (``ConversationSendOutbox``); a row not waiting is left alone (one attempt at a
+    /// time). Returns false when there is no such row.
+    @discardableResult
+    public func resend(clientID: String) -> Bool {
+        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID && $0.seq == nil && !$0.isScheduled }) else {
+            return false
+        }
+        let message = messages[index]
+        guard message.delivery?.isWaiting == true else { return true }
+        changingMessages(from: index) { messages[index].delivery = .sending }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+        transmitAgain(message, clientID: clientID)
+        return true
+    }
+
+    /// Sends `message` again from the bytes this device holds.
+    private func transmitAgain(_ message: ConversationMessage, clientID: String) {
         let images = message.attachments.compactMap { attachment -> (data: Data, width: Int, height: Int, mimeType: String)? in
             guard attachment.kind == .image, let data = attachment.localData else { return nil }
             return (data, attachment.width, attachment.height, "image/jpeg")
@@ -1235,11 +1279,42 @@ public final class ConversationStore {
             guard let data = attachment.localData, let info = attachment.audio else { return nil }
             return PendingAudio(data: data, mimeType: Self.audioMimeType(data), info: info)
         }
-        let files = message.fileAttachments.compactMap { attachment -> ConversationPendingFile? in
+        // Documents and videos, in the order they were sent (the store puts both after the photos).
+        let files = message.attachments.filter { $0.kind == .file || $0.kind == .video }.compactMap { attachment -> ConversationPendingFile? in
             guard let data = attachment.localData, let info = attachment.file else { return nil }
-            return ConversationPendingFile(data: data, info: info)
+            return ConversationPendingFile(data: data, info: info, video: attachment.kind == .video ? attachment.video : nil)
         }
         transmit(clientID: clientID, images: message.audioAttachment == nil ? images : [], audio: audio, files: files)
+    }
+
+    /// What an unsent message shows now, as its outbox decided (a wait that ran out, a link back):
+    /// ``ConversationDelivery/waiting(_:)``, ``ConversationDelivery/sending`` or
+    /// ``ConversationDelivery/failed(_:)`` (Not Delivered). A row the service already has is left alone.
+    public func setUnsentDelivery(clientID: String, _ delivery: ConversationDelivery) {
+        if case let .failed(reason) = delivery { return markFailed(clientID: clientID, reason: reason) }
+        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID }),
+              messages[index].seq == nil, messages[index].delivery != delivery else { return }
+        let wasFailed = messages[index].delivery?.isFailed == true
+        changingMessages(from: index) { messages[index].delivery = delivery }
+        if wasFailed {
+            failedAnchorSeq[messages[index].id] = nil
+            sortAndReindex()
+        }
+        notify(.live(insertedRowIDs: [], sentByMe: false))
+    }
+
+    /// Unsent messages of another store for the same conversation (a new link's): they show here as
+    /// they were (Not Delivered stays so; anything else waits, saying `waiting`), and their outbox
+    /// sends them from here under their own client ids.
+    public func adoptUnsent(_ unsent: [ConversationMessage], waiting: String) {
+        var inserted: [String] = []
+        for var message in unsent where message.seq == nil && message.clientMessageID != nil && !message.isScheduled {
+            if message.delivery?.isFailed != true { message.delivery = .waiting(waiting) }
+            if upsert(message) { inserted.append(message.rowID) }
+        }
+        guard !inserted.isEmpty else { return }
+        sortAndReindex()
+        notify(.live(insertedRowIDs: inserted, sentByMe: false))
     }
 
     /// Removes a failed local send (never acknowledged by the server).
@@ -1257,7 +1332,10 @@ public final class ConversationStore {
         guard !doomed.isEmpty else { return }
         for message in doomed {
             deletedMessageIDs.insert(message.id)
-            if let clientID = message.clientMessageID { deletedClientIDs.insert(clientID) }
+            if let clientID = message.clientMessageID {
+                deletedClientIDs.insert(clientID)
+                if message.seq == nil { sendOutbox?.dropped(clientID: clientID) }
+            }
             failedAnchorSeq[message.id] = nil
             unsendOriginals[message.id] = nil
             pendingEdits[message.id] = nil
@@ -1277,34 +1355,27 @@ public final class ConversationStore {
     private var failedAnchorSeq: [String: Int] = [:]
 
     private func transmit(clientID: String, images: [(data: Data, width: Int, height: Int, mimeType: String)], audio: PendingAudio? = nil, files: [ConversationPendingFile] = []) {
+        sendOutbox?.willSend(clientID: clientID)
         let previous = sendTail
         sendTail = Task { [weak self] in
             await previous?.value
             guard let self else { return }
             do {
                 var attachmentIDs: [String] = []
-                // The row's "Uploading N%" counts every attachment's bytes, in send order.
-                let total = (audio?.data.count ?? 0) + images.reduce(0) { $0 + $1.data.count } + files.reduce(0) { $0 + $1.data.count }
-                var done = 0
                 if let audio {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: audio.data.count, of: total) {
-                        try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
-                    }
-                    done += audio.data.count
+                    let uploaded = try await self.backend.uploadAudio(audio.data, mimeType: audio.mimeType, info: audio.info)
                     attachmentIDs.append(uploaded.id)
                 }
                 for image in images {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: image.data.count, of: total) {
-                        try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
-                    }
-                    done += image.data.count
+                    let uploaded = try await self.backend.uploadImage(image.data, mimeType: image.mimeType)
                     attachmentIDs.append(uploaded.id)
                 }
                 for file in files {
-                    let uploaded = try await self.uploading(clientID, from: done, bytes: file.data.count, of: total) {
+                    let uploaded = if let video = file.video {
+                        try await self.backend.uploadVideo(file.data, info: file.info, video: video)
+                    } else {
                         try await self.backend.uploadFile(file.data, info: file.info)
                     }
-                    done += file.data.count
                     attachmentIDs.append(uploaded.id)
                 }
                 guard let current = self.message(id: "local:\(clientID)") ?? self.messages.first(where: { $0.clientMessageID == clientID }) else { return }
@@ -1320,6 +1391,8 @@ public final class ConversationStore {
                 )
                 var acked = try await self.backend.send(draft)
                 if acked.delivery == nil { acked.delivery = .sent }
+                // The service has it (a queued send too): the outbox is done with it.
+                self.sendOutbox?.delivered(clientID: clientID)
                 if self.upsert(acked) { self.sortAndReindex() }
                 self.notify(.live(insertedRowIDs: [], sentByMe: true))
                 // Sending reads the conversation (the service moves the marker too).
@@ -1328,40 +1401,17 @@ public final class ConversationStore {
                     self.refreshReadState()
                 }
             } catch {
-                self.markFailed(clientID: clientID, reason: String(describing: error))
+                // A dropped link is not a refusal: the outbox may keep the message waiting.
+                let delivery = self.sendOutbox?.sendFailed(clientID: clientID, error: error) ?? .failed(String(describing: error))
+                self.setUnsentDelivery(clientID: clientID, delivery)
             }
         }
-    }
-
-    /// Runs one attachment's upload with ``ConversationUploadProgress`` bound to the sending row:
-    /// the attachment's `bytes` start at `from` of the send's `total`.
-    private func uploading(_ clientID: String, from start: Int, bytes: Int, of total: Int,
-                           _ upload: () async throws -> ConversationAttachment) async throws -> ConversationAttachment {
-        let report: @Sendable (Double) -> Void = { [weak self] fraction in
-            let overall = total > 0 ? (Double(start) + fraction * Double(bytes)) / Double(total) : fraction
-            Task { @MainActor in self?.setUploadProgress(clientID: clientID, overall) }
-        }
-        return try await ConversationUploadProgress.$report.withValue(report) { try await upload() }
-    }
-
-    /// A sending row's upload progress, redrawn per whole percent; it only moves forward
-    /// (reports hop to the main actor in any order) and stops once the row is sent or failed.
-    func setUploadProgress(clientID: String, _ fraction: Double) {
-        guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID && $0.seq == nil }),
-              messages[index].delivery == .sending else { return }
-        let percent = (min(1, max(0, fraction)) * 100).rounded(.down) / 100
-        guard percent > (messages[index].uploadProgress ?? -1) else { return }
-        changingMessages(from: index) { messages[index].uploadProgress = percent }
-        notify(.live(insertedRowIDs: [], sentByMe: false))
     }
 
     private func markFailed(clientID: String, reason: String) {
         guard let index = messages.firstIndex(where: { $0.clientMessageID == clientID }),
               messages[index].seq == nil else { return }
-        changingMessages(from: index) {
-            messages[index].delivery = .failed(reason)
-            messages[index].uploadProgress = nil
-        }
+        changingMessages(from: index) { messages[index].delivery = .failed(reason) }
         failedAnchorSeq[messages[index].id] = messages.last { $0.seq != nil }?.seq ?? 0
         notify(.live(insertedRowIDs: [], sentByMe: true))
     }

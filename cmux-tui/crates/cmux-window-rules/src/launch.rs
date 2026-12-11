@@ -18,9 +18,9 @@
 //! does not have (the one exception).
 //!
 //! [`fresh_landing`]: what a launch opens before the saved windows decide:
-//! nothing until Home is ensured, then Home or a New Tab workspace for a tree
-//! with no workspace of the person's own, and a New Tab workspace when no saved
-//! window is open.
+//! nothing until Home is ensured, then Home (ensured, or listed in the tree)
+//! or a New Tab workspace for a tree with no workspace of the person's own, and
+//! a New Tab workspace when no saved window is open.
 
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -331,6 +331,10 @@ pub struct FreshFacts {
     pub classic_home: bool,
     /// `ensure_home` named a Home workspace.
     pub home_ensured: bool,
+    /// The tree lists a Home workspace: the one `ensure_home` named, or the one its kind marks Home. A relaunch's Home
+    /// is in the restored tree whether or not this launch's `ensure_home` names it, which it does not when that answer
+    /// is an error or the daemon briefly cannot ensure Home (disconnected).
+    pub home_listed: bool,
     /// Home is not ensured yet: an `ensure_home` is in flight, or this launch ensures Home and none answered yet
     /// (its Home can start after the first frame).
     pub home_not_ensured_yet: bool,
@@ -353,15 +357,16 @@ pub enum FreshLanding {
 /// What a launch opens fresh (Leo 2026-11-18: "fresh startup opening home is obv fine but if it's not first time and
 /// the user was on a workspace and a tab, obv just take them there"). It waits while Home is not ensured yet: until
 /// then the tree cannot tell Home from a workspace of the person's own, so a relaunch would make a workspace over its
-/// saved front and a fresh install would miss Home. Then an empty tree lands on Home, or on a New Tab workspace under
-/// classic Home or when `ensure_home` named none; a tree with workspaces of the person's own reopens the saved
+/// saved front and a fresh install would miss Home. Then an empty tree lands on Home, ensured or listed (a Home-only
+/// relaunch whose `ensure_home` failed is still Home, never a new workspace over it), or on a New Tab workspace under
+/// classic Home or when there is no Home at all; a tree with workspaces of the person's own reopens the saved
 /// windows, or opens a New Tab workspace when none of them is open.
 pub fn fresh_landing(facts: &FreshFacts) -> FreshLanding {
     if facts.home_not_ensured_yet {
         FreshLanding::WaitForHome
     } else if !facts.empty_tree {
         if facts.no_saved_window_open { FreshLanding::NewTab } else { FreshLanding::Saved }
-    } else if facts.classic_home || !facts.home_ensured {
+    } else if facts.classic_home || !(facts.home_ensured || facts.home_listed) {
         FreshLanding::NewTab
     } else {
         FreshLanding::Home

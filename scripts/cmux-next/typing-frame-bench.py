@@ -64,6 +64,7 @@ Fleet (an owned mini with a console; the step builds the app):
 import argparse, csv, glob, json, math, os, re, shlex, socket, statistics, subprocess, sys, tempfile, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import load_modes  # noqa: E402
+import in_tree_mode  # noqa: E402
 from bench_launch import BenchApp, LaunchError, tag_of as bench_tag_of, tag_state_root  # noqa: E402
 from state_wait import wait_until, wait_stable  # noqa: E402
 from windowserver_metrics import parse_process_time
@@ -1461,6 +1462,11 @@ def run_session(session, phases=None, backdrop="default"):
         env["CMUX_NEXT_CEF_EXTRA_SWITCHES"] = opts.cef_switches
     if opts.chat_agent == "real":
         env.update(CMUX_NEXT_AGENT_PANE_MOCK=None, ACPMUX_AGENT_LAUNCH=None)
+    # agentpane types into a Chromium chat's own page window (debug.key target page), which exists only with in-tree
+    # pages off, and they are on by default: a launch that types there runs off, and refuses another mode below.
+    page_keys = "agentpane" in opts.surfaces.split(",")
+    if page_keys:
+        in_tree_mode.apply("off", env)
     config = {"browser": {"defaultEngine": "chromium"}}
     if BACKDROPS[backdrop]:
         config["appearance"] = BACKDROPS[backdrop]
@@ -1483,6 +1489,15 @@ def run_session(session, phases=None, backdrop="default"):
             results.setdefault("launch_failures", []).append({"session": session, "reason": "screen_locked",
                                                                "detail": initial_focus})
             return
+        if page_keys:
+            in_tree = in_tree_mode.read(rpc)
+            results.setdefault("in_tree", {})[SESSION] = in_tree_mode.record("off", in_tree)
+            in_tree_problem = in_tree_mode.mismatch("off", in_tree)
+            if in_tree_problem:
+                note(f"{session}: {in_tree_problem}; not measured")
+                results.setdefault("launch_failures", []).append({"session": session, "reason": "in_tree",
+                                                                   "detail": in_tree_problem})
+                return
         if opts.chat_agent == "real":
             added = action("agent.harness.add", {"id": "fake", "name": "Fake", "command": sys.executable,
                                                  "args": f"{shlex.quote(os.path.abspath(__file__))} --agent",

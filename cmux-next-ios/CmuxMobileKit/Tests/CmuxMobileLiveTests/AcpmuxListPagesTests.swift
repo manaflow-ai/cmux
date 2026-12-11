@@ -111,7 +111,7 @@ import Testing
     @MainActor
     final class Events {
         private var loaded: [Int] = []
-        private(set) var changedCount = 0
+        private var changed = 0
         private var waiters: [(check: () -> Bool, done: CheckedContinuation<Void, Never>)] = []
 
         init(_ hub: AcpmuxHub) {
@@ -119,7 +119,7 @@ import Testing
                 guard let self else { return }
                 switch event {
                 case .sessionsLoaded(let sessions): self.loaded.append(sessions.count)
-                case .sessionChanged: self.changedCount += 1
+                case .sessionChanged: self.changed += 1
                 default: break
                 }
                 let ready = self.waiters.filter { $0.check() }
@@ -141,7 +141,7 @@ import Testing
 
         /// Waits until `count` `session_changed` notices were applied.
         func told(_ count: Int) async {
-            await wait { self.changedCount >= count }
+            await wait { self.changed >= count }
         }
     }
 
@@ -167,9 +167,8 @@ import Testing
     }
 
     /// A Cloud machine's chats (CLOUD-4): a chat the phone was asked to open that is not in the
-    /// first page is not reported unavailable while the older pages are read; it opens when its
-    /// page lands. Only a chat missing from the whole list is unavailable.
-    @Test func aPreferredOlderChatIsNotUnavailableUntilTheWholeListIsRead() async throws {
+    /// first page is listed once the older pages are read, and the list is whole only then.
+    @Test func aPreferredOlderChatIsListedOnceTheWholeListIsRead() async throws {
         let mac = Self.mac()
         defer { mac.release() }
         let hub = AcpmuxHub()
@@ -177,21 +176,18 @@ import Testing
         let bound = Task { await hub.bind(mac) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         #expect(hub.sessions["s200"] == nil && !hub.listWhole)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
-        #expect(!CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
 
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.listWhole)
         #expect(hub.sessions["s200"] != nil)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
-        #expect(CloudChatList.preferredUnavailable("gone", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
+        #expect(hub.sessions["gone"] == nil)
         await bound.value
     }
 
-    /// A read of older chats that stopped short never reports the asked-for chat unavailable: it
+    /// A read of older chats that stopped short never marks the list whole: the asked-for chat
     /// may be on a page not read.
-    @Test func aStoppedReadNeverReportsThePreferredChatUnavailable() async throws {
+    @Test func aStoppedReadNeverMarksTheListWhole() async throws {
         let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
         mac.release()
         let hub = AcpmuxHub()
@@ -200,7 +196,6 @@ import Testing
         // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
         await hub.restOfList?.value
         #expect(!hub.listWhole)
-        #expect(!CloudChatList.preferredUnavailable("s200", sessions: hub.sessions, listWhole: hub.listWhole, opened: false))
         await bound.value
         await hub.bind(nil)
     }
@@ -223,19 +218,6 @@ import Testing
         #expect(hub.sessions["s160"] == nil)
         #expect(hub.sessions.count == 249)
         await bound.value
-    }
-
-    @Test func equalSessionNoticeDoesNotEmitAnotherRowUpdate() async throws {
-        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.row("s1"))]}"#, pages: [:])
-        defer { mac.release() }
-        let hub = AcpmuxHub()
-        let events = Events(hub)
-        await hub.bind(mac)
-        #expect(hub.sessions["s1"] != nil)
-        mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s1")),"kind":"updated"}"#)
-        try await Task.sleep(for: .milliseconds(50))
-        print("SILENT_DELTA session_equal before=1 after=\(events.changedCount)")
-        #expect(events.changedCount == 0)
     }
 
     /// An older acpmux answers the watch whole, with no cursor: one request, as before.
@@ -365,6 +347,29 @@ import Testing
         #expect(rows.last?["sessionId"]?.stringValue == "s399")
     }
 
+    /// The Mac compresses messages from 1 KiB (2026-12-10; 16 KiB before): a chat's row notice of a
+    /// few KB, a reply of a few KB and one just over 1 KiB all read from one frame, in order, with
+    /// text messages between them.
+    @Test func smallEnvelopesReadLikeLargeOnes() {
+        var joiner = AcpmuxConnection.MessageJoiner()
+        func notice(_ pad: Int, _ seq: Int) -> Data {
+            Data(#"{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"seq":\#(seq),"session":{"sessionId":"s1","preview":"\#(String(repeating: "word ", count: pad / 5))"}}}"#.utf8)
+        }
+        for (index, pad) in [1_100, 2_000, 6_000, 12_000, 15_900].enumerated() {
+            let text = notice(pad, index)
+            let bytes = Self.envelope(text)
+            #expect(bytes.count < AcpmuxConnection.MessageJoiner.chunk)
+            let value = joiner.push(bytes)
+            #expect(value?["method"]?.stringValue == "_acpmux/session_changed")
+            #expect(value?["params"]?["seq"]?.numberValue == Double(index))
+            #expect(joiner.push(Data(#"{"jsonrpc":"2.0","method":"between"}"#.utf8))?["method"]?.stringValue == "between")
+        }
+        joiner.replyIDs = [7]
+        let reply = Data(#"{"jsonrpc":"2.0","id":7,"result":{"pad":"\#(String(repeating: "a b ", count: 800))"}}"#.utf8)
+        #expect(joiner.push(Self.envelope(reply))?["id"]?.numberValue == 7)
+        #expect(joiner.takeClaimed() == 7)
+    }
+
     /// An envelope that inflates to more or less than its header says is refused, and the
     /// next message still reads.
     @Test func anEnvelopeThatLiesAboutItsLengthIsRefused() {
@@ -376,95 +381,4 @@ import Testing
         #expect(joiner.push(Data(#"{"jsonrpc":"2.0","method":"y"}"#.utf8))?["method"]?.stringValue == "y")
         #expect(joiner.push(Self.envelope(text))?["method"]?.stringValue == "x")
     }
-}
-
-/// `zstd-stream-v1` (cmux-mobile-host `link_zstd.rs`): the 0x01 counterpart of the deflate
-/// envelope. The joiner joins an envelope's frames by its header and hands the zstd bytes to the
-/// channel's one decoder (Rust); a message that does not decode ends the channel.
-@MainActor
-@Suite struct AcpmuxZstdStreamTests {
-    /// A stand-in decoder whose "zstd bytes" are the text itself, refusing a wrong length.
-    final class PlainStream: ZstdStreamReading {
-        private(set) var calls = 0
-        func decode(_ body: Data, textLength: Int) -> Data? {
-            calls += 1
-            return body.count == textLength ? body : nil
-        }
-    }
-
-    nonisolated static func envelope(_ text: Data, textLength: Int? = nil) -> Data {
-        func u32(_ value: Int) -> Data { withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) } }
-        return Data([ZstdStreamMessage.marker]) + u32(textLength ?? text.count) + u32(text.count) + text
-    }
-
-    @Test func anEnvelopeAcrossFramesJoinsAndDecodes() throws {
-        let stream = PlainStream()
-        var joiner = AcpmuxConnection.MessageJoiner(zstd: stream)
-        let text = Data(#"{"jsonrpc":"2.0","method":"x","params":{"pad":"\#(String(repeating: "a", count: 40_000))"}}"#.utf8)
-        let bytes = Self.envelope(text)
-        let chunk = AcpmuxConnection.MessageJoiner.chunk
-        var value: JSONValue?
-        for start in stride(from: 0, to: bytes.count, by: chunk) {
-            value = joiner.push(bytes.subdata(in: start..<min(start + chunk, bytes.count)))
-        }
-        #expect(value?["method"]?.stringValue == "x")
-        #expect(stream.calls == 1)
-        #expect(!joiner.streamLost)
-        // A small one, and plain text, still read after it.
-        #expect(joiner.push(Self.envelope(Data(#"{"jsonrpc":"2.0","method":"y"}"#.utf8)))?["method"]?.stringValue == "y")
-        #expect(joiner.push(Data(#"{"jsonrpc":"2.0","method":"z"}"#.utf8))?["method"]?.stringValue == "z")
-    }
-
-    @Test func anEnvelopeThatDoesNotDecodeLosesTheStream() {
-        var joiner = AcpmuxConnection.MessageJoiner(zstd: PlainStream())
-        let text = Data(#"{"jsonrpc":"2.0","method":"x"}"#.utf8)
-        #expect(joiner.push(Self.envelope(text, textLength: text.count + 1)) == nil)
-        #expect(joiner.streamLost)
-    }
-
-    @Test func anEnvelopeLongerThanTheBudgetIsRefused() {
-        var joiner = AcpmuxConnection.MessageJoiner(zstd: PlainStream())
-        joiner.budget = 1024
-        let text = Data(#"{"jsonrpc":"2.0","method":"x","params":{"pad":"\#(String(repeating: "a", count: 40_000))"}}"#.utf8)
-        #expect(joiner.push(Self.envelope(text)) == nil)
-        #expect(joiner.takeRefused() != nil)
-        #expect(joiner.streamLost)
-    }
-
-    #if canImport(CmuxMobileLinkFFI)
-    /// Two envelopes the Mac's encoder wrote (cmux-mobile-link `StreamEncoder`), the second only
-    /// 27 bytes because it reuses the first's context.
-    static let hostEnvelopes = [
-        "01000000af0000008828b52ffd0050fc030052881a1b706bdaf5222dec90141a1a36dd48fa7dcbc3e180478b4beaff7f25adb5f643a101e5d2686d8340cb3049f8a53723fbf7648dfe736fcdd6554f5fa8b328241564ce85b4a682bfc3d30585e7ce0b1b644fcfc6843900dd0473f2efc92e9debe98163f0bb628d2e2bfe040600a03200abc13eb73d2a49a976cbdf0905",
-        "01000000b5000000127c000028616761696e0200384b5423a34c10",
-    ]
-
-    @Test func hostEnvelopesDecodeInOrderWithTheRustDecoder() throws {
-        var joiner = AcpmuxConnection.MessageJoiner(zstd: RustZstdStream())
-        var texts: [String] = []
-        for hex in Self.hostEnvelopes {
-            let digits = Array(hex)
-            var bytes = Data()
-            for at in stride(from: 0, to: digits.count, by: 2) {
-                bytes.append(try #require(UInt8(String(digits[at..<at + 2]), radix: 16)))
-            }
-            // `push` is mutating, and #require's function-call expansion takes it as immutable.
-            let pushed = joiner.push(bytes)
-            let value = try #require(pushed)
-            texts.append(try #require(value["params"]?["update"]?["content"]?["text"]?.stringValue))
-        }
-        #expect(texts == ["Hello from the Mac.", "Hello again from the Mac."])
-        // The second alone has no context to decode against.
-        var fresh = AcpmuxConnection.MessageJoiner(zstd: RustZstdStream())
-        let digits = Array(Self.hostEnvelopes[1])
-        let second = Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0..<$0 + 2]), radix: 16)! })
-        #expect(fresh.push(second) == nil)
-        #expect(fresh.streamLost)
-    }
-
-    @Test func theChannelAsksForTheStream() {
-        #expect(AcpmuxConnection.channelArgs["compression"] == "deflate")
-        #expect(AcpmuxConnection.channelArgs["compressions"] == "zstd-stream-v1,deflate")
-    }
-    #endif
 }

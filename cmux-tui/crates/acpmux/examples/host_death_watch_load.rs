@@ -30,12 +30,19 @@ fn hold(dir: &Path, n: usize) -> ! {
     }
 }
 
+#[cfg(unix)]
 fn cpu_s() -> f64 {
     // SAFETY: getrusage writes the struct it is given.
     let mut u: libc::rusage = unsafe { std::mem::zeroed() };
     unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) };
     let t = |v: libc::timeval| v.tv_sec as f64 + v.tv_usec as f64 / 1e6;
     t(u.ru_utime) + t(u.ru_stime)
+}
+
+/// getrusage is unix-only; this harness measures Linux and macOS hosts.
+#[cfg(not(unix))]
+fn cpu_s() -> f64 {
+    unimplemented!("host_death_watch_load reads getrusage, which Windows lacks")
 }
 
 /// This process's thread count: /proc on Linux, the kernel's task info on macOS.

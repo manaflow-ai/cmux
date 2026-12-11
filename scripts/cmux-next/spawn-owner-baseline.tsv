@@ -1,7 +1,9 @@
 # path	lines that spawn a task or process with no owner (check-spawn-owner.py; rows only go down:
 # move a site to Scope::spawn or cmux_process::Child, then lower its row with --update)
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/bwrap.rs	1
+cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs	2
 cmux-tui/crates/acpmux-tui/src/actions.rs	3
-cmux-tui/crates/acpmux-tui/src/lib.rs	7
+cmux-tui/crates/acpmux-tui/src/lib.rs	6
 cmux-tui/crates/acpmux-tui/src/links.rs	3
 cmux-tui/crates/acpmux-tui/src/run.rs	2
 cmux-tui/crates/acpmux-tui/src/session_ops.rs	6
@@ -9,10 +11,9 @@ cmux-tui/crates/acpmux/src/agent.rs	9
 cmux-tui/crates/acpmux/src/agent_host/host.rs	11
 cmux-tui/crates/acpmux/src/agent_host/host/orphan.rs	4
 cmux-tui/crates/acpmux/src/agent_host/link.rs	5
-cmux-tui/crates/acpmux/src/agent_host/wait.rs	1
 cmux-tui/crates/acpmux/src/agent_login.rs	3
 cmux-tui/crates/acpmux/src/bg_supervisor.rs	3
-cmux-tui/crates/acpmux/src/cli/bounded_child.rs	2
+cmux-tui/crates/acpmux/src/cli/bounded_child.rs	1
 cmux-tui/crates/acpmux/src/cli/cli_agent.rs	8
 cmux-tui/crates/acpmux/src/cli/daemon_service.rs	2
 cmux-tui/crates/acpmux/src/cli/gh_shim.rs	3
@@ -21,13 +22,11 @@ cmux-tui/crates/acpmux/src/cli/harness/claude_turn.rs	1
 cmux-tui/crates/acpmux/src/cli/harness_login.rs	1
 cmux-tui/crates/acpmux/src/cli/harness_secret.rs	1
 cmux-tui/crates/acpmux/src/cli/host_join_doctor.rs	2
-cmux-tui/crates/acpmux/src/cli/host_lock.rs	1
 cmux-tui/crates/acpmux/src/cli/host_self_update.rs	2
 cmux-tui/crates/acpmux/src/cli/host_vault.rs	1
 cmux-tui/crates/acpmux/src/cli/hosts.rs	4
-cmux-tui/crates/acpmux/src/cli/output.rs	3
+cmux-tui/crates/acpmux/src/cli/output.rs	2
 cmux-tui/crates/acpmux/src/cli/process.rs	1
-cmux-tui/crates/acpmux/src/cli/run.rs	1
 cmux-tui/crates/acpmux/src/cli/run/extra.rs	1
 cmux-tui/crates/acpmux/src/cli/run/launch.rs	1
 cmux-tui/crates/acpmux/src/cli/run/ls.rs	1
@@ -58,7 +57,6 @@ cmux-tui/crates/acpmux/src/hand/link.rs	2
 cmux-tui/crates/acpmux/src/harness_health/probe.rs	2
 cmux-tui/crates/acpmux/src/harness_install.rs	1
 cmux-tui/crates/acpmux/src/hosted_mcp.rs	1
-cmux-tui/crates/acpmux/src/hub/adopt_retry.rs	1
 cmux-tui/crates/acpmux/src/hub/adopted_fences.rs	1
 cmux-tui/crates/acpmux/src/hub/agent_pairs.rs	4
 cmux-tui/crates/acpmux/src/hub/auto_background.rs	1
@@ -104,7 +102,6 @@ cmux-tui/crates/acpmux/src/hub/pool/spare.rs	2
 cmux-tui/crates/acpmux/src/hub/presence.rs	1
 cmux-tui/crates/acpmux/src/hub/process_preview.rs	1
 cmux-tui/crates/acpmux/src/hub/profile_respawn.rs	1
-cmux-tui/crates/acpmux/src/hub/prompt_coach.rs	1
 cmux-tui/crates/acpmux/src/hub/question_replies.rs	1
 cmux-tui/crates/acpmux/src/hub/queue.rs	2
 cmux-tui/crates/acpmux/src/hub/races.rs	1
@@ -125,7 +122,6 @@ cmux-tui/crates/acpmux/src/hub/transfer_watch.rs	1
 cmux-tui/crates/acpmux/src/hub/trust_wait.rs	1
 cmux-tui/crates/acpmux/src/hub/turn_cap.rs	2
 cmux-tui/crates/acpmux/src/hub/turn_retry.rs	1
-cmux-tui/crates/acpmux/src/hub/turns/run_prompt.rs	1
 cmux-tui/crates/acpmux/src/hub/usage_view.rs	1
 cmux-tui/crates/acpmux/src/hub/watch.rs	1
 cmux-tui/crates/acpmux/src/hub/watch_tick.rs	1
@@ -135,13 +131,10 @@ cmux-tui/crates/acpmux/src/hub/workflow_activity.rs	1
 cmux-tui/crates/acpmux/src/hub/workflow_runs.rs	2
 cmux-tui/crates/acpmux/src/hub_carrier_dial.rs	1
 cmux-tui/crates/acpmux/src/hub_carrier_serving.rs	1
-cmux-tui/crates/acpmux/src/linux_sandbox/bwrap.rs	1
-cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs	2
 cmux-tui/crates/acpmux/src/live_models/mod.rs	1
 cmux-tui/crates/acpmux/src/login_env.rs	1
 cmux-tui/crates/acpmux/src/mesh_http.rs	1
 cmux-tui/crates/acpmux/src/native.rs	2
-cmux-tui/crates/acpmux/src/parent_watch.rs	2
 cmux-tui/crates/acpmux/src/peer_carriers.rs	1
 cmux-tui/crates/acpmux/src/peer_health.rs	1
 cmux-tui/crates/acpmux/src/peer_overlay.rs	1
@@ -153,7 +146,7 @@ cmux-tui/crates/acpmux/src/server/fanout.rs	1
 cmux-tui/crates/acpmux/src/server/fix_from_link.rs	1
 cmux-tui/crates/acpmux/src/server/media_forward.rs	1
 cmux-tui/crates/acpmux/src/server/mesh_relay.rs	2
-cmux-tui/crates/acpmux/src/server/mod.rs	7
+cmux-tui/crates/acpmux/src/server/mod.rs	6
 cmux-tui/crates/acpmux/src/server/outbox.rs	2
 cmux-tui/crates/acpmux/src/server/peer_forward.rs	1
 cmux-tui/crates/acpmux/src/server/races/peer.rs	1
@@ -162,6 +155,7 @@ cmux-tui/crates/acpmux/src/server/requests/workflow_dispatch.rs	1
 cmux-tui/crates/acpmux/src/server/review_queue.rs	1
 cmux-tui/crates/acpmux/src/server/stream.rs	2
 cmux-tui/crates/acpmux/src/server/trigger_chat.rs	1
+cmux-tui/crates/acpmux/src/server/unix_serve.rs	1
 cmux-tui/crates/acpmux/src/server/upload_frames.rs	1
 cmux-tui/crates/acpmux/src/server/windows_socket.rs	1
 cmux-tui/crates/acpmux/src/server/workflow_activity.rs	2
@@ -176,7 +170,7 @@ cmux-tui/crates/acpmux/src/vault.rs	1
 cmux-tui/crates/acpmux/src/vault/store.rs	3
 cmux-tui/crates/acpmux/src/wireguard.rs	2
 cmux-tui/crates/chatmux-relay/src/actions.rs	4
-cmux-tui/crates/chatmux-relay/src/control.rs	3
+cmux-tui/crates/chatmux-relay/src/control.rs	2
 cmux-tui/crates/chatmux-relay/src/journal_forwarder.rs	3
 cmux-tui/crates/chatmux-relay/src/main.rs	1
 cmux-tui/crates/chatmux-relay/src/preview_proxy.rs	5
@@ -198,7 +192,6 @@ cmux-tui/crates/cmux-host/src/linux/spawn.rs	3
 cmux-tui/crates/cmux-host/src/proc_roles/spawn.rs	1
 cmux-tui/crates/cmux-host/src/updater/role.rs	4
 cmux-tui/crates/cmux-imessage/src/send.rs	2
-cmux-tui/crates/cmux-link/src/caller.rs	1
 cmux-tui/crates/cmux-link/src/root_bootstrap.rs	1
 cmux-tui/crates/cmux-pane-protocol/src/example.rs	1
 cmux-tui/crates/cmux-pane-protocol/src/git/command.rs	1
@@ -208,7 +201,7 @@ cmux-tui/crates/cmux-pane-protocol/src/router/serve.rs	4
 cmux-tui/crates/cmux-pane-protocol/src/rpc.rs	4
 cmux-tui/crates/cmux-pane-protocol/src/transport.rs	2
 cmux-tui/crates/cmux-pane-protocol/src/ws.rs	3
-cmux-tui/crates/cmux-pty/src/macos.rs	2
+cmux-tui/crates/cmux-pty/src/macos.rs	1
 cmux-tui/crates/cmux-rd-host/src/browser.rs	1
 cmux-tui/crates/cmux-relay/src/relay.rs	2
 cmux-tui/crates/cmux-remote-browser-host/src/launch.rs	1
@@ -238,7 +231,6 @@ cmux-tui/crates/cmux-remote/src/workspace/process.rs	7
 cmux-tui/crates/cmux-server/src/health/inhibit.rs	1
 cmux-tui/crates/cmux-server/src/pairing/machine_join.rs	1
 cmux-tui/crates/cmux-server/src/process.rs	2
-cmux-tui/crates/cmux-tasks/src/client.rs	1
 cmux-tui/crates/cmux-tasks/src/server.rs	1
 cmux-tui/crates/cmux-tui-core/src/apps/servers.rs	1
 cmux-tui/crates/cmux-tui-core/src/browser_host.rs	1
@@ -291,7 +283,7 @@ cmux-tui/crates/cmux-tui/src/main.rs	1
 cmux-tui/crates/cmux-tui/src/plugin_manager.rs	1
 cmux-tui/crates/cmux-tui/src/plugin_manager/build.rs	1
 cmux-tui/crates/cmux-tui/src/remote_cli/acpmux_peer.rs	1
-cmux-tui/crates/cmux-tui/src/remote_host/agent_proxy.rs	3
+cmux-tui/crates/cmux-tui/src/remote_host/agent_proxy.rs	1
 cmux-tui/crates/cmux-tui/src/remote_host/client.rs	2
 cmux-tui/crates/cmux-tui/src/remote_host/serve.rs	4
 cmux-tui/crates/cmux-tui/src/remote_host/service.rs	4

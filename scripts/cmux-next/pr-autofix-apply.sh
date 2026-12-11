@@ -56,7 +56,7 @@ allowed() { # repository-relative path -> 0 when an autofix repair writes it
     cmux-tui/crates/cmux-cloud-wire/src/generated/*) return 0 ;;
     scripts/ghosttykit-checksums.txt) return 0 ;;
     cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift) return 0 ;; # uniffi Swift bindings (ios-ffi-bindings.sh)
-    cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/actions/*|cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/*) return 0 ;; # settled re-pin markers (base-autofix.sh 1a)
+    cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/actions/*|cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/*|cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/aliases/*|cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/tier/*) return 0 ;; # settled re-pin markers (base-autofix.sh 1a)
     scripts/ci/job-inputs-always.json) return 0 ;; # undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix)
     cmux-tui/*.rs|Native/OptChat/*.rs) return 0 ;; # cargo fmt
   esac
@@ -77,13 +77,13 @@ bot_only="$(printf '%s\n' "$patched" | python3 -I "$(dirname "$0")/generated_out
 refused=0 files=() bot_excludes=()
 while IFS= read -r rel; do
   [[ -n "$rel" ]] || continue
-  if grep -qxF -- "$rel" <<<"$bot_only"; then
+  if grep -qxF -- "$rel" < <(printf '%s\n' "$bot_only"); then
     echo "dropped: $rel (bot-only: the base autofix writes it after a merge)"
     bot_excludes+=(--exclude="$rel")
     continue
   fi
   if allowed "$rel"; then files+=("$rel"); else echo "refused: $rel is not an autofix output" >&2; refused=1; fi
-done <<<"$patched"
+done < <(printf '%s\n' "$patched")
 (( refused )) && exit 1
 (( ${#files[@]} )) || exit 0
 excludes=(${bot_excludes[@]+"${bot_excludes[@]}"})
@@ -92,7 +92,7 @@ if [[ -n "$changed" ]]; then
   dropped="$(printf '%s\n' "${files[@]}" | python3 -I "$(dirname "$0")/generated_outputs.py" drop --changed "$changed")"
   kept=()
   for rel in "${files[@]}"; do
-    if grep -qxF -- "$rel" <<<"$dropped"; then
+    if grep -qxF -- "$rel" < <(printf '%s\n' "$dropped"); then
       echo "dropped: $rel (the pull request did not change it or its inputs; the base autofix owns it)"
       excludes+=(--exclude="$rel")
     else

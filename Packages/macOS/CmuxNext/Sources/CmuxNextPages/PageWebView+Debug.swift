@@ -34,7 +34,7 @@ extension PageWebView {
         });
         """
         // Whether a first click in an inactive window reaches this page (the view's own answer).
-        let firstMouse = JSONValue.bool(webView.acceptsFirstMouse(for: nil))
+        let firstMouse = JSONValue.bool(webViewIfLoaded?.acceptsFirstMouse(for: nil) ?? (descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse))
         guard let text = await callPageFunction(script) as? String,
               case .object(var members)? = try? JSONValue.parse(Data(text.utf8)) else {
             return ["error": "page not loaded", "accepts_first_mouse": firstMouse]

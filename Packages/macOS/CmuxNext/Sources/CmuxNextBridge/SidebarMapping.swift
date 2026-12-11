@@ -119,9 +119,9 @@ public struct SidebarMapping {
     /// Cloud machine (`homeNamesAccount`).
     public func sections(_ daemonSections: [DaemonSidebarSection], machine: SidebarMachine,
                                 collapsedGroups: Set<String> = [],
-                                hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
+                                isMuted: ((String) -> Bool)? = nil,
                                 statusLine: @escaping (String) -> String? = { _ in nil },
                                 selectedTab: @escaping (PaneModel) -> String? = { _ in nil },
                                 focusedPane: @escaping (WorkspaceModel) -> String? = { _ in nil },
@@ -142,19 +142,20 @@ public struct SidebarMapping {
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces))
-        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
-        // the Home item in the top section shows; neither is also a workspace row (nxdog28)
-        // while that item is in the layout (`hidesHomeWorkspace`).
+        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
+        // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
+        // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
         let listed = daemonSections.map { section in
             section.workspaces.filter { workspace in
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 return listing?(workspace, lists) ?? lists()
             }
         }
         let workspaces = Array(listed.joined())
         let makes = workspaces.map { workspace in
             batch.make {
-                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: muted.contains(workspace.id),
+                FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                                newTabPages: isNewTabPage.map { Self.newTabPages(of: workspace, $0) } ?? newTabPages)
             }
         }
@@ -240,25 +241,6 @@ public struct SidebarMapping {
             for (index, row) in zip(members, mapped) { rows[index] = row }
         }
         return rows
-    }
-
-    /// The band items (pinned tiles, top rows) of `workspaces`, in order: each row as `rows` maps it with `pageFace`,
-    /// the face the list's rows read (`AppServices.sidebarPageFace`), no unread state and its shell's folder as the label.
-    /// Pinning moves a row and never renames it: an item shows the title its list row shows, the workspace's own name
-    /// or the auto name the face gives one nobody named (Lawrence 2026-11-07: "i pinned a workspace and it's name
-    /// disappeared and went back to workspace-936"; the favicon-only face it read fell back to the daemon's name).
-    public func tileInfos(_ workspaces: [(workspace: WorkspaceModel, machine: MachineID)],
-                          pageFace: @escaping (WorkspaceModel, TabModel, TabModel?) -> PageFace,
-                          homeShellTitle: (MachineID) -> String?, faces: SidebarFaceBatch? = nil) -> [SidebarItemInfo] {
-        let mapped = self.rows(workspaces, showsUnread: false, pageFace: pageFace,
-                               homeShellTitle: homeShellTitle, foldersLabel: true, faces: faces)
-        return zip(workspaces, mapped).map { item, row in
-            var info = SidebarItemInfo(workspaceRow: row, color: color(item.workspace.color))
-            info.activity = row.activity
-            info.activityStyle = row.activityStyle
-            (info.workspace, info.workspaceRow) = (row.id, row) // the row's hover card reads `workspaceRow`
-            return info
-        }
     }
 
     /// Automatic agent names prefer the name given to the session (acpmux `displayName`, "Mango"), then the

@@ -65,6 +65,52 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
         }
         self.profiles = profiles.map { Profile(id: $0.id.rawValue, name: $0.name, color: $0.color?.rawValue, icon: $0.icon) }
         self.activeProfileID = activeProfileID?.rawValue
+        let rows = self.sections.reduce(0) { $0 + $1.nodes.reduce(0) { $0 + ($1.group?.workspaces.count ?? 1) } }
+        SidebarPerfCounters.add(.snapshotRows, rows)
+        if Thread.isMainThread { SidebarPerfCounters.add(.snapshotRowsMain, rows) }
+    }
+
+    /// What a snapshot of one window is made from, as plain values: the model's sections as they are (the array, no
+    /// row read or copied), its space bar and whether the document drew. Taken on the main actor in constant time
+    /// and converted off it (`snapshot`, read by the store's actor): the conversion reads
+    /// every listed row, and only the next launch reads its result.
+    package struct Inputs: Sendable {
+        package var sections: [SidebarSection]
+        package var profiles: [SidebarProfile]
+        package var activeProfileID: ProfileKey?
+        package var drawsDocument: Bool
+
+        @MainActor package init(_ model: SidebarModel) {
+            (sections, profiles, activeProfileID, drawsDocument) = (model.sections, model.profiles, model.activeProfileID, model.docDrag != nil)
+        }
+
+        /// The snapshot `SidebarSnapshot.init(_:)` makes of the same model: every listed row converted here.
+        package var snapshot: SidebarSnapshot {
+            SidebarSnapshot(sections: sections, profiles: profiles, activeProfileID: activeProfileID, drawsDocument: drawsDocument)
+        }
+    }
+
+    /// On unless the app's environment says `CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN=0` (read once, at launch): the
+    /// store's actor converts the rows, not the main actor.
+    package static let defersConversion = ProcessInfo.processInfo.environment["CMUX_NEXT_SIDEBAR_SNAPSHOT_OFF_MAIN"] != "0"
+
+    /// One window's snapshot on its way to the store that saves it: the list handed over as it is, for the store's
+    /// actor to convert (`deferred`, the default), or converted already on the main actor (with the switch at 0).
+    package enum Source: Sendable {
+        case converted(SidebarSnapshot)
+        case handedOver(Inputs)
+
+        @MainActor package init(_ model: SidebarModel, deferred: Bool = SidebarSnapshot.defersConversion) {
+            self = deferred ? .handedOver(Inputs(model)) : .converted(SidebarSnapshot(model))
+        }
+
+        /// The snapshot: the converted one, or every listed row converted now, on the caller's thread.
+        package var snapshot: SidebarSnapshot {
+            switch self {
+            case let .converted(snapshot): snapshot
+            case let .handedOver(inputs): inputs.snapshot
+            }
+        }
     }
 
     /// What `model` shows, as the next launch reads it: its rows, space bar and whether the document drew.

@@ -10,6 +10,8 @@
 //!   two batch wires (the OpenAI-style `POST <base>/audio/transcriptions` and whisper.cpp's
 //!   `POST <base>/inference`), with errors in the closed [`error::ErrorCode`] set.
 //! - [`audio`]: the recording as the caller hands it over (base64 bytes), capped.
+//! - [`session`]: the client-side voice relay lifecycle reducer (no network) shared by macOS,
+//!   iPhone and web clients.
 //! - [`state`]: the JSON the acpmux `_acpmux/voice/*` methods answer.
 //!
 //! Adding streaming dictation or a real-time voice mode later: each catalog entry lists its
@@ -28,6 +30,7 @@ pub mod error;
 pub mod multipart;
 pub mod provider;
 pub mod relay;
+pub mod session;
 pub mod speech;
 pub mod state;
 

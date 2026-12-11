@@ -3,7 +3,7 @@ package import Foundation
 /// A sign-in the app starts itself (its own GitHub connect, cmux#55885's follow-up): GitHub's page opens in the app's
 /// sign-in panel over its window, the shim stops GitHub's return before the console page loads, and the app finishes the
 /// connect with no page, no other browser and no "reopen in" prompt (Leo, 2026-11-25: "you're already in the app. so it
-/// shouldnt say shit"). The rules live with whoever makes it; this only carries them to the broker.
+/// shouldnt say stuff"). The rules live with whoever makes it; this only carries them to the broker.
 @MainActor
 package final class InAppWebAuthRequest: WebAuthSessionRequest {
     package let id = UUID()

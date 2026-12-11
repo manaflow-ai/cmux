@@ -1,6 +1,6 @@
 // The chat's right-hand panel is called Session Info, never Inspector, in anything a person reads
-// (Leo, 2026-10-22: "shouldnt be called inspector"; 2026-10-31: "WTF STOP CALLING IT FUCKIING
-// INSPECTOR WTF IS INSPECTOR"). The code keeps its `inspector` ids (design/session-panel.md); this
+// (Leo, 2026-10-22: "shouldnt be called inspector"; 2026-10-31: "Stop calling it
+// inspector what is inspector"). The code keeps its `inspector` ids (design/session-panel.md); this
 // reads every locale of every string the panel, its toggle, its Settings row, its palette action and
 // its debug setting show, and the gallery's and release notes' names for it. The other inspectors
 // (the Event, Memory and Web Inspector) are other panels and keep their names.

@@ -44,8 +44,8 @@ ghostty_zig_version_is_compatible() {
   local actual_major actual_minor actual_patch actual_extra
   local required_major required_minor required_patch required_extra
 
-  IFS=. read -r actual_major actual_minor actual_patch actual_extra <<< "$actual_core"
-  IFS=. read -r required_major required_minor required_patch required_extra <<< "$required_core"
+  IFS=. read -r actual_major actual_minor actual_patch actual_extra < <(printf '%s\n' "$actual_core")
+  IFS=. read -r required_major required_minor required_patch required_extra < <(printf '%s\n' "$required_core")
 
   if [[ -n "${actual_extra:-}" || -n "${required_extra:-}" ]] ||
      [[ ! "$actual_major" =~ ^[0-9]+$ || ! "$actual_minor" =~ ^[0-9]+$ || ! "$actual_patch" =~ ^[0-9]+$ ]] ||
@@ -56,6 +56,43 @@ ghostty_zig_version_is_compatible() {
   (( 10#$actual_major == 10#$required_major &&
      10#$actual_minor == 10#$required_minor &&
      10#$actual_patch >= 10#$required_patch ))
+}
+
+# A zig compatible with `required` other than the one on PATH, or nothing (exit 1): $CMUX_ZIG, then installs named
+# zig-MAJOR.MINOR.* beside the PATH zig's real location (a tools/zig-X.Y.Z/zig layout), then Homebrew's
+# versioned zig@MAJOR.MINOR (under GHOSTTY_ZIG_BREW_PREFIXES, default /opt/homebrew /usr/local).
+ghostty_compatible_zig_near() {
+  local zig_path="${1:-}" required="${2:-}"
+  local series="${required%.*}"
+  local -a candidates=()
+  [[ -n "${CMUX_ZIG:-}" ]] && candidates+=("$CMUX_ZIG")
+  if [[ -n "$zig_path" ]]; then
+    local real="$zig_path" link
+    while link="$(readlink "$real")" && [[ -n "$link" ]]; do
+      [[ "$link" == /* ]] && real="$link" || real="$(dirname "$real")/$link"
+    done
+    local install_dir tools_dir
+    install_dir="$(cd "$(dirname "$real")" 2>/dev/null && pwd)" || install_dir=""
+    tools_dir="$(dirname "$install_dir")"
+    local d
+    for d in "$tools_dir"/zig-"$series".* "$tools_dir"/zig-*-"$series".*; do
+      [[ -x "$d/zig" ]] && candidates+=("$d/zig")
+    done
+  fi
+  local prefix
+  for prefix in ${GHOSTTY_ZIG_BREW_PREFIXES-/opt/homebrew /usr/local}; do
+    candidates+=("$prefix/opt/zig@$series/bin/zig")
+  done
+  local c v
+  for c in ${candidates[@]+"${candidates[@]}"}; do
+    [[ -x "$c" ]] || continue
+    v="$("$c" version 2>/dev/null || true)"
+    if ghostty_zig_version_is_compatible "$v" "$required"; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 1
 }
 
 ghostty_require_compatible_zig() {
@@ -76,6 +113,17 @@ ghostty_require_compatible_zig() {
   zig_path="$(command -v zig)"
 
   if ! ghostty_zig_version_is_compatible "$actual" "$required"; then
+    # The zig on PATH is another series, but a matching one is often installed beside it: a build Mac may keep
+    # tools/zig-0.16.0 and tools/zig-0.17.0 with tools/bin/zig pointing at one, and a fallback GhosttyKit build there
+    # failed on 0.17 while 0.16 sat next to it. Use the first compatible one, first on PATH.
+    local other
+    if other="$(ghostty_compatible_zig_near "$zig_path" "$required")"; then
+      export PATH="$(dirname "$other"):$PATH"
+      zig_path="$other"
+      actual="$("$other" version 2>/dev/null || true)"
+      echo "zig ${actual} found at ${zig_path} (the zig on PATH is another series)"
+      return 0
+    fi
     echo "Error: Ghostty requires zig ${required} or a newer patch release in the same major/minor series, but ${zig_path} reports ${actual:-no version}." >&2
     echo "Install or upgrade via: brew install zig" >&2
     return 1

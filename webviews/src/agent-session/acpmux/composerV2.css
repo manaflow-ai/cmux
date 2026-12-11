@@ -95,7 +95,7 @@
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot :where(button).acpmux-plan {
   border-radius: var(--acpmux-permission-pill-radius, 999px); /* radius-allow: the composer's chips are capsules, as the access chip (composerFooterShared.css) */
   background: none;
-  color: var(--agent-muted);
+  color: var(--acpmux-chip-ink, var(--agent-muted));
 }
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot .acpmux-picker-button[aria-expanded="true"],
 .acpmux-composer-box[data-composer-v2] .acpmux-composer-foot .acpmux-access.acpmux-unrestricted .acpmux-picker-button,

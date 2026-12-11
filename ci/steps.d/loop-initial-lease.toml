@@ -1,0 +1,13 @@
+[step.loop-initial-lease]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 60
+title = "Initial leases retain ownership through their receipt"
+about = "Expiry, replacement and cancellation through remote lease, using temporary files and simulated Mac work"
+inputs = [
+  "ci/steps.d/loop-initial-lease.toml",
+  "scripts/cmux-next/loop.py",
+  "tests/test_loop_initial_lease.py",
+]
+run = "python3 tests/test_loop_initial_lease.py"

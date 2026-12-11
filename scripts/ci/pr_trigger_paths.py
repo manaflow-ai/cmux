@@ -69,9 +69,11 @@ def _flow_list(value: str) -> list[str] | None:
 
 def triggers(text: str) -> dict[str, dict[str, list[str] | None] | None]:
     """The `on:` block: event -> {key: list | None} (None: the event has no settings). Handles `on: x`, `on: [x, y]`,
-    block mappings two spaces deep, flow lists and block lists four spaces deep."""
+    block mappings two spaces deep, flow lists and block lists four spaces deep, and a key's YAML anchor and alias
+    (`paths: &name` on one event, `paths: *name` on another, as cmux-browser-host-release.yml writes them)."""
     lines = text.splitlines()
     found: dict[str, dict[str, list[str] | None] | None] = {}
+    anchors: dict[str, list[str]] = {}
     start = next((i for i, line in enumerate(lines) if re.match(r"^(on|\"on\"|'on'):", line)), None)
     if start is None:
         return found
@@ -97,9 +99,19 @@ def triggers(text: str) -> dict[str, dict[str, list[str] | None] | None]:
             rest = match.group(2).split("#", 1)[0].strip()
             settings = found[event] if isinstance(found[event], dict) else {}
             found[event] = settings
+            anchor = re.match(r"^&([^\s\[\]{},]+)\s*(.*)$", rest)
+            if anchor:
+                rest = anchor.group(2)
+            if alias := re.match(r"^\*([^\s\[\]{},]+)$", rest):
+                # The anchored list is complete here: YAML defines an anchor before any alias to it. An unknown
+                # alias stays as written, so the parity test with PyYAML names it.
+                settings[key] = list(anchors.get(alias.group(1), [rest]))
+                continue
             settings[key] = _flow_list(rest) if rest else []
             if rest and settings[key] is None:
                 settings[key] = [rest.strip("'\"")]
+            if anchor:
+                anchors[anchor.group(1)] = settings[key]  # the same list: the block items below fill it
             continue
         if key is not None and (match := re.match(r'^      - +(.*?)\s*$', line)):
             value = match.group(1)

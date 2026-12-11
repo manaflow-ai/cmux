@@ -61,6 +61,7 @@ export const VIEW_EVENT_KINDS: ReadonlySet<string> = new Set([
   "revealTurn",
   "dictation",
   "designSelection",
+  "annotations",
   "cloudStartProgress",
   "headerState",
   "tabRow",
@@ -187,6 +188,8 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return deliverHandoffFailure(event.value);
     case "designSelection":
       return chat?.designSelection?.(value);
+    case "annotations":
+      return chat?.annotations?.(value);
     case "cloudStartProgress":
       // How a Cloud start goes (cloudStartProgress.ts): the page checks every field.
       return chat?.cloudStartProgress?.(event.value);

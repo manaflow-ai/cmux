@@ -13,6 +13,13 @@ import unittest
 from pathlib import Path
 
 import yaml
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cas-replay.yml"
@@ -93,7 +100,10 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(builders, ["cas_replay_build", "a1"])
         producer = self.jobs["cas_replay_build"]
         self.assertEqual(producer["outputs"]["artifact_name"], "${{ steps.artifact_name.outputs.name }}")
-        self.assertEqual(producer["outputs"]["artifact_transport"], "${{ steps.artifact-transport.outputs.transport }}")
+        self.assertEqual(
+            producer["outputs"]["artifact_transport"],
+            "${{ steps.r2-upload.outputs.failure_kind == 'infrastructure' && 'github' || steps.artifact-transport.outputs.transport }}",
+        )
         self.assertEqual(producer["permissions"], {"contents": "read", "id-token": "write"})
         name_step = named_step(producer, "Name run-scoped cas-replay artifact")
         self.assertIn("GITHUB_RUN_ID", name_step["run"])
@@ -108,7 +118,14 @@ class CasReplayWorkflow(unittest.TestCase):
         self.assertEqual(r2_upload["if"], "steps.artifact-transport.outputs.transport == 'r2'")
         upload = named_step(producer, "Upload cas-replay executable without OIDC")
         self.assertEqual(upload["uses"], "actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")
-        self.assertEqual(upload["if"], "steps.artifact-transport.outputs.transport == 'github'")
+        self.assertEqual(
+            upload["if"],
+            "steps.artifact-transport.outputs.transport == 'github' || steps.r2-upload.outputs.failure_kind == 'infrastructure'",
+        )
+        # A store outage falls back to GitHub artifacts; any other R2 upload failure still fails the job.
+        self.assertEqual((r2_upload["id"], r2_upload["continue-on-error"]), ("r2-upload", True))
+        strict = named_step(producer, "Fail on a non-infrastructure R2 upload error")
+        self.assertIn("failure_kind != 'infrastructure'", strict["if"])
         self.assertEqual(upload["with"]["name"], "${{ steps.artifact_name.outputs.name }}")
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/cas-replay-artifact")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")

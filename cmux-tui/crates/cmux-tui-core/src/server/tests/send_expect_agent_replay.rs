@@ -17,6 +17,15 @@ fn hook(mux: &Arc<Mux>, terminal_id: &str, event: &str) {
     mux.append_journal_ingress(&ingress, "test", &key).unwrap();
 }
 
+/// A test daemon with a session of its own, for a test that injects echo faults (keyed by session
+/// name; on the shared `test_mux()` session they failed every concurrent test's reports).
+fn own_session_mux(label: &str) -> Arc<Mux> {
+    Mux::new_for_test(
+        format!("{label}-{}", crate::workspace_registry::new_uuid_v4()),
+        SurfaceOptions::default(),
+    )
+}
+
 fn reply(surface: SurfaceId) -> Command {
     Command::Send(cmd_terminal_io::SendParams {
         surface: Some(surface),
@@ -156,7 +165,8 @@ fn an_expect_agent_send_waits_for_a_direct_reports_echo_after_the_replay() {
 #[cfg(unix)]
 #[test]
 fn an_expect_agent_send_waits_for_a_failed_echo_after_the_replay() {
-    let mux = test_mux();
+    // Its own session: the echo faults it injects are keyed by session name.
+    let mux = own_session_mux("failed-echo-after-replay");
     let surface = mux.new_workspace(None, None).unwrap();
     let terminal_id = surface.terminal_public_id().cloned().unwrap().to_string();
     hook(&mux, &terminal_id, "SessionStart");
@@ -212,7 +222,8 @@ fn wait_for_the_echo(mux: &Arc<Mux>, terminal: &TerminalPublicId) {
 #[cfg(unix)]
 #[test]
 fn an_expect_agent_send_is_refused_while_a_direct_reports_echo_is_not_in_the_journal() {
-    let mux = test_mux();
+    // Its own session: the echo faults it injects are keyed by session name.
+    let mux = own_session_mux("echo-not-in-journal");
     let surface = mux.new_workspace(None, None).unwrap();
     let terminal_id = surface.terminal_public_id().cloned().unwrap().to_string();
     hook(&mux, &terminal_id, "SessionStart");
@@ -289,7 +300,8 @@ fn an_expect_agent_send_waits_for_the_roster_to_fold_a_direct_reports_echo() {
 #[cfg(unix)]
 #[test]
 fn an_echo_that_always_fails_is_given_up_and_releases_other_terminals_sends() {
-    let mux = test_mux();
+    // Its own session: the echo faults it injects are keyed by session name.
+    let mux = own_session_mux("echo-always-fails");
     let waiting = mux.new_workspace(None, None).unwrap();
     let waiting_id = waiting.terminal_public_id().cloned().unwrap().to_string();
     hook(&mux, &waiting_id, "SessionStart");

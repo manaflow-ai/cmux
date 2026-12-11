@@ -28,7 +28,7 @@ public nonisolated enum OmnibarInput: Equatable, Sendable {
     }
 
     public enum Key: Equatable, Sendable {
-        case up, down, tab, backTab
+        case up, down, pageUp, pageDown, tab, backTab
         case enter(Disposition)
         /// Control-Enter: a bare word gets `www.` and `.com`
         /// (`example` loads `https://www.example.com`); other text
@@ -96,8 +96,21 @@ public nonisolated enum OmnibarInput: Equatable, Sendable {
     case moreSuggestions(generation: UInt64, rows: [BrowserSuggestion], capacity: Int)
 
     case pageURLChanged(URL?)
+    /// Reverts uncommitted edits and closes the popup (Chromium
+    /// `LocationBarView::Revert` on Reload, Back and Forward).
+    case revert
     /// `browser.omnibar.showFullURLs` changed (`OmnibarState.showsFullURLs`).
     case showFullURLsChanged(Bool)
+
+    /// Whether reducing this input may match an extension omnibox keyword (``.fieldChanged(_, .insert)`` or ``.key(.tab)``).
+    /// Non-keyword inputs (focus, URL change, search-engine change, suggestions) skip the synchronous Chromium extension
+    /// keyword query so opening or focusing a browser tab never blocks the main thread on `cmux_shim_omnibox_keywords`.
+    var mayMatchExtensionKeyword: Bool {
+        switch self {
+        case .fieldChanged(_, .insert?), .key(.tab): true
+        default: false
+        }
+    }
     case searchEngineChanged
     case pasteAndGo(String)
     /// A URL or text dropped on the focused omnibar (Chromium
@@ -116,6 +129,12 @@ public nonisolated enum OmnibarEffect: Equatable, Sendable {
     /// and hands focus back to the page through the focus coordinator.
     case began
     case ended(OmnibarEndReason)
+    /// Cmd-Return, Option-Shift-Return, Cmd-click or middle-click: opens `url`
+    /// in a background tab while the omnibar keeps focus, text and popup.
+    case openedInBackground(URL)
+    /// Background-tab commit inside an extension keyword session: the session
+    /// stays active while the extension opens in the background.
+    case keywordOpenedInBackground(extensionID: String, text: String)
     /// Shift-Delete removed this history row: forget the page.
     case deleteSuggestion(URL)
     /// Enter loaded the typed text as a URL (what-you-typed or its inline

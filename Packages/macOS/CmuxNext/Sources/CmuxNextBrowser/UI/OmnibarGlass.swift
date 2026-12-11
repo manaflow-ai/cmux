@@ -105,6 +105,8 @@ public final class OmnibarGlassAppearance {
     /// `browser.omnibar.height` and `fontSize` in points; nil follows density (`OmnibarMetrics.current`).
     public private(set) var height: Double?
     public private(set) var fontSize: Double?
+    /// `OmnibarMetrics.current`, kept until the density, Interface Size or this appearance's sizes change (`TokenMemo`).
+    let metricsMemo = TokenMemo<OmnibarMetrics>()
     init() {}
 
     /// The appearance chrome reads: a scoped one (tests that change the bar's size without

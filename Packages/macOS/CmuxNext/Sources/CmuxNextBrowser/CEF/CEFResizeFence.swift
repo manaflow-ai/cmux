@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextCompat
+import CmuxNextDesign
 import QuartzCore
 
 /// Window frame sync (fork API 32, `cmux_browser_resize_fence`; plans/cmux-next/cef-layer-hosting-DESIGN.md, FRAME OWNER
-/// S5): in the turn that resizes hosted pages, the window's Core Animation commit is fenced (`-[CAContext
-/// createFencePort]`) and each resized page's GPU process sets that fence on its first frame at the new size. The render
-/// server then shows the pane's commit and the page's frame together. Nothing on the main thread waits: the render server
-/// holds the commit, and this app drops its own send right when every page reported (`done`) or at its own deadline.
+/// S5), off unless `CMUX_CEF_RESIZE_FENCE=1` (a measured arm): in the turn that resizes hosted pages, the window's
+/// Core Animation commit is fenced (`-[CAContext createFencePort]`) and each resized page's GPU process sets that fence
+/// on its first frame at the new size. The render server holds the pane's commit for the page's frame, and the next
+/// step's drawing waits for it on main (`CABackingStoreSynchronize`): why it is off (the user's rule, 2026-11-28).
 ///
 /// One fence per window per run-loop turn; every hosted page resized in that turn joins it. The process's one set of
 /// open fences is ``CEFRuntime/resizeFences``; each ``CEFLayerHosting`` is handed it.
@@ -47,6 +48,12 @@ final class CEFResizeFences {
             fence = CEFResizeFence(port: port)
             current[key] = fence
             CEFHostView.trackerStats.resizeFences += 1
+            // The resize step this fence holds the commit of (`ResizeStepTimes`, while its log streams).
+            fence.step = ResizeStepTimes.openStep
+            if fence.step != nil {
+                fence.opened = DispatchTime.now().uptimeNanoseconds
+                ResizeStepTimes.note("fence_open", ms: Double(timeoutMs), step: fence.step)
+            }
             // After this turn no page joins; a fence nobody joined goes at once.
             CEFLayerHosting.atEndOfTurn { [weak self] in
                 if self?.current[key] === fence { self?.current[key] = nil }
@@ -63,17 +70,21 @@ final class CEFResizeFences {
             // busy. Nightly c6ff12463, s9-browser-w30 divider drag: both fences of each round expired, and those rounds
             // showed 3 or 4 frames in about 900 ms (frame p50 242 ms, max 928 ms).
             let right = fence.right
-            fence.deadline = Task.detached {
+            fence.deadline = Task.detached { [weak fence] in
                 // wakeup-allow: one-shot deadline of one resize turn (a frame or two), cancelled when every page reported
                 do { try await clock.sleep(for: after) } catch { return }
                 guard right.drop() else { return }
-                Task { @MainActor in CEFHostView.trackerStats.resizeFencesExpired += 1 }
+                Task { @MainActor [fence] in
+                    CEFHostView.trackerStats.resizeFencesExpired += 1
+                    fence?.expired()
+                }
             }
         }
         let joined = ask(fence.right.port) { [weak fence] presented in
             if presented { CEFHostView.trackerStats.resizeFencePresented += 1 } else { CEFHostView.trackerStats.resizeFenceMissed += 1 }
             CEFHostView.trackerStats.resizeFenceReplied(after: CEFTrackerStats.now() - asked)
             guard let fence else { return }
+            fence.note("fence_page", presented ? 1 : 0, presented ? " presented=1" : " presented=0")
             fence.outstanding -= 1
             if fence.outstanding <= 0, fence.sealed { fence.drop() }
         }
@@ -92,6 +103,9 @@ final class CEFResizeFence {
     fileprivate var outstanding = 0
     fileprivate var sealed = false
     fileprivate var deadline: Task<Void, Never>?
+    /// The resize step whose commit this fence holds, and when it opened (uptime ns), while the step log streams.
+    fileprivate var step: UInt64?
+    fileprivate var opened: UInt64 = 0
 
     fileprivate init(port: mach_port_t) {
         right = CEFFenceRight(port: port)
@@ -102,8 +116,24 @@ final class CEFResizeFence {
         if outstanding <= 0 { drop() }
     }
 
+    /// A fact of this fence for its step's log and the flight recorder (`fence_page`, `fence_released`): the time since
+    /// it opened, and its outcome as `value` (a page: 1 presented; a release: 1 expired).
+    fileprivate func note(_ phase: String, _ value: Double, _ detail: @autoclosure () -> String) {
+        guard let step else { return }
+        ResizeStepTimes.note(phase, ms: Double(DispatchTime.now().uptimeNanoseconds &- opened) / 1_000_000, step: step, value: value,
+                             detail: detail())
+    }
+
+    /// The deadline freed the right before every page reported (``CEFFenceRight``, off the main actor).
+    fileprivate func expired() {
+        note("fence_released", 1, " expired=1 outstanding=\(outstanding)")
+        outstanding = 0
+        deadline = nil
+    }
+
     fileprivate func drop() {
         guard right.drop() else { return }
+        note("fence_released", 0, " expired=0")
         outstanding = 0
         deadline?.cancel()
         deadline = nil
@@ -171,4 +201,12 @@ final class CEFResizeFenceDone {
     private let block: @MainActor (Bool) -> Void
     nonisolated init(_ block: @escaping @MainActor (Bool) -> Void) { self.block = block }
     func run(_ presented: Bool) { block(presented) }
+}
+
+extension CEFLayerHosting {
+    /// Whether `environment` turns the resize fence on (``resizeFenceAllowed`` reads the process's): only
+    /// `CMUX_CEF_RESIZE_FENCE=1`. Unset (the default) or any other value leaves it off.
+    nonisolated static func resizeFenceOn(in environment: [String: String]) -> Bool {
+        environment["CMUX_CEF_RESIZE_FENCE"] == "1"
+    }
 }

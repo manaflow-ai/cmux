@@ -43,6 +43,7 @@
  */
 import { Schema } from "effect";
 import type { LedgerStorage } from "./storage.ts";
+import { CreateQueueLastHour, CreateQueueTally, type RefusalReason } from "./create-tally.ts";
 
 /** The Durable Object name of the environment's queue: the space keeps it out of every tenant id (`[A-Za-z0-9_-]+`). */
 export const PROVIDER_CREATE_QUEUE_NAME = "provider creates";
@@ -297,6 +298,8 @@ export const CreateQueueSnapshot = Schema.Struct({
     limit: Schema.Number, floor: Schema.Number, ceiling: Schema.Number, slowLane: Schema.Number, inSlowLane: Schema.Number,
     softMs: Schema.Number, baseSlow: Schema.Number, heldUnder: Schema.NullOr(Schema.Number),
   })),
+  /** The last hour's answers, counted (limits/create-tally.ts); memory only. */
+  lastHour: Schema.optional(CreateQueueLastHour),
 });
 export type CreateQueueSnapshot = typeof CreateQueueSnapshot.Type;
 
@@ -370,11 +373,20 @@ export class CreateAdmissionQueue {
   private recent: Array<{ readonly holder: string; slow: boolean }> = [];
   /** Each team's recent admissions, decayed (FAIR_HALF_LIFE_MS). Memory only. */
   private readonly served = new Map<string, { count: number; atMs: number }>();
+  /** The last hour's answers (limits/create-tally.ts). Memory only. */
+  private readonly tally: CreateQueueTally;
 
   constructor(
     private readonly storage: LedgerStorage,
     private readonly clock: AdmissionClock = systemClock,
-  ) {}
+  ) {
+    this.tally = new CreateQueueTally(clock.now());
+  }
+
+  /** A refusal decided before the queue (the address reserve, limits/durable-object.ts), counted with the queue's own. */
+  countRefusal(reason: RefusalReason): void {
+    this.tally.count({ admitted: false, reason, waitedMs: 0, inFlight: this.slots?.size ?? 0, queued: this.waiters.length }, this.clock.now());
+  }
 
   /** Held slots and waiters right now (tests and logs). */
   get state(): { readonly inFlight: number; readonly queued: number; readonly meanHoldMs: number; readonly limit: number | null; readonly inSlowLane: number } {
@@ -409,6 +421,7 @@ export class CreateAdmissionQueue {
         inSlowLane: live.filter((slot) => slot.slow === true).length, softMs: Math.round(this.softMs(adaptive)), baseSlow: Math.round(limiter.baseSlow * 1000) / 1000,
         heldUnder: limiter.heldUntilMs > now ? limiter.heldUnder : null,
       } }),
+      lastHour: this.tally.read(now),
     };
   }
 
@@ -419,6 +432,13 @@ export class CreateAdmissionQueue {
    * creates (`backgroundCap`). A person's `resume` (a start) waits only behind the starts already waiting.
    */
   async admit(holder: string, settings: CreateAdmissionSettings, background = false, tenant?: string, resume = false, options: Pick<AdmitOptions, "spare" | "last" | "weight"> = {}): Promise<CreateAdmission> {
+    // Every answer, at once, from a freed slot, a lease timer, a wait's end or a release, settles this one promise.
+    const outcome = await this.admitOnce(holder, settings, background, tenant, resume, options);
+    this.tally.count(outcome, this.clock.now());
+    return outcome;
+  }
+
+  private async admitOnce(holder: string, settings: CreateAdmissionSettings, background: boolean, tenant: string | undefined, resume: boolean, options: Pick<AdmitOptions, "spare" | "last" | "weight">): Promise<CreateAdmission> {
     const slots = await this.load();
     // From here to the end of this step nothing awaits: the check and the take see the same slots.
     const now = this.clock.now();
@@ -474,6 +494,7 @@ export class CreateAdmissionQueue {
       // A person's start goes after the starts already waiting; a person's create after the people already waiting and
       // before every background create.
       this.waiters.splice(at, 0, waiter);
+      this.tally.observe(slots.size, this.waiters.length, now);
       this.armLeaseTimer(slots);
     });
   }

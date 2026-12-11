@@ -86,4 +86,10 @@ extension DaemonService {
         guard connection != nil || unanswered != nil else { return [:] }
         return RunningPrograms(await processAnswers(of: tabs), of: tabs, unanswered: unanswered)
     }
+
+    /// The foreground programs other than the shell in `workspace`'s live terminals, one per terminal, asked concurrently
+    /// with a short deadline. A terminal that does not answer counts as idle rather than blocking the close.
+    @MainActor public func runningProgramNames(in workspace: WorkspaceModel) async -> [String] {
+        await runningPrograms(of: workspace.screens.flatMap(\.panes).flatMap(\.tabs)).programNames
+    }
 }

@@ -56,8 +56,8 @@ key=$(printf 'x%.0s' {1..64} | tr x a)
 # No file yet: the channel's first is serial 1.
 publish OUT_OF="agent-pane=last-good" REASON="blank pane" >/dev/null
 take
-[[ "$(field "$TMP/site/pieces-every-merge.json" 'v["serial"], v["pieces"]["agent-pane"]["serve"], v["pieces"]["agent-pane"]["reason"]')" == "1 last-good blank pane" ]] \
-  || fail "the first file is not serial 1 with its switch"
+[[ "$(field "$TMP/site/pieces-every-merge.json" 'v["serial"], v["pieces"]["agent-pane"]["serve"], v["pieces"]["agent-pane"]["reason"], v["expires_at"] - v["published_at"]')" == "1 last-good blank pane 2592000" ]] \
+  || fail "the first file is not serial 1 with its switch and default 30d expires_at"
 # A place that cannot be read is not "no file": the serial is never guessed.
 env CHANNEL=every-merge WEB_PIECES_BASE="http://127.0.0.1:1" WEB_PIECES_KEYS="$TMP/keys-a.json" WEB_PIECES_DRY_RUN=1 \
   "$PUBLISH" "$TMP/work" "$TMP/a.pem" >/dev/null 2>&1 && fail "an unreadable published file was taken as none"

@@ -11,7 +11,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, renderPage, settle, click, changeValue, openMoreOptions, rowElement } = await import("./testing");
+const { renderCard, renderPage, settle, click, changeValue, rowElement } = await import("./testing");
 const { DictationProviderCard } = await import("./components/DictationProviderCard");
 const { dictationCardAnchor } = await import("./components/dictationProviderView");
 const { mockDictationState } = await import("./mockDictation");
@@ -298,7 +298,7 @@ test("no card while the message box dictates with another app", async () => {
   expect(card()).toBeNull();
 });
 
-test("on the page: the card follows the dictation rows behind Message Box's More Options", async () => {
+test("on the page: the card follows the dictation rows on Message Box's card", async () => {
   page = await renderPage({
     path: "/settings/chat",
     setup: (p) => {
@@ -306,7 +306,6 @@ test("on the page: the card follows the dictation rows behind Message Box's More
     },
   });
   await settle();
-  await openMoreOptions(page.container);
   const cards = page.container.querySelectorAll<HTMLElement>("[data-dictation-provider]");
   expect(cards.length).toBe(1);
   // The last dictation row the schema export has (the engine's rows once the export lists them).

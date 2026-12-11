@@ -161,6 +161,13 @@
   letter-spacing: var(--text-caption--letter-spacing);
 }
 
+/* A key the app reads only at launch: the Swift row's "Needs a relaunch" note. */
+.ds-row-relaunch {
+  font-size: var(--text-caption);
+  color: var(--page-text);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
 /* Actions on their own row, so a narrow pane never truncates them. */
 .ds-actions {
   display: flex;
@@ -322,8 +329,20 @@
   cursor: default;
 }
 
-.ds-switch[aria-checked="true"] {
+/* The on track fades in as the knob slides, one duration and easing, both on the compositor
+   (ui/controls.css, the shared switch). */
+.ds-switch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--page-text-2);
+  opacity: 0;
+  transition: opacity var(--cmux-motion-micro, 120ms) ease;
+}
+
+.ds-switch[aria-checked="true"]::before {
+  opacity: 1;
 }
 
 .ds-switch-knob {
@@ -347,6 +366,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ds-switch::before,
   .ds-switch-knob {
     transition: none;
   }

@@ -80,5 +80,39 @@ class Summary(unittest.TestCase):
         self.assertEqual((region["n"], region["missed"]), (1, 3))
 
 
+class WindowChange(unittest.TestCase):
+    """window_change(): when a save draws nothing in the watched regions, the cause says where the whole window film
+    changed, or that it did not change at all (step 6b3a803f, 2026-12-03: GSW in the DOM, no change filmed, and the
+    cron artifact held only report.json)."""
+
+    def scenario(self, before, end):
+        fleet = load("gsw_fleet", "graceful-swap-fleet.py")
+        gs = load("gsw", "graceful-swap.py")
+        gs.SCALE = 2
+        gs.probe_video = lambda movie: (16, 8, 10.0, 3.0)
+        # 8x4 samples at SCALE 2; frames: two before the save (t 0.9, 1.0), then the end picture.
+        gs.frames = lambda movie, rect: ([before, before, end, end, end, end, end], [0.9, 1.0, 1.6, 1.7, 1.8, 1.9, 2.0], 8, 4)
+        fleet.GS = gs
+        out = pathlib.Path(tempfile.mkdtemp())
+        (out / "runs" / "composer-00").mkdir(parents=True)
+        (out / "runs" / "composer-00" / "marks.txt").write_text("start 0.000\ntrigger 1.500\n")
+        scenario = object.__new__(fleet.Scenario)
+        scenario.out, scenario.regions = out, [("focused", (0, 0, 8, 8))]
+        return scenario.window_change({"movie": str(out / "films" / "composer-00.mov")})
+
+    def test_a_change_outside_the_regions_names_its_box(self):
+        before = bytes(32)
+        end = bytearray(32)
+        end[1 * 8 + 6] = end[2 * 8 + 7] = 200  # samples (6,1) and (7,2): movie pixels x 12-15, y 2-5
+        said = self.scenario(before, bytes(end))
+        self.assertIn("changed in 2 samples at x,y,w,h [12, 2, 4, 4]", said)
+        self.assertIn("'focused': [0, 0, 8, 8]", said)
+
+    def test_no_change_anywhere_says_the_update_never_reached_the_screen(self):
+        said = self.scenario(bytes(32), bytes(32))
+        self.assertIn("no pixel of the whole 16x8 window film changed", said)
+        self.assertIn("never reached the screen", said)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 # Install or update the cmux-next INTERNAL iOS TestFlight builder on one Mac mini.
 # Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
 #
-#   scripts/ci/ios-internal-builder-install.sh cmux9s-mac-mini
+#   scripts/ci/ios-internal-builder-install.sh HOST
 #
 # Run from a checkout on a machine with `gh` (repo admin) and SSH to the host.
 # Idempotent: re-running updates the scripts and LaunchAgents and keeps an

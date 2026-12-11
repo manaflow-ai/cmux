@@ -11,6 +11,7 @@ import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWakeups
 
 /// Opens what the person opened from a pane where ``LinkOpenPlacement`` says
@@ -205,6 +206,15 @@ final class LinkOpener {
         return made
     }
 
+    /// `make`'s tab in a new split of `pane` on `edge`, focused there: made unselected in `pane` and kept out of
+    /// its strip on the way (``OutboundTab``), so it first shows in its split. A Cloud v2 chat's machine terminal
+    /// or browser split off a machine tab (Cmd-D, Cmd-Shift-D): its tab is made by the chat's page, not by a split
+    /// command, and showed in the pane it was split from for the round trip (the person, 2026-12-06: "it creates a
+    /// terminal in the same pane and then migrates to the split").
+    func openInSplit(of pane: PaneController, edge: PaneEdge, focusing focus: FocusState.Target = .content, _ make: Make) -> Bool {
+        moved(from: pane, to: .split(edge), background: false, focusing: focus, make, done: {})
+    }
+
     /// `make`'s tab, made unselected in `pane` and kept out of its strip (``OutboundTab``), moved to
     /// `destination`; `done` once the move has landed or failed.
     private func moved(from pane: PaneController, to destination: Destination, background: Bool, focusing focus: FocusState.Target = .content, _ make: Make,
@@ -227,8 +237,7 @@ final class LinkOpener {
     /// `revealing` (a terminal program's link, ``LinkRouter/openProgramLink``): a `background` tab still shows where it lands, selected in the pane on the right or made in its new split, and the keyboard stays in `source`. `shownHere` (a sign-in page, ``openSignInPage(_:beside:)``): a tab that lands in `source`'s own pane is selected and focused there, never hidden, and `shownHere` hears its surface.
     @discardableResult
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
-                 adopting page: (any BrowserTab)? = nil, profile: String? = nil,
-                 prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+                 adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let from = source ?? services?.windows.active?.focusedPane
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
@@ -243,10 +252,10 @@ final class LinkOpener {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
-            pane.select(StripTabID(shown.id))
-            pane.focusContent()
+            pane.select(StripTabID(shown.id)); pane.focusContent()
             return true
         }
+        if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
         let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }
@@ -404,11 +413,11 @@ final class LinkOpener {
                 (source.workspace?.panes[id] ?? source).newTerminalTab(cwd: path)
                 done()
             case .besideDock:
-                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key))
+                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, size: source.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: source.layoutPaneID) }, workspace: source.workspace?.workspace.key))
                 done()
             case .dockChat:
                 // The chat docks and leaves the folder's terminal in its pane, in one daemon commit.
-                let spawn = SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key)
+                let spawn = SpawnOptions(cwd: path, size: source.newTerminalSize, workspace: source.workspace?.workspace.key)
                 ChatColumnPlacement.route(from: source, respawn: .terminal(spawn), services: source.services)?.newTerminalTab(cwd: path)
                 done()
             case .splitRight, .newColumn:
@@ -458,7 +467,7 @@ final class LinkOpener {
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,
                                                           placementOwner: placed != nil, then: placed)
-            case .file(let url): return pane.services.viewers.openFile(url, in: pane, markdown: false, placed: placed)
+            case .file(let url): return pane.services.viewers.openDropped(url, in: pane, placed: placed)
             }
         }
         guard let destination else { return make(pane, nil) }

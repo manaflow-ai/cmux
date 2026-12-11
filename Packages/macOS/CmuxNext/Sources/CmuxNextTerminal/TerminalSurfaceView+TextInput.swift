@@ -90,6 +90,21 @@ extension TerminalSurfaceView: NSTextInputClient {
         return window?.convertToScreen(windowRect) ?? windowRect
     }
 
+    /// The terminal cursor's cell in this view's coordinates (the rect the IME candidate window is
+    /// placed at, `ghostty_surface_ime_point`), or nil with no surface. Host effects anchor at it
+    /// (`effect.sparks`, EffectAppOps).
+    public var cursorRect: NSRect? {
+        guard let surface else { return nil }
+        let cell = cellPointSize
+        var x: Double = 0
+        var y: Double = 0
+        var width = Double(cell.width)
+        var height = Double(cell.height)
+        ghostty_surface_ime_point(surface, &x, &y, &width, &height)
+        // Ghostty reports a top-left origin in points.
+        return NSRect(x: x, y: bounds.height - y, width: max(width, Double(cell.width)), height: max(height, Double(cell.height)))
+    }
+
     public func insertText(_ string: Any, replacementRange: NSRange) {
         // Upstream: only text that comes with an event (a key, a click on a
         // candidate, the emoji picker, dictation).

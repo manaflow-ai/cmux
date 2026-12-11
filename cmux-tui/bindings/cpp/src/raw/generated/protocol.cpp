@@ -1868,6 +1868,41 @@ Result<CloseReason> Codec<CloseReason>::decode(const Json& value) {
     return make_error(ErrorCode::decode, "unknown CloseReason value");
 }
 
+Result<Json> Codec<CloseSizingPolicy>::encode(const CloseSizingPolicy& value) {
+    (void)value;
+    Json::Object object;
+    if (value.even) {
+        auto encoded = encode_value(*value.even);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("even", std::move(encoded).value());
+    }
+    if (value.fit_columns) {
+        auto encoded = encode_value(*value.fit_columns);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("fit_columns", std::move(encoded).value());
+    }
+    return Json(std::move(object));
+}
+
+Result<CloseSizingPolicy> Codec<CloseSizingPolicy>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    CloseSizingPolicy result{};
+    const Json* field_even = value.find("even");
+    if (field_even) {
+        auto decoded = decode_value<bool>(*field_even);
+        if (!decoded) return std::move(decoded).error();
+        result.even = std::move(decoded).value();
+    }
+    const Json* field_fit_columns = value.find("fit_columns");
+    if (field_fit_columns) {
+        auto decoded = decode_value<bool>(*field_fit_columns);
+        if (!decoded) return std::move(decoded).error();
+        result.fit_columns = std::move(decoded).value();
+    }
+    return result;
+}
+
 Result<Json> Codec<CloseTerminalResult>::encode(const CloseTerminalResult& value) {
     (void)value;
     Json::Object object;
@@ -3242,6 +3277,11 @@ Result<Json> Codec<ConversationTabSplit>::encode(const ConversationTabSplit& val
         if (!encoded) return std::move(encoded).error();
         object.emplace("pane_id", std::move(encoded).value());
     }
+    if (!value.sizing.is_absent()) {
+        auto encoded = encode_value(value.sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("sizing", std::move(encoded).value());
+    }
     if (!value.split_id.is_absent()) {
         auto encoded = encode_value(value.split_id);
         if (!encoded) return std::move(encoded).error();
@@ -3281,6 +3321,16 @@ Result<ConversationTabSplit> Codec<ConversationTabSplit>::decode(const Json& val
             auto decoded = decode_value<std::string>(*field_pane_id);
             if (!decoded) return std::move(decoded).error();
             result.pane_id = Field<std::string>(std::move(decoded).value());
+        }
+    }
+    const Json* field_sizing = value.find("sizing");
+    if (field_sizing) {
+        if (field_sizing->is_null()) {
+            result.sizing = Field<SplitSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<SplitSizingPolicy>(*field_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.sizing = Field<SplitSizingPolicy>(std::move(decoded).value());
         }
     }
     const Json* field_split_id = value.find("split_id");
@@ -6178,6 +6228,16 @@ Result<ListWorkspacesSince> Codec<ListWorkspacesSince>::decode(const Json& value
     return result;
 }
 
+Result<Json> Codec<ListWorkspacesSnapshot>::encode(const ListWorkspacesSnapshot& value) {
+    return encode_value(value.value);
+}
+
+Result<ListWorkspacesSnapshot> Codec<ListWorkspacesSnapshot>::decode(const Json& value) {
+    auto decoded = decode_value<Json>(value);
+    if (!decoded) return std::move(decoded).error();
+    return ListWorkspacesSnapshot{std::move(decoded).value()};
+}
+
 Result<Json> Codec<LivePane>::encode(const LivePane& value) {
     (void)value;
     Json::Object object;
@@ -7569,6 +7629,156 @@ Result<ProcessInfoResult> Codec<ProcessInfoResult>::decode(const Json& value) {
             if (!decoded) return std::move(decoded).error();
             result.pid = std::move(decoded).value();
         }
+    }
+    return result;
+}
+
+Result<Json> Codec<ProgramResumeRecord>::encode(const ProgramResumeRecord& value) {
+    (void)value;
+    Json::Object object;
+    auto encoded_accepted_at_ms = encode_value(value.accepted_at_ms);
+    if (!encoded_accepted_at_ms) return std::move(encoded_accepted_at_ms).error();
+    object.emplace("accepted_at_ms", std::move(encoded_accepted_at_ms).value());
+    auto encoded_argv = encode_value(value.argv);
+    if (!encoded_argv) return std::move(encoded_argv).error();
+    object.emplace("argv", std::move(encoded_argv).value());
+    if (value.cwd) {
+        auto encoded = encode_value(*value.cwd);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("cwd", std::move(encoded).value());
+    } else {
+        object.emplace("cwd", Json(nullptr));
+    }
+    auto encoded_cwd_from_key = encode_value(value.cwd_from_key);
+    if (!encoded_cwd_from_key) return std::move(encoded_cwd_from_key).error();
+    object.emplace("cwd_from_key", std::move(encoded_cwd_from_key).value());
+    if (value.exited_at_ms) {
+        auto encoded = encode_value(*value.exited_at_ms);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("exited_at_ms", std::move(encoded).value());
+    } else {
+        object.emplace("exited_at_ms", Json(nullptr));
+    }
+    auto encoded_owner_pid = encode_value(value.owner_pid);
+    if (!encoded_owner_pid) return std::move(encoded_owner_pid).error();
+    object.emplace("owner_pid", std::move(encoded_owner_pid).value());
+    auto encoded_state = encode_value(value.state);
+    if (!encoded_state) return std::move(encoded_state).error();
+    object.emplace("state", std::move(encoded_state).value());
+    auto encoded_terminal_id = encode_value(value.terminal_id);
+    if (!encoded_terminal_id) return std::move(encoded_terminal_id).error();
+    object.emplace("terminal_id", std::move(encoded_terminal_id).value());
+    return Json(std::move(object));
+}
+
+Result<ProgramResumeRecord> Codec<ProgramResumeRecord>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    ProgramResumeRecord result{};
+    const Json* field_accepted_at_ms = value.find("accepted_at_ms");
+    if (!field_accepted_at_ms) {
+        return make_error(ErrorCode::decode, "missing required field 'accepted_at_ms'");
+    }
+    if (field_accepted_at_ms) {
+        auto decoded = decode_value<std::uint64_t>(*field_accepted_at_ms);
+        if (!decoded) return std::move(decoded).error();
+        result.accepted_at_ms = std::move(decoded).value();
+    }
+    const Json* field_argv = value.find("argv");
+    if (!field_argv) {
+        return make_error(ErrorCode::decode, "missing required field 'argv'");
+    }
+    if (field_argv) {
+        auto decoded = decode_value<std::vector<std::string>>(*field_argv);
+        if (!decoded) return std::move(decoded).error();
+        result.argv = std::move(decoded).value();
+    }
+    const Json* field_cwd = value.find("cwd");
+    if (!field_cwd) {
+        return make_error(ErrorCode::decode, "missing required field 'cwd'");
+    }
+    if (field_cwd) {
+        if (field_cwd->is_null()) {
+            result.cwd.reset();
+        } else {
+            auto decoded = decode_value<std::string>(*field_cwd);
+            if (!decoded) return std::move(decoded).error();
+            result.cwd = std::move(decoded).value();
+        }
+    }
+    const Json* field_cwd_from_key = value.find("cwd_from_key");
+    if (!field_cwd_from_key) {
+        return make_error(ErrorCode::decode, "missing required field 'cwd_from_key'");
+    }
+    if (field_cwd_from_key) {
+        auto decoded = decode_value<bool>(*field_cwd_from_key);
+        if (!decoded) return std::move(decoded).error();
+        result.cwd_from_key = std::move(decoded).value();
+    }
+    const Json* field_exited_at_ms = value.find("exited_at_ms");
+    if (!field_exited_at_ms) {
+        return make_error(ErrorCode::decode, "missing required field 'exited_at_ms'");
+    }
+    if (field_exited_at_ms) {
+        if (field_exited_at_ms->is_null()) {
+            result.exited_at_ms.reset();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_exited_at_ms);
+            if (!decoded) return std::move(decoded).error();
+            result.exited_at_ms = std::move(decoded).value();
+        }
+    }
+    const Json* field_owner_pid = value.find("owner_pid");
+    if (!field_owner_pid) {
+        return make_error(ErrorCode::decode, "missing required field 'owner_pid'");
+    }
+    if (field_owner_pid) {
+        auto decoded = decode_value<std::uint32_t>(*field_owner_pid);
+        if (!decoded) return std::move(decoded).error();
+        result.owner_pid = std::move(decoded).value();
+    }
+    const Json* field_state = value.find("state");
+    if (!field_state) {
+        return make_error(ErrorCode::decode, "missing required field 'state'");
+    }
+    if (field_state) {
+        auto decoded = decode_value<std::string>(*field_state);
+        if (!decoded) return std::move(decoded).error();
+        result.state = std::move(decoded).value();
+    }
+    const Json* field_terminal_id = value.find("terminal_id");
+    if (!field_terminal_id) {
+        return make_error(ErrorCode::decode, "missing required field 'terminal_id'");
+    }
+    if (field_terminal_id) {
+        auto decoded = decode_value<std::string>(*field_terminal_id);
+        if (!decoded) return std::move(decoded).error();
+        result.terminal_id = std::move(decoded).value();
+    }
+    return result;
+}
+
+Result<Json> Codec<ProgramResumeRecordsResult>::encode(const ProgramResumeRecordsResult& value) {
+    (void)value;
+    Json::Object object;
+    auto encoded_records = encode_value(value.records);
+    if (!encoded_records) return std::move(encoded_records).error();
+    object.emplace("records", std::move(encoded_records).value());
+    return Json(std::move(object));
+}
+
+Result<ProgramResumeRecordsResult> Codec<ProgramResumeRecordsResult>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    ProgramResumeRecordsResult result{};
+    const Json* field_records = value.find("records");
+    if (!field_records) {
+        return make_error(ErrorCode::decode, "missing required field 'records'");
+    }
+    if (field_records) {
+        auto decoded = decode_value<std::vector<ProgramResumeRecord>>(*field_records);
+        if (!decoded) return std::move(decoded).error();
+        result.records = std::move(decoded).value();
     }
     return result;
 }
@@ -9765,6 +9975,11 @@ Result<Json> Codec<Screen>::encode(const Screen& value) {
     auto encoded_layout = encode_value(value.layout);
     if (!encoded_layout) return std::move(encoded_layout).error();
     object.emplace("layout", std::move(encoded_layout).value());
+    if (value.layout_revision) {
+        auto encoded = encode_value(*value.layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("layout_revision", std::move(encoded).value());
+    }
     if (value.name) {
         auto encoded = encode_value(*value.name);
         if (!encoded) return std::move(encoded).error();
@@ -9902,6 +10117,12 @@ Result<Screen> Codec<Screen>::decode(const Json& value) {
         auto decoded = decode_value<Layout>(*field_layout);
         if (!decoded) return std::move(decoded).error();
         result.layout = std::move(decoded).value();
+    }
+    const Json* field_layout_revision = value.find("layout_revision");
+    if (field_layout_revision) {
+        auto decoded = decode_value<std::uint64_t>(*field_layout_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.layout_revision = std::move(decoded).value();
     }
     const Json* field_name = value.find("name");
     if (!field_name) {
@@ -14220,6 +14441,20 @@ Result<SplitRespawn> Codec<SplitRespawn>::decode(const Json& value) {
     return result;
 }
 
+Result<Json> Codec<SplitSizingPolicy>::encode(const SplitSizingPolicy& value) {
+    switch (value) {
+        case SplitSizingPolicy::even: return Json(std::string("even"));
+        case SplitSizingPolicy::halve: return Json(std::string("halve"));
+    }
+    return make_error(ErrorCode::invalid_argument, "invalid enum value");
+}
+
+Result<SplitSizingPolicy> Codec<SplitSizingPolicy>::decode(const Json& value) {
+    if (value == Json(std::string("even"))) return SplitSizingPolicy::even;
+    if (value == Json(std::string("halve"))) return SplitSizingPolicy::halve;
+    return make_error(ErrorCode::decode, "unknown SplitSizingPolicy value");
+}
+
 Result<Json> Codec<SurfaceResult>::encode(const SurfaceResult& value) {
     (void)value;
     Json::Object object;
@@ -18151,6 +18386,11 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("order", std::move(encoded).value());
     }
+    if (value.page_tree_revision) {
+        auto encoded = encode_value(*value.page_tree_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("page_tree_revision", std::move(encoded).value());
+    }
     if (value.pane_revision) {
         auto encoded = encode_value(*value.pane_revision);
         if (!encoded) return std::move(encoded).error();
@@ -18171,10 +18411,30 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("seq", std::move(encoded).value());
     }
+    if (value.since_stale) {
+        auto encoded = encode_value(*value.since_stale);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("since_stale", std::move(encoded).value());
+    }
+    if (value.snapshot) {
+        auto encoded = encode_value(*value.snapshot);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot", std::move(encoded).value());
+    }
+    if (value.snapshot_expired) {
+        auto encoded = encode_value(*value.snapshot_expired);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot_expired", std::move(encoded).value());
+    }
     if (value.terminal_revision) {
         auto encoded = encode_value(*value.terminal_revision);
         if (!encoded) return std::move(encoded).error();
         object.emplace("terminal_revision", std::move(encoded).value());
+    }
+    if (value.too_large) {
+        auto encoded = encode_value(*value.too_large);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("too_large", std::move(encoded).value());
     }
     if (value.total) {
         auto encoded = encode_value(*value.total);
@@ -18254,6 +18514,12 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.order = std::move(decoded).value();
     }
+    const Json* field_page_tree_revision = value.find("page_tree_revision");
+    if (field_page_tree_revision) {
+        auto decoded = decode_value<std::string>(*field_page_tree_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.page_tree_revision = std::move(decoded).value();
+    }
     const Json* field_pane_revision = value.find("pane_revision");
     if (field_pane_revision) {
         auto decoded = decode_value<std::uint64_t>(*field_pane_revision);
@@ -18278,11 +18544,35 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.seq = std::move(decoded).value();
     }
+    const Json* field_since_stale = value.find("since_stale");
+    if (field_since_stale) {
+        auto decoded = decode_value<bool>(*field_since_stale);
+        if (!decoded) return std::move(decoded).error();
+        result.since_stale = std::move(decoded).value();
+    }
+    const Json* field_snapshot = value.find("snapshot");
+    if (field_snapshot) {
+        auto decoded = decode_value<std::string>(*field_snapshot);
+        if (!decoded) return std::move(decoded).error();
+        result.snapshot = std::move(decoded).value();
+    }
+    const Json* field_snapshot_expired = value.find("snapshot_expired");
+    if (field_snapshot_expired) {
+        auto decoded = decode_value<bool>(*field_snapshot_expired);
+        if (!decoded) return std::move(decoded).error();
+        result.snapshot_expired = std::move(decoded).value();
+    }
     const Json* field_terminal_revision = value.find("terminal_revision");
     if (field_terminal_revision) {
         auto decoded = decode_value<std::uint64_t>(*field_terminal_revision);
         if (!decoded) return std::move(decoded).error();
         result.terminal_revision = std::move(decoded).value();
+    }
+    const Json* field_too_large = value.find("too_large");
+    if (field_too_large) {
+        auto decoded = decode_value<bool>(*field_too_large);
+        if (!decoded) return std::move(decoded).error();
+        result.too_large = std::move(decoded).value();
     }
     const Json* field_total = value.find("total");
     if (field_total) {
@@ -20833,6 +21123,11 @@ Result<ClientFocusResult> Codec<ClientFocusResult>::decode(const Json& value) {
 Result<Json> Codec<ClosePaneRequest>::encode(const ClosePaneRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.close_sizing.is_absent()) {
+        auto encoded = encode_value(value.close_sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("close_sizing", std::move(encoded).value());
+    }
     if (value.end_terminals) {
         auto encoded = encode_value(*value.end_terminals);
         if (!encoded) return std::move(encoded).error();
@@ -20848,6 +21143,16 @@ Result<ClosePaneRequest> Codec<ClosePaneRequest>::decode(const Json& value) {
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     ClosePaneRequest result{};
+    const Json* field_close_sizing = value.find("close_sizing");
+    if (field_close_sizing) {
+        if (field_close_sizing->is_null()) {
+            result.close_sizing = Field<CloseSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<CloseSizingPolicy>(*field_close_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.close_sizing = Field<CloseSizingPolicy>(std::move(decoded).value());
+        }
+    }
     const Json* field_end_terminals = value.find("end_terminals");
     if (field_end_terminals) {
         auto decoded = decode_value<bool>(*field_end_terminals);
@@ -20990,6 +21295,11 @@ Result<CloseScreenGroupRequest> Codec<CloseScreenGroupRequest>::decode(const Jso
 Result<Json> Codec<CloseSurfaceRequest>::encode(const CloseSurfaceRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.close_sizing.is_absent()) {
+        auto encoded = encode_value(value.close_sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("close_sizing", std::move(encoded).value());
+    }
     auto encoded_surface = encode_value(value.surface);
     if (!encoded_surface) return std::move(encoded_surface).error();
     object.emplace("surface", std::move(encoded_surface).value());
@@ -21000,6 +21310,16 @@ Result<CloseSurfaceRequest> Codec<CloseSurfaceRequest>::decode(const Json& value
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     CloseSurfaceRequest result{};
+    const Json* field_close_sizing = value.find("close_sizing");
+    if (field_close_sizing) {
+        if (field_close_sizing->is_null()) {
+            result.close_sizing = Field<CloseSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<CloseSizingPolicy>(*field_close_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.close_sizing = Field<CloseSizingPolicy>(std::move(decoded).value());
+        }
+    }
     const Json* field_surface = value.find("surface");
     if (!field_surface) {
         return make_error(ErrorCode::decode, "missing required field 'surface'");
@@ -21015,6 +21335,11 @@ Result<CloseSurfaceRequest> Codec<CloseSurfaceRequest>::decode(const Json& value
 Result<Json> Codec<CloseTabGroupRequest>::encode(const CloseTabGroupRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.close_sizing.is_absent()) {
+        auto encoded = encode_value(value.close_sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("close_sizing", std::move(encoded).value());
+    }
     if (value.end_terminals) {
         auto encoded = encode_value(*value.end_terminals);
         if (!encoded) return std::move(encoded).error();
@@ -21030,6 +21355,16 @@ Result<CloseTabGroupRequest> Codec<CloseTabGroupRequest>::decode(const Json& val
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     CloseTabGroupRequest result{};
+    const Json* field_close_sizing = value.find("close_sizing");
+    if (field_close_sizing) {
+        if (field_close_sizing->is_null()) {
+            result.close_sizing = Field<CloseSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<CloseSizingPolicy>(*field_close_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.close_sizing = Field<CloseSizingPolicy>(std::move(decoded).value());
+        }
+    }
     const Json* field_end_terminals = value.find("end_terminals");
     if (field_end_terminals) {
         auto decoded = decode_value<bool>(*field_end_terminals);
@@ -21105,6 +21440,11 @@ Result<CloseTabGroupResult> Codec<CloseTabGroupResult>::decode(const Json& value
 Result<Json> Codec<CloseTabsRequest>::encode(const CloseTabsRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.close_sizing.is_absent()) {
+        auto encoded = encode_value(value.close_sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("close_sizing", std::move(encoded).value());
+    }
     if (value.end_terminals) {
         auto encoded = encode_value(*value.end_terminals);
         if (!encoded) return std::move(encoded).error();
@@ -21150,6 +21490,16 @@ Result<CloseTabsRequest> Codec<CloseTabsRequest>::decode(const Json& value) {
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     CloseTabsRequest result{};
+    const Json* field_close_sizing = value.find("close_sizing");
+    if (field_close_sizing) {
+        if (field_close_sizing->is_null()) {
+            result.close_sizing = Field<CloseSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<CloseSizingPolicy>(*field_close_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.close_sizing = Field<CloseSizingPolicy>(std::move(decoded).value());
+        }
+    }
     const Json* field_end_terminals = value.find("end_terminals");
     if (field_end_terminals) {
         auto decoded = decode_value<bool>(*field_end_terminals);
@@ -29402,6 +29752,11 @@ Result<Json> Codec<ListWorkspacesRequest>::encode(const ListWorkspacesRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("since", std::move(encoded).value());
     }
+    if (!value.snapshot.is_absent()) {
+        auto encoded = encode_value(value.snapshot);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -29447,6 +29802,16 @@ Result<ListWorkspacesRequest> Codec<ListWorkspacesRequest>::decode(const Json& v
             auto decoded = decode_value<ListWorkspacesSince>(*field_since);
             if (!decoded) return std::move(decoded).error();
             result.since = Field<ListWorkspacesSince>(std::move(decoded).value());
+        }
+    }
+    const Json* field_snapshot = value.find("snapshot");
+    if (field_snapshot) {
+        if (field_snapshot->is_null()) {
+            result.snapshot = Field<ListWorkspacesSnapshot>::null();
+        } else {
+            auto decoded = decode_value<ListWorkspacesSnapshot>(*field_snapshot);
+            if (!decoded) return std::move(decoded).error();
+            result.snapshot = Field<ListWorkspacesSnapshot>(std::move(decoded).value());
         }
     }
     return result;
@@ -30295,6 +30660,11 @@ Result<Json> Codec<MoveTabGroupToSplitRequest>::encode(const MoveTabGroupToSplit
         if (!encoded) return std::move(encoded).error();
         object.emplace("ratio", std::move(encoded).value());
     }
+    if (!value.sizing.is_absent()) {
+        auto encoded = encode_value(value.sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("sizing", std::move(encoded).value());
+    }
     if (!value.transaction.is_absent()) {
         auto encoded = encode_value(value.transaction);
         if (!encoded) return std::move(encoded).error();
@@ -30345,6 +30715,16 @@ Result<MoveTabGroupToSplitRequest> Codec<MoveTabGroupToSplitRequest>::decode(con
             auto decoded = decode_value<float>(*field_ratio);
             if (!decoded) return std::move(decoded).error();
             result.ratio = Field<float>(std::move(decoded).value());
+        }
+    }
+    const Json* field_sizing = value.find("sizing");
+    if (field_sizing) {
+        if (field_sizing->is_null()) {
+            result.sizing = Field<SplitSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<SplitSizingPolicy>(*field_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.sizing = Field<SplitSizingPolicy>(std::move(decoded).value());
         }
     }
     const Json* field_transaction = value.find("transaction");
@@ -30615,6 +30995,11 @@ Result<Json> Codec<MoveTabToSplitRequest>::encode(const MoveTabToSplitRequest& v
     auto encoded_pane = encode_value(value.pane);
     if (!encoded_pane) return std::move(encoded_pane).error();
     object.emplace("pane", std::move(encoded_pane).value());
+    if (!value.pane_id.is_absent()) {
+        auto encoded = encode_value(value.pane_id);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("pane_id", std::move(encoded).value());
+    }
     if (!value.ratio.is_absent()) {
         auto encoded = encode_value(value.ratio);
         if (!encoded) return std::move(encoded).error();
@@ -30624,6 +31009,11 @@ Result<Json> Codec<MoveTabToSplitRequest>::encode(const MoveTabToSplitRequest& v
         auto encoded = encode_value(value.respawn);
         if (!encoded) return std::move(encoded).error();
         object.emplace("respawn", std::move(encoded).value());
+    }
+    if (!value.sizing.is_absent()) {
+        auto encoded = encode_value(value.sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("sizing", std::move(encoded).value());
     }
     auto encoded_surface = encode_value(value.surface);
     if (!encoded_surface) return std::move(encoded_surface).error();
@@ -30664,6 +31054,16 @@ Result<MoveTabToSplitRequest> Codec<MoveTabToSplitRequest>::decode(const Json& v
         if (!decoded) return std::move(decoded).error();
         result.pane = std::move(decoded).value();
     }
+    const Json* field_pane_id = value.find("pane_id");
+    if (field_pane_id) {
+        if (field_pane_id->is_null()) {
+            result.pane_id = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_pane_id);
+            if (!decoded) return std::move(decoded).error();
+            result.pane_id = Field<std::string>(std::move(decoded).value());
+        }
+    }
     const Json* field_ratio = value.find("ratio");
     if (field_ratio) {
         if (field_ratio->is_null()) {
@@ -30682,6 +31082,16 @@ Result<MoveTabToSplitRequest> Codec<MoveTabToSplitRequest>::decode(const Json& v
             auto decoded = decode_value<SplitRespawn>(*field_respawn);
             if (!decoded) return std::move(decoded).error();
             result.respawn = Field<SplitRespawn>(std::move(decoded).value());
+        }
+    }
+    const Json* field_sizing = value.find("sizing");
+    if (field_sizing) {
+        if (field_sizing->is_null()) {
+            result.sizing = Field<SplitSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<SplitSizingPolicy>(*field_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.sizing = Field<SplitSizingPolicy>(std::move(decoded).value());
         }
     }
     const Json* field_surface = value.find("surface");
@@ -33450,6 +33860,34 @@ Result<ProcessInfoRequest> Codec<ProcessInfoRequest>::decode(const Json& value) 
         auto decoded = decode_value<Id>(*field_surface);
         if (!decoded) return std::move(decoded).error();
         result.surface = std::move(decoded).value();
+    }
+    return result;
+}
+
+Result<Json> Codec<ProgramResumeRecordsRequest>::encode(const ProgramResumeRecordsRequest& value) {
+    (void)value;
+    Json::Object object;
+    if (!value.terminal_id.is_absent()) {
+        auto encoded = encode_value(value.terminal_id);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("terminal_id", std::move(encoded).value());
+    }
+    return Json(std::move(object));
+}
+
+Result<ProgramResumeRecordsRequest> Codec<ProgramResumeRecordsRequest>::decode(const Json& value) {
+    auto source = value.as_object();
+    if (!source) return std::move(source).error();
+    ProgramResumeRecordsRequest result{};
+    const Json* field_terminal_id = value.find("terminal_id");
+    if (field_terminal_id) {
+        if (field_terminal_id->is_null()) {
+            result.terminal_id = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_terminal_id);
+            if (!decoded) return std::move(decoded).error();
+            result.terminal_id = Field<std::string>(std::move(decoded).value());
+        }
     }
     return result;
 }
@@ -36716,6 +37154,11 @@ Result<SetHostSizePolicyRequest> Codec<SetHostSizePolicyRequest>::decode(const J
 Result<Json> Codec<SetLayoutSizesRequest>::encode(const SetLayoutSizesRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.expected_layout_revision.is_absent()) {
+        auto encoded = encode_value(value.expected_layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("expected_layout_revision", std::move(encoded).value());
+    }
     auto encoded_transaction = encode_value(value.transaction);
     if (!encoded_transaction) return std::move(encoded_transaction).error();
     object.emplace("transaction", std::move(encoded_transaction).value());
@@ -36729,6 +37172,16 @@ Result<SetLayoutSizesRequest> Codec<SetLayoutSizesRequest>::decode(const Json& v
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     SetLayoutSizesRequest result{};
+    const Json* field_expected_layout_revision = value.find("expected_layout_revision");
+    if (field_expected_layout_revision) {
+        if (field_expected_layout_revision->is_null()) {
+            result.expected_layout_revision = Field<std::uint64_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_expected_layout_revision);
+            if (!decoded) return std::move(decoded).error();
+            result.expected_layout_revision = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
     const Json* field_transaction = value.find("transaction");
     if (!field_transaction) {
         return make_error(ErrorCode::decode, "missing required field 'transaction'");
@@ -37006,6 +37459,11 @@ Result<Json> Codec<SetRowHeightsRequest>::encode(const SetRowHeightsRequest& val
     auto encoded_column = encode_value(value.column);
     if (!encoded_column) return std::move(encoded_column).error();
     object.emplace("column", std::move(encoded_column).value());
+    if (!value.expected_layout_revision.is_absent()) {
+        auto encoded = encode_value(value.expected_layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("expected_layout_revision", std::move(encoded).value());
+    }
     if (value.fit) {
         auto encoded = encode_value(*value.fit);
         if (!encoded) return std::move(encoded).error();
@@ -37034,6 +37492,16 @@ Result<SetRowHeightsRequest> Codec<SetRowHeightsRequest>::decode(const Json& val
         auto decoded = decode_value<Id>(*field_column);
         if (!decoded) return std::move(decoded).error();
         result.column = std::move(decoded).value();
+    }
+    const Json* field_expected_layout_revision = value.find("expected_layout_revision");
+    if (field_expected_layout_revision) {
+        if (field_expected_layout_revision->is_null()) {
+            result.expected_layout_revision = Field<std::uint64_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_expected_layout_revision);
+            if (!decoded) return std::move(decoded).error();
+            result.expected_layout_revision = Field<std::uint64_t>(std::move(decoded).value());
+        }
     }
     const Json* field_fit = value.find("fit");
     if (field_fit) {
@@ -37361,6 +37829,11 @@ Result<SetSizePolicyRequest> Codec<SetSizePolicyRequest>::decode(const Json& val
 Result<Json> Codec<SetSplitRatioRequest>::encode(const SetSplitRatioRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.expected_layout_revision.is_absent()) {
+        auto encoded = encode_value(value.expected_layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("expected_layout_revision", std::move(encoded).value());
+    }
     auto encoded_ratio = encode_value(value.ratio);
     if (!encoded_ratio) return std::move(encoded_ratio).error();
     object.emplace("ratio", std::move(encoded_ratio).value());
@@ -37379,6 +37852,16 @@ Result<SetSplitRatioRequest> Codec<SetSplitRatioRequest>::decode(const Json& val
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     SetSplitRatioRequest result{};
+    const Json* field_expected_layout_revision = value.find("expected_layout_revision");
+    if (field_expected_layout_revision) {
+        if (field_expected_layout_revision->is_null()) {
+            result.expected_layout_revision = Field<std::uint64_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_expected_layout_revision);
+            if (!decoded) return std::move(decoded).error();
+            result.expected_layout_revision = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
     const Json* field_ratio = value.find("ratio");
     if (!field_ratio) {
         return make_error(ErrorCode::decode, "missing required field 'ratio'");
@@ -37658,6 +38141,11 @@ Result<SetTerminalTailPinRequest> Codec<SetTerminalTailPinRequest>::decode(const
 Result<Json> Codec<SetViewportPaneWidthRequest>::encode(const SetViewportPaneWidthRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.expected_layout_revision.is_absent()) {
+        auto encoded = encode_value(value.expected_layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("expected_layout_revision", std::move(encoded).value());
+    }
     auto encoded_pane = encode_value(value.pane);
     if (!encoded_pane) return std::move(encoded_pane).error();
     object.emplace("pane", std::move(encoded_pane).value());
@@ -37676,6 +38164,16 @@ Result<SetViewportPaneWidthRequest> Codec<SetViewportPaneWidthRequest>::decode(c
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     SetViewportPaneWidthRequest result{};
+    const Json* field_expected_layout_revision = value.find("expected_layout_revision");
+    if (field_expected_layout_revision) {
+        if (field_expected_layout_revision->is_null()) {
+            result.expected_layout_revision = Field<std::uint64_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_expected_layout_revision);
+            if (!decoded) return std::move(decoded).error();
+            result.expected_layout_revision = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
     const Json* field_pane = value.find("pane");
     if (!field_pane) {
         return make_error(ErrorCode::decode, "missing required field 'pane'");
@@ -38090,6 +38588,11 @@ Result<Json> Codec<ShutdownDaemonRequest>::encode(const ShutdownDaemonRequest& v
     auto encoded_generation = encode_value(value.generation);
     if (!encoded_generation) return std::move(encoded_generation).error();
     object.emplace("generation", std::move(encoded_generation).value());
+    if (!value.hand_listener_to.is_absent()) {
+        auto encoded = encode_value(value.hand_listener_to);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("hand_listener_to", std::move(encoded).value());
+    }
     if (value.if_idle) {
         auto encoded = encode_value(*value.if_idle);
         if (!encoded) return std::move(encoded).error();
@@ -38135,6 +38638,16 @@ Result<ShutdownDaemonRequest> Codec<ShutdownDaemonRequest>::decode(const Json& v
         auto decoded = decode_value<std::string>(*field_generation);
         if (!decoded) return std::move(decoded).error();
         result.generation = std::move(decoded).value();
+    }
+    const Json* field_hand_listener_to = value.find("hand_listener_to");
+    if (field_hand_listener_to) {
+        if (field_hand_listener_to->is_null()) {
+            result.hand_listener_to = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_hand_listener_to);
+            if (!decoded) return std::move(decoded).error();
+            result.hand_listener_to = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_if_idle = value.find("if_idle");
     if (field_if_idle) {
@@ -38347,6 +38860,11 @@ Result<Json> Codec<SplitRequest>::encode(const SplitRequest& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("shell_args", std::move(encoded).value());
     }
+    if (!value.sizing.is_absent()) {
+        auto encoded = encode_value(value.sizing);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("sizing", std::move(encoded).value());
+    }
     if (!value.split_id.is_absent()) {
         auto encoded = encode_value(value.split_id);
         if (!encoded) return std::move(encoded).error();
@@ -38482,6 +39000,16 @@ Result<SplitRequest> Codec<SplitRequest>::decode(const Json& value) {
             auto decoded = decode_value<std::vector<std::string>>(*field_shell_args);
             if (!decoded) return std::move(decoded).error();
             result.shell_args = Field<std::vector<std::string>>(std::move(decoded).value());
+        }
+    }
+    const Json* field_sizing = value.find("sizing");
+    if (field_sizing) {
+        if (field_sizing->is_null()) {
+            result.sizing = Field<SplitSizingPolicy>::null();
+        } else {
+            auto decoded = decode_value<SplitSizingPolicy>(*field_sizing);
+            if (!decoded) return std::move(decoded).error();
+            result.sizing = Field<SplitSizingPolicy>(std::move(decoded).value());
         }
     }
     const Json* field_split_id = value.find("split_id");
@@ -39710,6 +40238,11 @@ Result<UpdateBrowserProfileRequest> Codec<UpdateBrowserProfileRequest>::decode(c
 Result<Json> Codec<UpdateFrontendBrowserTabRequest>::encode(const UpdateFrontendBrowserTabRequest& value) {
     (void)value;
     Json::Object object;
+    if (!value.engine.is_absent()) {
+        auto encoded = encode_value(value.engine);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("engine", std::move(encoded).value());
+    }
     if (!value.favicon_url.is_absent()) {
         auto encoded = encode_value(value.favicon_url);
         if (!encoded) return std::move(encoded).error();
@@ -39745,6 +40278,16 @@ Result<UpdateFrontendBrowserTabRequest> Codec<UpdateFrontendBrowserTabRequest>::
     auto source = value.as_object();
     if (!source) return std::move(source).error();
     UpdateFrontendBrowserTabRequest result{};
+    const Json* field_engine = value.find("engine");
+    if (field_engine) {
+        if (field_engine->is_null()) {
+            result.engine = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_engine);
+            if (!decoded) return std::move(decoded).error();
+            result.engine = Field<std::string>(std::move(decoded).value());
+        }
+    }
     const Json* field_favicon_url = value.find("favicon_url");
     if (field_favicon_url) {
         if (field_favicon_url->is_null()) {
@@ -44308,6 +44851,11 @@ Result<Json> Codec<LayoutChangedEvent>::encode(const LayoutChangedEvent& value) 
         if (!encoded) return std::move(encoded).error();
         object.emplace("layout", std::move(encoded).value());
     }
+    if (value.layout_revision) {
+        auto encoded = encode_value(*value.layout_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("layout_revision", std::move(encoded).value());
+    }
     auto encoded_screen = encode_value(value.screen);
     if (!encoded_screen) return std::move(encoded_screen).error();
     object.emplace("screen", std::move(encoded_screen).value());
@@ -44344,6 +44892,12 @@ Result<LayoutChangedEvent> Codec<LayoutChangedEvent>::decode(const Json& value) 
         auto decoded = decode_value<Layout>(*field_layout);
         if (!decoded) return std::move(decoded).error();
         result.layout = std::move(decoded).value();
+    }
+    const Json* field_layout_revision = value.find("layout_revision");
+    if (field_layout_revision) {
+        auto decoded = decode_value<std::uint64_t>(*field_layout_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.layout_revision = std::move(decoded).value();
     }
     const Json* field_screen = value.find("screen");
     if (!field_screen) {
@@ -45616,6 +46170,11 @@ Result<Json> Codec<ScreenChangedEvent>::encode(const ScreenChangedEvent& value) 
     auto encoded_screen = encode_value(value.screen);
     if (!encoded_screen) return std::move(encoded_screen).error();
     object.emplace("screen", std::move(encoded_screen).value());
+    if (!value.transaction.is_absent()) {
+        auto encoded = encode_value(value.transaction);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("transaction", std::move(encoded).value());
+    }
     auto encoded_workspace = encode_value(value.workspace);
     if (!encoded_workspace) return std::move(encoded_workspace).error();
     object.emplace("workspace", std::move(encoded_workspace).value());
@@ -45653,6 +46212,16 @@ Result<ScreenChangedEvent> Codec<ScreenChangedEvent>::decode(const Json& value) 
         auto decoded = decode_value<Id>(*field_screen);
         if (!decoded) return std::move(decoded).error();
         result.screen = std::move(decoded).value();
+    }
+    const Json* field_transaction = value.find("transaction");
+    if (field_transaction) {
+        if (field_transaction->is_null()) {
+            result.transaction = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_transaction);
+            if (!decoded) return std::move(decoded).error();
+            result.transaction = Field<std::string>(std::move(decoded).value());
+        }
     }
     const Json* field_workspace = value.find("workspace");
     if (!field_workspace) {
@@ -50396,16 +50965,22 @@ constexpr std::array<CommandFieldRequirement, 18> kCommand4FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand23FieldRequirements{{
     {"fallback_key", 9U, "clear-history-key-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand26FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand26FieldRequirements{{
+    {"close_sizing", 0U, "close-sizing-policy-v1"},
     {"end_terminals", 12U, "batch-close-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand28FieldRequirements{{
     {"end_terminals", 12U, "batch-close-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand31FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand30FieldRequirements{{
+    {"close_sizing", 0U, "close-sizing-policy-v1"},
+}};
+constexpr std::array<CommandFieldRequirement, 2> kCommand31FieldRequirements{{
+    {"close_sizing", 0U, "close-sizing-policy-v1"},
     {"end_terminals", 12U, "batch-close-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand32FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand32FieldRequirements{{
+    {"close_sizing", 0U, "close-sizing-policy-v1"},
     {"reason", 0U, "close-reason-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 8> kCommand34FieldRequirements{{
@@ -50448,14 +51023,18 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand135FieldRequirements{{
     {"restore_progress", 12U, ""},
     {"revisions", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 4> kCommand151FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 5> kCommand151FieldRequirements{{
     {"after", 12U, "list-workspaces-page-v1"},
     {"known", 12U, "list-workspaces-known-v1"},
     {"limit", 12U, "list-workspaces-limit-v1"},
     {"since", 0U, "workspace-list-delta-v1"},
+    {"snapshot", 0U, "list-workspaces-snapshot-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand165FieldRequirements{{
     {"transaction", 12U, "tab-drag-v1"},
+}};
+constexpr std::array<CommandFieldRequirement, 1> kCommand169FieldRequirements{{
+    {"sizing", 0U, "split-sizing-policy-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 4> kCommand170FieldRequirements{{
     {"dock", 12U, "dock-columns-v1"},
@@ -50466,9 +51045,11 @@ constexpr std::array<CommandFieldRequirement, 4> kCommand170FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand171FieldRequirements{{
     {"name", 0U, "tab-workspace-name-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 2> kCommand172FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 4> kCommand172FieldRequirements{{
     {"keep_focus", 12U, "tab-split-keep-focus-v1"},
+    {"pane_id", 12U, "tab-split-client-pane-v1"},
     {"respawn", 12U, "tab-split-respawn-v1"},
+    {"sizing", 0U, "split-sizing-policy-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand173FieldRequirements{{
     {"transaction", 12U, "tab-drag-v1"},
@@ -50538,13 +51119,13 @@ constexpr std::array<CommandFieldRequirement, 1> kCommand189FieldRequirements{{
 constexpr std::array<CommandFieldRequirement, 1> kCommand195FieldRequirements{{
     {"filename", 0U, "terminal-file-paste-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand208FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand209FieldRequirements{{
     {"hosting", 0U, "browser-provider-native-hosting-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand209FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand210FieldRequirements{{
     {"view", 12U, "shared-sizing-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 8> kCommand224FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 8> kCommand225FieldRequirements{{
     {"expected_generation", 7U, ""},
     {"expected_name_revision", 12U, "workspace-name-source-v1"},
     {"expected_revision", 7U, ""},
@@ -50554,14 +51135,14 @@ constexpr std::array<CommandFieldRequirement, 8> kCommand224FieldRequirements{{
     {"release", 12U, "workspace-name-source-v1"},
     {"source", 12U, "workspace-name-source-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 2> kCommand229FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand230FieldRequirements{{
     {"identity", 12U, "shared-sizing-v1"},
     {"view", 12U, "shared-sizing-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand233FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand234FieldRequirements{{
     {"key", 9U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 6> kCommand240FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 6> kCommand241FieldRequirements{{
     {"expect_agent", 0U, "send-expect-agent-v1"},
     {"expect_foreground", 0U, "send-expect-foreground-v1"},
     {"key", 0U, "send-key-v1"},
@@ -50569,10 +51150,10 @@ constexpr std::array<CommandFieldRequirement, 6> kCommand240FieldRequirements{{
     {"submit", 0U, "send-expect-agent-v1"},
     {"terminal_id", 0U, "terminal-input-while-creating-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand242FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand243FieldRequirements{{
     {"restore_progress", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 10> kCommand245FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 10> kCommand246FieldRequirements{{
     {"api_revision", 12U, ""},
     {"api_version", 12U, ""},
     {"device_id", 12U, "shared-sizing-v1"},
@@ -50584,11 +51165,11 @@ constexpr std::array<CommandFieldRequirement, 10> kCommand245FieldRequirements{{
     {"user_id", 12U, "shared-sizing-v1"},
     {"version", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 2> kCommand247FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand248FieldRequirements{{
     {"pinned", 12U, "pinned-dock-v1"},
     {"role", 12U, "dock-column-role-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 7> kCommand248FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 7> kCommand249FieldRequirements{{
     {"complete", 9U, ""},
     {"cursor", 9U, ""},
     {"cursor_blink", 9U, ""},
@@ -50597,28 +51178,37 @@ constexpr std::array<CommandFieldRequirement, 7> kCommand248FieldRequirements{{
     {"selection_bg", 9U, ""},
     {"selection_fg", 9U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand254FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand253FieldRequirements{{
+    {"expected_layout_revision", 0U, "layout-revision-fence-v1"},
+}};
+constexpr std::array<CommandFieldRequirement, 1> kCommand255FieldRequirements{{
     {"remote_localhost", 12U, "personal-remote-localhost-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand263FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand258FieldRequirements{{
+    {"expected_layout_revision", 0U, "layout-revision-fence-v1"},
+}};
+constexpr std::array<CommandFieldRequirement, 2> kCommand264FieldRequirements{{
+    {"expected_layout_revision", 0U, "layout-revision-fence-v1"},
     {"transaction", 9U, "layout-undo-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand269FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand270FieldRequirements{{
+    {"expected_layout_revision", 0U, "layout-revision-fence-v1"},
     {"transaction", 9U, "layout-undo-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 3> kCommand271FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 3> kCommand272FieldRequirements{{
     {"keep_awake", 12U, "workspace-keep-awake-v1"},
     {"marked_unread", 12U, "notification-mark-unread-v1"},
     {"pinned", 12U, "workspace-pin-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 5> kCommand275FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 6> kCommand276FieldRequirements{{
     {"end_terminals", 12U, "terminal-reap-v1"},
     {"force", 10U, "daemon-handoff-force-v1"},
+    {"hand_listener_to", 12U, "daemon-takeover-v1"},
     {"if_idle", 12U, "daemon-stop-if-idle-v1"},
     {"keep_layout", 12U, "end-terminals-keep-layout-v1"},
     {"restart", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 12> kCommand278FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 13> kCommand279FieldRequirements{{
     {"around", 12U, "split-around-v1"},
     {"before", 12U, "split-before-v1"},
     {"cwd", 12U, "terminal-env-v1"},
@@ -50627,25 +51217,26 @@ constexpr std::array<CommandFieldRequirement, 12> kCommand278FieldRequirements{{
     {"kind", 12U, "pane-browser-kind-v1"},
     {"pane_id", 12U, "split-client-keys-v1"},
     {"shell_args", 12U, "terminal-shell-args-v1"},
+    {"sizing", 0U, "split-sizing-policy-v1"},
     {"split_id", 12U, "split-client-split-id-v1"},
     {"tab_id", 12U, "split-client-keys-v1"},
     {"terminal_id", 12U, "terminal-placement-env-v1"},
     {"url", 12U, "pane-browser-kind-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 2> kCommand279FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 2> kCommand280FieldRequirements{{
     {"surface", 9U, "surface-subscribe-filter"},
     {"tree_events", 7U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand300FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand301FieldRequirements{{
     {"icon", 12U, "bookmark-icon-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand306FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand307FieldRequirements{{
     {"icon", 12U, "screen-group-icon-v1"},
 }};
-constexpr std::array<CommandFieldRequirement, 1> kCommand307FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 1> kCommand308FieldRequirements{{
     {"icon", 12U, "tab-group-icon-v1"},
 }};
-constexpr std::array<CommandMetadata, 318> kCommands{{
+constexpr std::array<CommandMetadata, 319> kCommands{{
     {"ack-tab-notifications", "control", 12U, "notification-ack-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"add-screens-to-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"add-tabs-to-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -50676,7 +51267,7 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"close-provider-managed-workspace", "provider-authority", 9U, "provider-managed-workspace-authority-v2", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"close-screen", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand28FieldRequirements)},
     {"close-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"close-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"close-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand30FieldRequirements)},
     {"close-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand31FieldRequirements)},
     {"close-tabs", "control", 12U, "batch-close-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand32FieldRequirements)},
     {"close-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -50815,7 +51406,7 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"move-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"move-tab-group-to-column", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"move-tab-group-to-new-workspace", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"move-tab-group-to-split", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"move-tab-group-to-split", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand169FieldRequirements)},
     {"move-tab-to-column", "control", 12U, "tab-drag-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand170FieldRequirements)},
     {"move-tab-to-new-workspace", "control", 12U, "tab-drag-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand171FieldRequirements)},
     {"move-tab-to-split", "control", 12U, "tab-drag-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand172FieldRequirements)},
@@ -50846,6 +51437,7 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"ping", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"process-census", "local-admin", 12U, "process-census-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"process-info", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"program-resume-records", "control", 12U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"put-blob", "control", 12U, "icon-assets-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"put-frontend-projection", "control", 7U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"put-session", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -50854,8 +51446,8 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"read-scrollback", "control", 7U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"reattach-view", "control", 12U, "sizing-view-detach-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"record-notification-delivery", "control", 12U, "notification-ack-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"register-browser-provider", "local-admin", 10U, "browser-provider-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand208FieldRequirements)},
-    {"release-attached-view-size", "frontend", 10U, "view-attachment-lease-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand209FieldRequirements)},
+    {"register-browser-provider", "local-admin", 10U, "browser-provider-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand209FieldRequirements)},
+    {"release-attached-view-size", "frontend", 10U, "view-attachment-lease-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand210FieldRequirements)},
     {"release-surface-size", "control", 7U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"release-workspace-names", "control", 12U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"reload-config", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -50870,62 +51462,62 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"rename-provider-managed-workspace", "provider-authority", 9U, "provider-managed-workspace-authority-v2", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"rename-screen", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"rename-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"rename-workspace", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand224FieldRequirements)},
+    {"rename-workspace", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand225FieldRequirements)},
     {"reopen-saved-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"reopen-saved-tab-group", "control", 12U, "saved-tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"report-agent", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"report-focus", "control", 12U, "client-focus-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"resize-attached-view", "frontend", 10U, "view-attachment-lease-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand229FieldRequirements)},
+    {"resize-attached-view", "frontend", 10U, "view-attachment-lease-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand230FieldRequirements)},
     {"resize-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"resolve-terminal", "control", 9U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"restart-tab", "control", 12U, "tab-restart-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"run", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand233FieldRequirements)},
+    {"run", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand234FieldRequirements)},
     {"save-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"save-tab-group", "control", 12U, "saved-tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"scroll-surface", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"select-screen", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"select-tab", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"select-workspace", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"send", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand240FieldRequirements)},
+    {"send", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand241FieldRequirements)},
     {"send-key", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"server-stats", "local-admin", 12U, "server-stats-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand242FieldRequirements)},
+    {"server-stats", "local-admin", 12U, "server-stats-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand243FieldRequirements)},
     {"set-attach-visibility", "frontend", 12U, "attach-visibility-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-cell-pixels", "frontend", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-client-info", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand245FieldRequirements)},
+    {"set-client-info", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand246FieldRequirements)},
     {"set-client-sizing", "control", 10U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-column-dock", "control", 12U, "dock-columns-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand247FieldRequirements)},
-    {"set-default-colors", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand248FieldRequirements)},
+    {"set-column-dock", "control", 12U, "dock-columns-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand248FieldRequirements)},
+    {"set-default-colors", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand249FieldRequirements)},
     {"set-divider-visible", "control", 12U, "split-divider-visibility-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-frontend-browser-history", "control", 12U, "frontend-browser-history-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-host-size-policy", "control", 12U, "host-size-policy-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-layout-sizes", "control", 12U, "layout-sizes-batch-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"set-layout-sizes", "control", 12U, "layout-sizes-batch-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand253FieldRequirements)},
     {"set-personal-terminal", "control", 12U, "personal-terminals-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-personal-workspace", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand254FieldRequirements)},
+    {"set-personal-workspace", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand255FieldRequirements)},
     {"set-profile-follows", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-ratio", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-row-heights", "control", 12U, "rows-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
+    {"set-row-heights", "control", 12U, "rows-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand258FieldRequirements)},
     {"set-screen-metadata", "control", 12U, "screen-metadata-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-screen-pinned", "control", 12U, "screen-metadata-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-session-icon", "control", 12U, "session-icon-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-size-counts", "control", 12U, "shared-sizing-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-size-policy", "control", 12U, "shared-sizing-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-split-ratio", "control", 8U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand263FieldRequirements)},
+    {"set-split-ratio", "control", 8U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand264FieldRequirements)},
     {"set-tab-pinned", "control", 12U, "tab-metadata-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-terminal-command-history", "local-admin", 12U, "terminal-command-history-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-terminal-idle-policy", "control", 12U, "terminal-idle-close-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-terminal-keep", "control", 12U, "terminal-reap-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"set-terminal-tail-pin", "control", 12U, "terminal-tail-pin-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-viewport-pane-width", "control", 9U, "viewport-column-resize-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand269FieldRequirements)},
+    {"set-viewport-pane-width", "control", 9U, "viewport-column-resize-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand270FieldRequirements)},
     {"set-window-title", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"set-workspace-metadata", "control", 12U, "workspace-metadata-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand271FieldRequirements)},
+    {"set-workspace-metadata", "control", 12U, "workspace-metadata-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand272FieldRequirements)},
     {"shell-read", "control", 12U, "shell-runs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"shell-run", "control", 12U, "shell-runs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"shell-stop", "control", 12U, "shell-runs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"shutdown-daemon", "local-admin", 9U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand275FieldRequirements)},
+    {"shutdown-daemon", "local-admin", 9U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand276FieldRequirements)},
     {"sidebar-plugin", "frontend", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"snapshot-request", "frontend", 12U, "terminal-snapshot-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"split", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand278FieldRequirements)},
-    {"subscribe", "frontend", 5U, "", true, "subscribe", "", std::span<const CommandFieldRequirement>(kCommand279FieldRequirements)},
+    {"split", "control", 5U, "", false, "", "", std::span<const CommandFieldRequirement>(kCommand279FieldRequirements)},
+    {"subscribe", "frontend", 5U, "", true, "subscribe", "", std::span<const CommandFieldRequirement>(kCommand280FieldRequirements)},
     {"subscribe-activity", "local-admin", 12U, "vm-activity-v1", true, "subscribe", "", std::span<const CommandFieldRequirement>{}},
     {"swap-pane", "control", 6U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"terminal-clipboard-reply", "frontend", 12U, "terminal-clipboard-read-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -50946,14 +51538,14 @@ constexpr std::array<CommandMetadata, 318> kCommands{{
     {"unregister-browser-provider", "local-admin", 10U, "browser-provider-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"unsave-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"unsave-tab-group", "control", 12U, "saved-tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"update-bookmark", "control", 12U, "bookmarks-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand300FieldRequirements)},
+    {"update-bookmark", "control", 12U, "bookmarks-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand301FieldRequirements)},
     {"update-browser-profile", "control", 12U, "browser-profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"update-frontend-browser-tab", "control", 12U, "frontend-browser-tabs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"update-personal-group", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"update-profile", "control", 12U, "profiles-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"update-remote-terminal-tab", "control", 12U, "remote-terminal-tabs-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
-    {"update-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand306FieldRequirements)},
-    {"update-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand307FieldRequirements)},
+    {"update-screen-group", "control", 12U, "screen-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand307FieldRequirements)},
+    {"update-tab-group", "control", 12U, "tab-groups-v1", false, "", "", std::span<const CommandFieldRequirement>(kCommand308FieldRequirements)},
     {"update-workspace-group", "control", 12U, "workspace-groups-v1", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"url-open", "local-admin", 12U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
     {"url-open-claim", "frontend", 12U, "", false, "", "", std::span<const CommandFieldRequirement>{}},
@@ -53286,6 +53878,17 @@ Result<ProcessInfoResult> Client::process_info(
     auto response = core_.request("process-info", *parameters.value(), options.timeout);
     if (!response) return std::move(response).error();
     return decode_value<ProcessInfoResult>(response.value());
+}
+
+Result<ProgramResumeRecordsResult> Client::program_resume_records(
+    const ProgramResumeRecordsRequest& request, RequestOptions options) {
+    auto encoded = encode_value(request);
+    if (!encoded) return std::move(encoded).error();
+    auto parameters = encoded.value().as_object();
+    if (!parameters) return std::move(parameters).error();
+    auto response = core_.request("program-resume-records", *parameters.value(), options.timeout);
+    if (!response) return std::move(response).error();
+    return decode_value<ProgramResumeRecordsResult>(response.value());
 }
 
 Result<JsonValue> Client::put_blob(

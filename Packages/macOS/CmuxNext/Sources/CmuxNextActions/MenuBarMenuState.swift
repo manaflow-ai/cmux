@@ -30,19 +30,32 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
         }
     }
 
-    /// One agent chat in the Unread or Running list: the sidebar's name and harness.
+    /// One agent chat in the Unread or Running list (Leo, 2026-12-01: "we need to be able to
+    /// actually surface the names of the chats and/or workspaces"). The app fills the chat's own
+    /// fields; Rust (cmux-action-catalog `chat_rows`) words the row from them: its name and
+    /// workspace (``title`` on a row) and the full name (``name``, the row's tooltip).
     public struct Chat: Sendable, Hashable {
         /// The acpmux session id; a click opens the chat in its workspace.
         public var id: String
-        /// The chat's title, as the sidebar names it.
+        /// The chat's title, as the sidebar names it; on a row, its name and workspace.
         public var title: String
         /// The harness id (`claude-code`, `codex`), whose mark the row shows; nil draws the fallback.
         public var harness: String?
+        /// The workspace the chat is in, by its sidebar name; nil when it is in none.
+        public var workspace: String?
+        /// The chat's folder name, what the row names when the chat has no name and no workspace.
+        public var project: String?
+        /// A row's full chat name, for its tooltip (from Rust).
+        public var name: String?
 
-        public init(id: String, title: String, harness: String? = nil) {
+        public init(id: String, title: String, harness: String? = nil, workspace: String? = nil, project: String? = nil,
+                    name: String? = nil) {
             self.id = id
             self.title = title
             self.harness = harness
+            self.workspace = workspace
+            self.project = project
+            self.name = name
         }
     }
 

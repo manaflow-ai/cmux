@@ -17,8 +17,7 @@ const DICTATION_ROWS = [
   DICTATION_ENGINE_MODEL_KEY,
 ];
 
-/** The row the card draws under: the last dictation row among `rows` (a card's rows and its More
- * Options rows together), so the card follows the engine's rows wherever the page puts them. */
+/** The row the card draws under: the last dictation row among `rows` (a card's rows), so the card follows the engine's rows wherever the page puts them. */
 export function dictationCardAnchor(rows: readonly { key: string }[]): string | null {
   let anchor: string | null = null;
   let rank = -1;

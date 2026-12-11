@@ -14,11 +14,37 @@ set -euo pipefail
 # The Linux checks job skips this macOS-only test of the release strip.
 /bin/bash tests/test_strip_release_bundle_atom_info.sh
 release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
-mnt="$RUNNER_TEMP/bundle-size-mnt"
-mkdir -p "$mnt"
-hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
-trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
-app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+# The job's one mount of the final DMG (final-dmg-mount.sh) when it has one: this runs beside the launch smoke, and
+# its own attach of the same image beside the smoke's was refused ("attach failed - Resource busy", run 47706480801).
+#
+# nightly-next-one joins it after the feed (one-job.sh size-budget-join), so it outlives that mount: the delta wait
+# detaches it before the keyed appcast step attaches the same file. With the mount up, it reads an APFS clone of the
+# DMG (no copy; a different file, so neither attach is refused) attached with no second checksum pass: the verify
+# step checked these bytes.
+app=""
+if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$release" ]; then
+  clone_dir="$RUNNER_TEMP/bundle-size-dmg"
+  rm -rf "$clone_dir"
+  mkdir -p "$clone_dir"
+  clone="$clone_dir/$(basename "$release")"
+  if cp -c "$release" "$clone" 2>/dev/null || cp "$release" "$clone"; then
+    mnt="$RUNNER_TEMP/bundle-size-mnt"
+    mkdir -p "$mnt"
+    if hdiutil attach -nobrowse -readonly -noverify -noautoopen -mountpoint "$mnt" "$clone" >/dev/null; then
+      trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true; rm -rf "$clone_dir"' EXIT
+      release="$clone"
+      app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+    fi
+  fi
+fi
+[ -n "$app" ] || app="$(bash "$(dirname "$0")/final-dmg-mount.sh" app "$release" 2>/dev/null || true)"
+if [ -z "$app" ]; then
+  mnt="$RUNNER_TEMP/bundle-size-mnt"
+  mkdir -p "$mnt"
+  hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$release" >/dev/null
+  trap 'hdiutil detach "$mnt" -force >/dev/null 2>&1 || true' EXIT
+  app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
+fi
 budget=scripts/cmux-next/bundle-size-budget.json
 # The tool from this workflow's commit: an older build commit's copy has no `summary`.
 tool="$(dirname "$0")/../../cmux-next/bundle-size.py"
