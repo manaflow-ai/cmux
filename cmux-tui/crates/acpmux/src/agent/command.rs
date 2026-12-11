@@ -98,7 +98,7 @@ pub(crate) async fn harness_command_ready(
             cmd.as_std().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         let before = args.len();
         if crate::route_account::add_home_flag(&family, &env, &mut args) {
-            cmd.args(&args[before..]);
+            cmd.args(args.get(before..).unwrap_or_default());
         }
     }
     if selected_grok_key(&family, profile) {
