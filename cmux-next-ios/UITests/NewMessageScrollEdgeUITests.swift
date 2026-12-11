@@ -6,8 +6,9 @@ import XCTest
 /// Chief tab's "…" menu; the Chief root's own message box stays under the sheet) has the Cloud Chief
 /// Atlas (the main Chief, the root), the Mac's Chief, Builder, Reviewer, a second Builder and 26 more
 /// Chiefs. Real touches, light then dark: the list at
-/// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (no message
-/// bar: the rows run to the keyboard); the refusal line under To:; a Chief's conversation under To:.
+/// rest, mid-scroll (rows under both bars), at the end and back at rest; typed matches (the message
+/// bar stays on the keyboard, NewMessageKeyboardUITests); the refusal line under To:; a Chief's
+/// conversation under To:.
 final class NewMessageScrollEdgeUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
@@ -64,10 +65,10 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             XCTAssertEqual(header.frame.minY, restY, accuracy: 1, "\(look): back at rest under To:")
             attach(app, "\(look)-4-back-at-rest")
 
-            // Typed matches: the message bar hides and the rows run to the keyboard.
+            // Typed matches: the message bar stays on the keyboard and the rows scroll under it.
             to.typeText("Chief")
             pause(1.2)
-            XCTAssertFalse(plus.exists && plus.isHittable, "\(look): matches hide the message bar")
+            XCTAssertTrue(plus.exists && plus.isHittable, "\(look): matches keep the message bar")
             attach(app, "\(look)-5-typed")
             list.swipeUp(velocity: .slow)
             pause(1.2)
@@ -123,7 +124,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
     /// middle, seen from the screen's edge (a list's bar of glass buttons, T25), so the rows soften
     /// from the title down to To:'s middle and from the keyboard up to the bar's middle, and show
     /// through the glass's far half. Asserted, from the probe's report: each edge container holds
-    /// its element (To:, the bar) and serves an edge in the automatic style
+    /// its element (To:, the bar) and serves an edge in the automatic style (iOS 27; soft on iOS 26)
     /// (ConversationComposeViewController.edgeStyle); UIKit's edge views reach past To:'s bottom and
     /// over the whole bar; and the rows fade in the 24 pt over To: (under the title) and under the
     /// bar's lower half. On the base sheet no row ever passed under either, so nothing there moved.
@@ -184,7 +185,10 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             }
             for edge in [to, bar] {
                 XCTAssertGreaterThan(edge.elements, 0, "\(look): the \(edge.edge) edge container \(edge.container) holds no element")
-                XCTAssertEqual(edge.style, "automatic", "\(look): the list's \(edge.edge) edge style under \(edge.container)")
+                // iOS 27 the automatic style; iOS 26 keeps the soft one (ConversationComposeViewController.edgeStyle).
+                var style = "soft"
+                if #available(iOS 27.0, *) { style = "automatic" }
+                XCTAssertEqual(edge.style, style, "\(look): the list's \(edge.edge) edge style under \(edge.container)")
             }
             // UIKit's edge views (the list's, frontmost; the Chief conversation under the sheet has its own behind it).
             let effects = reports.flatMap(Self.edgeViews)

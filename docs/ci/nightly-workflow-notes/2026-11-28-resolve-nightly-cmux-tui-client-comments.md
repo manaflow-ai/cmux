@@ -44,4 +44,8 @@ Above `- name: Record pending tree dependency`:
 Why its `runs-on` never names cmux-linux (2026-11-28, lane/next-guards-release-notary):
 
     # It holds the CI pool tokens (GH_TOKEN_SPARES, c-bedbdb1917), and cmux-linux is a persistent pool PR jobs share.
-    # Attempt 1 keeps the reserved nightly label; a rerun or loop retry takes decide's nightly-only route.
+    # First-attempt one-job nightly-next uses the reserved secret nightly lane. This branch skips
+    # packing full build source for downstream jobs and only packages the workflow scripts.
+    # The source-pack route keeps XL. Reruns and loop retries keep the nightly-only override or mini.
+
+`tests/test_nightly_owned_minis_only.py` exercises each resolver route and the controls that share the older route.

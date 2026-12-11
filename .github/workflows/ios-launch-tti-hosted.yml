@@ -53,6 +53,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' || (github.event.action == 'labeled' && github.event.label.name == 'launch-tti') || (github.event.action != 'labeled' && (contains(github.event.pull_request.labels.*.name, 'launch-tti') || contains(github.event.pull_request.title, '[measure') || contains(github.event.pull_request.title, 'launch tti') || contains(github.event.pull_request.title, 'hosted tti'))) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-launch-tti-hosted

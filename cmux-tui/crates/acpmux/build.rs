@@ -122,9 +122,9 @@ fn test_shards() {
     }
 }
 
-/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): a module for each
-/// `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by name, and `dispatch`,
-/// which runs the one whose `METHOD` is the request's method.
+/// Writes `$OUT_DIR/server_methods.rs` (`src/server/methods/mod.rs`): `dispatch`, which runs the
+/// method module (each `src/server/methods/<name>.rs` but `mod.rs` and `*_tests.rs`, sorted by
+/// name, declared in `mod.rs`) whose `METHOD` is the request's method.
 fn methods_dispatch() -> Result<()> {
     let folder = std::fs::canonicalize("src/server/methods")?;
     println!("cargo:rerun-if-changed={}", folder.display());
@@ -144,22 +144,23 @@ fn methods_dispatch() -> Result<()> {
         }
     }
     names.sort();
-    // `#[path]` takes no macro, so each path is written relative to OUT_DIR, the folder of the
-    // file `mod.rs` includes (include! resolves `#[path]` from there). An absolute path made the
-    // generated file, and so acpmux's compile-cache key and every crate above it, differ per
-    // checkout path; the relative one is the same wherever the target folder sits in the same
-    // place relative to the checkout (scripts/measure/build-key-determinism.py).
-    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
-    let out_dir = std::fs::canonicalize(&out)?;
-    let mut generated = String::new();
-    for (name, path) in &names {
-        let relative = relative_to(&out_dir, path);
-        let path = relative
-            .to_str()
-            .ok_or_else(|| Error::other(format!("non-UTF-8 path {}", path.display())))?
-            .replace('\\', "/");
-        let _ = writeln!(generated, "#[path = {path:?}]\npub(crate) mod {name};");
+    // `mod.rs` declares each method module itself: a `mod` here would resolve under OUT_DIR, and
+    // an absolute `#[path]` put the checkout's path in the generated source, so the compile cache
+    // keyed acpmux per checkout and a new worktree rebuilt it whole. A method file missing there
+    // fails the build here, so adding a file still registers it.
+    let declared = std::fs::read_to_string(folder.join("mod.rs"))?;
+    let missing: Vec<_> = names
+        .iter()
+        .filter(|(name, _)| !declared.contains(&format!("pub(crate) mod {name};")))
+        .map(|(name, _)| format!("pub(crate) mod {name};"))
+        .collect();
+    if !missing.is_empty() {
+        return Err(Error::other(format!(
+            "src/server/methods/mod.rs lacks {}: add it beside the other method modules",
+            missing.join(" ")
+        )));
     }
+    let mut generated = String::new();
     generated.push_str(concat!(
         "\n/// The reply of the method file whose `METHOD` is `m`; `None` when no file has it.\n",
         "pub(super) async fn dispatch(\n",
@@ -177,23 +178,8 @@ fn methods_dispatch() -> Result<()> {
         );
     }
     generated.push_str("        _ => None,\n    }\n}\n");
+    let out = std::env::var_os("OUT_DIR").ok_or_else(|| Error::other("OUT_DIR is unset"))?;
     std::fs::write(PathBuf::from(out).join("server_methods.rs"), generated)
-}
-
-/// `target` relative to the folder `base`, both absolute and canonical: `..` up to their common
-/// ancestor, then down to `target`.
-fn relative_to(base: &Path, target: &Path) -> PathBuf {
-    let base: Vec<_> = base.components().collect();
-    let target: Vec<_> = target.components().collect();
-    let common = base.iter().zip(&target).take_while(|(a, b)| a == b).count();
-    let mut relative = PathBuf::new();
-    for _ in common..base.len() {
-        relative.push("..");
-    }
-    for part in &target[common..] {
-        relative.push(part);
-    }
-    relative
 }
 
 fn main() {
