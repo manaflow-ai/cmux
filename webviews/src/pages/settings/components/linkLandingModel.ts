@@ -117,7 +117,7 @@ export function useLinkLanding(
       spotlightHost = element.closest<HTMLElement>(".section");
       // A card scrolls itself to the top once its rows draw (its `reveal` prop) and a newly focused
       // SettingRow (.row[data-row-key]) centers itself via revealRow. Non-SettingRow targets (such
-      // as BackgroundShelf or ChiefPetCard) and repeat clicks on an already-focused row scroll here.
+      // as BackgroundShelf) and repeat clicks on an already-focused row scroll here.
       if (scroll) {
         element.scrollIntoView?.({ block: "start" });
       } else if (element.hasAttribute("data-row-key") && (!element.classList.contains("row") || sameTargetRepeat)) {

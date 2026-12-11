@@ -6,7 +6,17 @@ import Foundation
 enum ModelDeviceProvider: String {
     case chatgpt, grok, copilot, kimi, openrouter
 
-    var connectionKind: String { "\(rawValue)-plan" }
+    var connectionKind: String {
+        switch self {
+        case .openrouter: "api-key"
+        default: "\(rawValue)-plan"
+        }
+    }
+
+    func matches(_ connection: JSONValue) -> Bool {
+        guard connection["kind"]?.stringValue == connectionKind else { return false }
+        return self != .openrouter || connection["provider"]?.stringValue == "openrouter"
+    }
     var begin: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceBegin : .subscriptionDeviceBegin }
     var wait: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceWait : .subscriptionDeviceWait }
     var cancel: AcpmuxHarnessMethod { self == .chatgpt ? .chatgptDeviceCancel : .subscriptionDeviceCancel }
@@ -123,7 +133,7 @@ extension SettingsModels {
             let environment = try await requireDaemonEnvironment()
             chatgptDeviceEnvironment = environment
             if chatgptDevice != .cancelling, provider == .chatgpt, servesCloud == true, let id,
-               let plan = connections.first(where: { $0["id"]?.stringValue == id && $0["kind"]?.stringValue == provider.connectionKind }),
+               let plan = connections.first(where: { $0["id"]?.stringValue == id && provider.matches($0) }),
                plan["enabled"] == .bool(false), plan["signedIn"] == .bool(false) {
                 var enable: [String: any Sendable] = ["id": id, "enabled": true]
                 if let instance = plan["credentialInstance"]?.stringValue { enable["instance"] = instance }

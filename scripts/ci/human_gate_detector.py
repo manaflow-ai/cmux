@@ -15,10 +15,12 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import job_deadline  # noqa: E402  (a wait for the reset never runs past the job's deadline)
 import pr_author  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -104,11 +106,36 @@ def head_findings(pr: dict, statuses: list[dict]) -> list[str]:
             for c, st in latest.items() if st in ("pending", "failure", "error") and any(g in c for g in AGENT_STATUSES)]
 
 
-def _gh(path: str):
-    r = subprocess.run(["gh", "api", path], stdout=subprocess.PIPE, text=True)
-    if r.returncode != 0:
-        raise SystemExit(f"human gate detector: gh api {path} failed (exit {r.returncode}); its stderr is above")
-    return json.loads(r.stdout)
+def _rate_limit_wait(err: str) -> int:
+    """Seconds to wait when ERR (gh's stderr) is a spent API hour, else 0. Reads /rate_limit, which costs nothing."""
+    if "rate limit" not in err.lower() and "HTTP 403" not in err:
+        return 0
+    try:
+        core = json.loads(subprocess.run(["gh", "api", "rate_limit"], check=True, capture_output=True, text=True)
+                          .stdout)["resources"]["core"]
+    except (subprocess.CalledProcessError, KeyError, ValueError):
+        return 0
+    if core.get("remaining", 1) > 0:
+        return 0
+    return max(5, int(core.get("reset", 0)) - int(time.time()) + 5)
+
+
+def _gh(path: str, max_wait: int = 1500):
+    """One gh api read. A spent API hour (the daily 13:41 run met an empty pool on 2026-12-07 and 12-08) waits for
+    the reset and tries again, inside the job's 30-minute limit; any other failure prints gh's stderr and exits, so
+    the log names the cause."""
+    waited = 0
+    while True:
+        r = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+        if r.returncode == 0:
+            return json.loads(r.stdout)
+        sys.stderr.write(r.stderr)
+        wait = _rate_limit_wait(r.stderr)
+        if not wait or waited + wait > max_wait:
+            raise SystemExit(f"human gate detector: gh api {path} failed (exit {r.returncode}); its stderr is above")
+        print(f"human gate detector: API hour spent; waiting {wait}s for the reset", file=sys.stderr)
+        job_deadline.sleep(wait, f"human gate detector: gh api {path}")
+        waited += wait
 
 
 def main(argv: list[str]) -> int:

@@ -143,5 +143,43 @@ class LintStepNamesItsOwnRed(unittest.TestCase):
         self.assertEqual(excuse.format_red_hid_steps("tests", self.JOB, "nothing judged here\n"), bare)
 
 
+
+class StepsThatRunAfterARed(unittest.TestCase):
+    """cmux-infra#2998 at db6b2351 (run 48243548298): the sweep step failed and the job went on; the two Rust crate
+    steps were skipped by their own `if:` (no crate changed), not by the red."""
+
+    RUST = ("Run the changed Rust crate's tests (flyweight-run)", "Run the changed Rust crate's tests (cmux-ci-hook)")
+    STEPS = [{"number": i, "name": n, "conclusion": c} for i, (n, c) in enumerate([
+        ("Run actions/checkout@v4", "success"), (SWEEP, "failure"),
+        ("moved tools' tests", "success"), ("Run each changed test file", "success"),
+        (RUST[0], "skipped"), (RUST[1], "skipped")], start=3)]
+    JOB = {"conclusion": "failure", "run_id": 48243548298, "id": 2, "steps": STEPS}
+    IFS = {3: None, 4: None, 5: "${{ !cancelled() }}", 6: "${{ !cancelled() && steps.changed_tests.outputs.changed_tests != '' }}",
+           7: "${{ !cancelled() && contains(steps.changed_tests.outputs.suites, 'flyweight-run') }}",
+           8: "${{ !cancelled() && contains(steps.changed_tests.outputs.suites, 'cmux-ci-hook') }}"}
+
+    def specs(self, ifs):
+        return {n: ({"name": "x", "if": cond} if cond else {"name": "x"}) for n, cond in ifs.items()}
+
+    def test_steps_whose_if_runs_after_a_red_were_not_hidden(self):
+        self.assertIsNone(excuse.format_red_hid_steps("tests", self.JOB, specs=self.specs(self.IFS)))
+
+    def test_without_the_workflow_read_the_refusal_stands(self):
+        said = excuse.format_red_hid_steps("tests", self.JOB)
+        self.assertIn("skipped 2 later step(s)", said)
+
+    def test_a_skipped_step_with_a_plain_if_is_still_hidden(self):
+        ifs = {**self.IFS, 8: "contains(steps.changed_tests.outputs.suites, 'cmux-ci-hook')"}
+        said = excuse.format_red_hid_steps("tests", self.JOB, specs=self.specs(ifs))
+        self.assertIn("skipped 1 later step(s) (Run the changed Rust crate's tests (cmux-ci-hook))", said)
+
+    def test_always_and_failure_run_after_a_red(self):
+        for cond in ("always()", "${{ failure() }}", "!cancelled()", "${{ ! cancelled() }}"):
+            self.assertTrue(excuse.runs_after_a_red({"if": cond}), cond)
+        for cond in (None, "", "success()", "github.event_name == 'push'"):
+            self.assertFalse(excuse.runs_after_a_red({"if": cond} if cond is not None else {}), cond)
+        self.assertFalse(excuse.runs_after_a_red(None))
+
+
 if __name__ == "__main__":
     unittest.main()

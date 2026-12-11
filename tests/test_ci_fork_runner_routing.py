@@ -16,6 +16,7 @@ from unittest.mock import patch
 import yaml
 # workflow_jobs and job_lists_routing are beside this file: `python3 -I` puts no script folder on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_lists_routing  # noqa: E402
 import workflow_jobs  # noqa: E402
 from job_lists_routing import (  # noqa: E402
     NIGHTLY,
@@ -127,24 +128,28 @@ RELEASE_PUBLICATION_JOBS = {
 # exempt above, or here with why it keeps the owner fork branch like any other job.
 # test_every_release_environment_job_is_classified fails on a new one.
 RELEASE_JOBS_FORK_GATED = {
-    "nightly-next-deltas": "signs and publishes post-feed deltas on the signing Mac; starts with the owner fork branch",
+    "nightly-next-deltas": "builds and publishes post-feed deltas on the nightly build route; starts with the owner fork branch",
     "build-sign-notarize-nightly": "signs and notarizes on the nightly mini; its runs-on starts with the owner fork branch",
     "recover-nightly-next-notarization": "finishes a pending notarization on the nightly mini; starts with the owner fork branch",
     "keep-published-dsyms": "uploads dSYMs after publication; starts with the owner fork branch",
-    "generate-nightly-deltas": "builds Sparkle deltas on the nightly mini; starts with the owner fork branch",
-    "republish-nightly-deltas": "re-uploads deltas to the release; starts with the owner fork branch",
+    "generate-nightly-deltas": "signs Sparkle deltas on the nightly build route; starts with the owner fork branch",
+    "republish-nightly-deltas": "re-uploads deltas from the nightly build route; starts with the owner fork branch",
     "publish-release-notes": "publishes release notes; runs on GitHub-hosted ubuntu-24.04 behind the owner fork branch",
     "nightly-next-one": "builds, signs, notarizes and publishes nightly-next on the signing Mac; starts with the owner fork branch",
     "sign-live-code-variant": "signs, notarizes and publishes the live code variant on the signing Mac; starts with the owner fork branch",
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
+    "admit-nightly-next-source": "takes the nightly-next signer admission under release-next; runs only on manaflow-ai/cmux's "
+    "nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
+    "release-unadopted-nightly-next-source": "hands back an admission nightly-next-one did not adopt, under release-next; "
+    "needs admit-nightly-next-source (owner-only), on the nightly JIT runner behind the owner fork branch",
     "shadow-release-publisher": "writes the shadow appcast and comparison rows under R2's nightly-next/shadow/ (no app reads "
     "them, #75046); runs only on manaflow-ai/cmux's nightly-next ref (an owner-only job), on cmux-linux",
-    "admit-nightly-next-source": "reserves the resolved build source in R2 under release-next (cmux#76932); runs only "
-    "on manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner",
-    "release-unadopted-nightly-next-source": "releases the R2 source reservation a signer did not adopt; needs "
-    "admit-nightly-next-source's attempt, so it runs only where that owner-only job ran, on the nightly JIT runner",
+    "admit-nightly-next-source": "reserves the build source's signer lease under release-next (#76932); runs only on "
+    "manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
+    "release-unadopted-nightly-next-source": "frees that lease when nightly-next-one did not adopt it; runs only when "
+    "admit-nightly-next-source ran this attempt (owner-only), on the nightly JIT runner behind the owner fork branch",
 }
 
 
@@ -1418,7 +1423,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             if "needs." in workflow_jobs.runs_on(job)
             for picker in picker_reads_before_fork_branch(workflow_jobs.runs_on(job))
         }
-        self.assertIn(("cmux-next-media.yml", "route"), reads)
+        # cmux-next-media.yml's tour read `route` ahead of its fork branch until #77729 put the fork's hosted
+        # macos-26 first, which made it fork-safe. test-ios.yml's ios-simulator-build is a fork-excluded job that
+        # still reads its picker ahead of the fork branch.
+        self.assertIn(("test-ios.yml", "runner"), reads)
 
     def test_picker_output_rule_reads_the_producer_gate(self) -> None:
         fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
@@ -1730,6 +1738,21 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             errors.extend(workflow_run_gate_errors(path.name, path.read_text(encoding="utf-8")))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
+    def test_the_required_set_is_per_branch(self) -> None:
+        """Each branch's routing guard reads its own required set, kept in git (no API call in the test)."""
+        by_branch = job_lists_routing.required_checks_by_branch()
+        self.assertEqual(by_branch["feat-cmux-next"], ())
+        # main still requires all four; this fails if any of them goes missing from the mirror.
+        self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
+                             set(by_branch["main"]))
+        self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
+        # A main context a job here still reports stays required here; one whose reporter is gone does not.
+        reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
+        texts = dict(workflow_texts())
+        self.assertNotIn("CLA Assistant", required_checks(texts))
+        texts["cla.yml"] = reporter
+        self.assertIn("CLA Assistant", required_checks(texts))
+
     def test_merge_gating_checks_route_through_the_trusted_runner(self) -> None:
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         texts = workflow_texts()

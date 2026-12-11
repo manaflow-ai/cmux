@@ -6,5 +6,6 @@
   "author": "action stages lane (claude fable 5.2)",
   "owner": "action stages lane (feat-cmux-next-action-stages), then the Control move's owner",
   "receipt": "Review (independent-reviewer-fable-action-stages): SHIP at aa4915e8fed797316af7033705c18a254c129ede",
-  "expiry": "2027-01-31"
+  "expiry": "2027-01-31",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
 }

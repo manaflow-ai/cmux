@@ -450,6 +450,8 @@ class FlakyMerger(FakeMerger):
 PUSH_FAILED = (75, "cmux-build: git push to the build service failed\nremote: invalid credentials\n")
 
 
+# Keep these replay cases with the canonical retrying gate when syncing an older
+# in-tree test copy that removed them alongside its different gate implementation.
 class RetriesNoVerdict(unittest.TestCase):
     """cmux#76452, #76597, #76603 (2026-12-07): the gate gave no verdict (exit 75) because its push to the build
     service failed, and each lander merged past it with LAND_JUDGE_OVERRIDE. An infra no-verdict is the gate's to
