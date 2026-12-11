@@ -101,7 +101,8 @@ struct Action {
 
 fn repo_root() -> PathBuf {
     // affected-reads: plans/cmux-next/action-surfaces.json cmux-tui
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../../..")
 }
 
 fn actions() -> Vec<Action> {

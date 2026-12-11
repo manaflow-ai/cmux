@@ -228,8 +228,10 @@ fn the_move_card_json_matches_its_golden() {
         "apply_failed": finish_answer(&[failed], 1, None, Some(Applied::of(&plan, &before, &before))),
     });
     let text = format!("{}\n", serde_json::to_string_pretty(&golden).unwrap());
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../cmux-tui/tests/data/migrate_move_card.json");
+    let path = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../cmux-tui/tests/data/migrate_move_card.json");
     if std::env::var("CMUX_UPDATE_MIGRATE_GOLDEN").is_ok_and(|v| v == "1") {
         std::fs::write(&path, &text).unwrap();
     }

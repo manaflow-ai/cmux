@@ -24,7 +24,10 @@ const CONSERVING_OPS: [&str; 6] = [
 /// (a published tree): the matrix belongs to the monorepo.
 fn case_file() -> Option<Value> {
     // affected-reads: Packages/macOS/CmuxNext/Tests/Matrix/cases.json
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     if !root.join("Packages/macOS/CmuxNext").is_dir() {
         return None;
     }

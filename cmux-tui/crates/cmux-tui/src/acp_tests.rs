@@ -16,8 +16,10 @@ fn the_daemon_finds_the_acpmux_socket_where_acpmux_puts_it() {
 #[cfg(unix)]
 #[test]
 fn the_daemon_socket_matches_the_shared_cases() {
-    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../cmux-agent-pane-policy/tests/cases/environment.json");
+    let file = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../cmux-agent-pane-policy/tests/cases/environment.json");
     let cases: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
     for row in cases["sockets"].as_array().unwrap() {

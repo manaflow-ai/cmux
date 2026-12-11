@@ -55,8 +55,10 @@ fn home(with_session: bool) -> Home {
     std::fs::create_dir_all(&dir).unwrap();
     let home = Home(dir.canonicalize().unwrap());
     if with_session {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../tests/fixtures/classic-to-next/session-groups.json");
+        let fixture = Path::new(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+        )
+        .join("../../../tests/fixtures/classic-to-next/session-groups.json");
         std::fs::create_dir_all(home.session().parent().unwrap()).unwrap();
         std::fs::copy(fixture, home.session()).unwrap();
     }

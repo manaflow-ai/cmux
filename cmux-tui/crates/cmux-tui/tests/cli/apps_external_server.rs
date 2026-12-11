@@ -18,7 +18,8 @@ const INSTALL_ID: &str = "inst_external_server";
 const APP: &str = "manaflow-ai/hello-python";
 
 fn sample() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../samples/apps/hello-python")
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../../../samples/apps/hello-python")
 }
 
 struct Daemon {

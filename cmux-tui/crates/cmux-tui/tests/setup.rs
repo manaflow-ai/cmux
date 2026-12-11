@@ -742,7 +742,10 @@ fn cmux_setup_list_gives_a_chief_prompt_per_task_and_the_page_matches() {
     let output = world.run(&["setup", "list", "--prompts-md"]);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     let page = String::from_utf8(output.stdout).unwrap();
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/chief-setup-prompts.md");
+    let file = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../docs/chief-setup-prompts.md");
     let checked_in = std::fs::read_to_string(&file).unwrap_or_default();
     assert!(
         page == checked_in,
@@ -1603,9 +1606,10 @@ fn cmux_setup_mcp_report_matches_the_apps_fixture() {
         "clients": report["clients"].as_array().unwrap().iter().map(project).collect::<Vec<_>>(),
         "manual": {"commands": report["manual"]["commands"].as_array().unwrap().len()},
     });
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(
-        "../../../Packages/macOS/CmuxNext/Tests/Fixtures/agent-tools/setup-mcp-terminals.json",
-    );
+    let fixture = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../Packages/macOS/CmuxNext/Tests/Fixtures/agent-tools/setup-mcp-terminals.json");
     let expected: Value =
         serde_json::from_str(&std::fs::read_to_string(&fixture).unwrap()).unwrap();
     assert_eq!(projected, expected, "the app's fixture no longer matches the CLI: {report}");

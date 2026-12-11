@@ -8,8 +8,10 @@ use std::path::Path;
 use std::process::Command;
 
 fn manifest_ids() -> BTreeSet<String> {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../design/agent-icons/manifest.json");
+    let path = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../design/agent-icons/manifest.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();

@@ -124,8 +124,10 @@ pub(super) fn shell_path(shell: Shell) -> Option<PathBuf> {
 /// A pinned shell build (`scripts/ci/pinned-shell.sh`, cached per host).
 #[cfg(target_os = "macos")]
 fn pinned(name: &str) -> PathBuf {
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../scripts/ci/pinned-shell.sh");
+    let script = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../scripts/ci/pinned-shell.sh");
     let output = cmux_process::Command::new("/bin/bash")
         .arg(&script)
         .arg(name)

@@ -15,7 +15,10 @@ use std::process::Command;
 fn every_cli_verb_has_a_palette_entry_or_a_keep_reason() {
     // affected-reads: scripts/cmux-next/palette-coverage.py plans/cmux-next/palette-coverage.json
     // affected-reads: scripts/cmux-next/palette-coverage.py plans/cmux-next/palette-coverage.json plans/cmux-next/action-surfaces.json
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../..");
     let script = root.join("scripts/cmux-next/palette-coverage.py");
     let output = Command::new("python3")
         .arg("-I")

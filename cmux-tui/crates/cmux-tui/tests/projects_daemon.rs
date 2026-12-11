@@ -174,7 +174,11 @@ fn projects_daemon_observe_edit_remove_and_sync_over_the_socket() {
         "p-3",
     );
     // A folder the user picks (temporary folders are never projects).
-    let picked = Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize().unwrap();
+    let picked = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .canonicalize()
+    .unwrap();
     let picked = picked.to_string_lossy().into_owned();
     daemon.mutate("project.add", json!({"path": picked}), "p-4");
     let projects = daemon.list(json!({}));

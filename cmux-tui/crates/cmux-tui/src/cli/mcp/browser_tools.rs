@@ -14,8 +14,7 @@ use serde_json::{Map, Value, json};
 use super::schema::Generator;
 use super::v2_tools::invalid;
 
-const CATALOG_JSON: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../spec/browser-host-operations.json"));
+const CATALOG_JSON: &str = include_str!("../../../../../spec/browser-host-operations.json");
 
 /// `browser_repl_eval` runs at most this long: the server answers one call
 /// at a time. The host's own default (120 s) is longer.

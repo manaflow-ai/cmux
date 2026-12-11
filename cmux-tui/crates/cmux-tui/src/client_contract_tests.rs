@@ -24,8 +24,10 @@ fn the_report_is_one_json_line_with_a_version_and_the_commands() {
 /// held to in carrier/argv_contract_tests.rs) is in the contract.
 #[test]
 fn every_carrier_child_of_the_app_is_in_the_contract() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/fixtures/carrier-child-argv.json");
+    let path = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../spec/fixtures/carrier-child-argv.json");
     let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (_, commands) = contract();
     for child in fixture["children"].as_array().unwrap() {

@@ -205,7 +205,8 @@ fn workspace(at: &Path) {
     } else {
         std::fs::create_dir_all(&repo).unwrap();
         git(&repo, &["init", "-q", "-b", "main"]);
-        let here = env!("CARGO_MANIFEST_DIR");
+        let here =
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak();
         let top = git(Path::new(here), &["rev-parse", "--show-toplevel"]);
         let archive = Command::new("git")
             .arg("-C")

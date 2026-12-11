@@ -13,11 +13,15 @@
 //! - [`visible_only`]: lists draw only their visible rows; per-frame work in a draw fn does not
 //!   grow with the items it lists. A ratchet (visible_only_known.txt) run by PR CI
 //!   (cmux-tui-spec.yml's clippy job, `cmux-source-scan visible-only`).
+//! - [`checkout_path`]: no build.rs writes the checkout path into generated source, and a
+//!   crate reads CARGO_MANIFEST_DIR at compile time no more often than checkout_path_known.txt
+//!   says, so a second worktree restores test units from the compile cache (cmux#78789).
 //! - [`rows`]: how a test row or a ratchet's list is held to what a check found (the exact
 //!   multiset, duplicates counted).
 //!
 //! `cmux-source-scan test-hooks|timing-ratio|visible-only ...` runs either over a checkout.
 
+pub mod checkout_path;
 pub mod nextest;
 pub mod rows;
 pub mod source;

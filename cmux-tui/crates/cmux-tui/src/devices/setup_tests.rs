@@ -503,7 +503,10 @@ fn an_intel_mac_is_skipped_before_anything_is_installed() {
 #[test]
 fn the_feed_is_the_one_the_nightly_publisher_writes() {
     let workflow = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.github/workflows/nightly.yml"),
+        Path::new(
+            std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+        )
+        .join("../../../.github/workflows/nightly.yml"),
     )
     .expect("nightly.yml");
     let base = workflow

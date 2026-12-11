@@ -77,8 +77,10 @@ fn json_of(output: &Output) -> Value {
 }
 
 fn vectors() -> Value {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../schemas/build-identity/vectors.json");
+    let path = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../schemas/build-identity/vectors.json");
     serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
 }
 

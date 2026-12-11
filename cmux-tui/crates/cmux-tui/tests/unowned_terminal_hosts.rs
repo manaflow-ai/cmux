@@ -446,7 +446,10 @@ fn unowned_hosts_restore_time() {
     if std::env::var("CMUX_TEST_UNOWNED_HOST_BENCH").as_deref() != Ok("1") {
         return;
     }
-    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.build/artifacts");
+    let artifacts = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../.build/artifacts");
     fs::create_dir_all(&artifacts).unwrap();
     let report = artifacts.join("unowned-hosts-bench.jsonl");
     let _ = fs::remove_file(&report);

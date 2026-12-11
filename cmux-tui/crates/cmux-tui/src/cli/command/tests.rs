@@ -374,11 +374,8 @@ fn operation(plan: &RequestPlan) -> String {
 }
 
 fn operation_catalog() -> Value {
-    serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../spec/resource-operations-v2.json"
-    )))
-    .expect("canonical operation catalog")
+    serde_json::from_str(include_str!("../../../../../spec/resource-operations-v2.json"))
+        .expect("canonical operation catalog")
 }
 
 fn assert_plan_matches_catalog(plan: &RequestPlan, expected: &str, catalog: &Value) {

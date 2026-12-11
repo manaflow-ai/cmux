@@ -393,8 +393,10 @@ fn capabilities_takes_its_json_flag_and_the_dial_s_hub_flag() {
 /// The provisioner's `Target(...)` calls in scripts/ci/cloud_capture_provision.py: each one's
 /// email and whether it names a `team_id` (the account is made a member of a shared team).
 fn provisioned_targets() -> Vec<(String, bool)> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../scripts/ci/cloud_capture_provision.py");
+    let path = std::path::Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("../../../scripts/ci/cloud_capture_provision.py");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     text.split("Target(\"")

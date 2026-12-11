@@ -82,7 +82,11 @@ const TUI_CORE_V1_LIST_USES: &[Named<'static>] = &[
 #[test]
 fn every_v1_list_read_in_cmux_tui_core_is_a_named_fallback() {
     // cmux-tui/crates/cmux-tui-core
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let crates = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .parent()
+    .unwrap();
     let dirs = ["cmux-tui-core/src", "cmux-agent-pane-policy/src"].map(|dir| crates.join(dir));
     assert!(dirs[0].join("server/agent_session_link.rs").is_file(), "no sources under {crates:?}");
     let wrong =

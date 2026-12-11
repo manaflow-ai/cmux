@@ -12,7 +12,8 @@ use super::dev::{self, Phase};
 use super::tests::{FakeDaemon, dev_options, global};
 
 fn recipes_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/cmux-extension-author/recipes")
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../../../skills/cmux-extension-author/recipes")
 }
 
 /// The page's files: each fenced block whose info string names a path (```json cmux-app.json).

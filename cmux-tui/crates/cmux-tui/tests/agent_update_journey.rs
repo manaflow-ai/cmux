@@ -66,6 +66,7 @@ fn machine_with(root: &Path, before_update: &str) -> Machine {
             "#!/bin/sh\ncase \"$1\" in\n  --version) cat '{installed}' ;;\n  update) {before_update}echo run >> '{runs}'; echo '2.0.9 (Claude Code)' > '{installed}'; echo updated ;;\n  *) FAKE_HARNESS_VERSION=\"$(cat '{installed}')\" exec python3 '{FAKE_AGENT}' \"$@\" ;;\nesac\n",
             installed = installed.display(),
             runs = runs.display(),
+            FAKE_AGENT = FAKE_AGENT.as_str(),
         ),
     )
     .unwrap();

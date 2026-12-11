@@ -141,7 +141,10 @@ impl Fixture {
             fs::create_dir_all(path).unwrap();
         }
         symlink(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Resources/cmux-cli-path"),
+            Path::new(
+                std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+            )
+            .join("../../../Resources/cmux-cli-path"),
             resources.join("cmux-cli-path"),
         )
         .unwrap();

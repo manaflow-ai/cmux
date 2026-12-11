@@ -340,7 +340,10 @@ fn only_a_serve_dial_that_says_wire_2_gets_binary_lines_and_packed_answers() {
 #[test]
 fn packed_answers_in_binary_lines_cost_less_than_base64_ones() {
     use cmux_projection::wire::{Part, read_answer, write_answer, write_packed_answer};
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let folder = Path::new(
+        std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak(),
+    )
+    .join("src");
     let mut files: Vec<Vec<u8>> = Vec::new();
     let mut stack = vec![folder];
     while let Some(dir) = stack.pop() {

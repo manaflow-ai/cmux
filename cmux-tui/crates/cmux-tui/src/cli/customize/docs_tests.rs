@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use super::*;
 
 fn skill_dir(part: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills/cmux-extension-author").join(part)
+    Path::new(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR").leak())
+        .join("../../../skills/cmux-extension-author")
+        .join(part)
 }
 
 fn stems(part: &str) -> Vec<String> {
