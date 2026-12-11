@@ -12,7 +12,8 @@
 # installed, this runs it; when it is not installed, the merge goes ahead with a warning that says how
 # to install it (2026-10-21: no guard blocks a merge it can't judge, only a compile that finished red).
 #
-# The update-branch warning (base-merge-warning-hook.sh, base_merge_warning.py) still comes from
+# The base-red fix guard (base-red-fix-hook.sh, base_red_fix_dedup.py: one open fix per base break) and
+# the update-branch warning (base-merge-warning-hook.sh, base_merge_warning.py) still come from
 # origin/feat-cmux-next (the settings hook fetched it first for a merge), into a temporary directory.
 # A refusal is the answer; otherwise every warning is joined into one answer on stdout.
 #
@@ -125,6 +126,11 @@ if base="$(git -C "$dir" rev-parse -q --verify 'origin/feat-cmux-next^{commit}')
     if git -C "$dir" archive "$base" scripts/ci/base-merge-warning-hook.sh scripts/ci/base_merge_warning.py \
       | tar -x -C "$work"; then
       judge base-merge-warning-hook.sh bash "$work/scripts/ci/base-merge-warning-hook.sh"
+      # A base that predates the base-red fix guard has no copy of it: nothing to run.
+      if git -C "$dir" archive "$base" scripts/ci/base-red-fix-hook.sh scripts/ci/base_red_fix_dedup.py \
+        2>/dev/null | tar -x -C "$work" 2>/dev/null; then
+        judge base-red-fix-hook.sh bash "$work/scripts/ci/base-red-fix-hook.sh"
+      fi
     else
       cannot "cmux guards: cannot read the guards at origin/feat-cmux-next ${base:0:12}"
     fi

@@ -406,3 +406,45 @@ fn a_lookup_builds_only_the_rows_it_could_name() {
     }
     println!("PERF resolve {times:?} (chats, query, ms)");
 }
+
+fn stand_in<'a>(
+    rows: &'a [Value],
+    found: &[&'a Value],
+    query: &str,
+    alias: Option<&str>,
+) -> Option<&'a str> {
+    standing_in(rows, found, query, "cg", alias).and_then(|r| r["sessionId"].as_str())
+}
+
+/// `standing_in`: a name whose own session is closed answers through the newest live session on
+/// its host tagged `session.reply_to` with it, before peers' namesakes; old names through the
+/// table's target (Leo: "chiefs need to be aliased/aliasable and messageable").
+#[test]
+fn a_closed_answerer_name_reaches_its_newest_live_turn_on_its_host() {
+    let rows = vec![
+        json!({"sessionId": "01a1", "name": "chief", "status": "closed"}),
+        json!({"sessionId": "01a2", "name": "optchat-1", "status": "waiting",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a3", "name": "optchat-2", "status": "running",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a4", "name": "peer-b/chief", "peer": "peer-b", "status": "ready"}),
+        json!({"sessionId": "01a5", "name": "peer-b/turn-1", "peer": "peer-b", "status": "ready",
+               "tags": {"session.reply_to": "boss"}}),
+        json!({"sessionId": "01a9", "name": "optchat-9", "status": "closed",
+               "tags": {"session.reply_to": "chief"}}),
+        json!({"sessionId": "01a8", "name": "peer-c/turn-8", "peer": "peer-c", "status": "ready",
+               "peerState": "offline", "tags": {"session.reply_to": "boss"}}),
+    ];
+    // Bare, host-qualified, and an old name the table maps: this host's newest live turn.
+    assert_eq!(stand_in(&rows, &[&rows[0], &rows[3]], "chief", None), Some("01a3"));
+    assert_eq!(stand_in(&rows, &[&rows[0]], "cg/chief", None), Some("01a3"));
+    assert_eq!(stand_in(&rows, &[], "optchat-old", Some("chief")), Some("01a3"));
+    // A peer's own live session answers for its host; a peer without one: its live turn.
+    assert_eq!(stand_in(&rows, &[&rows[3]], "peer-b/chief", None), None);
+    assert_eq!(stand_in(&rows, &[], "peer-b/boss", None), Some("01a5"));
+    assert_eq!(stand_in(&rows, &[], "peer-c/boss", None), None);
+    // A live session here with the name answers itself; an untagged name has no stand-in.
+    let live = json!({"sessionId": "01a6", "name": "chief", "status": "ready"});
+    assert_eq!(stand_in(&rows, &[&live, &rows[3]], "chief", None), None);
+    assert_eq!(stand_in(&rows, &[], "nobody", None), None);
+}
