@@ -12,11 +12,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_nightly_rc_dry_run import DECIDE, HARNESS
+# The sibling import needs this file's own directory on sys.path: `python3 -I` puts no script directory there.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_nightly_rc_dry_run import DECIDE, HARNESS  # noqa: E402
 
 
 def decide(ref: str, event: str, **env_extra: str) -> dict:
