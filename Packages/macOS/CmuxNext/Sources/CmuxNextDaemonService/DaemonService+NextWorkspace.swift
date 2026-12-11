@@ -8,9 +8,11 @@ extension DaemonService {
     public var reservesWorkspace: Bool { connection != nil && store.isLoaded && !store.reservationPaused }
 
     /// Waits until this daemon's store applied every event before now (a create's reply) and says whether it did
-    /// (``DaemonStore/appliedThrough(_:since:)``): false when the connection changed first.
-    public func settled() async -> Bool {
-        let epoch = store.connectionEpoch
+    /// (``DaemonStore/appliedThrough(_:since:)``): false when the connection changed since `epoch`
+    /// (``DaemonStore/connectionEpoch`` read before the create was sent). A create that spans a reconnect can be
+    /// made on the host while the store, caught up to the new connection's first sequence, does not list it yet.
+    public func settled(since epoch: Int) async -> Bool {
+        guard store.connectionEpoch == epoch else { return false }
         return await store.appliedThrough(await connection?.eventSequence(), since: epoch)
     }
 
