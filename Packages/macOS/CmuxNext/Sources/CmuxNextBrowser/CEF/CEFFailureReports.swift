@@ -51,6 +51,13 @@ final class CEFFailureReports {
              runtime: runtime)
     }
 
+    /// The profile root owner's detector found a launch that lost most of a profile's saved cookies
+    /// (`BrowserProfileCookieDrop`); it goes out with the engine's versions, as every other failure.
+    func noteProfileCookieDrop(_ failure: BrowserEngineFailure, runtime: CEFRuntime) {
+        guard onFailure != nil else { return }
+        send(failure, runtime: runtime)
+    }
+
     private func send(_ failure: BrowserEngineFailure, runtime: CEFRuntime) {
         if let versions {
             var failure = failure

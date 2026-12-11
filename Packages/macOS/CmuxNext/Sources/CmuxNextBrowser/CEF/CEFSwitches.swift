@@ -12,6 +12,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// Chromium's key in cmux's own item (`CEFKeychainItem`), and falls back to
     /// this when the fork does not take that item (`CEFRuntime.applyKeychainItem`).
     var useMockKeychain: Bool
+    /// No key encrypts (the Safe Storage key changed, `CEFProfileLifecycle`), so Chromium deletes no row it cannot decrypt.
+    var encryptionUnavailable = false
     /// Unpacked extension directories (development and verification only).
     var loadExtensions: [String]
     /// Extensions the app bundle ships (`CEFBuiltInExtensions`); they do not
@@ -214,6 +216,7 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         if !keepsCodeSignClone { result.append("disable-features=MacAppCodeSignClone") }
         if useMockKeychain {
             result.append("use-mock-keychain")
+            if encryptionUnavailable { result.append(Self.mockKeychainUnavailable) }
         }
         let loaded = builtInExtensions + loadExtensions
         if !loaded.isEmpty {
