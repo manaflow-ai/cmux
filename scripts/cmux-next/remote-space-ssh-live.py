@@ -145,7 +145,7 @@ LANES = {
                   "R8": "entering an empty Space, Cmd-W and Cmd-N at once, while the host connects: one workspace at the end",
                   "R9": "a window waits in an empty Space; the CLI's space.newWorkspace from another window: two in all",
                   "R10": "carrier losses in a loop: a plain loss makes no workspace, a loss with Cmd-N exactly one, on the host",
-                  "R11": "a window waiting in an empty Space of the host never shows a workspace of another Space (This Mac's)"},
+                  "R11": "a window waiting in an empty Space of the host never falls back to a workspace of This Mac"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -613,7 +613,8 @@ def setup_and_terminal():
     # The Space follows the host's session: entering it shows the host's workspaces (an empty host gets a new one).
     # Judged on the window that shows the Space (debug.windows), not on the app's focus, which can still be the
     # previous Space's workspace right after the switch (rs-int-10: T2 passed on the Default Space's workspace). A
-    # window in the Space that selects a workspace of This Mac fails T2 (remote-spaces-DESIGN.md D3).
+    # window in the Space that selects a workspace of This Mac fails T2 (remote-spaces-DESIGN.md D3), even for one
+    # poll: strict on purpose, as the window then shows This Mac's workspace in the host's Space.
     seen_here = []
 
     def shown_in_space():
@@ -623,7 +624,9 @@ def setup_and_terminal():
             if w.get("space") != space or not w.get("selected"):
                 continue
             wid = w["selected"] if w["selected"] in ws else by_key.get(w["selected"])
-            row = ws.get(wid) or {}
+            if wid is None:
+                continue  # not in the topology yet (a host workspace just made): judged on the next poll
+            row = ws[wid]
             if not row.get("machine"):
                 seen_here.append({"window": w.get("id"), "selected": w.get("selected"), "workspace": wid})
                 continue
@@ -1551,10 +1554,11 @@ def empty_space():
     probe_back(time.time(), 60)
     before, remote_before = set(workspaces()), remote_workspace_ids()
     box = {}
-    log_from = len(app_log_lines())
+    this_mac_keys = {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
 
     def enter_and_cmd_n():
         # Entering an empty Space makes its first workspace by itself (T2's rule); counted apart from Cmd-N's.
+        box["log_from"] = len(app_log_lines())  # R11 judges only what follows the switch
         switched = act("space.switch", {"space": space})
         box["windows"] = [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == space]
         time.sleep(2)  # sleep-ok: an observation window, so the count after the switch is apart from Cmd-N's
@@ -1574,10 +1578,9 @@ def empty_space():
     # R11: while the window waits in the empty Space, its shown workspace never falls back to a member of another Space
     # (the window's first workspace, This Mac's CLI workspace in the Default Space). The app's log names each change
     # of a window's shown workspace and who made it (WindowState: "notification reveal ... via <who>").
-    ws = workspaces()
-    this_mac_keys = {(w or {}).get("key") for w in ws.values() if not (w or {}).get("machine")}
+    this_mac_keys |= {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
     windows = box.get("windows") or []
-    fallbacks = [line for line in app_log_lines()[log_from:] if "via showWorkspace-fallback" in line
+    fallbacks = [line for line in app_log_lines()[box.get("log_from", 0):] if "via showWorkspace-fallback" in line
                  and any(f"window {w} " in line for w in windows) and line.split(" -> ")[-1].split(" ")[0] in this_mac_keys]
     if not windows:
         record("reconnect", "R11", "UNVERIFIED", why="no window showed the empty Space after the switch")
