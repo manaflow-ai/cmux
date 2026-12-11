@@ -134,8 +134,14 @@ ORIGIN = "https://github.com/manaflow-ai/cmux.git"
 SSH_OPTS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ControlMaster=auto",
             "-o", "ControlPath=~/.ssh/cm-loop-%C", "-o", "ControlPersist=120"]
 # Paths whose changes never reach the running app.
-INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/")
+# Paths no slot build reads. Leo, 2026-12-11: "for the dev loop still needs to go faster, changes need to reflect in
+# <5min". Of a day's agent pushes that took the full rebuild rung, most carried webviews' tests and benches, ci/ config
+# or the iOS packages beside their real edit; none of those is in the macOS app, so each turned a seconds-long live
+# patch into a 400-2000 s rebuild.
+INERT_PREFIXES = ("docs/", "tests/", "tests_v2/", ".github/", "scripts/measure/", "web/", "webviews/test/",
+                  "webviews/bench/", "ci/", "Packages/iOS/")
 INERT_SUFFIXES = (".md",)
+INERT_FILES = (".gitignore",)
 # A change to any of these needs a clean build, never a slot's incremental one (exit 3; tools/warm-slot's rule).
 CLEAN_BUILD = ("Package.swift", "Package.resolved", "*.xcodeproj/*", "project.yml", "*.xcconfig", "*.entitlements",
                "Info.plist")
@@ -146,10 +152,29 @@ EXIT_LEASED = 5
 EXIT_BUSY = 6
 # A push by the lease's own holder waits this long for that lease's setup or an earlier push to let go of the slot.
 HOLDER_WAIT_S = 1800
-MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
+MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "web-live": "live", "rebuild": "incremental", "none": "live"}
 # webviews/ files the dev server hot reloads; package and build config need its restart, so they rebuild.
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
+# Prebuild (Leo, 2026-12-11: "some on always building like always building the app preemptively"): a build no one
+# waits on yet, a PR head likely to be leased next or the tip on an always-on slot. Like keep-warm it yields at once to
+# a lease or a person's push (preempt_keep_warm), but it is not gated on an idle Mac. Owner "prebuild" or
+# "prebuild <what>".
+PREBUILD_OWNER = "prebuild"
+# An always-on slot (host env LOOP_ALWAYS_ON=1, `warm-slot` sets it on the always-on rows): keep-warm builds the
+# exact feat-cmux-next tip every tick, with no idle gate and no gap; a prebuilt PR head stays PREBUILD_HOLD_S for its
+# lease before the slot goes back to the tip.
+PREBUILD_HOLD_S = int(os.environ.get("LOOP_PREBUILD_HOLD_S", "3600"))
+
+
+def yields(owner) -> bool:
+    """A build no one waits on (keep-warm, prebuild): a lease or a person's push stops it and takes the slot."""
+    owner = str(owner or "")
+    return owner == KEEP_WARM_OWNER or owner == PREBUILD_OWNER or owner.startswith(PREBUILD_OWNER + " ")
+
+
+def always_on() -> bool:
+    return os.environ.get("LOOP_ALWAYS_ON") == "1"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
 # keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
@@ -361,7 +386,7 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
-        if s.get("busy") and owner == KEEP_WARM_OWNER:
+        if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
             what = owner or "setup running"
@@ -369,8 +394,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
             what = "not set up yet; `loop setup HOST --slot NAME`"
         return "setup", ", ".join(x for x in (what, age) if x)
     if s.get("busy"):
-        if owner == KEEP_WARM_OWNER:
-            return "free", "keep-warm is building here; a lease preempts it"
+        if yields(owner):
+            return "free", f"{owner} is building here; a lease preempts it"
         return "busy", ", ".join(x for x in (owner, age) if x)
     if s.get("running") is False or s.get("state") == "down":
         return "down", "app not running; a lease starts it"
@@ -473,6 +498,8 @@ def cmd_push(args) -> int:
         op += ["--lease", args.lease]
     if getattr(args, "holder", None):
         op += ["--holder", args.holder]
+    if getattr(args, "owner", None):
+        op += ["--owner", args.owner]
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
     res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
     out = apply_result(res)
@@ -612,7 +639,7 @@ def cmd_lease(args) -> int:
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
-    free.sort(key=lambda s: (s.get("state") == "busy" and s.get("owner") != KEEP_WARM_OWNER,
+    free.sort(key=lambda s: (s.get("state") == "busy" and not yields(s.get("owner")),
                              s.get("branch") != args.branch, (s.get("load") or [99])[0]))
     target = ["--sha", args.sha] if args.sha else ["--pr", str(args.pr)] if args.pr else ["--branch", args.branch]
     last = {"ok": False, "error": no_free_error(slots, args.slot, now), "slots": [
@@ -1165,12 +1192,20 @@ def live_swift_module(path: str) -> bool:
     return at < len(parts) - 1 and parts[at].startswith("CmuxNext")
 
 
+def inert(path: str) -> bool:
+    return path.startswith(INERT_PREFIXES) or path.endswith(INERT_SUFFIXES) or path in INERT_FILES
+
+
 def classify(rows: list[tuple[str, str]]) -> str:
-    live = [r for r in rows if not (r[1].startswith(INERT_PREFIXES) or r[1].endswith(INERT_SUFFIXES))]
+    live = [r for r in rows if not inert(r[1])]
     if not live:
         return "none"
     if all(s == "M" and live_swift_module(f) for s, f in live):
         return "swift-live"
+    # A Swift edit with a webviews edit: both live rungs, one after the other (each falls back to the rebuild).
+    if all((s == "M" and live_swift_module(f)) or (s in ("M", "A") and f.startswith(WEB_LIVE_PREFIX))
+           for s, f in live):
+        return "swift-web-live"
     if all(f.startswith("cmux-tui/") and (f.endswith(".rs") or f.endswith("Cargo.toml") or f.endswith("Cargo.lock"))
            for _, f in live):
         return "rust-swap"
@@ -1800,13 +1835,13 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     keep-warm build is stopped, never a push or another lease."""
     import signal
     state = load_state(p)
-    if not state.get("busy") or state.get("owner") != KEEP_WARM_OWNER:
+    if not state.get("busy") or not yields(state.get("owner")):
         return None
     pid, pgid = state.get("busy_pid"), state.get("busy_pgid")
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd):
+    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
         return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
@@ -2027,7 +2062,7 @@ def remote_apply(args) -> int:
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
-    if not args.background and owner != KEEP_WARM_OWNER:
+    if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
               slot=args.slot):
@@ -2074,7 +2109,7 @@ def remote_apply(args) -> int:
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("project_files") else classify(rows)
-            if rung == "swift-live" and state.get("build") != "live":
+            if rung in ("swift-live", "swift-web-live") and state.get("build") != "live":
                 # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
                 # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
                 # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
@@ -2085,6 +2120,9 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            web_after = rung == "swift-web-live"
+            if web_after:
+                rung = "swift-live"
             if rung == "swift-live":
                 files = sorted(f for s, f in rows if s == "M" and live_swift_module(f))
                 t = time.monotonic()
@@ -2096,7 +2134,10 @@ def remote_apply(args) -> int:
                 else:
                     out["fallback"] = res["why"][-600:]
                     rung = out["rung"] = "rebuild"
-            elif rung == "rust-swap":
+                if web_after and rung == "swift-live":
+                    rung = "web-live"
+                    out["rung"] = "swift-web-live"
+            if rung == "rust-swap":
                 state["daemons"] = "local"
                 secs = cargo_build(p, state)
                 phases["cargo"] = secs if secs is not None else 0.0
@@ -2120,6 +2161,8 @@ def remote_apply(args) -> int:
                     res = web_reload(p, state, files)
                     phases["web"] = res["seconds"]
                     state["web_sha"] = sha
+                    if web_after:
+                        rung = "swift-web-live"
             if rung == "rebuild":
                 t = time.monotonic()
                 resolve_daemons(p, state, overlap=CARGO_OVERLAP)
@@ -2168,7 +2211,7 @@ def remote_apply(args) -> int:
 # scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
 # unknown while slots patched (2026-12-10).
 UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
-UI_LEDGER_RUNGS = ("swift-live", "web-live")
+UI_LEDGER_RUNGS = ("swift-live", "web-live", "swift-web-live")
 
 
 def ui_ledger(seconds: float, source: str) -> None:
@@ -2624,10 +2667,20 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
         # In use: a person's push or setup in the last --idle-after seconds; keep-warm's own builds do not count.
-        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh")
+        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
+            str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # A prebuilt PR head waits PREBUILD_HOLD_S for its lease, then the slot goes back to the tip.
+        prebuilt = str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
+        if prebuilt and not forced and time.time() - ((state.get("last") or {}).get("ts") or 0) < PREBUILD_HOLD_S:
+            report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
+            continue
+        if always_on():
+            # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
+            report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
             continue
         # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
         if not cpu["startable"]:
@@ -2693,6 +2746,11 @@ def refresh_slot(p, state, exact_tip: bool, owner: str) -> dict:
             (state.get("last") or {}).get("ok") is False:
         return {"slot": slot, "skipped": "target failed here", **target}
     os.environ.pop("LOOP_BACKGROUND", None)
+    if state.get("build") != "live":
+        # The slot's first Swift edit switched it to the live code build with a full rebuild, on the agent's clock
+        # (four such pushes 443-2153 s, 2026-12-10). The idle refresh, which rebuilds anyway, switches it instead.
+        state["build"] = "live"
+        save_state(p, state)
     res = remote_apply(argparse.Namespace(slot=slot, sha=sha, fetch=None, want_sha=None, branch=BASE_BRANCH,
                                           rebuild=True, background=False, json=True, allow_clean=True,
                                           owner=owner, lease=None, holder=None))
@@ -3181,6 +3239,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")
     s.add_argument("--holder", help="or the lease's holder")
+    s.add_argument("--owner", help="prebuild: a build no one waits on yet; a lease preempts it")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_push)
 
@@ -3264,6 +3323,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true")
     s.add_argument("--lease")
     s.add_argument("--holder")
+    s.add_argument("--owner", help="who the build is for (prebuild: yields to a lease)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_apply)
     s = rsub.add_parser("status")
