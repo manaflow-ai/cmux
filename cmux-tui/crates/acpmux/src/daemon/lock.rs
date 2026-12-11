@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[allow(unused_imports)]
-pub(crate) use crate::daemon_parts::lock_probe::{
-    holder_pid, live_holder_pid, lock_has_live_holder, lock_is_held,
-};
+pub(crate) use crate::daemon_parts::lock_probe::lock_has_live_holder;
+#[cfg(unix)]
+#[allow(unused_imports)]
+pub(crate) use crate::daemon_parts::lock_probe::{holder_pid, live_holder_pid, lock_is_held};
 
 /// The daemon lock, held while the daemon runs. Dropping it unlocks
 /// explicitly: a child forked but not yet exec'd shares the open file
