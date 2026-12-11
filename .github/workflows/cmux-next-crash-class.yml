@@ -34,10 +34,6 @@ on:
       - "scripts/cmux-next/check-cef-objc-contract.py"
       - "scripts/cmux-next/chromium-objc-contract.json"
       - "scripts/cmux-next/cef-manifest.json"
-      - "Packages/**/*.swift"
-      - "scripts/cmux-next/check-main-thread-probes.py"
-      - "scripts/swift_source_mask.py"
-      - "tests/test_check_main_thread_probes.py"
       - ".github/workflows/cmux-next-crash-class.yml"
   push:
     branches:
