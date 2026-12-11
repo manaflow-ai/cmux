@@ -101,6 +101,41 @@ impl Lane {
     fn is_bulk(&self) -> bool {
         *self == Self::Bulk
     }
+
+    /// The lane's fixed name in reports ([`LaneStats`]): `bulk`, `input`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bulk => "bulk",
+            Self::Input => INPUT_LANE,
+        }
+    }
+}
+
+/// One lane's counters since the link opened ([`Link::lane_stats`]): the read-only numbers a
+/// bandwidth report needs, per stream. Payload bytes of data frames; control frames (pings,
+/// opens, closes) are not counted. A lane without a stream of its own (`own_stream` false)
+/// has zeros: its channels ride the main stream and count as `bulk`.
+///
+/// The same type, names and meaning as the chat lanes' branch (cmux#80088), which adds the
+/// `chat`, `body` and `list` lanes to it; [`crate::bandwidth`] reads only this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LaneStats {
+    pub lane: Lane,
+    /// Whether the lane's own stream is attached (always for `bulk`, the main stream).
+    pub own_stream: bool,
+    /// Bytes the stream's writer took to send.
+    pub bytes_out: u64,
+    /// Bytes read from the peer on the stream.
+    pub bytes_in: u64,
+    /// Bytes queued for the writer now, and how many channels they belong to.
+    pub queued_bytes: u64,
+    pub queued_channels: u32,
+    /// How long the oldest frame queued now has waited for the writer.
+    pub oldest_queued_ms: Option<u64>,
+    /// The total time senders waited for room in their channel's queue
+    /// ([`CHANNEL_QUEUE_BYTES`]: the link's flow control toward a slow path). Waits that
+    /// ended; one in progress counts when it ends (at most one 16 KiB frame later).
+    pub blocked_ms: u64,
 }
 
 /// The name both sides advertise in signaling when they support the input
@@ -228,6 +263,11 @@ struct Queues {
     turns: VecDeque<u32>,
     /// Queued payload bytes per channel (input and bulk).
     bytes: HashMap<u32, usize>,
+    /// When each queued data frame was queued, per channel, oldest first ([`LaneStats`]).
+    queued_at: HashMap<u32, VecDeque<Instant>>,
+    /// Payload bytes the writer took, and the time senders waited for room ([`LaneStats`]).
+    bytes_out: u64,
+    blocked: Duration,
     shutdown: bool,
 }
 
@@ -261,6 +301,9 @@ impl Outbox {
     }
 
     fn enqueue(queues: &mut Queues, class: Class, frame: Frame) {
+        if class != Class::Control {
+            queues.queued_at.entry(frame.channel).or_default().push_back(Instant::now());
+        }
         match class {
             Class::Control => queues.control.push_back(frame),
             Class::Input => {
@@ -322,7 +365,9 @@ impl Outbox {
                     return Pushed::Queued;
                 }
             }
+            let waiting = Instant::now();
             room.await;
+            self.lock().blocked += waiting.elapsed();
         }
     }
 
@@ -348,6 +393,13 @@ impl Outbox {
         } else {
             return None;
         };
+        queues.bytes_out += frame.payload.len() as u64;
+        if let Some(times) = queues.queued_at.get_mut(&frame.channel) {
+            times.pop_front();
+            if times.is_empty() {
+                queues.queued_at.remove(&frame.channel);
+            }
+        }
         if let Some(used) = queues.bytes.get_mut(&frame.channel) {
             *used = used.saturating_sub(frame.payload.len());
             if *used == 0 {
@@ -380,6 +432,7 @@ impl Outbox {
         {
             let mut queues = self.lock();
             queues.bytes.remove(&channel);
+            queues.queued_at.remove(&channel);
             if queues.bulk.remove(&channel).is_some() {
                 queues.turns.retain(|turn| *turn != channel);
             }
@@ -529,6 +582,10 @@ struct Inner {
     role: Role,
     /// Per stream: [`MAIN`] and [`INPUT`].
     outboxes: [Outbox; 2],
+    /// Payload bytes of the data frames read on each stream ([`LaneStats`]).
+    bytes_in: [AtomicU64; 2],
+    /// What the writers put on the wire and how long that took ([`crate::bandwidth`]).
+    wire: crate::bandwidth::WireCounters,
     lane: watch::Sender<LaneState>,
     /// The lane's stream was attached (at most once).
     lane_attached: AtomicBool,
@@ -693,6 +750,8 @@ impl Link {
         let inner = Arc::new(Inner {
             role,
             outboxes: [Outbox::default(), Outbox::default()],
+            bytes_in: [AtomicU64::new(0), AtomicU64::new(0)],
+            wire: crate::bandwidth::WireCounters::default(),
             lane: watch::channel(LaneState::Unavailable).0,
             lane_attached: AtomicBool::new(false),
             last_rx: Mutex::new(Instant::now()),
@@ -927,6 +986,7 @@ impl Link {
         let rtt = self.round_trip(true).await?;
         self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner).sample(rtt);
         self.inner.meter.on_rtt(rtt);
+        self.inner.wire.on_rtt(rtt);
         self.inner.rtt.send_replace(Some(rtt));
         if busy {
             self.inner.proof.on_busy_rtt(rtt);
@@ -1066,6 +1126,67 @@ impl Link {
         }
     }
 
+    /// One entry per lane, in the order `bulk`, `input` ([`LaneStats`]). Read-only, and cheap
+    /// enough for a report every second.
+    pub fn lane_stats(&self) -> Vec<LaneStats> {
+        let now = Instant::now();
+        [(Lane::Bulk, MAIN), (Lane::Input, INPUT)]
+            .into_iter()
+            .map(|(lane, stream)| {
+                let own_stream = lane == Lane::Bulk || self.input_lane() == LaneState::Ready;
+                let mut stats = LaneStats {
+                    lane,
+                    own_stream,
+                    bytes_out: 0,
+                    bytes_in: 0,
+                    queued_bytes: 0,
+                    queued_channels: 0,
+                    oldest_queued_ms: None,
+                    blocked_ms: 0,
+                };
+                let (Some(outbox), Some(bytes_in)) =
+                    (self.inner.outboxes.get(stream), self.inner.bytes_in.get(stream))
+                else {
+                    return stats;
+                };
+                let queues = outbox.lock();
+                stats.bytes_out = queues.bytes_out;
+                stats.bytes_in = bytes_in.load(Ordering::Relaxed);
+                stats.queued_bytes = queues.bytes.values().map(|bytes| *bytes as u64).sum();
+                stats.queued_channels = u32::try_from(queues.bytes.len()).unwrap_or(u32::MAX);
+                stats.oldest_queued_ms =
+                    queues.queued_at.values().filter_map(|times| times.front()).min().map(|oldest| {
+                        u64::try_from(now.duration_since(*oldest).as_millis()).unwrap_or(u64::MAX)
+                    });
+                stats.blocked_ms = u64::try_from(queues.blocked.as_millis()).unwrap_or(u64::MAX);
+                stats
+            })
+            .collect()
+    }
+
+    /// Everything [`crate::bandwidth::Windows`] reads of this link at one moment: totals since
+    /// the link opened (atomics and three short locks), never a per-frame record.
+    pub fn bandwidth_reading(&self) -> crate::bandwidth::Reading {
+        let (pings_sent, pings_answered) = {
+            let stats = self.inner.ping_stats.lock().unwrap_or_else(PoisonError::into_inner);
+            (stats.sent, stats.answered)
+        };
+        let pings_waiting = self.inner.pings.lock().unwrap_or_else(PoisonError::into_inner).len() as u64;
+        let (frame_bytes_out, frame_bytes_in, echo_ms, echo_samples) = self.inner.meter.totals();
+        crate::bandwidth::Reading {
+            at: Instant::now(),
+            frame_bytes_out,
+            frame_bytes_in,
+            wire: self.inner.wire.read(),
+            pings_sent,
+            pings_answered,
+            pings_waiting,
+            echo_ms,
+            echo_samples,
+            lanes: self.lane_stats(),
+        }
+    }
+
     /// The person's report of this link at this moment ([`crate::link_report`]): `transport`,
     /// `path`, `peer` and `candidates` come from the dial ([`crate::Connected`]).
     pub fn report(
@@ -1159,6 +1280,8 @@ where
             }
         };
         let mut pending = frame.payload.len();
+        // The batch's wire time, feed to flush: what [`crate::bandwidth`] divides its bytes by.
+        let began = Instant::now();
         meter_sent(&inner, stream, &frame);
         let mut result = sink.feed(frame).await;
         while result.is_ok() && pending < FLUSH_BYTES {
@@ -1176,7 +1299,9 @@ where
                 None => break,
             }
         }
-        if let Err(error) = result.and(sink.flush().await) {
+        let flushed = result.and(sink.flush().await);
+        inner.wire.on_write(pending, began.elapsed());
+        if let Err(error) = flushed {
             inner.shut(&format!("write failed: {error}"));
             return;
         }
@@ -1248,6 +1373,9 @@ async fn read_loop<R>(
             inner.proof.on_main_in(now);
         }
         if frame.kind == FrameType::Data {
+            if let Some(counter) = inner.bytes_in.get(stream) {
+                counter.fetch_add(frame.payload.len() as u64, Ordering::Relaxed);
+            }
             if stream == MAIN {
                 inner.meter.on_output(now);
             } else {
