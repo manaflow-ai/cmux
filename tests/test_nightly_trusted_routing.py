@@ -1169,6 +1169,7 @@ class SourceAdmission(unittest.TestCase):
         'needs.decide.result': 'success',
         'needs.decide.outputs.track': 'nightly-next',
         'needs.decide.outputs.one_job': 'true',
+        'needs.decide.outputs.push_like': 'true',
         'needs.decide.outputs.should_build': 'true',
         'needs.decide.outputs.should_publish': 'true',
         'needs.runner-preflight.result': 'success',
@@ -1183,6 +1184,7 @@ class SourceAdmission(unittest.TestCase):
         name = 'supersede-queued-nightly-next'
         self.assertIn('runner-preflight', DOC['jobs'][name]['needs'])
         self.assertTrue(self.enabled(name, {}))
+        self.assertFalse(self.enabled(name, {'needs.decide.outputs.push_like': 'false'}))
         for result in ('failure', 'cancelled', 'skipped'):
             with self.subTest(result=result):
                 self.assertFalse(self.enabled(name, {'needs.runner-preflight.result': result}))
@@ -1190,9 +1192,9 @@ class SourceAdmission(unittest.TestCase):
     def test_automated_source_builds_reserve_and_special_dispatches_keep_their_path(self):
         self.assertTrue(self.enabled(self.job_name, {}))
         self.assertTrue(self.enabled(self.job_name, {'needs.decide.outputs.force': 'true'}))
-        dispatch = {'github.event_name': 'workflow_dispatch'}
+        dispatch = {'github.event_name': 'workflow_dispatch', 'needs.decide.outputs.push_like': 'false'}
         self.assertFalse(self.enabled(self.job_name, dispatch))
-        retry = {**dispatch, 'inputs.nightly_next_loop_retry': '1'}
+        retry = {**dispatch, 'inputs.nightly_next_loop_retry': '1', 'needs.decide.outputs.push_like': 'true'}
         self.assertTrue(self.enabled(self.job_name, retry))
         self.assertFalse(self.enabled(self.job_name, {**retry, 'inputs.nightly_next_unsigned_run': '123'}))
         self.assertFalse(self.enabled(self.job_name, {'github.ref': 'refs/heads/main'}))
