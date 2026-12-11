@@ -260,3 +260,27 @@ fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
         Some("claude --resume c1")
     );
 }
+
+#[test]
+fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disabled() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "codex".into(),
+        session_id: "abc-123".into(),
+        account_directory: Some("/account one".into()),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = "CODEX_HOME='/account one' codex resume abc-123";
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    assert_eq!(running.input(&mut screen(PROMPT), false), None);
+    assert_eq!(running.input(&mut screen(b"question"), true), None);
+    assert!(!classic_prefill(&agent, false).unwrap().run);
+    agent.auto_resume = false;
+    let ended = classic_prefill(&agent, true).unwrap();
+    assert_eq!(ended.input(&mut screen(PROMPT), true).as_deref(), Some(text));
+    agent.session_id = "bad\ncommand".into();
+    assert!(classic_prefill(&agent, true).is_none());
+    agent.session_id = "--last".into();
+    assert!(classic_prefill(&agent, true).is_none());
+}
