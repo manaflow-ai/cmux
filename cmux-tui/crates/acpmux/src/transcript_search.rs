@@ -31,6 +31,8 @@ pub const MAX_LIMIT: usize = 200;
 pub const DEFAULT_CONTEXT: usize = 300;
 const MAX_CONTEXT: usize = 4000;
 /// How long a peer gets to answer.
+// timeout: a peer past it is listed under `unreached` with its name; this machine's hits and every
+// other peer's still answer, so one asleep or offline machine never holds the whole search.
 pub const PEER_DEADLINE: Duration = Duration::from_secs(10);
 
 /// One search, as the wire names it.
