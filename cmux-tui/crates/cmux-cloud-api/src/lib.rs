@@ -79,7 +79,6 @@ mod chat;
 pub mod chief_machine;
 pub mod chief_resize;
 pub mod chief_turn;
-pub mod daemon_wire;
 mod fork_runs;
 mod http;
 mod machine;
