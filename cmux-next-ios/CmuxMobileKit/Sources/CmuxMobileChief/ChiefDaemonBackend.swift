@@ -224,6 +224,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         private var attachmentBytes: [String: Data] = [:]
         /// Bytes read on earlier connections of this run (``ChiefAttachmentBytes``): a reconnect reads none again.
         private let keptBytes: ChiefAttachmentBytes
+        /// Step timestamps of this connection (``ChiefTimeline``).
+        let timeline = ChiefTimeline()
         /// 2 MiB: base64 keeps each line under the link's 4 MiB line cap.
         static let chunkBytes = 2 * 1024 * 1024
         /// What one read of a message's attachment asks for at a time. The owner answers a
@@ -262,7 +264,10 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// Sends one command and returns its `data` object, or throws the
         /// daemon's refusal (`error_code` / reason) as a backend error.
         func call(_ cmd: String, _ params: sending [String: Any] = [:]) async throws -> [String: Any] {
-            try Self.data(try await client.request(cmd, params: params), cmd: cmd)
+            let asked = timeline.now()
+            let line = try await client.request(cmd, params: params)
+            timeline.mark("\(cmd) bytes=\(line.count)", since: asked)
+            return try Self.data(line, cmd: cmd)
         }
 
         /// The client attachment bytes go over: the bytes channel, opened at its first use, else
@@ -344,6 +349,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         func upload(_ data: Data, mimeType: String, name: String, width: Int?, height: Int?, file: ConversationFileInfo?,
                     video: ConversationVideoInfo? = nil) async throws -> ConversationAttachment {
             let id = try await resolve()
+            let asked = timeline.now()
+            defer { timeline.mark("photo-upload bytes=\(data.count)", since: asked) }
             let hash = Self.sha256(data)
             var begin: [String: Any] = [
                 "op": "begin", "conversation": id, "sha256": hash, "byte_count": data.count,
@@ -491,6 +498,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         /// the message decodes it reads again (a kept half would draw as a broken image for good).
         func read(hash: String, variant: String, chunk: Int = Core.chunkBytes) async -> Data? {
             guard let id = conversationID else { return nil }
+            let asked = timeline.now()
+            defer { timeline.mark("photo-read \(variant)", since: asked) }
             var data = Data()
             while true {
                 // A fresh dictionary each call (it is sent to the link): the original is the owner's
@@ -690,6 +699,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 if let message = decode(object, fromPage: true, readsAttachments: readsAttachments) { messages.append(message) }
             }
             messages.forEach(remember)
+            timeline.mark("page-ready before=newest messages=\(messages.count) from=connect-snapshot")
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
         }
 
@@ -714,6 +724,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 if let message = decode(object, fromPage: true, readsAttachments: readsAttachments) { messages.append(message) }
             }
             messages.forEach(remember)
+            timeline.mark("page-ready before=\(beforeSeq.map(String.init) ?? "newest") messages=\(messages.count)", since: pageAsked)
             return ConversationHistoryPage(messages: messages, hasMore: (messages.first?.seq ?? 1) > 1)
         }
 
@@ -721,6 +732,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
 
         func run(_ continuation: AsyncStream<ConversationBackendEvent>.Continuation) async {
             self.continuation = continuation
+            timeline.mark("open")
             do {
                 let id = try await resolve()
                 try await connect(id: id, lagged: false, subscribing: true)
@@ -753,8 +765,11 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
                 // change falls between the snapshot and the events.
                 let subscribe = try await client.submit("subscribe")
                 let read = try await client.submit("conversation-snapshot", params: ["conversation": id, "tail": Self.newestTail])
+                let asked = timeline.now()
                 _ = try Self.data(try await client.reply(to: subscribe), cmd: "subscribe")
-                snapshot = try Self.data(try await client.reply(to: read), cmd: "conversation-snapshot")
+                let line = try await client.reply(to: read)
+                timeline.mark("subscribe+conversation-snapshot bytes=\(line.count)", since: asked)
+                snapshot = try Self.data(line, cmd: "conversation-snapshot")
             } else {
                 snapshot = try await call("conversation-snapshot", ["conversation": id, "tail": Self.newestTail])
             }
@@ -765,6 +780,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
             self.info = info
             absorb(summary)
             newest = (rev, snapshot)
+            timeline.mark("connected lagged=\(lagged)")
             continuation?.yield(.connected(info: info, meID: identity.meID, lagged: lagged))
             // With receipts off the Mac's cursor lags what this phone read.
             let server = wire.readCursor(summary, of: identity.meID)
