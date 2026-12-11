@@ -224,17 +224,3 @@ fn a_cloud_start_in_place_keeps_its_page() {
     assert_eq!(shown(None), json!({"shown": "rehome"}));
     assert_eq!(shown(Some("0")), json!({"shown": "swap"}));
 }
-
-#[test]
-fn the_record_read_ledger_answers() {
-    let (code, begun) = call(c"cloud_record_reads", &json!({"event": {"event": "begin"}}));
-    assert_eq!(code, OK);
-    assert_eq!(begun["read"], 1);
-    let omitted = call(
-        c"cloud_record_reads",
-        &json!({"state": begun["state"], "event": {"event": "omit", "read": 1, "machines": ["m"]}}),
-    )
-    .1;
-    assert_eq!(omitted["confirm"], json!(["m"]));
-    assert_eq!(call(c"cloud_record_reads", &json!({"event": {"event": "nope"}})).0, ERR_INVALID);
-}

@@ -172,7 +172,8 @@ extension CloudMachineSession: CloudMachineHolder {}
         guard !Task.isCancelled, !cloud.policyDisabled, account == cloud.account else { return .unread(CloudStrings.signInFirst) }
         guard let record, record.status != .destroyed else {
             // A newer read that saw the machine (a list asked after this read) keeps it.
-            if cloud.admitRecord(machineID, read: read) {
+            if read > cloud.recordReadApplied[machineID, default: 0] {
+                cloud.recordReadApplied[machineID] = read
                 cloud.removeConfirmedMachine(machineID, destructionConfirmed: true)
             }
             return cloud.machines.session(machineID) == nil ? .gone(status: record == nil ? "not_found" : "destroyed") : .live
@@ -180,8 +181,9 @@ extension CloudMachineSession: CloudMachineHolder {}
         if let session = cloud.machines.session(machineID) {
             cloud.apply(record, to: session, read: read)
             cloud.listedMachineIDs.insert(machineID)
-        } else if cloud.admitRecord(machineID, read: read) {
+        } else if read > cloud.recordReadApplied[machineID, default: 0] {
             cloud.listedMachineIDs.insert(machineID)
+            cloud.recordReadApplied[machineID] = read
             cloud.addSession(cloud.changes.applyingPending(to: cloud.setup.machineEnvironment(record, account: account, defaults: cloud.move.ledger), read: read))
         }
         return cloud.machines.session(machineID) == nil ? .unread(cloud.unavailableReason ?? CloudStrings.noMachine) : .live

@@ -459,13 +459,6 @@ pub unsafe extern "C" fn cmux_layout_reducer_json(
                 serde_json::to_vec(&serde_json::json!({ "shown": one_pane::shown(&request) }))
                     .map_err(|_| ERR_INVALID)?
             }
-            // The app's machine record reads: ticket, admit, deferred omissions (cmux-cloud-start-core record_reads).
-            b"cloud_record_reads" => {
-                use cmux_cloud_start_core::record_reads;
-                let request: record_reads::Request =
-                    serde_json::from_slice(request).map_err(|_| ERR_INVALID)?;
-                serde_json::to_vec(&record_reads::respond(request)).map_err(|_| ERR_INVALID)?
-            }
             b"cloud_start_refusal" => {
                 #[derive(serde::Deserialize)]
                 #[serde(rename_all = "camelCase")]
