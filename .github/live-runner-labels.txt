@@ -28,6 +28,8 @@ cmux-macos-vm-4
 cmux-macos-vm-5
 cmux-owned-build-x64
 glaeda-nightly-only-m4pro
+# The nightly's xl Mac builders (GitHub runners API, 2026-12-11: glaeda-runner-ultra2-nightly-only-xl-1..3 online).
+glaeda-nightly-only-xl-builder
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
@@ -37,6 +39,15 @@ mac-std
 # Xcode word of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go xcodeRE: a granted runner carries cmux-mac
 # plus the job's xcode-<v>); online runners carry it too (GitHub runners API, 2026-12-11: xcode-27.2 on 10).
 xcode-27.2
+# Size words of the Mac grant (cmuxterm-hq build-fleet internal/sched grant.go grantLabels: sizeCoresRE cmux-size-<N>c,
+# sizeMemRE cmux-mem-<N>g, sizeSimRE cmux-sim-<N>): a granted runner carries each one the job asks, so GitHub's match fits.
+cmux-sim-1
+cmux-size-6c
+cmux-mem-16g
+# Namespace's managed Linux shapes that cmux-need-secret jobs fall back to on a re-run (cmux#80167). Namespace
+# runners serve both: the cloud-overflow probe ran on nsc-runner-* for each on 2026-12-11.
+nscloud-ubuntu-24.04-amd64-2x4
+nscloud-ubuntu-24.04-amd64-4x16
 macos-15
 macos-26
 ubuntu-24.04
