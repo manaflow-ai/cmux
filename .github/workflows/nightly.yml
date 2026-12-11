@@ -8085,7 +8085,6 @@ jobs:
             scripts/ci
             scripts/cmux-next/lib
 
-            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
 
       - *ci-infra-scripts
