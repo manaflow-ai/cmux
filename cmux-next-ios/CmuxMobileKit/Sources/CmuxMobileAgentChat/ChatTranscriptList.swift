@@ -912,6 +912,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let edgeSpinners = ChatEdgeSpinners()
     /// Called at the end of each reload, after the reader's rows are held where they were.
     var reloaded: (() -> Void)?
+    /// `chat.openArrival` `rise`: a live change (not a replay) put rows under every row the list
+    /// showed: a turn began. Called before the rows are applied.
+    var turnBegan: (() -> Void)?
     /// An edge waits for a page: the spinners are placed again as the list scrolls.
     private var edgeWaits = false
     /// Steady: turns built but not in the list yet.
@@ -2502,8 +2505,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #if DEBUG
         let rowsBefore = shownIDs.count
+        #if DEBUG
+        // The rows this reload puts into a list that had rows, by kind (`ChatShiftRecorder`'s cause).
+        var wentIn = ""
+        if ChatShiftRecorder.isWanted, rowsBefore > 0, ids.count > rowsBefore, ids.count - rowsBefore <= 12 {
+            let had = Set(shownIDs)
+            wentIn = " [" + ids.filter { !had.contains($0) }.map { String($0.prefix(2)) }.joined(separator: ",") + "]"
+        }
+        #endif
         var sprung = false
         #endif
+        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, ids.count > shownIDs.count {
+            let had = Set(shownIDs)
+            var under = false
+            if let lastKept = ids.lastIndex(where: had.contains), let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
+                under = firstNew > lastKept
+            }
+            #if DEBUG
+            ChatShiftRecorder.cause("arrival under=\(under) replay=\(store.lastChangeWasReplay)")
+            #endif
+            if under, !store.lastChangeWasReplay { turnBegan?() }
+        }
         if ids != shownIDs {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
@@ -2594,7 +2616,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring" : ""))
         #endif
         loaded = true
         readFirstPageAheadOnce()

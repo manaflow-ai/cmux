@@ -26,6 +26,8 @@ struct TabBarVisibility: ViewModifier {
     func body(content: Content) -> some View {
         let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
+            // `devswitch.tabs.pageInsets` `placed` only (false, and so no change, otherwise).
+            .environment(\.cmuxRootTabBarHidden, DevSwitch.tabsPagePlaced && !shows)
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
                 if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }

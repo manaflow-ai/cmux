@@ -259,6 +259,9 @@ public final class AgentChatStore {
     /// The first message this phone is sending has not shown in the transcript yet (New Task):
     /// the chat still says it is starting. Read live: the source's note goes once the send ends.
     public var awaitsFirstPrompt: Bool { !hasTurns && source.awaitsFirstPrompt }
+    /// The chat's history is on its way and its source already knows there is no turn in it
+    /// (``AgentSessionSource/opensEmpty``).
+    public var opensEmpty: Bool { !hasTurns && source.opensEmpty }
     /// The source can't reach its Mac now (``AgentSessionSource/isOffline``). Read live.
     public var isOffline: Bool { source.isOffline }
 

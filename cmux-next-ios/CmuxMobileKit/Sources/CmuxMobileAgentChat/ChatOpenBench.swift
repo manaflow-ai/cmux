@@ -161,6 +161,7 @@ public final class ChatOpenBench: NSObject {
 
     private var windowEnd: CFTimeInterval = 0
     private var windowTrace: (spans: [String: [Double]], counts: [String: Double]) = ([:], [:])
+    private var windowNotes: [String] = []
 
     private func measure(seconds: Double, _ action: @MainActor () -> Void) async {
         perf = [:]
@@ -177,6 +178,7 @@ public final class ChatOpenBench: NSObject {
         try? await Task.sleep(for: .seconds(seconds))
         measuring = false
         windowEnd = CACurrentMediaTime()
+        windowNotes = ChatOpenTrace.notes
         windowTrace = ChatOpenTrace.finish()
     }
 
@@ -228,6 +230,7 @@ public final class ChatOpenBench: NSObject {
         out["counts"] = windowTrace.counts
         out["perf"] = perf.mapValues(Self.round)
         out["events"] = Array(events.prefix(40))
+        if !windowNotes.isEmpty { out["seq"] = windowNotes }
         if let raw = ChatFrameSampler.take(from: windowStart, to: windowEnd) {
             out["profile"] = ChatFrameSampler.inclusive(raw, top: 60)
             if !under.isEmpty { out["under"] = Dictionary(uniqueKeysWithValues: under.map { ($0, ChatFrameSampler.under(raw, $0)) }) }

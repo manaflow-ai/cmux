@@ -58,6 +58,8 @@ public actor StressCodexMac {
         var sizes: [Int] = []
         /// Turns this chat ran live (a fixed-seed run names them by this count).
         var liveTurns = 0
+        /// Turns in `records` (`turn_started`): the row's `turnCount`, as acpmux lists a chat.
+        var turnsBegun = 0
     }
 
     /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
@@ -362,9 +364,12 @@ public actor StressCodexMac {
         guard sessions[sessionID] != nil, sessions[sessionID]?.auto == nil, stream != .off else { return }
         let speed = self.speed
         let continuous = stream != .normal
+        // `CMUX_MOBILE_STRESS_STREAM_FIRST_MS=N`: the first of them begins that long after the chat opens (600 by default).
+        var first = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STREAM_FIRST_MS"].flatMap(Double.init).map { $0 / 1000 }
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
-                let wait = continuous ? 0.6 : Double.random(in: 4...12) / speed
+                let wait = continuous ? first ?? 0.6 : Double.random(in: 4...12) / speed
+                first = nil
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 await self?.autoTurn(sessionID)
             }
@@ -803,6 +808,7 @@ public actor StressCodexMac {
         fields["at"] = .number(at ?? Date().timeIntervalSince1970 * 1000)
         let stamped = JSONValue.object(fields)
         session.records.append(stamped)
+        if fields["kind"]?.stringValue == "turn_started" { session.turnsBegun += 1 }
         // As acpmux sizes a record in a page (`record_bytes`: its JSON and the reply's share).
         session.sizes.append(((try? JSONEncoder().encode(stamped))?.count ?? 0) + 120)
         session.updatedAt = at ?? Date().timeIntervalSince1970 * 1000
@@ -839,6 +845,8 @@ public actor StressCodexMac {
             "cwd": .string(session.cwd), "status": .string(session.status),
             "pendingPermissions": .number(session.ask == nil ? 0 : 1), "lastSeq": .number(Double(session.seq)),
             "updatedAt": .number(session.updatedAt),
+            // The history is written at the first attach (`writeHistory`): until then, the turns it will have.
+            "turnCount": .number(Double(session.records.isEmpty ? (history ?? 2) : session.turnsBegun)),
         ]
         if !session.title.isEmpty {
             fields["title"] = .string(session.title)
@@ -912,6 +920,9 @@ public enum StressCodexLink {
 
     /// The seeded chats open on the stress Mac now (a launch that opens one by itself waits for this).
     public static var isReady: Bool { hub != nil }
+    /// The stress Mac's chats are listed in the hub (its first `_acpmux/watch` was answered), as they
+    /// are by the time a person opens one from the Workspaces list.
+    public static var isListed: Bool { hub?.isReady == true }
 
     /// Once at launch, before any seed (DEBUG and Demo builds). The stress Mac, and the decoding of its
     /// recorded turns (``StressCodexTurns``), wait for the first seed: decoded here, on the main thread,
