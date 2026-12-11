@@ -19,8 +19,6 @@ pub(crate) struct FolderMac {
     root: PathBuf,
     /// By manifest entry: the file's path and its size and mtime in the manifest.
     files: Vec<Option<(String, u64, i64)>>,
-    /// Reads answered for files outside `.git/`: the worktree bytes the machine fetched.
-    pub(crate) worktree_reads: std::sync::atomic::AtomicUsize,
 }
 
 fn mtime_of(meta: &fs::Metadata) -> i64 {
@@ -58,10 +56,7 @@ impl FolderMac {
             let index = manifest.resolve(&item.path).unwrap();
             files[index as usize] = Some((item.path, item.size, item.mtime_ns));
         }
-        (
-            Arc::new(manifest),
-            Arc::new(Self { root: root.to_path_buf(), files, worktree_reads: Default::default() }),
-        )
+        (Arc::new(manifest), Arc::new(Self { root: root.to_path_buf(), files }))
     }
 
     /// A link the machine asks through, answered by this Mac on a stream of its own.
@@ -90,9 +85,6 @@ impl Source for FolderMac {
         let Some(Some((relative, size, mtime_ns))) = self.files.get(entry as usize) else {
             return Part::status(wire::REFUSED);
         };
-        if !relative.starts_with(".git/") {
-            self.worktree_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
         let Ok(file) = fs::File::open(self.root.join(relative)) else {
             return Part::status(wire::FAILED);
         };
