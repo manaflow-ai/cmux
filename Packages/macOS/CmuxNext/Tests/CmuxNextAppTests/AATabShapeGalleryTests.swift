@@ -191,14 +191,21 @@ import Testing
         }
     }
 
+    /// Block and rounded never run a sidebar row into the card. Only Connected Tab Sheet connects the selected tab
+    /// (#76900, `TabLayoutStyle.connectsActiveTab`): under it only block's selected tab is a folder; under Flat, the
+    /// default window style, neither shape's is.
     @Test func blockAndRoundedNeverRunTheSidebarRowIntoTheCard() throws {
         for look in [Look.block, .rounded] {
-            try Self.with(look, .subtleTone) {
-                let scene = try Self.scene(dark: false)
-                defer { scene.window.close() }
-                #expect(scene.list.rowViews.values.allSatisfy { !$0.runsIntoCard }, "\(look)")
-                let tab = try #require(scene.strip.cells[TabID("tab1")])
-                #expect(tab.runsIntoCard == (look == .block), "\(look): only block's selected tab is a folder under Subtle Tone")
+            for style in [ChromeStyle.flat, .connectedTabSheet] {
+                try Self.with(look, .subtleTone) {
+                    DesignSettings.shared.chromeStyle = style // `with` puts the style back
+                    let scene = try Self.scene(dark: false)
+                    defer { scene.window.close() }
+                    #expect(scene.list.rowViews.values.allSatisfy { !$0.runsIntoCard }, "\(look) \(style)")
+                    let tab = try #require(scene.strip.cells[TabID("tab1")])
+                    #expect(tab.runsIntoCard == (look == .block && style == .connectedTabSheet),
+                            "\(look) \(style): only block's selected tab is a folder, and only under Connected Tab Sheet")
+                }
             }
         }
     }
