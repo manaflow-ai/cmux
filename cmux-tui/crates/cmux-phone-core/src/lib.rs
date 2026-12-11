@@ -11,6 +11,7 @@
 //! op `phone`: one JSON request with an `op` field, one JSON reply.
 
 pub mod android;
+pub mod bluetooth_hid;
 pub mod devices;
 pub mod feedback;
 pub mod input;
