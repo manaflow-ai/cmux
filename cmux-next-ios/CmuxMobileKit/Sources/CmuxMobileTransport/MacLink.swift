@@ -88,6 +88,15 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens the chats' `acpmux` channel. The real link splits it by what is on screen
+    /// (PROTOCOL.md "Lanes", `chat` and `body`; cmux-mobile-link `chat_split`): the chats on
+    /// screen and a prompt's images each get an acpmux connection of their own, and the channel
+    /// is then an ``OnScreenChats``. A link without that opens the ordinary channel.
+    func openChatsChannel(args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel on the lane for large bodies (PROTOCOL.md "Lanes", `body`): a file or a
+    /// video, which then waits behind no chat and no chat behind it. A link without one opens an
+    /// ordinary channel.
+    func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel
     /// Whether ``openInputChannel(service:args:)`` reaches the same Mac on a lane of this link's own
     /// (the real link). A link without one (a mock, a preview) says no, and what would use a lane
     /// stays on the channels it has: the Workspaces list reads its pages on its bound channel.
@@ -289,6 +298,25 @@ extension MacLink {
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
     }
+
+    public func openChatsChannel(args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: "acpmux", args: args)
+    }
+
+    public func openBodyChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+}
+
+/// A chats channel that gives the chats on screen an acpmux connection of their own
+/// (``MacLink/openChatsChannel(args:)``).
+public protocol OnScreenChats: AnyObject, Sendable {
+    /// The acpmux session ids of the chats on screen now. A chat that came on or left must then
+    /// be attached again from its last record: that attach is what moves it.
+    func setOnScreen(_ sessions: [String]) async
+    /// Once the connection for chats on screen is open (or will not be): the chats on screen
+    /// that attached before it was. Each is attached again, which moves it there.
+    func chatsToMove() async -> [String]
 }
 
 /// One multiplexed channel inside a link.
