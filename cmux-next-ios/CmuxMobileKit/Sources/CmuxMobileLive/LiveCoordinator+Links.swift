@@ -1472,8 +1472,8 @@ extension LiveCoordinator {
             useChiefCloudCopy(macName: owner.name)
         }
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {

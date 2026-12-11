@@ -62,10 +62,20 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         ChiefWire(identity: identity).chiefConversation(in: conversations)
     }
 
+    /// What every `chief` channel is opened with: the Mac sends its large lines (a page of
+    /// messages, a chunk of a photo) compressed (cmux-mobile-host `link_deflate.rs`). An older Mac
+    /// ignores it and sends text, which reads the same.
+    public static let channelArgs = DeflatedMessage.channelArgs
+
+    /// The client of a channel opened with ``channelArgs``.
+    public static func client(on channel: any LinkChannel) -> DaemonClient {
+        DaemonClient(channel: channel, compressed: true)
+    }
+
     /// Opens the `chief` channel on `link`.
     public static func open(link: any MacLink, identity: ChiefIdentity = .standard) async throws -> ChiefDaemonBackend {
-        let channel = try await link.openChannel(service: service, args: [:])
-        return ChiefDaemonBackend(client: DaemonClient(channel: channel), identity: identity)
+        let channel = try await link.openChannel(service: service, args: channelArgs)
+        return ChiefDaemonBackend(client: client(on: channel), identity: identity)
     }
 
     /// Answers the question part `partIndex` of `messageID` (`question.answer`).
