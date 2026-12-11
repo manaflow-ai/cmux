@@ -402,7 +402,8 @@ class Wiring(unittest.TestCase):
         if decide.get("needs") == "runner-preflight":
             self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
         else:
-            self.assertNotIn("needs", decide)
+            # In parallel with the preflight, still behind the classic NIGHTLY handoff gate.
+            self.assertEqual(decide.get("needs"), "nightly-handoff-gate")
             self.assertEqual(runs_on,
                              "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
