@@ -164,6 +164,7 @@ class Wiring(unittest.TestCase):
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
             guarded: set[str] = set()  # ids of build-ref checkouts that follow the unpack
+            first = None  # a retry checkout ("once more, in a clean workspace", "retry") follows the job's first one
             for i, step in enumerate(steps):
                 uses = str(step.get("uses") or "")
                 ref = str((step.get("with") or {}).get("ref") or "")
@@ -177,8 +178,13 @@ class Wiring(unittest.TestCase):
                     continue
                 if step.get("id"):
                     guarded.add(step["id"])
+                if first is not None:
+                    with self.subTest(job=job_id, step=step.get("name")):
+                        self.assertGreater(i, first)
+                    continue
+                first = i
                 consumers += 1
-                # cmux-infra's script overlay (#78289) follows every tree-placing step; skip it.
+                # cmux-infra's script overlay (#78289) runs once per job, after its last checkout; skip it.
                 before = [s for s in steps[:i] if s.get("name") != INFRA_STEP]
                 with self.subTest(job=job_id):
                     self.assertEqual(before[-1].get("id"), "nightly-source")
