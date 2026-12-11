@@ -177,6 +177,12 @@ impl Hub {
                     .filter(|r| r["peer"].as_str().is_none() && is_live(r))
                     .collect();
             }
+            // A name whose own session is closed or gone: the newest live session on its host
+            // that answers for it, before any peer's namesake.
+            let alias = self.reply_to_name(query);
+            if let Some(row) = standing_in(&summaries, &found, query, &own, alias.as_deref()) {
+                found = vec![row];
+            }
             found = prefer_live_local(found, query);
         }
         if found.is_empty() {
@@ -552,6 +558,39 @@ fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
     } else {
         found
     }
+}
+
+/// The live session that answers for `query` when no live session on its host has it as its
+/// name or `session.alias`: the newest one there tagged `session.reply_to=<that name>` (ids are
+/// time-ordered). `alias` is the table's target for an old name here (`reply_to.rs`). The Chief
+/// app tags each turn `session.reply_to=chief`; with this machine's `chief` session closed,
+/// `chief` reached a peer's Chief, `HOST/chief` the closed one and old turn names nothing
+/// (2026-12-11).
+fn standing_in<'a>(
+    summaries: &'a [Value],
+    found: &[&'a Value],
+    query: &str,
+    own: &str,
+    alias: Option<&str>,
+) -> Option<&'a Value> {
+    let (peer, name) = match query.split_once('/') {
+        Some((host, name)) if !name.contains('/') => ((host != own).then_some(host), name),
+        Some(_) => return None,
+        None => (None, query),
+    };
+    // The table names this machine's old names only.
+    let wanted = if peer.is_none() { alias.unwrap_or(name) } else { name };
+    let on_host = |r: &Value| r["peer"].as_str() == peer;
+    let has = |r: &Value, key: &str| {
+        bare_name(r) == key || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(key)
+    };
+    if found.iter().any(|r| is_live(r) && on_host(r) && (has(r, name) || has(r, wanted))) {
+        return None;
+    }
+    summaries
+        .iter()
+        .filter(|r| is_live(r) && on_host(r) && crate::reply_to::of_row(r) == Some(wanted))
+        .max_by(|a, b| a["sessionId"].as_str().cmp(&b["sessionId"].as_str()))
 }
 
 /// A summary's name without its peer's `peer/` prefix.
