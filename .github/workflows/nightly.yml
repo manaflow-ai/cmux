@@ -198,6 +198,7 @@ env:
 jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-29
   runner-preflight:
+    needs: nightly-handoff-gate
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
       contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
@@ -341,8 +342,22 @@ jobs:
           }
           # The bound kills the whole process group: run 48627729652's alarm killed only the git it exec'd, and the
           # fetch and remote-https it had started outlived the step (refuse_stray_processes.py failed the job).
+          # One download per runner per ci-infra/stable commit, not per job (Leo: "it downloads EVEYR SINGLE TIME").
+          # The key is the commit GitHub names for the ref (ls-remote: refs only, no objects); a frozen pin is its own key.
+          # Only a git fetch whose checkout is that commit fills the cache, so an entry is that commit's tree. The source
+          # stays outside the workspace: the in-tree scripts/ci is a stale copy with no nightly-steps (#79754, #79977).
+          cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
+          if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
+          else
+            want=$(perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 git -c http.extraheader= ls-remote \
+              https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
+          fi
           got= try=0
-          while [ "$try" -lt 2 ]; do
+          if [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ -f "$cache/$want/.complete" ] && [ -d "$cache/$want/scripts/ci" ]; then
+            t="$cache/$want" got=cache
+            touch "$t/.complete" 2>/dev/null || true
+          fi
+          while [ -z "$got" ] && [ "$try" -lt 2 ]; do
             try=$((try + 1))
             if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
               --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
@@ -369,6 +384,14 @@ jobs:
             rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
               || fail "codeload's tarball of $what did not unpack"
             got=codeload
+          fi
+          if [ "$got" = git ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ "$(g rev-parse HEAD 2>/dev/null)" = "$want" ] \
+            && [ -d "$t/scripts/ci" ] && mkdir -p "$cache" && part=$(mktemp -d "$cache/.part.XXXXXXXX"); then
+            if cp -R "$t/scripts" "$t/.cmux-infra-sha" "$part/" && touch "$part/.complete" \
+              && rm -rf "${cache:?}/$want" && mv "$part" "$cache/$want"; then
+              # Keep the five most recently used commits.
+              ls -1t "$cache" | grep -E '^[0-9a-f]{40}$' | tail -n +6 | while IFS= read -r old; do rm -rf "${cache:?}/$old"; done
+            else rm -rf "$part"; fi
           fi
           src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
           sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
@@ -399,6 +422,31 @@ jobs:
           CI_NIGHTLY_ONLY_RUNNER: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
           NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
         run: python3 scripts/ci/nightly_runner_preflight.py
+
+  nightly-handoff-gate:
+    permissions:
+      contents: read
+    runs-on: *nightly-control-runner
+    timeout-minutes: 2
+    steps:
+      - *github-token-for-git
+      - name: Check out the handoff gate
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout: /scripts/ci/nightly_handoff_gate.py
+          sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
+      - name: Require the classic NIGHTLY handoff for publication-capable main events
+        env:
+          CLASSIC_NIGHTLY_HANDOFF: ${{ vars.CLASSIC_NIGHTLY_HANDOFF }}
+          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
+          NIGHTLY_BUILD_ONLY: ${{ inputs.build_only && 'true' || 'false' }}
+          NIGHTLY_SEED_ONLY: ${{ inputs.seed_only && 'true' || 'false' }}
+          NIGHTLY_FAST: ${{ inputs.fast && 'true' || 'false' }}
+        run: python3 scripts/ci/nightly_handoff_gate.py
 
   decide:
     needs: runner-preflight
@@ -1284,7 +1332,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-pick-nightly-build-runner-comments.md
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-pick-nightly-build-runner-1.md
     needs: [decide]
-    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.one_job != 'true' }}
+    if: ${{ !cancelled() && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && (needs.decide.outputs.one_job != 'true' || vars.NIGHTLY_NEXT_PREBUILD == 'on') }}
     continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
     runs-on: *nightly-control-runner
     environment:
@@ -1298,8 +1346,10 @@ jobs:
     outputs:
       dedicated: ${{ steps.pick.outputs.dedicated }}
       trusted: ${{ steps.pick.outputs.trusted }}
-      owned: ${{ (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.owned || '' }}
-      helper: ${{ (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
+      owned: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.owned || '' }}
+      # nightly-next-prebuild's runner: the warm builder label while one of its runners is idle (xl first), else the pool.
+      prebuild: ${{ needs.decide.outputs.one_job == 'true' && github.run_attempt == 1 && steps.pick.outputs.owned || '' }}
+      helper: ${{ needs.decide.outputs.one_job != 'true' && (github.event_name == 'push' && github.run_attempt == 1 || steps.upload-marker.outcome == 'success') && steps.pick.outputs.helper || '' }}
       blacksmith: ${{ steps.pick.outputs.blacksmith }}
       attempt: ${{ steps.pick.outputs.attempt }}
     steps:
@@ -2169,7 +2219,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
       - &x46-mint
-        name: Mint the tree request's dispatch token
+        name: Mint dispatch token
         id: tree-dispatch-token
         if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -2823,23 +2873,7 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
-            echo "shelf: this workspace already holds a build; kept"
-            exit 0
-          fi
-          # shellcheck disable=SC1091
-          source scripts/ci/fleet-rust-cache.sh
-          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
-          mkdir -p "$dir/target" "$dir/cargo-home"
-          # An empty target dir left in the workspace would take the link inside it.
-          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
-            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          fi
-          ln -sfn "$dir/target" cmux-tui/target
-          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
-          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
+        run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
@@ -7519,10 +7553,10 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild.md
   nightly-next-prebuild:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
+    needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-build-runner]
     if: "!cancelled() && vars.NIGHTLY_NEXT_PREBUILD == 'on' && github.repository_owner == 'manaflow-ai' && needs.decide.outputs.track == 'nightly-next' && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-prebuild-runs-on.md
-    runs-on: ${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
+    runs-on: ${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || needs.pick-nightly-build-runner.outputs.prebuild || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}
     timeout-minutes: 45
     permissions:
       contents: read
