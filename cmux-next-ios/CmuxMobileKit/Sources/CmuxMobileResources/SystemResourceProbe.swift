@@ -63,7 +63,11 @@ public final class SystemResourceProbe {
         // one this.
         diskRead = Task.detached(priority: .utility) { [weak self, readDiskFreeMB] in
             let read = readDiskFreeMB()
-            await MainActor.run { self?.diskFreeMB = read }
+            await MainActor.run {
+                // A reading that ends after a later one began is dropped: the later one is the value.
+                guard let self, self.lastDiskRead == uptime else { return }
+                self.diskFreeMB = read
+            }
         }
         return diskFreeMB
     }

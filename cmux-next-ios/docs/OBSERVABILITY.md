@@ -360,7 +360,9 @@ background: no timer, no background mode, no signal handler.
   into one record per 5 minutes of foreground time and one on background entry
   (skipped under 10 s of foreground unless a memory warning arrived; the window then carries into the next foreground).
   `footprint_mb_max/p50` and `avail_mb_min` come from the window's samples (MiB), `thermal_worst` is the worst state seen,
-  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading, `mem_warnings` is the
+  `low_power` is true if it was on at any sample, `disk_free_mb` is the last reading that had ended (with the app
+  in the foreground throughout, the one begun at the window's start: readings and windows are both 5 minutes apart
+  and in step; a background entry that itself begins the next reading sends one 300 to 330 s old), `mem_warnings` is the
   `MemoryPressure.warnings` delta since the last record (warnings that arrive in the background land in the next one),
   `cpu_pct_avg` is CPU time over foreground time (cores add up, so 100 is one busy core), `foreground_ms` is the
   foreground time the window holds. **`hangs` and `hang_ms_max` are not sent**: a main-queue ping on a 30 s tick sees a hang
