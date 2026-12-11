@@ -41,10 +41,10 @@ struct WorkspaceTabPage: View {
     /// What the body reads (the bench's traces).
     private var causeInputs: [(String, AnyHashable)] {
         var inputs: [(String, AnyHashable)] = []
-        inputs.append(("tab", source.entry(tabID)?.tab))
-        inputs.append(("workspace", source.listedWorkspace))
-        inputs.append(("toggle", chatToggleOn))
-        inputs.append(("context", String(describing: SettledTabPage.Inputs(context))))
+        inputs.append(ChatBodyCause.input("tab", source.entry(tabID)?.tab))
+        inputs.append(ChatBodyCause.input("workspace", source.listedWorkspace))
+        inputs.append(ChatBodyCause.input("toggle", chatToggleOn))
+        inputs.append(ChatBodyCause.input("context", String(describing: SettledTabPage.Inputs(context))))
         return inputs
     }
     #endif

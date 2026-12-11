@@ -138,15 +138,6 @@ final class ChatStreamPace {
         if let tracked, tracked.turnID == last.id {
             index = last.items.lastIndex { if case .message(let id, _) = $0 { id == tracked.messageID } else { false } }
         }
-        if Self.handsOffPaced, let found = index, let state = tracked, case .message(_, let text) = last.items[found],
-           state.shown >= text.utf8.count, !(last.status == .running && found == last.items.count - 1) {
-            // The answer followed is all out and something stands after it: an answer at the turn's
-            // end starts paced in this reload (below), not whole now and from its first word next time.
-            index = nil
-            #if DEBUG
-            ChatPerfSignal.count("chat.paceHandoff")
-            #endif
-        }
         if index == nil {
             // Nothing followed: the answer at the end of the running turn, if there is one.
             reset()
@@ -167,6 +158,15 @@ final class ChatStreamPace {
             tracked = isTail ? state : nil
             drainBy = nil
             stop()
+            if !isTail, Self.handsOffPaced, last.status == .running, case .message? = last.items.last {
+                // The answer followed is all out and a newer one stands at the turn's end: that one is
+                // followed from this reload on (its first word now; all of it when this reload shows all),
+                // not shown whole now and from its first word at its next change. Once: it is the tail.
+                #if DEBUG
+                ChatPerfSignal.count("chat.paceHandoff")
+                #endif
+                return paced(turns, instant: instant)
+            }
             return turns
         }
         tracked = state

@@ -591,7 +591,7 @@ final class ChatScrollBench: NSObject {
             emit(Self.line(["phase": "block", "change": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
         }
-        if name == "tabs.changed", trace != nil, (trace?.bodies.count ?? 0) < 600 {
+        if name == "tabs.changed", trace != nil, (trace?.bodies.count ?? 0) < 2000 {
             trace?.bodies.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), "tabs.changed " + detail])
         }
         if name == "chat.composerPrimary" {
@@ -656,7 +656,7 @@ final class ChatScrollBench: NSObject {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
-        if trace != nil, name.contains(".body"), (trace?.bodies.count ?? 0) < 600 {
+        if trace != nil, name.contains(".body"), (trace?.bodies.count ?? 0) < 2000 {
             trace?.bodies.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), name])
         }
         if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")

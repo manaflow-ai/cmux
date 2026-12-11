@@ -19,6 +19,9 @@ public final class ChatBodyCause {
 
     public init() {}
 
+    /// One input by name.
+    public static func input<Value: Hashable>(_ name: String, _ value: Value) -> (String, AnyHashable) { (name, AnyHashable(value)) }
+
     public func note(_ body: String, _ inputs: [(String, AnyHashable)]) {
         defer { last = inputs }
         guard !last.isEmpty else { return ChatPerfSignal.count("\(body).cause.first") }

@@ -676,22 +676,21 @@ public struct AgentChatTranscript: View {
     /// What the body reads (the bench's traces).
     private var causeInputs: [(String, AnyHashable)] {
         var inputs: [(String, AnyHashable)] = []
-        inputs.append(("hasTurns", store.hasTurns))
-        inputs.append(("find", surface.find != nil))
-        inputs.append(("navigator", surface.turnNavigator != nil))
-        inputs.append(("route", surface.diffRoute != nil || surface.parityRoute != nil))
-        inputs.append(("covered", covered))
-        inputs.append(("scene", String(describing: scenePhase)))
-        inputs.append(("following", surface.following))
-        inputs.append(("faceHidden", faceHidden))
-        inputs.append(("pageAway", pageAway))
-        inputs.append(("store", ObjectIdentifier(store)))
-        inputs.append(("warning", warningTrigger))
-        inputs.append(("permission", String(describing: store.pendingPermission?.request.id)))
-        inputs.append(("question", String(describing: store.pendingQuestion?.id)))
-        inputs.append(("insets", "\(topInset ?? -1) \(leadingInset) \(trailingInset) \(chromeBottom ?? -1)"))
-        inputs.append(("telegram", chatTelegram))
-        inputs.append(("director", String(describing: director.serial)))
+        inputs.append(ChatBodyCause.input("hasTurns", store.hasTurns))
+        inputs.append(ChatBodyCause.input("find", surface.find != nil))
+        inputs.append(ChatBodyCause.input("navigator", surface.turnNavigator != nil))
+        inputs.append(ChatBodyCause.input("covered", covered))
+        inputs.append(ChatBodyCause.input("scene", String(describing: scenePhase)))
+        inputs.append(ChatBodyCause.input("following", surface.following))
+        inputs.append(ChatBodyCause.input("faceHidden", faceHidden))
+        inputs.append(ChatBodyCause.input("pageAway", pageAway))
+        inputs.append(ChatBodyCause.input("store", ObjectIdentifier(store)))
+        inputs.append(ChatBodyCause.input("warning", warningTrigger))
+        inputs.append(ChatBodyCause.input("permission", String(describing: store.pendingPermission?.request.id)))
+        inputs.append(ChatBodyCause.input("question", String(describing: store.pendingQuestion?.id)))
+        inputs.append(ChatBodyCause.input("insets", "\(topInset ?? -1) \(leadingInset) \(trailingInset) \(chromeBottom ?? -1)"))
+        inputs.append(ChatBodyCause.input("telegram", chatTelegram))
+        inputs.append(ChatBodyCause.input("director", String(describing: director.serial)))
         return inputs
     }
     #endif

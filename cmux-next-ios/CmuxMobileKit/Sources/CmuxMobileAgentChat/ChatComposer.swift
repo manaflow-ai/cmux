@@ -190,7 +190,7 @@ struct ChatComposer: View {
         }
         #if DEBUG
         // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
-        .onChange(of: Self.scopesBody ? PrimaryState?.none : primaryState, initial: true) { _, state in
+        .onChange(of: Self.scopesBody ? Optional<PrimaryState>.none : primaryState, initial: true) { _, state in
             if let state { ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
         }
         // The scroll bench's `sendturn` pass: a draft put in the field, then sent as the send button sends it.
@@ -412,21 +412,22 @@ struct ChatComposer: View {
         #if DEBUG
         if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_COMPOSER_BODY"] { return asked == "scoped" }
         #endif
-        return DevSwitch.chatComposerBody.current() == "scoped"
+        // By its stored key: this file imports two of the model's types only.
+        return UserDefaults.standard.string(forKey: "devswitch.chat.composerBody") == "scoped"
     }()
 
     #if DEBUG
     /// What the body reads (the bench's traces): under `scoped`, less what the scopes read.
     private var causeInputs: [(String, AnyHashable)] {
         var inputs: [(String, AnyHashable)] = []
-        inputs.append(("text", text.count))
-        inputs.append(("attachments", attachments.count))
-        inputs.append(("focus", focus.wrappedValue))
-        inputs.append(("collapsed", collapsed))
+        inputs.append(ChatBodyCause.input("text", text.count))
+        inputs.append(ChatBodyCause.input("attachments", attachments.count))
+        inputs.append(ChatBodyCause.input("focus", focus.wrappedValue))
+        inputs.append(ChatBodyCause.input("collapsed", collapsed))
         if !Self.scopesBody {
-            inputs.append(("running", store.isRunningSteady))
-            inputs.append(("placeholder", placeholder))
-            inputs.append(("usage", collapsed ? "" : String(describing: store.contextUsage)))
+            inputs.append(ChatBodyCause.input("running", store.isRunningSteady))
+            inputs.append(ChatBodyCause.input("placeholder", placeholder))
+            inputs.append(ChatBodyCause.input("usage", collapsed ? "" : String(describing: store.contextUsage)))
         }
         return inputs
     }
