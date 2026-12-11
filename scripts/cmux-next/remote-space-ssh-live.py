@@ -934,12 +934,12 @@ def new_chat_beside_host(cid, why):
 
 
 def host_shells():
-    """The host's shells whose parent is its cmux-tui (a terminal's shell), by pid, for T8: a new terminal there starts
-    one. Shells of this script's own ssh commands have sshd as parent and never count."""
-    rows = [line.split(None, 2) for line in ssh("ps -eo pid=,ppid=,comm=").splitlines() if len(line.split(None, 2)) == 3]
-    comm = {pid: name for pid, _, name in rows}
-    return {pid for pid, ppid, name in rows if name.lstrip("-").split("/")[-1] in ("bash", "zsh", "sh", "fish")
-            and "cmux-tui" in comm.get(ppid, "")}
+    """The host's shells whose parent is a cmux-tui terminal host (`cmux-tui __terminal-host`, its comm is `exe`), by
+    pid, for T8: a new terminal there starts one. Shells of this script's own ssh commands have sshd as parent."""
+    rows = [line.split(None, 3) for line in ssh("ps -eo pid=,ppid=,comm=,args=").splitlines() if len(line.split(None, 3)) == 4]
+    args = {pid: rest for pid, _, _, rest in rows}
+    return {pid for pid, ppid, name, _ in rows if name.lstrip("-").split("/")[-1] in ("bash", "zsh", "sh", "fish")
+            and "__terminal-host" in args.get(ppid, "")}
 
 
 @owns("C6")
