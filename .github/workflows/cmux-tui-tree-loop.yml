@@ -45,9 +45,16 @@ jobs:
             scripts/cmux-next
             cmux-tui
           persist-credentials: false
+      # Every workflow shares github.token's installation hour; when something else spent it, this pass's
+      # `gh workflow run` got HTTP 403 "API rate limit exceeded for installation" and the loop never built once
+      # (all 28 failed passes, 2026-12-11 03:53Z..05:44Z, died there). As cmux-tui-artifacts.yml's Team-signed
+      # dispatch: every gh call goes through gh_budget_wait.sh, and a refused one moves at once to a CI pool
+      # App's token (its own hour), waiting for a reset only when every pool refused.
       - name: Build the newest tip's tree unless it is published
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_BUDGET_WAIT_MAX_SECONDS: 1800
           REPO: ${{ github.repository }}
         shell: bash
         run: |
@@ -63,14 +70,18 @@ jobs:
             exit 0
           fi
           since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
-            -f tree_loop=true -f daemon_tests=false
-          run=""
+          gh() { bash scripts/ci/gh_budget_wait.sh "$@"; }
+          out="$(gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
+            -f tree_loop=true -f daemon_tests=false)"
+          echo "$out"
+          # gh prints the new run's URL when GitHub returns it; else find it. A pool token's dispatch is its
+          # App's [bot], not github-actions[bot].
+          run="$(grep -oE '/actions/runs/[0-9]+' <<<"$out" | head -1 | grep -oE '[0-9]+$' || true)"
           for _ in $(seq 1 30); do
+            [[ -n "$run" ]] && break
             sleep 4
             run="$(gh api "repos/$REPO/actions/workflows/cmux-tui-artifacts.yml/runs?event=workflow_dispatch&branch=feat-cmux-next&created=%3E%3D$since&per_page=5" \
-              --jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]")] | sort_by(.id) | .[0].id // empty')"
-            [[ -n "$run" ]] && break
+              --jq '[.workflow_runs[] | select(.actor.login | endswith("[bot]"))] | sort_by(.id) | .[0].id // empty')"
           done
           [[ -n "$run" ]] || { echo "::error::the dispatched cmux-tui artifacts run did not appear"; exit 1; }
           echo "tip ${tip:0:12}: tree $key building in https://github.com/$REPO/actions/runs/$run"
