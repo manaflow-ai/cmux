@@ -188,3 +188,19 @@ public struct MacDevice: Identifiable, Hashable, Sendable, Codable {
         offlineReason = MacOfflineReason(wire: try? c.decodeIfPresent(String.self, forKey: .offlineReason))
     }
 }
+
+extension MacDevice {
+    /// The Mac as a screen lists it, given this phone's link to it. Presence is the service's word
+    /// (the Mac's signaling socket); the link is the phone's own. A Mac that went without saying
+    /// why while its link is up is online: its rows are live and it answers, so "Your Macs are
+    /// offline" over it was wrong data on screen (the rig, 2026-12-11: shown for the whole of a
+    /// signaling reset of 13 to 16 s while the link served the list). A Mac that said why it went
+    /// (it sleeps, it quit) keeps its word: its link is about to close. The store keeps presence
+    /// as it was said: the link's own probe reads it (``LinkMachine``).
+    public func following(link: MacConnection?) -> MacDevice {
+        guard !isOnline, offlineReason == nil, link == .connected else { return self }
+        var live = self
+        live.isOnline = true
+        return live
+    }
+}
