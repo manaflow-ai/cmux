@@ -98,32 +98,33 @@ fn files_the_index_reads_and_the_roots_themselves_are_handed_on() {
 /// next message or to the deadline asked for.
 struct Script {
     start: Instant,
-    now: Instant,
+    /// Shared, so a test's `on_burst` reads when each pass ran.
+    now: std::rc::Rc<std::cell::Cell<Instant>>,
     items: VecDeque<(Duration, Message)>,
 }
 
 impl Script {
     fn new(items: Vec<(Duration, Message)>) -> Self {
         let start = Instant::now();
-        Self { start, now: start, items: items.into() }
+        Self { start, now: std::rc::Rc::new(start.into()), items: items.into() }
     }
 }
 
 impl Source for Script {
     fn now(&self) -> Instant {
-        self.now
+        self.now.get()
     }
 
     fn next(&mut self, until: Option<Instant>) -> Next {
         let due =
             self.items.front().is_some_and(|(at, _)| until.is_none_or(|u| self.start + *at <= u));
         if due && let Some((at, message)) = self.items.pop_front() {
-            self.now = self.now.max(self.start + at);
+            self.now.set(self.now.get().max(self.start + at));
             return Next::Message(message);
         }
         match until {
             Some(until) => {
-                self.now = until;
+                self.now.set(until);
                 Next::Timeout
             }
             None => Next::Closed,
@@ -212,6 +213,54 @@ fn a_change_at_the_edge_of_a_window_is_not_lost() {
     // The change exactly QUIET after the first joined its burst; the stream was cut at MAX_BURST.
     assert_eq!(got[0].paths, paths(&[&session(0, 0), &session(0, 1)]), "{got:?}");
     assert_eq!(got.len(), 3, "{got:?}");
+}
+
+/// Codex writes its state database about once a second per running agent; with a few at work
+/// a change comes every 400 ms, longer than QUIET, so each one ended a burst and every burst
+/// re-read the Codex store (Leo-ask ask-154f6b280b: 5-8% of a core per idle daemon). Passes
+/// now come at most once per MIN_PASS_GAP, none is lost, and the first change after a quiet
+/// spell still reaches the index after QUIET.
+#[test]
+fn a_steady_store_writer_gets_one_pass_per_gap_not_one_per_write() {
+    let f = filter();
+    let wal = "/h/.codex/state_5.sqlite-wal".to_string();
+    let mut script = Vec::new();
+    let writes = 50u64;
+    for n in 0..writes {
+        script.extend(delivered(&f, ms(n * 400), std::slice::from_ref(&wal)));
+    }
+    let last_write = ms((writes - 1) * 400);
+    // A quiet spell, then one change: it comes after QUIET, not after the gap.
+    let lone_at = last_write + MIN_PASS_GAP * 3;
+    script.extend(delivered(&f, lone_at, &[session(0, 0)]));
+    assert_eq!(script.len() as u64, writes + 1, "the filter dropped a store write");
+    let source = Script::new(script);
+    let (start, clock) = (source.start, source.now.clone());
+    let mut passes: Vec<(Duration, Burst)> = Vec::new();
+    coalesce(&mut { source }, |burst| {
+        passes.push((clock.get() - start, burst));
+        true
+    });
+    for pair in passes.windows(2) {
+        assert!(pair[1].0 - pair[0].0 >= MIN_PASS_GAP, "two passes within the gap: {passes:?}");
+    }
+    let store_passes = passes.iter().filter(|(_, b)| b.paths.contains(&PathBuf::from(&wal)));
+    let most = (last_write.as_millis() / MIN_PASS_GAP.as_millis()) as usize + 2;
+    assert!(
+        store_passes.count() <= most,
+        "{} passes for {writes} store writes over {last_write:?} (at most {most}): {passes:?}",
+        passes.len()
+    );
+    // The last write reached a pass: nothing was dropped at the end of the stream.
+    let (store_end, _) = passes
+        .iter()
+        .rev()
+        .find(|(_, b)| b.paths.contains(&PathBuf::from(&wal)))
+        .expect("the store writes had a pass");
+    assert!(*store_end >= last_write, "{passes:?}");
+    let (lone_pass, lone) = passes.last().expect("the lone change has a pass");
+    assert_eq!(lone.paths, paths(&[&session(0, 0)]));
+    assert_eq!(*lone_pass, lone_at + QUIET, "the first change after a quiet spell waited");
 }
 
 /// During a burst of subagent writes, a new project folder is made with a new session in it:
