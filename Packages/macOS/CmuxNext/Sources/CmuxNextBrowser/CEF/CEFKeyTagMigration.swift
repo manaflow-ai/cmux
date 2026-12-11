@@ -76,7 +76,7 @@ nonisolated enum CEFKeyTagMigration {
 
     /// The re-encryption of one launch, handed to ``prepareKeychain``'s `around`: runs
     /// ``runIfNeeded(item:outcome:root:target:keychain:)`` and returns its outcome (nil: skipped).
-    typealias Rekey = () -> Outcome?
+    typealias Reencryption = () -> Outcome?
 
     /// The keychain step before `CefInitialize`: ``CEFKeychainMigration/prepare(item:profileRoot:keychain:fileManager:)``,
     /// then ``runIfNeeded(item:outcome:root:target:keychain:)`` toward the key `switches` and this app's
@@ -87,7 +87,7 @@ nonisolated enum CEFKeyTagMigration {
     static func prepareKeychain(item: CEFKeychainItem, root: URL, switches: [String], keychain: any CEFKeychainAccess,
                                 productDirName: String? = CEFSafeStorageKeyTag.appProductDirName,
                                 applicationSupport: URL? = CEFSafeStorageKeyTag.userApplicationSupport,
-                                around: (CEFKeychainMigration.Outcome, CEFSafeStorageKey?, Rekey) -> Void = { _, _, rekey in _ = rekey() })
+                                around: (CEFKeychainMigration.Outcome, CEFSafeStorageKey?, Reencryption) -> Void = { _, _, rekey in _ = rekey() })
         -> CEFKeychainMigration.Outcome {
         let outcome = CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: keychain)
         let target = CEFSafeStorageKeyTag.active(root: root, productDirName: productDirName,
