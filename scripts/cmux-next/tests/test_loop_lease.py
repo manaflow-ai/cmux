@@ -9,11 +9,13 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parent.parent / "loop.py"
 spec = importlib.util.spec_from_file_location("cmux_loop_lease", SCRIPT)
@@ -306,6 +308,36 @@ class UnreachableHost(unittest.TestCase):
         self.fake({"down"})
         with self.assertRaises(loop.subprocess.CalledProcessError):
             loop.remote("down", ["status"], check=True)
+
+
+
+class RemotePrebuildPreemption(unittest.TestCase):
+    def test_only_a_background_build_owned_by_the_slot_yields(self):
+        cases = (
+            ("prebuild pr/80436", "python3 /checkout/loop.py remote prebuild --slot b --pr 80436", True),
+            ("lease active", "python3 /checkout/loop.py remote prebuild --slot b --pr 80436", False),
+            ("prebuild pr/80436", "python3 /checkout/loop.py remote push --slot b", False),
+            ("prebuild pr/80436", "/usr/bin/xcodebuild -scheme cmux", False),
+        )
+        for owner, command, should_stop in cases:
+            with self.subTest(owner=owner, command=command), tempfile.TemporaryDirectory() as tmp:
+                state = {"busy": True, "owner": owner, "busy_pid": 123, "busy_pgid": 234}
+                fake_os = argparse.Namespace(getpgid=lambda _: 77, kill=mock.Mock(), killpg=mock.Mock())
+                with (
+                    mock.patch.object(loop, "load_state", return_value=state),
+                    mock.patch.object(loop, "run", return_value=argparse.Namespace(stdout=command)),
+                    mock.patch.object(loop, "descendants", return_value=[345, 123]),
+                    mock.patch.object(loop, "os", fake_os),
+                ):
+                    result = loop.preempt_keep_warm({"lock": Path(tmp) / "slot.lock"}, wait_s=1)
+                if should_stop:
+                    self.assertEqual(result, "stopped keep-warm build 123")
+                    self.assertEqual(fake_os.kill.call_args_list, [mock.call(345, signal.SIGTERM), mock.call(123, signal.SIGTERM)])
+                    fake_os.killpg.assert_called_once_with(234, signal.SIGTERM)
+                else:
+                    self.assertIsNone(result)
+                    fake_os.kill.assert_not_called()
+                    fake_os.killpg.assert_not_called()
 
 
 if __name__ == "__main__":
