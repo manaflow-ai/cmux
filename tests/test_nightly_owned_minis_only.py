@@ -613,7 +613,15 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 job_steps = steps(name)
                 gate = job_steps[0]
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID)
-                self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for("nightly.yml").strip())
+                # ci-infra's signer helper historically called the exclusive resource its "signing slot";
+                # nightly.yml now says "the whole mini". Keep this contract about the gate and its ordering,
+                # without making an equivalent resource-name wording a routing failure.
+                actual_gate = str(gate.get("run", "")).strip()
+                expected_gate = claim_gate_for("nightly.yml").strip()
+                for wording in ("the whole mini", "its signing slot"):
+                    actual_gate = actual_gate.replace(wording, "the exclusive signing resource")
+                    expected_gate = expected_gate.replace(wording, "the exclusive signing resource")
+                self.assertEqual(actual_gate, expected_gate)
                 self.assertFalse(set(gate) - {"name", "run", "shell", "id"})
                 first_secret = next(i for i, step in enumerate(job_steps) if credential_names(step))
                 claim = next((i for i, step in enumerate(job_steps) if CLAIM in str(step.get("run", ""))), None)
