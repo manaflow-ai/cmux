@@ -22,11 +22,11 @@ struct WorkspaceOwnedBarRowSpan: Equatable {
     /// The row's physical right edge, before its own horizontal padding.
     let maxX: CGFloat
 
-    /// Whether this span was measured for the container's current layout:
-    /// its top is the container's current safe-area top, in the same window
-    /// coordinates.
+    /// Whether this span was measured for the container's current layout.
+    /// The reader covers the container from the window's top edge, so the
+    /// span's top equals the container's current top safe-area inset.
     func matches(_ container: WorkspaceOwnedBarContainerTop) -> Bool {
-        abs(top - container.barTop) <= 0.5
+        abs(top - container.topInset) <= 0.5
     }
 }
 
