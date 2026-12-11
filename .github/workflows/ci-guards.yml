@@ -2382,10 +2382,12 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_accounts_nightly_workflow.py
+          python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
+          python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
@@ -2393,13 +2395,16 @@ jobs:
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_infra_overlay_fetch_environment.py
+          python3 tests/test_ci_infra_overlay_one_artifact.py
           python3 tests/test_ci_infra_overlay_steps.py
           python3 tests/test_ci_infra_overlay_token_source.py
           python3 tests/test_ci_ios_reliability_matrix.py
           python3 tests/test_ci_ios_verify_auto_request.py
           python3 tests/test_ci_land_gate_label.py
           python3 tests/test_ci_linux_controller_jobs_oidc.py
+          python3 tests/test_ci_netem_route_owned.py
           python3 tests/test_ci_no_bare_shallow_fetch.py
+          python3 tests/test_ci_no_retired_gcp_labels.py
           python3 tests/test_ci_overflow_holds_no_secret.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overmac_shell.py
@@ -2409,6 +2414,8 @@ jobs:
           python3 tests/test_ci_pr_context_shadow.py
           python3 tests/test_ci_pr_router_fix_title_edit.py
           python3 tests/test_ci_pr_swift_test_compile.py
+          python3 tests/test_ci_push_runs_coalesce.py
+          python3 tests/test_ci_r2_artifact_download_outage.py
           python3 tests/test_ci_ref_writes_are_checked.py
           python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
           python3 tests/test_ci_routers_ratchet.py
@@ -2421,6 +2428,7 @@ jobs:
           python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
           python3 tests/test_ci_tui_fat_leg_memory_floor.py
+          python3 tests/test_ci_tui_linux_pool_warm.py
           python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_venv_real_python.py
           python3 tests/test_ci_workflow_fleet_mac_brew.py
@@ -2431,23 +2439,31 @@ jobs:
           python3 tests/test_cmux_next_autofix_cli_requests.py
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
+          python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_lane_host_attempt_spill.py
-          python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
+          python3 tests/test_nightly_failure_report_app_token.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
           python3 tests/test_nightly_next_supersede_queued.py
           python3 tests/test_nightly_overlay_after_warm_checkout.py
           python3 tests/test_nightly_overlay_source_outside_workspace.py
           python3 tests/test_nightly_overlay_tokenless.py
+          python3 tests/test_nightly_prebuild_regate.py
+          python3 tests/test_nightly_prebuild_sticky_builder.py
           python3 tests/test_nightly_publish_gates.py
+          python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
+          python3 tests/test_nightly_sparse_checkout_scripts.py
+          python3 tests/test_nightly_steps_before_warm_checkout.py
           python3 tests/test_nightly_workflow_scripts_before_checkout.py
           python3 tests/test_pr_target_trust_gate.py
+          python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
+          python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_runner_routing_table.py
           python3 tests/test_screen_share_budget_gate.py

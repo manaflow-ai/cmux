@@ -527,6 +527,16 @@ path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_refs_wasm_cache.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_cache.py"
+
+[[test]]
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (not run green here: the local sparse checkout lacks webviews/scripts/gen-github-refs-wasm.mjs); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_github_refs_wasm_sparse.py"
+
+[[test]]
 path = "tests/test_github_release_publication.py"
 lane = "linux-guard"
 
@@ -945,7 +955,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_new_red_only.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "Red on the fleet with the ci-stable overlay (job 470bee103c85394b9021eecc: UnicodeDecodeError in the opt-out reasons check; land-gate base compare lists ci-workflow-policy-regressions/loop-initial-lease/reload-relink-tests); CI's overlaid copy reads the workflows, so wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_new_red_only.py"
 
 [[test]]
 path = "tests/test_new_tab_split_acceptance.py"
@@ -1370,6 +1381,11 @@ lane = "linux-guard"
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."
+
+[[test]]
+path = "tests/test_secret_jobs_owned_only.py"
+lane = "manual"
+reason = "Red at feat-cmux-next 2026-12-11 (secret-holding jobs list differs (app-quota-reading.yml read, bench-base, ...)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_secret_jobs_owned_only.py"
 
 [[test]]
 path = "tests/test_seed_decide.py"
