@@ -238,6 +238,7 @@ scripts/ci/nightly-sparkle-key.sh
 scripts/ci/nightly-steps/app-build-release.sh
 scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 scripts/ci/nightly-steps/app-host-build-root.sh
+scripts/ci/nightly-steps/helper-build.sh
 scripts/ci/nightly-steps/install-create-dmg.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/prepare-require-cmux-tui-client.sh
@@ -560,6 +561,7 @@ tests/test_ci_github_egress_direct.sh
 tests/test_ci_guard_check_isolation.py
 tests/test_ci_homebrew_cask_macos_dependency.sh
 tests/test_ci_init_submodule.sh
+tests/test_ci_lipo_verify_arch_one_per_call.py
 tests/test_ci_macos_matrix_gate.py
 tests/test_ci_macos_xcode_selection.py
 tests/test_ci_member_tests_oom_rerun.sh
