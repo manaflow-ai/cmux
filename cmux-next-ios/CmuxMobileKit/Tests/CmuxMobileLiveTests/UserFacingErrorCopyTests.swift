@@ -1,3 +1,4 @@
+import CmuxMobileAgentChat
 import CmuxMobileModel
 import CmuxMobileTransport
 import Foundation
@@ -83,6 +84,57 @@ import Testing
         #expect(AcpmuxSessionSource.message(RPC(code: -32000, message: "LinkError(code: x)", reason: nil))
             == "Your Mac couldn't do that. Try again.")
         #expect(UserFacingError.message(RPC(code: -32603, message: "internal error", reason: nil)) == "Your Mac couldn't do that. Try again.")
+    }
+
+    /// The Mac refuses this iPhone's agent chats: the person removed the phone from it (acpmux
+    /// `device.revoked`), its daemon is older than the phone's lane (`daemon.outdated`), or its cmux
+    /// is finishing an update (its agent service from before the update, `acpmux.outdated`, or its
+    /// daemon restarting, `daemon.updating`). Every acpmux refusal with one of these reasons reads
+    /// as the phone's own
+    /// sentence, naming the chat's Mac where it is known, never the Mac's English: the type's copy
+    /// (alerts, the Feed, a notification's reply, a task's first send), a send that came back in
+    /// the chat, a chat action's message and a hand-off's.
+    @MainActor @Test func aRefusalOfThisIPhonesAgentChatsIsThePhonesOwnSentence() {
+        typealias RPC = AcpmuxConnection.RPCError
+        let refusals = [
+            ("device.revoked", "this phone was removed from this Mac: pair it again"),
+            ("daemon.outdated", "this Mac's cmux daemon is older than this phone's lane"),
+            ("acpmux.outdated", "cmux on this Mac is finishing an update"),
+            ("daemon.updating", "cmux on this Mac is finishing an update"),
+        ]
+        for (reason, english) in refusals {
+            let refused = RPC(code: -32003, message: english, reason: reason)
+            let unnamed = AgentStartCopy.refusal(reason)
+            let named = AgentStartCopy.refusal(reason, mac: "Studio Mac")
+            #expect(unnamed != nil && named != nil && unnamed != named, "\(reason)")
+            #expect(refused.errorDescription == unnamed, "\(reason)")
+            #expect(UserFacingError.message(refused) == unnamed, "\(reason)")
+            #expect(AcpmuxSessionSource.message(refused) == unnamed, "\(reason)")
+            #expect(AcpmuxSessionSource.reason(refused) == unnamed, "\(reason)")
+            #expect(AcpmuxSessionSource.message(refused, macName: "Studio Mac") == named, "\(reason)")
+            #expect(refused.shownMessage() == unnamed, "\(reason)")
+            #expect(refused.shownMessage(mac: "Studio Mac") == named, "\(reason)")
+            #expect(AcpmuxSessionSource.handoffMessage(refused, macName: "Studio Mac") == named, "\(reason)")
+            let shown: [String?] = [refused.errorDescription, UserFacingError.message(refused), refused.shownMessage(mac: "Studio Mac"),
+                                    AcpmuxSessionSource.message(refused, macName: "Studio Mac"),
+                                    AcpmuxSessionSource.handoffMessage(refused, macName: "Studio Mac")]
+            for said in shown {
+                #expect(said?.contains(english) == false, "\(reason): \(said ?? "")")
+            }
+        }
+        #expect(AgentStartCopy.refusal("device.revoked", mac: "Studio Mac") == AgentStartCopy.removed("Studio Mac"))
+        #expect(AgentStartCopy.refusal("device.revoked") == AgentStartCopy.removed(nil))
+        #expect(AgentStartCopy.refusal("daemon.outdated") == AgentStartCopy.outdated(nil))
+        #expect(AgentStartCopy.refusal("daemon.outdated", mac: "Studio Mac") == AgentStartCopy.outdated("Studio Mac"))
+        #expect(AgentStartCopy.refusal("acpmux.outdated", mac: "Studio Mac") == AgentStartCopy.updating("Studio Mac"))
+        #expect(AgentStartCopy.refusal("daemon.updating") == AgentStartCopy.updating(nil))
+        // Any other refusal keeps its own copy, and a chat action still shows the Mac's message.
+        #expect(AgentStartCopy.refusal("trust.pending") == nil)
+        #expect(AgentStartCopy.refusal(nil) == nil)
+        #expect(RPC(code: -32000, message: "x", reason: "trust.pending").errorDescription == "This folder isn't trusted for agents yet.")
+        #expect(RPC(code: -32000, message: "model unavailable", reason: nil).shownMessage(mac: "Studio Mac") == "model unavailable")
+        #expect(AcpmuxSessionSource.handoffMessage(RPC(code: -32000, message: "busy", reason: "source_busy"))
+            == "Wait for the agent to finish (no turn running, nothing queued or waiting) before continuing elsewhere.")
     }
 
     @Test func serviceFailuresNeverShowAStatusOrACode() {
