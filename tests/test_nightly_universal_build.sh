@@ -527,8 +527,11 @@ if ! awk '
   in_legacy && arm64_variant && /^ *feed=appcast-arm64\.xml$/ { arm64_feed=1 }
   in_legacy && arm64_feed && /-f "\$feed"/ { saw_arm64_feed=1 }
   # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
-  # rc builds a universal DMG and copies that one to the legacy name; only that universal copy is allowed.
-  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !/cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
+  # A full RC builds a universal DMG again and copies that one to the legacy name (cmux-infra#3159): only that exact
+  # line, inside the rc branch of the step, is allowed; any other copy onto the legacy name, or one outside rc, still fails.
+  in_legacy && /^ *if \[ "\$\{NIGHTLY_TRACK:-\}" = rc \]; then$/ { in_rc=1 }
+  in_legacy && in_rc && /^ *fi$/ { in_rc=0 }
+  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ && !(in_rc && /^ *cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"$/) { saw_legacy_copy=1 }
   END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"
