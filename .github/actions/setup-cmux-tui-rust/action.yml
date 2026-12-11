@@ -54,8 +54,20 @@ runs:
         esac
         export PATH="$HOME/.cargo/bin:$PATH"
         if ! command -v rustup >/dev/null 2>&1; then
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-            | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+          rustup_init_sh="$(mktemp "${RUNNER_TEMP:-/tmp}/rustup-init.XXXXXX.sh")"
+          trap 'rm -f "$rustup_init_sh"' EXIT
+          curl --proto '=https' --tlsv1.2 -sSf --retry 3 --retry-all-errors --connect-timeout 20 --max-time 120 \
+            -o "$rustup_init_sh" https://sh.rustup.rs
+          if ! sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path; then
+            if [[ -n "${RUSTUP_UPDATE_ROOT:-}${RUSTUP_DIST_SERVER:-}" ]]; then
+              echo "::warning::rustup-init failed against local rustup mirror; retrying directly from upstream" >&2
+              env -u RUSTUP_UPDATE_ROOT -u RUSTUP_DIST_SERVER \
+                sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path
+            else
+              sleep 5
+              sh "$rustup_init_sh" -y --profile minimal --default-toolchain none --no-modify-path
+            fi
+          fi
         fi
         if [[ "$cargo_bin_on_path" != true ]]; then
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
