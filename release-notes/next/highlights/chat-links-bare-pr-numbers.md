@@ -1,5 +1,6 @@
 title: Every PR number in a reply links, helper ids open the helper
 category: improved
+docs: https://cmux.com/docs/next/agents
 gallery: agent-pane.agent-id-chips/glyph
 before: agent-pane.agent-id-chips/before
 
