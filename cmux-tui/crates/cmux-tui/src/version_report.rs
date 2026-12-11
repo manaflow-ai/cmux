@@ -108,6 +108,17 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
     })
 }
 
+/// `cmux --version`'s line after `cmux `, including the source identities
+/// stamped into packaged builds.
+pub(crate) fn version_string() -> String {
+    let stamp = crate::build_stamp();
+    version_text(
+        release_version(DISTRIBUTION_VERSION, env!("CARGO_PKG_VERSION")),
+        stamp.build_commit(),
+        stamp.ghostty_commit(),
+    )
+}
+
 #[cfg(test)]
 #[path = "version_report_tests.rs"]
 mod tests;

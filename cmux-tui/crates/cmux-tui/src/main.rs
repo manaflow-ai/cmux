@@ -1188,21 +1188,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     .with_build_time(build_time)
 }
 
-pub(crate) fn version_string() -> String {
-    // Packaged builds stamp both source identities so artifact validation can
-    // reject a cmux binary built against a different Ghostty checkout before
-    // it enters an app bundle. Local builds report the crate version alone.
-    // The version is the npm/PyPI release (version_report.rs), not the crate's.
-    let stamp = build_stamp();
-    version_report::version_text(
-        version_report::release_version(
-            version_report::DISTRIBUTION_VERSION,
-            env!("CARGO_PKG_VERSION"),
-        ),
-        stamp.build_commit(),
-        stamp.ghostty_commit(),
-    )
-}
+pub(crate) use version_report::version_string;
 
 /// `cmux --version --json`: the facts a tester's bug report needs.
 fn version_report_json() -> serde_json::Value {
