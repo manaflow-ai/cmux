@@ -8,7 +8,6 @@ ci/steps.d) are the job files compile_rust_inputs_key.py listed in code before.
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import subprocess
 import sys
@@ -22,17 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 
-def load(name: str):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"scripts/ci/{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-result_key = load("result_key")
-ci_steps = load("ci_steps")
-compile_key = load("compile_rust_inputs_key")
+# By name, never by path: other tests and scripts import these modules by name, and a path load would make a second
+# module object of the same file (tests/test_script_module_loads.py).
+import result_key  # noqa: E402
+import ci_steps  # noqa: E402
+import compile_rust_inputs_key as compile_key  # noqa: E402
 git_tree = compile_key.git_tree
 
 # compile_rust_inputs_key.py's JOB_FILES before its inputs moved into the step table (#70885).
@@ -137,7 +130,7 @@ class MovedCallersTest(unittest.TestCase):
     """Per-crate keys and the app input digest key through result_key too (RFD 0217 part 2)."""
 
     def test_a_crate_key_keeps_its_stored_value(self):
-        crate_results = load("crate_results")
+        import crate_results
 
         class Ws:
             files = {"cmux-tui/crates/a/src/lib.rs": ("100644", "1" * 40), "cmux-tui/Cargo.lock": ("100644", "2" * 40)}
@@ -154,7 +147,7 @@ class MovedCallersTest(unittest.TestCase):
         self.assertIn("scripts/ci/result_key.py", crate_results.SHARED)
 
     def test_the_app_input_digest_is_the_app_build_steps_result_key(self):
-        app = load("app_input_digest")
+        import app_input_digest as app
         entries = {"Sources/a.swift": ("100644", "blob", "3" * 40), "docs/x.md": ("100644", "blob", "4" * 40),
                    "ghostty": ("160000", "commit", "5" * 40)}
         original = app.tree_entries

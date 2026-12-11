@@ -1405,7 +1405,12 @@ class SettledEvidenceGitHub(excuse.GitHub):
             return json.dumps({"total_count": len(jobs), "jobs": jobs})
         if re.fullmatch(rf"repos/{REPO}/actions/runs/\d+", route) and int(path.rsplit("/", 1)[1]) in self.records:
             return json.dumps(self.records[int(path.rsplit("/", 1)[1])])
-        return json.dumps(self.data.json(route))
+        found = self.data.json(route)
+        if path == f"repos/{REPO}/compare/feat-cmux-next...{HEAD}":
+            # As GitHub answers: the compare names the base's tip, the key its settled run window is kept under on
+            # the host (3795ce2522, base_window_state); FakeGitHub's compare names only the merge base.
+            found = dict(found, base_commit={"sha": BASE_SHA})
+        return json.dumps(found)
 
 
 class SettledEvidence(unittest.TestCase):
@@ -1418,6 +1423,7 @@ class SettledEvidence(unittest.TestCase):
     BASE_LIST = f"repos/{REPO}/actions/workflows/7/runs?branch=feat-cmux-next&per_page={excuse.BASE_RUNS_PAGE}"
     HEAD_JOBS = f"repos/{REPO}/actions/runs/10/jobs?filter=all&per_page=30&page=1"
     HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"
+    BASE_COMPARE = f"repos/{REPO}/compare/feat-cmux-next...{HEAD}?per_page=1"
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -1456,8 +1462,9 @@ class SettledEvidence(unittest.TestCase):
         self.assertNotIn("logs", "\n".join(first))  # glaeda-gh keeps both logs
         # Judged again: the head run, its jobs, the base run's jobs and both logs come from what the host holds. Only
         # the answers about now are read live: the head's run list (a newer run of a failed job's workflow may have
-        # passed it since, cmux#71776: superseding_fresh_run) and the base's window of runs.
-        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_LIST])
+        # passed it since, cmux#71776: superseding_fresh_run) and the base's tip (its compare), whose settled window
+        # of runs the host keeps per tip (3795ce2522, test_base_red_excuse_base_window.py).
+        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_COMPARE])
 
     def test_a_run_re_run_since_is_read_live_again(self):
         self.judge()
@@ -1474,6 +1481,10 @@ class SettledEvidence(unittest.TestCase):
                 self.glaeda["runs"][f"run:{REPO}/10"] = dict(self.state, id=10, **(change or {}))
                 self.glaeda["age"] = 0 if change else excuse.GLAEDA_RUN_FRESH_SECONDS + 60
                 self.hold()
+                if change is None:  # stale on the host too: the run record a judge here read live (host_seen_run)
+                    seen = excuse.settled_file(f"repos/{REPO}/actions/runs/10")
+                    old = time.time() - excuse.RUN_SEEN_SECONDS - 60
+                    os.utime(seen, (old, old))
                 again = self.judge()
                 self.assertIn(self.HEAD_JOBS, again)
                 self.assertIn(f"repos/{REPO}/actions/runs/10", again)

@@ -10,7 +10,7 @@ another runner's cleanup began).
 
 So a rust-cache step that can run on a persistent runner must come after a step
 that gives the runner its own CARGO_HOME: the runner-cargo-home action, or
-setup-cmux-tui-rust, which ends by running it. A job may instead set CARGO_HOME
+setup-cmux-tui-rust, which runs it after its toolchain install. A job may instead set CARGO_HOME
 itself to anything but the shared $HOME/.cargo (job, workflow or step env, or an
 earlier step that writes it to GITHUB_ENV), or keep the step off self-hosted runners with
 `runner.environment != 'self-hosted'` in its `if`. Jobs whose every runner is a
@@ -125,16 +125,40 @@ def action_failures(path: Path, document: dict) -> tuple[int, list[str]]:
     return steps_failures(str(path), (document.get("runs") or {}).get("steps") or [], False)
 
 
+def runs_own_home(step: object) -> bool:
+    return isinstance(step, dict) and (SCRIPT in str(step.get("run", "")) or step.get("uses") == OWN_HOME_ACTION)
+
+
+def undoes_own_home(step: object) -> bool:
+    """A step after runner-cargo-home that a caller's later steps would not see the runner's own CARGO_HOME
+    through: a rust-cache here, a toolchain install, or a write of another CARGO_HOME to GITHUB_ENV."""
+    if not isinstance(step, dict):
+        return False
+    if is_rust_cache(step) or "rust-toolchain" in str(step.get("uses", "")).lower():
+        return True
+    run = str(step.get("run", ""))
+    return "CARGO_HOME" in run and "GITHUB_ENV" in run
+
+
+def setup_order_failures(steps: list[object]) -> list[str]:
+    """setup-cmux-tui-rust runs runner-cargo-home.sh, and no later step of it undoes that CARGO_HOME. Steps that
+    only use it (cmux#77279: read Cargo sources from the hash cache into it) may follow."""
+    index = next((i for i, s in enumerate(steps) if runs_own_home(s)), None)
+    if index is None:
+        return ["setup-cmux-tui-rust/action.yml must run runner-cargo-home.sh"]
+    return [f"setup-cmux-tui-rust/action.yml: '{step_label(s)}' comes after runner-cargo-home.sh and undoes "
+            "or races the runner's own CARGO_HOME; move it before that step"
+            for s in steps[index + 1:] if undoes_own_home(s)]
+
+
 def provider_failures() -> list[str]:
-    """The two providers really give the job its own CARGO_HOME, last in setup-cmux-tui-rust."""
+    """The two providers really give the job its own CARGO_HOME, and nothing later in setup-cmux-tui-rust undoes it."""
     failures = []
     own = yaml.safe_load((ROOT / ".github/actions/runner-cargo-home/action.yml").read_text(encoding="utf-8"))
     if not any(SCRIPT.split("/")[1] in str(s.get("run", "")) for s in own["runs"]["steps"]):
         failures.append("runner-cargo-home/action.yml does not run runner-cargo-home.sh")
     setup = yaml.safe_load((ROOT / ".github/actions/setup-cmux-tui-rust/action.yml").read_text(encoding="utf-8"))
-    last = setup["runs"]["steps"][-1]
-    if SCRIPT not in str(last.get("run", "")) and last.get("uses") != OWN_HOME_ACTION:
-        failures.append("setup-cmux-tui-rust/action.yml must end by running runner-cargo-home.sh")
+    failures += setup_order_failures(setup["runs"]["steps"])
     if not (ROOT / ".github/actions" / SCRIPT).is_file():
         failures.append(f".github/actions/{SCRIPT} is missing")
     return failures
@@ -173,6 +197,17 @@ def self_test() -> list[str]:
         _, failures = steps_failures("self-test", steps, False)
         if len(failures) != want:
             errors.append(f"self-test: {name}: {len(failures)} failures, expected {want}")
+    own_home = {"run": f'bash "$GITHUB_ACTION_PATH/../{SCRIPT}"'}
+    for name, steps, want in [
+        ("setup ends with runner-cargo-home", [{"uses": "x/rust-toolchain@1"}, own_home], 0),
+        ("hash-cache read after runner-cargo-home", [own_home, {"run": "bash source-cache-cargo.sh"}], 0),
+        ("rust-cache after runner-cargo-home", [own_home, cache], 1),
+        ("toolchain after runner-cargo-home", [own_home, {"uses": "x/rust-toolchain@1"}], 1),
+        ("shared home written after", [own_home, {"run": "echo CARGO_HOME=~/.cargo >> $GITHUB_ENV"}], 1),
+        ("no runner-cargo-home", [{"uses": "x/rust-toolchain@1"}], 1),
+    ]:
+        if len(setup_order_failures(steps)) != want:
+            errors.append(f"self-test: setup order: {name}: expected {want} failures")
     jobs = {"jobs": {"mini": {"runs-on": "macos-26", "steps": [cache]},
                      "hosted": {"runs-on": "ubuntu-24.04", "steps": [cache]},
                      "own": {"runs-on": "macos-26", "env": {"CARGO_HOME": "/x"}, "steps": [cache]}}}

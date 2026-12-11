@@ -562,7 +562,21 @@ def settled_answer(route: str):
 # window reads the same list another just read. A run that completed in that window is seen by the next judgment
 # after it; each run record in the list is still re-read live when its own state is asked for (run_now). 0 turns it
 # off (BASE_RED_EXCUSE_RUNS_SHARE_SECONDS). Detector: cmux/tests/test_base_red_excuse_runs_shared.py.
+# Only a branch's list (runs_shareable): a head's `runs?head_sha=` list is read live by each judgment (a newer run of
+# a failed job's workflow may have passed it since, cmux#71776), and a plain base window (BASE_WINDOW_ROUTE) is the
+# tip-keyed store's alone, so =off and an unknown tip read it live (test_base_red_excuse_base_window.py). A shared
+# list's records are this judgment's alone (note_live_runs seen_live=False, as a kept base window's), never the host's
+# seen time. SettledEvidence (test_base_red_excuse.py) went red when a retried judgment took a 120 s old head list
+# as its live state, 2026-12-11.
 RUNS_SHARE_SECONDS = float(os.environ.get("BASE_RED_EXCUSE_RUNS_SHARE_SECONDS") or 120.0)
+
+
+def runs_shareable(route: str) -> bool:
+    """Whether ROUTE is a branch's run list runs_shared_get may serve again (the rule above)."""
+    if RUNS_LIST.fullmatch(route) is None or BASE_WINDOW_ROUTE.fullmatch(route) is not None:
+        return False
+    params = urllib.parse.parse_qs(route.partition("?")[2])
+    return "branch" in params and "head_sha" not in params
 
 
 def runs_shared_key(route: str, paginate: bool, per_page: int) -> tuple:
@@ -571,7 +585,7 @@ def runs_shared_key(route: str, paginate: bool, per_page: int) -> tuple:
 
 def runs_shared_get(route: str, paginate: bool, per_page: int):
     """ROUTE's run list another judgment on this host read within RUNS_SHARE_SECONDS, or NOT_KEPT."""
-    if RUNS_SHARE_SECONDS <= 0 or RUNS_LIST.fullmatch(route) is None:
+    if RUNS_SHARE_SECONDS <= 0 or not runs_shareable(route):
         return NOT_KEPT
     kept = settled_get(route, runs_shared_key(route, paginate, per_page))
     if not isinstance(kept, dict) or not isinstance(kept.get("at"), (int, float)) or "list" not in kept:
@@ -583,7 +597,7 @@ def runs_shared_get(route: str, paginate: bool, per_page: int):
 
 def runs_shared_put(route: str, paginate: bool, per_page: int, found) -> None:
     """Keep FOUND, ROUTE's live run list, for runs_shared_get."""
-    if RUNS_SHARE_SECONDS > 0 and RUNS_LIST.fullmatch(route) is not None and isinstance(found, (dict, list)):
+    if RUNS_SHARE_SECONDS > 0 and runs_shareable(route) and isinstance(found, (dict, list)):
         settled_put(route, {"at": time.time(), "list": found}, runs_shared_key(route, paginate, per_page))
 
 
@@ -1093,7 +1107,7 @@ class GitHub(_evidence.GitHub):
         if kept is not NOT_KEPT:
             return kept
         if (shared := runs_shared_get(route, paginate, per_page)) is not NOT_KEPT:
-            note_live_runs(RUNS_LIST.fullmatch(route)["repo"], shared)
+            note_live_runs(RUNS_LIST.fullmatch(route)["repo"], shared, seen_live=False)
             return shared
         found = self.live_json(route, paginate=paginate, per_page=per_page)
         settle(route, found)
@@ -3295,7 +3309,10 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
             k = scope[n][1]
             step = str(view.steps[k].get("name") or "")  # step-name: classify
             found.add((step, normalise_error(line)))
-    return found | step_last_lines(view, found)
+    # A view that names a failed test compares by that test (signature), never by a step's last line: the last line
+    # rule is for a step that named nothing (STEP_LAST_LINE); on a test step it charged Swift Testing's `✘ Test fake()
+    # failed` and the iOS kit's echoed summary as error lines (FailedViewIsTheOnlyReader, EchoedStepScriptIsNoEvidence).
+    return found | (step_last_lines(view, found) if not tests else set())
 
 
 # STEP_LAST_LINE (2026-12-10, cmux-infra#4625 at bd2b31ba): a shell step that fails by `exit 1` after printing its own

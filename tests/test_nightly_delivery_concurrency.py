@@ -133,13 +133,15 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
-    # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
+    # build-only Xcode 27.2 verification dispatch (#69631) and the rc_dry=intel dry run (#80173) come before it,
+    # run-scoped, so neither joins that group.
     prefix, _first, dash, _rest = gh.EXPRESSION.split(top)[:4]
     assert (prefix, dash) == ("nightly-build-", "-"), top
     assert re.match(r" (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+                    r"(inputs\.rc_dry == 'intel' && format\('rc-dry-\{0\}', github\.run_id\) \|\| )?"
                     r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
+                    r"inputs\.nightly_next_loop_retry != ''\) && \(\(vars\.NIGHTLY_NEXT_ONE_JOB \|\| 'on'\) != 'on' [^)]*\) && 'push' \|\| "
                     r"format\('run-\{0\}', github\.run_id\)\) \|\|",
                     _rest), top
     assert "nightly_next_post_publish" not in top, top

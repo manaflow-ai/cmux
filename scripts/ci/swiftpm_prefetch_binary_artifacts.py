@@ -626,10 +626,22 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
                 partial.unlink(missing_ok=True)
     named = blob.with_name(f"{checksum}.zip")
     if named != blob:
-        if named.exists():
-            named.unlink()
-        shutil.copyfile(blob, named)
-        blob = named
+        # A shared toolchain-store entry (read only to this user: the NIGHTLY publisher is not its owner) already
+        # carries `<checksum>.zip`; unlinking or rewriting it died with Errno 13 and failed every publish 2026-12-11.
+        # Use a matching file as it is; else write beside the blob; else in a directory this user owns.
+        if named.is_file() and sha256(named) == checksum:
+            blob = named
+        else:
+            try:
+                if named.exists():
+                    named.unlink()
+                shutil.copyfile(blob, named)
+                blob = named
+            except OSError:
+                own = cache.parent / ".built-zips"
+                own.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(blob, own / f"{checksum}.zip")
+                blob = own / f"{checksum}.zip"
     return link_into_cache(blob, cache, url)
 
 

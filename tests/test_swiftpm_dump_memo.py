@@ -4,17 +4,16 @@ memo_dump_package). Every local package was re-dumped before: 43 s on the NIGHTL
 
 from __future__ import annotations
 
-import importlib.util
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("prefetch", ROOT / "scripts" / "ci" / "swiftpm_prefetch_binary_artifacts.py")
-prefetch = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(prefetch)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import swiftpm_prefetch_binary_artifacts as prefetch  # by name: one module object (tests/test_script_module_loads.py)
 
 
 class DumpMemoTests(unittest.TestCase):

@@ -344,21 +344,30 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_takes_every_build_detail_from_the_selected_source(self):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
-        # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
-        # the helper (after the publication tooling checkout) both pass.
-        # The gate and the helper were "Hold the whole Mac ..." / "Claim the whole Mac for signing" until cmux#79086.
-        gate = next(s for s in job["steps"] if s.get("name") in ("Hold the signing slot before any credential",
-                                                                "Hold the whole Mac before any credential"))
-        gate_index = job["steps"].index(gate)
-        self.assertEqual(gate_index, 0)
-        helper_index = next(i for i, s in enumerate(job["steps"])
-                            if s.get("name") in ("Claim the signing slot", "Claim the whole Mac for signing"))
-        self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
-        self.assertLess(gate_index, min(credential_indices))
-        self.assertLess(helper_index, min(credential_indices))
+        tooling_index = job["steps"].index(step(job, "Checkout publication tooling at the workflow commit"))
+        jit_route = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
+        if job["runs-on"] == jit_route:
+            # cmux#80769: the one-job secret VM publishes without using the signer.
+            for claim in ("Hold the whole Mac before any credential", "Hold the signing slot before any credential",
+                          "claim-gate", "signing-runner-claim.sh"):
+                self.assertNotIn(claim, yaml.safe_dump(job))
+            self.assertLess(tooling_index, min(credential_indices))
+            self.assertLess(job["steps"].index(step(job, "Select the build to publish")), min(credential_indices))
+        else:
+            # Older product revisions still run this publisher on an owned signing Mac.
+            # Retain both generations of the claim names and their credential-order checks.
+            gate = next(s for s in job["steps"] if s.get("name") in ("Hold the signing slot before any credential",
+                                                                    "Hold the whole Mac before any credential"))
+            gate_index = job["steps"].index(gate)
+            self.assertEqual(gate_index, 0)
+            helper_index = next(i for i, s in enumerate(job["steps"])
+                                if s.get("name") in ("Claim the signing slot", "Claim the whole Mac for signing"))
+            self.assertGreater(helper_index, tooling_index)
+            self.assertLess(gate_index, min(credential_indices))
+            self.assertLess(helper_index, min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (

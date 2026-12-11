@@ -12,27 +12,32 @@ from __future__ import annotations
 
 import contextlib
 import email.message
-import importlib.util
+import sys
 import io
 import os
 import tempfile
 import unittest
+from unittest import mock
 import urllib.error
 
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nightly_interaction_latency.py")
 
 
-def load():
-    spec = importlib.util.spec_from_file_location("nightly_interaction_latency_under_test", SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+sys.path.insert(0, os.path.dirname(SCRIPT))
+import nightly_interaction_latency  # by name: one module object (tests/test_script_module_loads.py)
+
+
+def load(test: unittest.TestCase):
+    mod = nightly_interaction_latency
 
     class NoSleep:  # the retry waits (up to 20 min each) pass at once
         @staticmethod
         def sleep(*_a, **_kw):
             return None
 
-    mod.job_deadline = NoSleep
+    patcher = mock.patch.object(mod, "job_deadline", NoSleep)  # undone after the test: the module is shared
+    patcher.start()
+    test.addCleanup(patcher.stop)
     return mod
 
 
@@ -53,7 +58,7 @@ def run_fetch_state(mod, fetch) -> tuple[int, str]:
 
 class StateReadVerdict(unittest.TestCase):
     def test_a_rate_limited_read_is_an_infra_fault_not_a_red(self) -> None:
-        mod = load()
+        mod = load(self)
 
         def fetch(*_a):
             raise rate_limited()
@@ -65,7 +70,7 @@ class StateReadVerdict(unittest.TestCase):
 
     def test_a_rate_limit_then_a_bare_403_is_still_the_rate_limit(self) -> None:
         # Run 48800660156's later tries printed only "HTTP Error 403": the quota was still spent.
-        mod = load()
+        mod = load(self)
         errors = [rate_limited(), urllib.error.HTTPError("u", 403, "Forbidden", email.message.Message(), None),
                   urllib.error.HTTPError("u", 403, "Forbidden", email.message.Message(), None)]
 
@@ -76,7 +81,7 @@ class StateReadVerdict(unittest.TestCase):
         self.assertEqual(code, 3, out)
 
     def test_any_other_failed_read_stays_a_red(self) -> None:
-        mod = load()
+        mod = load(self)
 
         def fetch(*_a):
             raise ValueError("bad state archive")
@@ -86,7 +91,7 @@ class StateReadVerdict(unittest.TestCase):
         self.assertNotIn("infra fault", out)
 
     def test_a_read_that_worked_is_green(self) -> None:
-        mod = load()
+        mod = load(self)
         self.assertEqual(run_fetch_state(mod, lambda *_a: True)[0], 0)
         self.assertEqual(run_fetch_state(mod, lambda *_a: False)[0], 0)
 

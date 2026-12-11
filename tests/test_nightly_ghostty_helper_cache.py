@@ -89,9 +89,8 @@ def cache_key_failures() -> list[str]:
     return failures
 
 
-spec = importlib.util.spec_from_file_location("helper_reuse", ROOT / "scripts/ci/nightly_ghostty_helper_reuse.py")
-reuse = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(reuse)
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+import nightly_ghostty_helper_reuse as reuse  # by name: one module object (tests/test_script_module_loads.py)
 
 
 class CacheKeyTests(unittest.TestCase):
