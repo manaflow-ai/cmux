@@ -30,7 +30,9 @@ concurrency:
 permissions: {}
 
 jobs:
-  # pass runs scripts/ci: it lays ci-stable's copy first (RFD 0284)
+  # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
+  # Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     uses: ./.github/workflows/ci-infra-overlay.yml
