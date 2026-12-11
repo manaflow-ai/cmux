@@ -1232,7 +1232,6 @@ impl Hub {
                     }
                     // Built before the locks, put in the table under them, announced after
                     // (`peers/changes.rs`); a shard puts a run of them under one hold.
-                    let session = Arc::unwrap_or_clone(session);
                     let Some(mut change) =
                         self.session_change_build(&peer, generation, mux_id, session, kind, seq)
                     else {
