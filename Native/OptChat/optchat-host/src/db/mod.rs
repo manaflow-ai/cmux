@@ -525,6 +525,29 @@ impl Db {
         Ok(Some(old))
     }
 
+    /// After a restore the owner can reuse sequence numbers, including
+    /// ones beyond today's tail. Detach only this conversation's stale
+    /// references. Keep the original key for author attribution, with the
+    /// log id to distinguish repeated restores. CAST reads the leading
+    /// sequence of edit keys too.
+    pub(crate) fn rewind_conversation(
+        &mut self,
+        conversation: &str,
+        cursor: u64,
+        writes: &[StateWrite],
+    ) -> io::Result<()> {
+        let tx = self.conn.transaction().map_err(sql)?;
+        tx.execute(
+            "UPDATE messages SET conv_msg = 'retired:' || id || ':' || conv_msg
+             WHERE substr(conv_msg, 1, length(?1)) = ?1
+               AND CAST(substr(conv_msg, length(?1) + 1) AS INTEGER) > ?2",
+            params![format!("{conversation}#"), cursor],
+        )
+        .map_err(sql)?;
+        write_state(&tx, writes)?;
+        tx.commit().map_err(sql)
+    }
+
     /// Writes state keys in one transaction.
     pub fn put_state(&mut self, writes: &[StateWrite]) -> io::Result<()> {
         if writes.is_empty() {
@@ -566,6 +589,7 @@ impl Db {
             .and_then(|mut s| s.query_row([i as i64], |r| r.get::<_, Option<String>>(0)))
             // crash-allow: a committed row that cannot be read means the disk is failing (see `message`).
             .unwrap_or_else(|e| panic!("optchat: cannot read message {i}: {e}"))
+            .filter(|key| retired_key(key).is_none())
     }
 
     /// The stored ISO date of message `i`.
@@ -579,6 +603,14 @@ impl Db {
             // crash-allow: a committed row that cannot be read means the disk is failing (see `message`).
             .unwrap_or_else(|e| panic!("optchat: cannot read message {i}: {e}"))
     }
+}
+
+/// A retired reference still identifies the original author, but cannot
+/// be used to fetch or reply to a message in the restored conversation.
+pub fn retired_key(key: &str) -> Option<&str> {
+    key.strip_prefix("retired:")?
+        .split_once(':')
+        .map(|(_, original)| original)
 }
 
 fn write_state(conn: &Connection, writes: &[StateWrite]) -> io::Result<()> {

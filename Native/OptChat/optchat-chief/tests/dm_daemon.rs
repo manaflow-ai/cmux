@@ -218,7 +218,15 @@ fn script() -> Script {
 /// A brain bound as [`CHIEF`] whose link sends `title` in its create
 /// request. Returns the brain and the conversation the link came up with.
 fn start_brain(daemon: &Daemon, token_file: &Path, title: &str) -> (Harness, String) {
-    let dir = tempfile::tempdir().unwrap();
+    start_brain_in(daemon, token_file, title, tempfile::tempdir().unwrap())
+}
+
+fn start_brain_in(
+    daemon: &Daemon,
+    token_file: &Path,
+    title: &str,
+    dir: tempfile::TempDir,
+) -> (Harness, String) {
     let settings = Settings {
         membership: Membership {
             participant: CHIEF.into(),
@@ -433,4 +441,51 @@ fn a_renamed_chief_whose_grown_dm_was_retitled_reconnects_to_it_not_to_a_channel
         lines.lock().unwrap().join("\n")
     );
     assert_eq!(of_chief(&mut me).len(), 2, "no new conversation");
+}
+
+#[test]
+#[ignore = "needs CMUX_TUI_BIN"]
+fn a_restored_dm_answers_both_the_waiting_message_and_the_next_live_one() {
+    use optchat_chief::state::{HostState, StateFile};
+
+    let daemon = Daemon::start();
+    let mut me = Conn::open(&daemon.socket);
+    let token = me.req(json!({"cmd": "conversation-agent-token", "participant": CHIEF}));
+    let token_file = daemon.dir.path().join("agent-token");
+    std::fs::write(&token_file, token["token"].as_str().unwrap()).unwrap();
+
+    let (mut first, dm) = start_brain(&daemon, &token_file, "Scout");
+    send(&mut me, &dm, "before", "before restore");
+    pump(&mut first, "the original reply", || {
+        by_chief(&mut me, &dm).len() == 1 && done_runs(&mut me, &dm).len() == 1
+    });
+    drop(first);
+
+    // The owner still has the DM and its read receipt. The restored
+    // Chief remembers a later position in that same DM.
+    send(&mut me, &dm, "waiting", "waiting at startup");
+    let dir = tempfile::tempdir().unwrap();
+    StateFile::new(&dir.path().join("host.json"))
+        .save(&HostState {
+            conversation: Some(dm.clone()),
+            logged_seq: 133,
+            ..Default::default()
+        })
+        .unwrap();
+    let (mut h, again) = start_brain_in(&daemon, &token_file, "Scout", dir);
+    assert_eq!(again, dm);
+    pump(&mut h, "reply to the waiting message", || {
+        by_chief(&mut me, &dm).len() == 2 && done_runs(&mut me, &dm).len() == 2
+    });
+    send(&mut me, &dm, "live", "after restore");
+    pump(&mut h, "reply to a live message", || {
+        by_chief(&mut me, &dm).len() == 3 && done_runs(&mut me, &dm).len() == 3
+    });
+    let users: Vec<_> = h
+        .log()
+        .into_iter()
+        .filter(|(k, _)| k == "user")
+        .map(|(_, t)| t)
+        .collect();
+    assert_eq!(users, ["waiting at startup", "after restore"]);
 }

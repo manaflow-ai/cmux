@@ -429,6 +429,29 @@ impl OptChat {
         result
     }
 
+    /// Release reused conversation keys and persist the new read position
+    /// together. The memory lines themselves stay in the log.
+    pub fn rewind_conversation(
+        &self,
+        conversation: &str,
+        cursor: u64,
+        writes: &[StateWrite],
+    ) -> Result<(), Error> {
+        let mut st = self.shared.lock();
+        if st.closed {
+            return Err(Error::Closed);
+        }
+        if let Some(e) = &st.fatal {
+            return Err(Error::Fatal(e.clone()));
+        }
+        let result = st
+            .store
+            .rewind_conversation(conversation, cursor, writes)
+            .map_err(Error::Io);
+        self.shared.unlock(st);
+        result
+    }
+
     /// One state value.
     pub fn state(&self, key: &str) -> Result<Option<String>, Error> {
         let st = self.shared.lock();

@@ -110,3 +110,79 @@ fn a_lagging_owner_cursor_alone_never_replays_handled_messages() {
     assert!(h.owner.lock().unwrap().sends().is_empty());
     assert!(h.log().is_empty());
 }
+
+#[test]
+fn a_failed_rewind_keeps_both_keys_and_position_for_a_retry() {
+    let mut h = restored(133, 1, 2);
+    let key = format!("{CONV}#2");
+    seed(&h, &key, "old request");
+    let db = rusqlite::Connection::open(h.chat.db_path()).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse_rewind BEFORE UPDATE ON state
+         WHEN NEW.key = 'host/logged_seq'
+         BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    )
+    .unwrap();
+    h.connect();
+    assert_eq!(h.owner.lock().unwrap().reconnects, 1);
+    assert_eq!(h.brain.state().logged_seq, 133);
+    assert_eq!(h.chat.logged_id(&key), Some(0));
+    assert!(h.owner.lock().unwrap().sends().is_empty());
+
+    db.execute_batch("DROP TRIGGER refuse_rewind").unwrap();
+    h.connect();
+    h.settle();
+    assert_eq!(h.owner.lock().unwrap().sends().len(), 1);
+    let id = h.chat.logged_id(&key).unwrap();
+    assert_eq!(h.chat.message(id).unwrap().1, "request 2");
+}
+
+#[test]
+fn a_restored_inbox_pages_back_to_the_first_unread_message() {
+    let last = u64::from(cmux_chief::rules::PAGE) + 2;
+    let mut h = restored(last + 1, 1, last);
+    {
+        let mut owner = h.owner.lock().unwrap();
+        // One unread request on each page. The intervening tombstones
+        // still take up sequence numbers but must not wake the Chief.
+        for m in &mut owner.messages[2..last as usize - 1] {
+            m.retracted_at = Some("2026-01-01T00:00:00Z".into());
+        }
+    }
+    h.connect();
+    h.settle();
+    let users: Vec<_> = h
+        .log()
+        .into_iter()
+        .filter(|(k, _)| k == "user")
+        .map(|(_, t)| t)
+        .collect();
+    assert_eq!(users, ["request 2".to_string(), format!("request {last}")]);
+    assert_eq!(h.owner.lock().unwrap().sends().len(), 1);
+}
+
+#[test]
+fn a_gap_in_restored_history_leaves_the_old_position_and_keys_intact() {
+    let mut h = restored(133, 1, 4);
+    h.owner.lock().unwrap().messages.remove(2);
+    let key = format!("{CONV}#4");
+    seed(&h, &key, "previous");
+    h.connect();
+    assert_eq!(h.owner.lock().unwrap().reconnects, 1);
+    assert_eq!(h.brain.state().logged_seq, 133);
+    assert_eq!(h.chat.logged_id(&key), Some(0));
+}
+
+#[test]
+fn retired_lines_keep_their_author_but_cannot_target_a_new_message() {
+    let mut h = restored(133, 1, 1);
+    let key = format!("{CONV}#2");
+    seed(&h, &key, "another person's words");
+    seed(&h, &format!("{key}:retracted"), "old tombstone");
+    h.connect();
+    assert_eq!(h.chat.logged_key(0), None);
+    assert_eq!(h.chat.logged_id(&format!("{key}:retracted")), None);
+    let authors = [(key, "other".to_owned())].into_iter().collect();
+    let lines = optchat_chief::dream::read_lines(&h.chat.db_path(), None, &authors).unwrap();
+    assert_eq!(lines[0].who, "other");
+}
