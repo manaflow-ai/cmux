@@ -20,6 +20,12 @@ import { PANE_PAINTED_MARK } from "./firstLoadWatch";
 /// `pane.painted` report (live.ts): from that frame the host shows the page.
 const SNAPSHOT_PAINT_MARK = "cmux-chat:snapshot-paint";
 
+/// Array.prototype.findLastIndex is past the webviews lib target (es2022).
+function lastIndex<T>(items: readonly T[], test: (item: T) => boolean): number {
+  for (let index = items.length - 1; index >= 0; index -= 1) if (test(items[index]!)) return index;
+  return -1;
+}
+
 /// The index of the first frame the person could see, or 0 when the page set no paint mark (a page
 /// painted before the watch, or one that never reports). Until the page reports `pane.painted`, the
 /// host covers it with its saved picture of the pane (AgentPaneView), so what the page laid out under
@@ -39,7 +45,7 @@ function firstSeen(frames: Frame[], start: number): number {
   }
   const painted = at(PANE_PAINTED_MARK);
   if (painted !== undefined) {
-    const before = frames.findLastIndex((frame) => start + frame.at <= painted);
+    const before = lastIndex(frames, (frame) => start + frame.at <= painted);
     indexes.push(Math.max(0, before));
   }
   if (copy === undefined && painted === undefined) return 0;
