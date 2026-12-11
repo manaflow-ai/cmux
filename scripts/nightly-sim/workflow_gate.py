@@ -301,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{finding['rule']}: [{path}:{finding['job']}] {finding['message']}")
             note = (f" ({preexisting[path]} more already on {args.changed_since}, not counted)"
                     if preexisting.get(path) else "")
-            print(f"workflow-gate: {len(findings)} new finding(s) in {path}{note}")
+            print(f"workflow-gate: {len(findings)} {'new ' if args.changed_since else ''}finding(s) in {path}{note}")
     return 1 if failures else 0
 
 
