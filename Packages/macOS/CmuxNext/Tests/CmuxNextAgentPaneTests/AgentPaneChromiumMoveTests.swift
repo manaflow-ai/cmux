@@ -1,7 +1,7 @@
 #if DEBUG
 import AppKit
 import CmuxNextDesign
-import CmuxNextPages
+@testable import CmuxNextPages
 import CmuxNextPagesTestSupport
 import CmuxNextTestSupport
 import Foundation
@@ -127,6 +127,47 @@ struct AgentPaneChromiumMoveTests {
         view.needsLayout = true
         view.layoutSubtreeIfNeeded()
         #expect(moves == 1)
+    }
+
+    /// Undo of a Cmd-W takes the closed chat's kept page back. Its pane hid the page when the tab closed, and Chromium
+    /// was told it is hidden; the page has not drawn since when Undo shows it again at the size it showed at. Shown in
+    /// place in its first layout, the reopened chat's first frames were its pane without the transcript for 3 to 4
+    /// refreshes. The page waits outside the window for its first frame after the show, and the hold waits for it.
+    @Test func aPageHiddenInItsPaneWaitsForItsFrameWhenShownAgainAtTheSameSize() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        root.addSubview(view)
+        view.frame = root.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        // Cmd-W: the pane hides the page, then lets it go.
+        view.isHidden = true
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == false)
+        view.removeFromSuperview()
+        view.isHidden = false
+        let waitsBefore = sizeWaits(page)
+
+        // Undo: the pane takes it back at the size it showed at.
+        view.placeMovedChromiumPage()
+        root.addSubview(view)
+        view.frame = root.bounds
+        #expect(view.movedPageWaits, "the hold ends on a page that has drawn no frame since it was hidden")
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway, "the page showed in place with no frame since it was hidden")
+
+        let deadline = Date().addingTimeInterval(5)
+        while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!view.holdsPageAway)
+        #expect(sizeWaits(page) == waitsBefore + 1)
+        #expect(page.visibility.last == true)
+        view.layoutSubtreeIfNeeded()
+        #expect(view.pageContent.frame == pagePlace(view, in: view.bounds))
     }
 
     @Test func aReservedPageWaitsForItsFrameEvenWhenItsNativeSizeAlreadyMatches() async throws {
