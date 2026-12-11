@@ -77,6 +77,7 @@ fn pings_and_reads_are_cheap_and_everything_else_is_bulk() {
         r#"{"op":"call","tool":"get","repo":"a/b","lane":"x","args":{}}"#,
         r#"{"op":"call","tool":"ci_status","lane":"x"}"#,
         r#"{"op":"call","tool":"ci_wait","lane":"x"}"#,
+        r#"{"op":"call","tool":"content_pause","lane":"x"}"#,
         // Control reads that gate creates and key lookups never wait behind bulk calls.
         r#"{"op":"call","tool":"content_pause","repo":"a/b","args":{}}"#,
         r#"{"op":"call","tool":"now_keys","repo":"a/b","args":{}}"#,
@@ -370,4 +371,24 @@ mod stream {
         assert!(before >= Duration::from_millis(300), "before {before:?}");
         assert!(after < Duration::from_millis(250), "after {after:?}");
     }
+}
+
+#[test]
+fn default_limits_fit_a_machine_running_dozens_of_lanes() {
+    // 2026-12-10: one Mac's lane-less gh calls and 32 lands shared 8 bulk slots and 3 per lane, so
+    // the create-pause ask queued behind them for good. The broker's own pools stay the authority.
+    let l = Limits::default();
+    assert!(l.bulk_slots >= 32 && l.caller_bulk_inflight >= 12 && l.caller_cheap_inflight >= 48);
+    let budget = Budget::new(l);
+    let now = Instant::now();
+    let held: Vec<_> = (0..12).map(|_| budget.admit("m", "", Cost::Bulk, now).unwrap()).collect();
+    assert_eq!(held.len(), 12);
+    // a pause ask is cheap: full bulk slots never refuse it
+    let ask = classify(br#"{"op":"call","tool":"content_pause"}"#);
+    assert!(budget.admit("m", &ask.lane, ask.cost, now).is_ok());
+}
+
+#[test]
+fn a_stream_hold_is_bounded_above_the_longest_call() {
+    assert!(STREAM_MAX_HOLD.as_secs() > 1805);
 }
