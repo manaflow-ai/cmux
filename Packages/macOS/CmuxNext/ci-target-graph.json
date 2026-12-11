@@ -1694,7 +1694,8 @@
         "CmuxHomeRender"
       ],
       "reads": [
-        "schemas/chief-home/vectors.json"
+        "schemas/chief-home/vectors.json",
+        "webviews/src/pages/home-channels/chiefBackendList.fixture.json"
       ]
     },
     "CmuxNextHomeModel": {

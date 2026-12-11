@@ -72,6 +72,12 @@ impl Mirror {
         self.core.project(input)
     }
 
+    /// `project`'s answer serialized straight from the kept view
+    /// (`cmux_sidebar_mirror_project`).
+    pub fn project_json(&mut self, input: &[u8]) -> String {
+        self.core.project_json(input)
+    }
+
     pub fn plan(&mut self, input: &[u8]) -> Value {
         self.core.plan(input)
     }
