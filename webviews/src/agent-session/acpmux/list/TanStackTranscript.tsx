@@ -205,8 +205,8 @@ type ItemSizeChange = { index: number; size: number };
 class RowSizeChangeTracker {
   private sessionId: string | undefined;
   private prevRows: readonly AcpmuxRow[] = [];
-  private prevHeights = new Float64Array(0);
-  private prevGaps = new Float64Array(0);
+  private prevHeights: Float64Array<ArrayBufferLike> = new Float64Array(0);
+  private prevGaps: Float64Array<ArrayBufferLike> = new Float64Array(0);
   private prevRough = false;
   private readonly none: readonly ItemSizeChange[] = [];
 
