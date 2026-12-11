@@ -648,6 +648,9 @@ export class ListEngine {
     this.trace.stop();
     this.older.reset();
     this.observer?.disconnect();
+    // A chat can switch while its settle timer is pending. Tell the owner the current place before
+    // teardown cancels that timer, so the next open does not fall back to an older anchor.
+    if (this.restTimer !== undefined) this.rest();
     if (this.publishFrame !== undefined) this.clock.cancelFrame(this.publishFrame);
     if (this.burstFrame !== undefined) this.clock.cancelFrame(this.burstFrame);
     if (this.heardFrame !== undefined) this.clock.cancelFrame(this.heardFrame);
