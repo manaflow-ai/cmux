@@ -625,8 +625,9 @@ impl Hub {
         out: &mut dyn std::io::Write,
     ) -> anyhow::Result<(u64, String)> {
         let mut out = Counted(out, 0);
+        let stamp = self.store.log_stamp(&session.id)?;
         let (last, digest, _) =
-            self.emit_lines_capped(session, after, through, &mut out, u64::MAX)?;
+            self.emit_lines_capped_at_stamp(session, after, through, &mut out, u64::MAX, stamp)?;
         Ok((last, digest))
     }
 
@@ -638,6 +639,22 @@ impl Hub {
         through: u64,
         out: &mut Counted<W>,
         cap: u64,
+    ) -> anyhow::Result<(u64, String, bool)> {
+        let stamp = self.store.log_stamp(&session.id)?;
+        self.emit_lines_capped_at_stamp(session, after, through, out, cap, stamp)
+    }
+
+    /// [`Self::emit_lines_capped`] while every piece reads the same log stamp. A whole pack
+    /// reuses sealed prefixes across pieces, so a stamp change must refuse the whole pack rather
+    /// than join a prefix read before the rewrite to a suffix read after it.
+    fn emit_lines_capped_at_stamp<W: std::io::Write>(
+        &self,
+        session: &Session,
+        after: u64,
+        through: u64,
+        out: &mut Counted<W>,
+        cap: u64,
+        stamp: u64,
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
         let (mut last, mut digest) = (after, String::new());
@@ -652,7 +669,6 @@ impl Hub {
         let mut again = Vec::new();
         loop {
             let from = cursor;
-            let stamp = self.store.log_stamp(&session.id)?;
             let chunk = self.store.read_log(
                 &session.id,
                 from,
@@ -661,6 +677,11 @@ impl Hub {
                 &mut marks,
                 &mut bytes,
             )?;
+            anyhow::ensure!(
+                self.store.log_stamp(&session.id)? == stamp,
+                "chat {}'s log changed while read",
+                session.id
+            );
             let mut ended = chunk.at_end;
             for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
                 let head = serde_json::from_slice::<LoggedLine>(line).ok();
@@ -717,14 +738,19 @@ impl Hub {
                     break;
                 }
             }
-            cursor = chunk.next;
-            if capped || ended || cursor <= from {
+            cursor = marks.end_seq().unwrap_or(from);
+            // A chunk may have consumed malformed or filtered lines without yielding one. The
+            // marks are still the read cursor, so take another chunk while the source says more
+            // bytes remain even when `next` stayed at `from`.
+            if capped || ended || (cursor <= from && chunk.at_end) {
                 break;
             }
         }
-        if let Some(e) = failed {
-            return Err(e);
-        }
+        anyhow::ensure!(
+            self.store.log_stamp(&session.id)? == stamp,
+            "chat {}'s log changed while emitting",
+            session.id
+        );
         Ok((last, digest, capped))
     }
 
