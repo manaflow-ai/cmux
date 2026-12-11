@@ -1278,6 +1278,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     weak var scrollDelegate: (any UIScrollViewDelegate)?
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        #if DEBUG
+        ChatShiftRecorder.dragStep(scrollView)
+        #endif
         holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         knob?.scrolled(byFinger: scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating)
@@ -1827,6 +1830,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         // A finger scrolls the list itself: a place the indicator asked for is dropped.
         if !placeSeeks { wantedPlace = nil }
+        #if DEBUG
+        ChatShiftRecorder.dragBegan()
+        #endif
         scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
     }
 

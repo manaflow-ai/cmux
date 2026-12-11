@@ -102,6 +102,50 @@ final class ChatShiftRecorder {
         return current.causes.reversed().filter { now - $0.time < 0.5 }.map(\.text).joined(separator: ",")
     }
 
+    /// A finger began to drag the page (`scrollViewWillBeginDragging`): its travel is counted from there,
+    /// not from where the drag before it ended.
+    static func dragBegan() {
+        guard let current else { return }
+        current.pan += 1
+        current.panSteps = 0
+    }
+
+    /// `CMUX_MOBILE_CHAT_DRAG_PLANT=<pt>`: the fifth step of each drag moves the page by this much more
+    /// than the finger did (the recorder's own check: it must report a shift of that size).
+    static let dragPlant: CGFloat? = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_DRAG_PLANT"]
+        .flatMap(Double.init).map { CGFloat($0) }
+
+    /// A step of the page under a finger (`scrollViewDidScroll`).
+    static func dragStep(_ scroll: UIScrollView) {
+        guard let plant = dragPlant, let current, scroll.isTracking else { return }
+        current.panSteps += 1
+        guard current.panSteps == 5 else { return }
+        cause(String(format: "plant %.0f", Double(plant)))
+        UIView.performWithoutAnimation { scroll.contentOffset.y += plant }
+    }
+
+    /// `CMUX_MOBILE_CHAT_DRAG_LOG=1`: every frame compared while the rows move, one line each, in
+    /// `Documents/chat-drag-frames.log` (what the recorder read and what it made of it).
+    private static let frameLog: FileHandle? = {
+        guard ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_DRAG_LOG"] == "1",
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        let url = documents.appendingPathComponent("chat-drag-frames.log")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let handle = try? FileHandle(forWritingTo: url)
+        let defaults = UserDefaults.standard
+        let stored = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("devswitch.") }
+            .map { "\($0.key.dropFirst(10))=\($0.value)" }.sorted().joined(separator: ",")
+        let applied = (defaults.stringArray(forKey: "cmuxMobile.zeroTrial.applied") ?? []).count
+        let head = "HEAD fixes=\(ZeroTrial.fixesOn()) applied=\(applied) plant=\(dragPlant.map { "\($0)" } ?? "-") stored=[\(stored)]\n"
+        handle?.write(Data(head.utf8))
+        return handle
+    }()
+
+    private static func logFrame(_ text: @autoclosure () -> String) {
+        guard let frameLog else { return }
+        frameLog.write(Data((text() + "\n").utf8))
+    }
+
     /// The scroll bench is about to move the offset by `delta`, as a finger or a fling would have.
     static func driven(by delta: CGFloat) {
         guard let current else { return }
@@ -130,8 +174,9 @@ final class ChatShiftRecorder {
         /// The lowest and highest offset in range.
         var lowest: CGFloat
         var highest: CGFloat
-        /// The pan's travel so far, while a finger drags the page.
+        /// The pan's travel so far, while a finger drags the page, and which drag it is (`dragBegan`).
         var finger: CGFloat?
+        var pan = 0
         var dragging: Bool
         var tracking: Bool
         var decelerating: Bool
@@ -190,6 +235,9 @@ final class ChatShiftRecorder {
     /// The rows' explained speed on screen in the frame before (points a second), while they moved.
     private var velocity: CGFloat?
     private var drivenDelta: CGFloat?
+    /// The drags so far, and the steps of the one under way (`dragBegan`, `dragStep`).
+    private var pan = 0
+    private var panSteps = 0
     /// Within one display frame: the unexplained moves of each layout pass, summed, and their sizes summed.
     private var passSum: CGFloat = 0
     private var passSize: CGFloat = 0
@@ -360,7 +408,7 @@ final class ChatShiftRecorder {
                      contentHeight: list.layout.contentHeight, roomBefore: list.layout.room.before,
                      insetTop: scroll.contentInset.top, insetBottom: scroll.contentInset.bottom,
                      lowest: lowest, highest: max(lowest, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height),
-                     finger: finger, dragging: scroll.isDragging, tracking: scroll.isTracking, decelerating: scroll.isDecelerating,
+                     finger: finger, pan: pan, dragging: scroll.isDragging, tracking: scroll.isTracking, decelerating: scroll.isDecelerating,
                      following: port.surface?.following ?? false,
                      mode: CACurrentMediaTime() < askedUntil ? "jump" : port.moving(), driven: nil,
                      scrollAnimates: moves(scroll.layer), animated: animated)
@@ -400,6 +448,7 @@ final class ChatShiftRecorder {
         let over = max(0, before.lowest - before.offset, before.offset - before.highest, frame.lowest - frame.offset, frame.offset - frame.highest)
 
         // What the finger or the glide explains: any move from `low` to `high`, or none (`stops`).
+        var staleFinger: CGFloat?
         var state = "rest"
         var low: CGFloat = 0, high: CGFloat = 0
         var stops = true
@@ -414,10 +463,15 @@ final class ChatShiftRecorder {
         } else if frame.tracking {
             if let from = before.finger, let to = frame.finger {
                 state = "drag"
-                let finger = to - from
+                // Another drag than the frame before's: the page stood still between the two (a drag let go
+                // at rest lays nothing out), and this one's travel is counted from where it began. Taken from
+                // the last drag's end, a 400 pt swipe after another read as a shift of its whole length.
+                let sameDrag = before.pan == frame.pan
+                let finger = sameDrag ? to - from : to
+                staleFinger = sameDrag ? nil : to - from
                 // In range a row goes where the finger goes; past an end, and as the drag starts, less far.
-                if over < 0.5, before.dragging, frame.dragging { span(finger, finger, slack: 1.5) } else { span(0, finger, slack: 1.5) }
-                stops = over >= 0.5 || !before.dragging
+                if sameDrag, over < 0.5, before.dragging, frame.dragging { span(finger, finger, slack: 1.5) } else { span(0, finger, slack: 1.5) }
+                stops = over >= 0.5 || !before.dragging || !sameDrag
             } else {
                 // A finger on the scroll indicator, or one not moving the page yet: the reader's own.
                 state = "scrub"
@@ -448,6 +502,24 @@ final class ChatShiftRecorder {
         let explained = stops && abs(move) < Self.least ? 0 : min(max(move, low), high)
         var shift = move - explained
         velocity = state == "rest" || state == "scrub" ? nil : explained / dt
+        if Self.frameLog != nil, frame.tracking || before.tracking || frame.decelerating || abs(move) > 0.05 {
+            func text(_ value: CGFloat?) -> String { value.map { String(format: "%.1f", Double($0)) } ?? "-" }
+            // What the comparison read as a shift before drags were told apart (lane W's proof of the difference).
+            var old: CGFloat?
+            if let stale = staleFinger { old = move - min(max(move, stale - 1.5), stale + 1.5) }
+            var shownOffset: CGFloat?
+            if frame.scrollAnimates { shownOffset = port.scrollView?.layer.presentation()?.bounds.minY }
+            let head: String = String(format: "F t=%.1f st=%@ pan=%d/%d f=%@ pf=%@ off=%.1f dOff=%.1f", frame.time * 1000, state,
+                                      before.pan, frame.pan, text(frame.finger), text(before.finger), Double(frame.offset), Double(offsetDelta))
+            let rowID: String = String(row.id.prefix(14))
+            let middle: String = String(format: " row=%@ y=%.1f mv=%.2f lo=%.1f hi=%.1f sh=%.2f old=%@ dTop=%.1f", rowID,
+                                        Double(wasY - before.bandTop), Double(move), Double(low), Double(high), Double(shift), text(old), Double(topDelta))
+            let heightDelta: CGFloat = frame.contentHeight - before.contentHeight
+            let tail: String = String(format: " h=%.0f dH=%.1f room=%.0f over=%.1f mode=%@ anim=%@ fol=%d dt=%.1f why=", Double(frame.contentHeight),
+                                      Double(heightDelta), Double(frame.roomBefore), Double(over), mode ?? "-", text(shownOffset),
+                                      following ? 1 : 0, Double(dt * 1000))
+            Self.logFrame(head + middle + tail + Self.recentCauses())
+        }
 
         // Rows on screen that moved by another amount than the reader's row: one between them changed height.
         var within: CGFloat = 0
@@ -602,6 +674,7 @@ final class ChatShiftRecorder {
             sentCount = 0
         }
         sentCount += 1
+        Self.logFrame("E " + name + " " + detail)
         guard sentCount <= Self.eventsPerSecond else { return ChatPerfSignal.count("chat.shift.dropped") }
         ChatPerfSignal.event(name, detail)
     }
