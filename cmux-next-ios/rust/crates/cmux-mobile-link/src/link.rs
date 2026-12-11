@@ -138,6 +138,11 @@ impl Lane {
         }
     }
 
+    /// The lane's fixed name in reports ([`LaneStats`]): `bulk`, `input`, `chat`, `body`.
+    pub fn name(self) -> &'static str {
+        self.signal_name().unwrap_or("bulk")
+    }
+
     /// The lane's stream index (0 is the main stream).
     pub fn stream_index(self) -> u8 {
         match self {
@@ -158,6 +163,30 @@ impl Lane {
             _ => None,
         }
     }
+}
+
+/// One lane's counters since the link opened ([`Link::lane_stats`]): the read-only numbers a
+/// bandwidth report needs, per stream. Payload bytes of data frames; control frames (pings,
+/// opens, closes) are not counted. A lane without a stream of its own (`own_stream` false)
+/// has zeros: its channels ride the main stream and count as `bulk`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LaneStats {
+    pub lane: Lane,
+    /// Whether the lane's own stream is attached (always for `bulk`, the main stream).
+    pub own_stream: bool,
+    /// Bytes the stream's writer took to send.
+    pub bytes_out: u64,
+    /// Bytes read from the peer on the stream.
+    pub bytes_in: u64,
+    /// Bytes queued for the writer now, and how many channels they belong to.
+    pub queued_bytes: u64,
+    pub queued_channels: u32,
+    /// How long the oldest frame queued now has waited for the writer.
+    pub oldest_queued_ms: Option<u64>,
+    /// The total time senders waited for room in their channel's queue
+    /// ([`CHANNEL_QUEUE_BYTES`]: the link's flow control toward a slow path). Waits that
+    /// ended; one in progress counts when it ends (at most one 16 KiB frame later).
+    pub blocked_ms: u64,
 }
 
 /// Whether the input lane exists on this link.
@@ -290,6 +319,11 @@ struct Queues {
     turns: VecDeque<u32>,
     /// Queued payload bytes per channel (input and bulk).
     bytes: HashMap<u32, usize>,
+    /// When each queued data frame was queued, per channel, oldest first ([`LaneStats`]).
+    queued_at: HashMap<u32, VecDeque<Instant>>,
+    /// Payload bytes the writer took, and the time senders waited for room ([`LaneStats`]).
+    bytes_out: u64,
+    blocked: Duration,
     shutdown: bool,
 }
 
@@ -323,6 +357,9 @@ impl Outbox {
     }
 
     fn enqueue(queues: &mut Queues, class: Class, frame: Frame) {
+        if class != Class::Control {
+            queues.queued_at.entry(frame.channel).or_default().push_back(Instant::now());
+        }
         match class {
             Class::Control => queues.control.push_back(frame),
             Class::Input => {
@@ -384,7 +421,9 @@ impl Outbox {
                     return Pushed::Queued;
                 }
             }
+            let waiting = Instant::now();
             room.await;
+            self.lock().blocked += waiting.elapsed();
         }
     }
 
@@ -410,6 +449,13 @@ impl Outbox {
         } else {
             return None;
         };
+        queues.bytes_out += frame.payload.len() as u64;
+        if let Some(times) = queues.queued_at.get_mut(&frame.channel) {
+            times.pop_front();
+            if times.is_empty() {
+                queues.queued_at.remove(&frame.channel);
+            }
+        }
         if let Some(used) = queues.bytes.get_mut(&frame.channel) {
             *used = used.saturating_sub(frame.payload.len());
             if *used == 0 {
@@ -442,6 +488,7 @@ impl Outbox {
         {
             let mut queues = self.lock();
             queues.bytes.remove(&channel);
+            queues.queued_at.remove(&channel);
             if queues.bulk.remove(&channel).is_some() {
                 queues.turns.retain(|turn| *turn != channel);
             }
@@ -591,6 +638,8 @@ struct Inner {
     role: Role,
     /// Per stream: [`MAIN`], [`INPUT`], [`CHAT`], [`BODY`].
     outboxes: [Outbox; STREAMS],
+    /// Payload bytes of the data frames read on each stream ([`LaneStats`]).
+    bytes_in: [AtomicU64; STREAMS],
     lane: watch::Sender<LaneState>,
     /// The lane's stream was attached (at most once).
     lane_attached: AtomicBool,
@@ -779,6 +828,7 @@ impl Link {
         let inner = Arc::new(Inner {
             role,
             outboxes: std::array::from_fn(|_| Outbox::default()),
+            bytes_in: std::array::from_fn(|_| AtomicU64::new(0)),
             lane: watch::channel(LaneState::Unavailable).0,
             lane_attached: AtomicBool::new(false),
             side_lanes: std::array::from_fn(|_| watch::channel(LaneState::Unavailable).0),
@@ -992,6 +1042,45 @@ impl Link {
             MAIN => LaneState::Unavailable,
             stream => *self.inner.lane_of(stream).borrow(),
         }
+    }
+
+    /// Each lane's counters since the link opened, in the order `bulk`, `input`, `chat`,
+    /// `body` ([`LaneStats`]). Read-only, and cheap enough for a report every second.
+    pub fn lane_stats(&self) -> Vec<LaneStats> {
+        let now = Instant::now();
+        [Lane::Bulk, Lane::Input, Lane::Chat, Lane::Body]
+            .into_iter()
+            .map(|lane| {
+                let stream = stream_of(lane);
+                let own_stream = lane == Lane::Bulk || self.lane_state(lane) == LaneState::Ready;
+                let mut stats = LaneStats {
+                    lane,
+                    own_stream,
+                    bytes_out: 0,
+                    bytes_in: 0,
+                    queued_bytes: 0,
+                    queued_channels: 0,
+                    oldest_queued_ms: None,
+                    blocked_ms: 0,
+                };
+                let (Some(outbox), Some(bytes_in)) =
+                    (self.inner.outboxes.get(stream), self.inner.bytes_in.get(stream))
+                else {
+                    return stats;
+                };
+                let queues = outbox.lock();
+                stats.bytes_out = queues.bytes_out;
+                stats.bytes_in = bytes_in.load(Ordering::Relaxed);
+                stats.queued_bytes = queues.bytes.values().map(|bytes| *bytes as u64).sum();
+                stats.queued_channels = u32::try_from(queues.bytes.len()).unwrap_or(u32::MAX);
+                stats.oldest_queued_ms =
+                    queues.queued_at.values().filter_map(|times| times.front()).min().map(|oldest| {
+                        u64::try_from(now.duration_since(*oldest).as_millis()).unwrap_or(u64::MAX)
+                    });
+                stats.blocked_ms = u64::try_from(queues.blocked.as_millis()).unwrap_or(u64::MAX);
+                stats
+            })
+            .collect()
     }
 
     /// Open a channel to `service` on the main stream. A refusal arrives as
@@ -1374,6 +1463,9 @@ async fn read_loop<R>(
             inner.proof.on_main_in(now);
         }
         if frame.kind == FrameType::Data {
+            if let Some(counter) = inner.bytes_in.get(stream) {
+                counter.fetch_add(frame.payload.len() as u64, Ordering::Relaxed);
+            }
             if stream == MAIN {
                 inner.meter.on_output(now);
             } else if stream == INPUT {
@@ -1903,6 +1995,52 @@ mod tests {
         let got =
             tokio::time::timeout(Duration::from_secs(2), fresh.recv()).await.expect("the new channel's data");
         assert!(matches!(got, Some(ChannelEvent::Data(bytes)) if &bytes[..] == b"fresh"));
+    }
+
+    /// The lanes' counters: what was sent and read, what waits, how long, and how long the
+    /// sender was held for room.
+    #[tokio::test]
+    async fn lane_stats_count_bytes_the_queue_and_the_wait_for_room() {
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        // About 1.6 MB/s from the phone.
+        let a = Throttled { inner: a, chunk: 16 * 1024, pause: Duration::from_millis(10), sleep: None };
+        let config = LinkConfig { keepalive: None, ..LinkConfig::default() };
+        let phone = Link::new(a, Role::Phone, config.clone(), None);
+        let mac = Link::new(b, Role::Mac, config, None);
+        let names: Vec<_> = phone.lane_stats().iter().map(|stats| stats.lane.name()).collect();
+        assert_eq!(names, ["bulk", "input", "chat", "body"]);
+        let sink = tokio::spawn(async move {
+            let mut incoming = mac.accept().await.expect("incoming");
+            let mut total = 0;
+            while let Some(ChannelEvent::Data(bytes)) = incoming.channel.recv().await {
+                total += bytes.len();
+                if total >= 2 * 1024 * 1024 {
+                    break;
+                }
+            }
+            mac
+        });
+        let channel = phone.open("sink", serde_json::json!({})).await.unwrap();
+        let (sender, _receiver) = channel.split();
+        let sending = tokio::spawn(async move {
+            for _ in 0..32 {
+                sender.send(Bytes::from(vec![1u8; 64 * 1024])).await.unwrap();
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let during = phone.lane_stats();
+        let bulk = during.first().copied().expect("bulk");
+        assert!(bulk.own_stream && bulk.queued_bytes > 0 && bulk.queued_channels == 1, "{bulk:?}");
+        assert!(bulk.oldest_queued_ms.is_some(), "{bulk:?}");
+        assert!(during.iter().skip(1).all(|stats| !stats.own_stream && stats.bytes_out == 0), "{during:?}");
+        sending.await.unwrap();
+        let mac = sink.await.unwrap();
+        let after = phone.lane_stats().first().copied().expect("bulk");
+        assert!(after.bytes_out >= 2 * 1024 * 1024 - 64 * 1024, "{after:?}");
+        assert!(after.blocked_ms >= 200, "2 MiB through 1.6 MB/s held its sender: {after:?}");
+        let read = mac.lane_stats().first().copied().expect("bulk");
+        assert!(read.bytes_in >= 2 * 1024 * 1024, "{read:?}");
+        assert_eq!(serde_json::to_value(after).unwrap()["lane"], "bulk");
     }
 
     /// A ping must not queue behind bulk data: on a slow relay a 10 MiB

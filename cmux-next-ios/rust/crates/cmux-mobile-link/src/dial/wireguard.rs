@@ -71,6 +71,22 @@ pub const CHAT_PORT: u16 = 7430;
 pub const BODY_PORT: u16 = 7431;
 
 /// The overlay TCP port of a lane that is told apart by its port.
+/// The tunnel's ranks between this link's TCP streams when more than one has a backlog
+/// (`cmux_wg::WgNet::set_port_ranks`; lower first): the chats on screen, then the link's two
+/// first streams on [`LINK_PORT`] (input and everything else, [`cmux_wg::UNRANKED`]), then
+/// large bodies. A stream with a few packets queued is not held by any rank, so a key or a
+/// word never waits; a held stream still sends one packet each 250 ms, so none is starved.
+/// Both ends set the same ranks; each ranks what it sends.
+pub const STREAM_RANKS: [(u16, u8); 2] = [(CHAT_PORT, 50), (BODY_PORT, 200)];
+
+/// `CMUX_LINK_STREAM_RANKS=off` leaves the streams unranked (to compare), read once.
+fn stream_ranks_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("CMUX_LINK_STREAM_RANKS").map_or(true, |value| value != "off" && value != "0")
+    })
+}
+
 fn side_port(lane: crate::link::Lane) -> Option<u16> {
     match lane {
         crate::link::Lane::Chat => Some(CHAT_PORT),
@@ -2443,6 +2459,10 @@ fn start_tunnel(
     let peer = underlay.peer.subscribe();
     let route = underlay.route_kinds.subscribe();
     let net = WgNet::start_with_underlay(config, underlay).map_err(transport_error)?;
+    if stream_ranks_on() {
+        // Not fatal: without ranks the streams share a slow path evenly, as before.
+        let _ = net.set_port_ranks(STREAM_RANKS.to_vec());
+    }
     let session = Session::register(roam::SessionParts {
         session_id: spec.session_id.to_owned(),
         peer: spec.peer_device.to_owned(),

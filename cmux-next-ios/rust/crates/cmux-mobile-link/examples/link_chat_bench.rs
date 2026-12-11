@@ -157,6 +157,8 @@ struct Args {
     /// When the image and the video start, after the link is up.
     media_at_ms: u64,
     list_kb: u64,
+    /// The list load starts this long after the media (so a body is in full flow first).
+    list_delay_ms: u64,
     /// An upload from the phone (a file attached to a prompt), started with the media.
     upload_mb: f64,
     /// When the stop (interrupt) is sent, after the prompt (0: never).
@@ -182,6 +184,7 @@ fn args() -> Args {
         media_in: "other".into(),
         media_at_ms: 2000,
         list_kb: 0,
+        list_delay_ms: 0,
         upload_mb: 0.0,
         stop_after_ms: 0,
         limit_s: 120,
@@ -208,6 +211,7 @@ fn args() -> Args {
             "--media-in" => parsed.media_in = value.clone(),
             "--media-at-ms" => parsed.media_at_ms = number(),
             "--list-kb" => parsed.list_kb = number(),
+            "--list-delay-ms" => parsed.list_delay_ms = number(),
             "--upload-mb" => parsed.upload_mb = real(),
             "--stop-after-ms" => parsed.stop_after_ms = number(),
             "--limit" => parsed.limit_s = number(),
@@ -649,7 +653,9 @@ async fn main() {
         if args.list_kb > 0 {
             let (link, seen) = (link.clone(), Arc::clone(&seen));
             let bytes = args.list_kb * 1024;
+            let delay = Duration::from_millis(args.list_delay_ms);
             tasks.push(tokio::spawn(async move {
+                tokio::time::sleep(delay).await;
                 let counted = Arc::clone(&seen);
                 let done = fetch(link, "list", Lane::Input, bytes, move |have| {
                     counted.list_bytes.store(have, Ordering::Relaxed);

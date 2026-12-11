@@ -3,12 +3,14 @@
 # round trip, 1.5 Mbit/s), before and after the chat and body lanes: `link_chat_bench` once per
 # cell and policy. Prints one "RESULT {json}" line per run.
 #
-#   scripts/chat-bench-matrix.sh [chat|up|media|video] [RUNS]
+#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched] [RUNS]
 #
 # chat:  the open chat's words (first word, lateness, gaps) alone, beside 8 busy chats, beside
 #        them and a 5 MB image, a 50 MB video, both, or a 600 KB list load.
 # media: a 5 MB image alone on an otherwise idle link (its time by policy).
 # video: a 50 MB video alone on an otherwise idle link.
+# sched: the tunnel's ranks between streams: a 600 KB list load alone, beside a 50 MB video, and
+#        the same with the ranks off (cells ending _noranks); the open chat beside both.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 group="${1:-chat}"
@@ -16,13 +18,16 @@ runs="${2:-3}"
 cargo build --release -p cmux-mobile-link --features testing --example link_chat_bench >&2
 bench=(cargo run -q --release -p cmux-mobile-link --features testing --example link_chat_bench --)
 link=(--row turn-tls --relay-rtt 300 --mbit 1.5)
+policies=(before after after-main)
+ranks=on
+trap 'echo "EXIT $? group=$group"' EXIT
 run() {
   local cell="$1"; shift
-  for policy in before after after-main; do
+  for policy in "${policies[@]}"; do
     if [[ "$group" == video && "$policy" == after-main ]]; then continue; fi
     for ((i = 1; i <= runs; i++)); do
       local out
-      out="$("${bench[@]}" "${link[@]}" --policy "$policy" "$@" 2>/dev/null || true)"
+      out="$(CMUX_LINK_STREAM_RANKS="$ranks" "${bench[@]}" "${link[@]}" --policy "$policy" "$@" 2>/dev/null || true)"
       echo "RESULT {\"cell\":\"$cell\",\"run\":$i,${out#\{}"
     done
   done
@@ -49,6 +54,16 @@ case "$group" in
     ;;
   video)
     run video50_alone --words 0 --video-mb 50 --media-at-ms 500 --limit 600
+    ;;
+  sched)
+    policies=(after)
+    run list600_alone --words 0 --list-kb 600 --media-at-ms 500 --limit 60
+    for ranks in on off; do
+      suffix=""
+      if [[ "$ranks" == off ]]; then suffix="_noranks"; fi
+      run "list600_video50$suffix" --words 0 --list-kb 600 --list-delay-ms 8000 --video-mb 50 --media-at-ms 500 --limit 60
+      run "chat_bg8_video50$suffix" --bg 8 --video-mb 50 --limit 50
+    done
     ;;
   *)
     echo "unknown group $group" >&2
