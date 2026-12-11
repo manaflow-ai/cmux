@@ -1,0 +1,254 @@
+{
+  "version": 1,
+  "build": "4870156105901",
+  "notes": "notes/4870156105901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 79815,
+      "title": "docs(benches): list WorkspaceListApplyBenchTests in the coverage map (tooling-tests base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79896,
+      "title": "bench_launch: a fleet step in its own per-user GUI session has a GUI session",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79369,
+      "title": "cmux-tui: install the distribution stamps at start, so a commit stamp no longer rebuilds cmux-tui-lib",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79369/hv-75cfea93373f-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79856,
+      "title": "scripts: time bounds kill the process group, not just the exec'd process",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79996,
+      "title": "loop: setup --size lean, a warm slot for a Mac with a small disk",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79936,
+      "title": "CI: let the busiest cmux Linux jobs read a per-job CI_LINUX_SPLIT label",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79858,
+      "title": "hot-verify: a look builds cmux-github-refs on its own for heads whose generator needs the workspace",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79959,
+      "title": "test cloud chat matrix through v2 bridge",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79761,
+      "title": "ci: overlap fast TUI build with nightly app work",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79763,
+      "title": "cmux-api: the front Worker owns the public hostnames",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79954,
+      "title": "hot-verify: take a look's still in-app when screencapture has no grant",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80049,
+      "title": "RC dry run on rc-dry/**: build the Intel RC without releasing it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79937,
+      "title": "tests: owned-secret sudo ratchet counts match apt-retry.sh (3) and install-zig-ci.sh (16)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79990,
+      "title": "ci(next): process-scan baseline follows the zombie check to cmux-process; handoff reads only its own fd",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78994,
+      "title": "ci: check out deadline_http and gh_http wherever the scripts they will bound run",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78767,
+      "title": "nightly: reuse the newest published cmux-tui tree (search 300 commits)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80035,
+      "title": "fix(nightly): pass one variant to nightly-next-one",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79802,
+      "title": "prod-logs + cmux-vm: keep Cloud v2 wake splits and a start's queue facts",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80034,
+      "title": "cmux-tui artifacts: a nightly-next run defers to a running feat-cmux-next builder of its key",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80017,
+      "title": "ci: a changed copied test runs at the same ci-infra/stable commit as its script",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79668,
+      "title": "nightly: light secret-free jobs leave the saturated cmux-need-xl for the nightly-only Mac pool",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79317,
+      "title": "nightly step coverage: rows for 52 unlisted nightly steps, drop 4 stale ones",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80044,
+      "title": "ci: feed-ref cmux-tui build legs take the nightly label from attempt 1",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79942,
+      "title": "warm loop: keep the last 3 cargo builds' units under the profile budget",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78005,
+      "title": "chore(webviews): update esbuild to 0.28.2",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78005/hv-40ee0023c4ce-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 80009,
+      "title": "cmux NEXT: link docs at cmux.com/next/docs",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79827,
+      "title": "cmux-host: keep-warm asks again after a lost answer, not machine.unreachable",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79827/hv-db1864bca751-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79998,
+      "title": "nightly-sim: drive one-job.sh paths; a guard that runs every scenario with the tree's step scripts",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79978,
+      "title": "nightly-sim lint: a script a step starts must be in the sparse checkout it follows",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79987,
+      "title": "scripts/measure: two Python heredocs inside $( ) that macOS /bin/bash 3.2 cannot run",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79384,
+      "title": "Fix private side socket discovery in live verification",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77811,
+      "title": "ci: xcodebuild wrapper compiles cached Swift one file per job (Xcode 27.2 replay crash)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80032,
+      "title": "Chief card: Default on a fresh Codex selects the model Codex runs, not GPT-6.1 Sol Healthcare",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80031,
+      "title": "cmux-tui superseded gate: an rc/** push is kept, never \"built on request only\"",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79074,
+      "title": "[ask-08bbc46980][ask-efdae16136] cmux-tui: preserve connections across daemon restart",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79898,
+      "title": "Chief Harness menu lists every harness the model picker does",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79933,
+      "title": "warm loop: build the daemons' cargo beside the app build, not before it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79986,
+      "title": "nightly: the bash 3.2 parse of the signing scripts runs beside the compile",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79997,
+      "title": "ci: RC and release tree jobs take the feed labels; the superseded-run canceller leaves cmux-linux",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74763,
+      "title": "CmuxMobileSupport: guard the title stack's SwiftUI import for Linux builds",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
