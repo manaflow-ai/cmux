@@ -746,7 +746,7 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
-        with:
+        with: &promote-move-with
           script: return await require('./.github/scripts/nightly/promote-move.cjs')({require, github, context, core, getOctokit, process})
 
       - &wipe-owned-credentials
@@ -828,13 +828,11 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.ack.outputs.decision }}
-        with:
-          script: return await require('./.github/scripts/nightly/promote-move.cjs')({require, github, context, core, getOctokit, process})
-
+        with: *promote-move-with
       - *wipe-owned-credentials
 
   probe-nightly-tag-permission:
-    permissions:
+    permissions: &publish-perms
       contents: write
       attestations: write
       id-token: write
@@ -846,10 +844,7 @@ jobs:
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-28-refresh-compilation-caches-comments.md
   refresh-compilation-caches:
-    permissions:
-      contents: write
-      attestations: write
-      id-token: write
+    permissions: *publish-perms
     needs: decide
     # Why: docs/ci/nightly-workflow-notes/2026-11-25-cloud-cache-warmer.md
     if: github.event_name == 'schedule' && github.event.schedule == '17 */6 * * *' && vars.CI_PR_POOL_OWNED != '1' || github.event_name == 'workflow_dispatch' && inputs.seed_only
@@ -924,10 +919,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   build-nightly-ghostty-cli-helper:
-    permissions:
-      contents: write
-      attestations: write
-      id-token: write
+    permissions: *publish-perms
     needs: [decide, resolve-nightly-cmux-tui-client, resolve-nightly-ghostty-cli-helper, pick-nightly-build-runner]
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-ghostty-cli-helper-comments.md
     if: "!cancelled() && needs.decide.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-ghostty-cli-helper.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true' && needs.decide.outputs.one_job != 'true'"
@@ -1002,7 +994,7 @@ jobs:
 
       - name: Build Ghostty CLI helper
         if: *same-if-9
-        env:
+        env: &helper-cache-env
           HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/helper-build.sh
@@ -1017,7 +1009,7 @@ jobs:
         continue-on-error: true
         if: *same-if-9
         uses: *a-upload
-        with:
+        with: &ghostty-helper-upload
           name: cmux-nightly-ghostty-cli-helper
           path: nightly-helper/ghostty
           if-no-files-found: error
@@ -1027,13 +1019,7 @@ jobs:
       - name: Upload Ghostty CLI helper (retry)
         if: "!cancelled() && steps.upload-ghostty-cli-helper.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-ghostty-cli-helper.outputs.hit != 'true')"
         uses: *a-upload
-        with:
-          name: cmux-nightly-ghostty-cli-helper
-          path: nightly-helper/ghostty
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          overwrite: true
-
+        with: *ghostty-helper-upload
       - &x4
         name: Build the cmux-next source archive
         id: source_archive
@@ -1119,7 +1105,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
+        with: &tui-source-upload
           name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
           path: ${{ runner.temp }}/nightly-source
       # Why: docs/ci/nightly-workflow-notes/nightly-source-download.md
@@ -1130,9 +1116,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 12
         uses: *a-download
-        with:
-          name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
-          path: ${{ runner.temp }}/nightly-source
+        with: *tui-source-upload
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
         id: nightly-source
@@ -1204,7 +1188,7 @@ jobs:
         id: web-bundle-r2
         continue-on-error: true
         uses: ./.github/actions/cache-restore
-        env:
+        env: &ci-cache-env
           CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
           CI_CACHE_R2_NAMESPACE: any
         with:
@@ -1947,9 +1931,7 @@ jobs:
         if: *shared-if-2
         continue-on-error: true
         uses: ./.github/actions/cache-restore
-        env:
-          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
-          CI_CACHE_R2_NAMESPACE: any
+        env: *ci-cache-env
         with:
           backend: r2
           path: web-bundles-out
@@ -2201,7 +2183,7 @@ jobs:
       - name: Upload dSYMs to Sentry
         if: &same-if-44 inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
         continue-on-error: true
-        env:
+        env: &sentry-env
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_ORG: manaflow
           SENTRY_PROJECT: cmuxterm-macos
@@ -2381,7 +2363,7 @@ jobs:
         continue-on-error: true
         if: *same-if-3
         uses: *a-upload
-        with:
+        with: &remote-daemon-upload
           name: cmux-nightly-remote-daemon
           path: remote-daemon-assets/cmuxd-remote-*
           if-no-files-found: error
@@ -2392,13 +2374,7 @@ jobs:
         name: Upload SSH daemon assets (retry)
         if: "!cancelled() && steps.upload-ssh-daemon-assets.outcome == 'failure' && (inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT)"
         uses: *a-upload
-        with:
-          name: cmux-nightly-remote-daemon
-          path: remote-daemon-assets/cmuxd-remote-*
-          if-no-files-found: error
-          retention-days: 7  # retention-class: publish
-          overwrite: true
-
+        with: *remote-daemon-upload
   attest-nightly-remote-daemon:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-attest-nightly-remote-daemon-2.md
     needs: [decide, build-nightly-app, build-nightly-remote-daemon, nightly-next-one]
@@ -3587,7 +3563,7 @@ jobs:
         with:
           name: language-packs
           overwrite: true
-          path: |
+          path: &lang-pack-paths |
             ${{ runner.temp }}/language-packs/
             !${{ runner.temp }}/language-packs/stage
           if-no-files-found: error
@@ -3598,9 +3574,7 @@ jobs:
         uses: *a-upload
         with:
           name: language-packs
-          path: |
-            ${{ runner.temp }}/language-packs/
-            !${{ runner.temp }}/language-packs/stage
+          path: *lang-pack-paths
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
           overwrite: true
@@ -4892,7 +4866,7 @@ jobs:
     runs-on: ${{ matrix.i == 0 && needs.runner-preflight.outputs.vm_host_0 || matrix.i == 1 && needs.runner-preflight.outputs.vm_host_1 || matrix.i == 2 && needs.runner-preflight.outputs.vm_host_2 || matrix.i == 3 && needs.runner-preflight.outputs.vm_host_3 || matrix.i == 4 && needs.runner-preflight.outputs.vm_host_4 || matrix.i == 5 && needs.runner-preflight.outputs.vm_host_5 }}
     # Why: docs/ci/nightly-workflow-notes/2026-12-10-macos-matrix-leg-phase-bounds.md
     timeout-minutes: 90
-    permissions:
+    permissions: &read-actions-dmg
       contents: read
       actions: read # this run's jobs and the handed-over DMG
     steps: &macos-matrix-leg-steps
@@ -5001,7 +4975,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions:
+    permissions: &read-actions-legs
       contents: read
       actions: read # the legs' verdicts
     outputs:
@@ -5052,9 +5026,7 @@ jobs:
         include: ${{ fromJSON(needs.macos-matrix-retry-route.outputs.retry) }}
     runs-on: ${{ matrix.i == 0 && needs.macos-matrix-retry-route.outputs.host_0 || matrix.i == 1 && needs.macos-matrix-retry-route.outputs.host_1 || matrix.i == 2 && needs.macos-matrix-retry-route.outputs.host_2 || matrix.i == 3 && needs.macos-matrix-retry-route.outputs.host_3 || matrix.i == 4 && needs.macos-matrix-retry-route.outputs.host_4 || matrix.i == 5 && needs.macos-matrix-retry-route.outputs.host_5 }}
     timeout-minutes: 380
-    permissions:
-      contents: read
-      actions: read # this run's jobs and the handed-over DMG
+    permissions: *read-actions-dmg
     steps: *macos-matrix-leg-steps
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
@@ -5066,9 +5038,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_HTTP_DEADLINE_S: "540"
-    permissions:
-      contents: read
-      actions: read # the legs' verdicts
+    permissions: *read-actions-legs
     outputs:
       verdict: ${{ steps.matrix.outputs.verdict }}
       checked: ${{ steps.matrix.outputs.checked }}
@@ -5521,7 +5491,7 @@ jobs:
         name: Publish the nightly-next download to R2
         id: next_downloads
         if: *shared-if-5
-        env:
+        env: &r2-next-env
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
@@ -5557,11 +5527,7 @@ jobs:
       - &x92
         name: Publish the Chromium runtime pack
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.cef == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash "$PUBLISH_TOOLING/cmux-next/publish-cef-runtime.sh" cef-runtime
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-download-the-language-packs.md
@@ -5576,11 +5542,7 @@ jobs:
 
       - name: Publish the language packs
         if: &next-language-packs-if needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash "$PUBLISH_TOOLING/cmux-next/publish-language-packs.sh" language-packs
 
       - &x93
@@ -5952,7 +5914,7 @@ jobs:
     runs-on: *nightly-jit-runs-on
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-keep-published-dsyms-comments.md
     timeout-minutes: ${{ 75 }}
-    env:
+    env: &published-build-env
       BUILD: *published-build
       BUILD_SHA: *published-build-sha
     steps:
@@ -6013,11 +5975,7 @@ jobs:
           path: ${{ runner.temp }}/published-dsyms/dSYMs
 
       - name: Keep the published build's dSYMs on R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-keep-on-r2.sh
 
       - *wipe-owned-credentials
@@ -6035,9 +5993,7 @@ jobs:
     runs-on: *nightly-jit-runs-on
     # Why: docs/ci/nightly-workflow-notes/2026-12-03-sentry-dsyms-nightly-timeout-minutes.md
     timeout-minutes: 60
-    env:
-      BUILD: *published-build
-      BUILD_SHA: *published-build-sha
+    env: *published-build-env
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
@@ -6083,10 +6039,7 @@ jobs:
           path: ${{ runner.temp }}/dsyms
 
       - name: Upload the build's dSYMs to Sentry
-        env:
-          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: manaflow
-          SENTRY_PROJECT: cmuxterm-macos
+        env: *sentry-env
         run: bash .publish-tooling/scripts/upload-sentry-dsyms.sh "$RUNNER_TEMP/dsyms"
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-sentry-dsyms-nightly-1.md
@@ -6189,7 +6142,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
     runs-on: *shared-runs-on-13
     continue-on-error: true
-    strategy:
+    strategy: &variant-matrix
       fail-fast: false
       matrix:
         variant: *same-variant-63
@@ -6432,11 +6385,7 @@ jobs:
 
       - name: Upload revised nightly-next appcasts to R2
         if: steps.republish.outputs.publish == 'true' && needs.published-build.outputs.track == 'nightly-next'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
 
       - *wipe-owned-credentials
@@ -6607,10 +6556,7 @@ jobs:
       actions: read
     runs-on: *shared-runs-on-13
     continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: *same-variant-63
+    strategy: *variant-matrix
     timeout-minutes: 60
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
@@ -6925,9 +6871,7 @@ jobs:
       - &one-helper-build
         name: Build Ghostty CLI helper
         if: *same-if-35
-        env:
-          HELPER_CACHE_HIT: ${{ steps.helper-cache.outputs.cache-hit }}
-          GH_DOWNLOAD_TOKEN: ${{ github.token }}
+        env: *helper-cache-env
         run: bash scripts/ci/nightly-steps/helper-build.sh && strip -S -x nightly-helper/ghostty
       - *x4
       - &pb3
@@ -7320,11 +7264,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-language-packs-are-content-addressed.md
       - name: Start the language packs beside the download publish
         if: *next-language-packs-if
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" language-packs -- bash "$PUBLISH_TOOLING/cmux-next/publish-language-packs.sh" language-packs
       - *x91
       - *x91m
@@ -7524,7 +7464,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    outputs:
+    outputs: &prebuild-outputs
       app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
@@ -7681,13 +7621,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-12-11-the-signer-admits-the-archive-by.md
-    outputs:
-      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
-      source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
-      contract: ${{ steps.prebuild-pack.outputs.contract }}
-      manifest: ${{ steps.prebuild-pack.outputs.manifest }}
-      artifact_id: ${{ steps.up_app.outputs.artifact-id }}
-      artifact_digest: ${{ steps.up_app.outputs.artifact-digest }}
+    outputs: *prebuild-outputs
     env: *one-env
     steps: *prebuild-steps
 
@@ -8172,11 +8106,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-live-code-modules-upload-beside-notary.md
       - name: Start the module outputs upload beside Apple's wait
         continue-on-error: true
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash scripts/ci/nightly-steps/live-code-variant.sh upload-start "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$RUNNER_TEMP/live-code-modules-upload"
       - name: Graft the overlay into the published nightly's app
         run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code"
@@ -8713,11 +8643,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
       - name: Upload the signed release notes to R2
         if: steps.current.outputs.current == 'true'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *r2-next-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
       - *release-the-nightly-next-publi
 
