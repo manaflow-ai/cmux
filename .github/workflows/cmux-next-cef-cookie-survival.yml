@@ -87,11 +87,12 @@ jobs:
       PREVIOUS: ${{ inputs.previous || github.event.pull_request.base.sha || github.event.before }}
       NEW: ${{ inputs.new || github.event.pull_request.head.sha || github.sha }}
       VARIANTS: ${{ inputs.variants || 'upgrade,crash,downgrade,channel,concurrent' }}
-      # The engines come from the fleet cache or the controller's artifact store (sha256-checked against each
-      # manifest); no R2 key and no GitHub token in this job.
-      CMUX_CEF_NO_R2: "1"
-      CMUX_CEF_R2_ENV_FILE: /dev/null
+      # Engines come from the fleet cache or the controller's store first (sha256-checked against each manifest);
+      # an older pin the store no longer holds (the dec7 replay's 157) falls back to the read-only R2 key, same-repo only.
       CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -184,9 +185,12 @@ jobs:
             new: head
             expect: 0
     env:
-      CMUX_CEF_NO_R2: "1"
-      CMUX_CEF_R2_ENV_FILE: /dev/null
+      # Engines come from the fleet cache or the controller's store first (sha256-checked against each manifest);
+      # an older pin the store no longer holds (the dec7 replay's 157) falls back to the read-only R2 key, same-repo only.
       CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
+      CMUX_CEF_R2_ACCOUNT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCOUNT_ID || '' }}
+      CMUX_CEF_R2_ACCESS_KEY_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_ACCESS_KEY_ID || '' }}
+      CMUX_CEF_R2_SECRET_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.CMUX_CEF_R2_SECRET_ACCESS_KEY || '' }}
       PREVIOUS: ${{ matrix.previous }}
       NEW: ${{ matrix.new == 'head' && (github.event.pull_request.head.sha || github.sha) || matrix.new }}
       EXPECT: ${{ matrix.expect }}
