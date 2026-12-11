@@ -112,6 +112,9 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: write
+          # git push of a branch whose tree changes .github/workflows needs workflows: write; without it run
+          # 48715017552 got "remote rejected ... `workflows` scope may be required" on both tokens.
+          permission-workflows: write
       - name: Move rc-dry/intel-check to the commit (no push run)
         id: move
         env:
