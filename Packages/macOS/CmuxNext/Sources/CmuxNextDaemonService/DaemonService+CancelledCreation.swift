@@ -24,12 +24,12 @@ extension DaemonService {
     /// always leaves: with the reply, the refusal, or, when the command never ran (no connection), its failure; with no
     /// connection now no intent is made at all (#34448: it stayed in the log and hid the pane for good). `finished`
     /// runs on the main actor once the command ran: false when it closed (or there was nothing to close).
-    public func closePane(_ handle: PaneID, finished: @escaping @MainActor @Sendable (_ failed: Bool) -> Void) {
+    public func closePane(_ handle: PaneID, closeSizing: CloseSizingPolicy? = nil, finished: @escaping @MainActor @Sendable (_ failed: Bool) -> Void) {
         let store = store
         let closing = connection == nil ? nil : store.intendStandInPaneClose(handle)
         send("close-pane", onFailure: { _ in if let closing { store.rejectIntent(closing) } }) { connection in
             do {
-                try await connection.closePane(store.daemonTarget(handle))
+                try await connection.closePane(store.daemonTarget(handle), closeSizing: closeSizing)
                 if let closing {
                     let sequence = await connection.eventSequence()
                     await MainActor.run {
@@ -75,13 +75,18 @@ extension DaemonService {
     private func close(_ transaction: ClientTransactionID, _ surface: SurfaceID) {
         let batch = daemon.supports(DaemonCapability.batchClose.rawValue)
         let reason: CloseReason? = daemon.supports(DaemonCapability.closeReason.rawValue) ? .sessionEnd : nil
+        let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: nil)
         let daemon = daemon
         // The creation may not have published a tab record yet. Name that
         // absence instead of attributing this deferred cleanup to a later action.
         let kind = daemon.store.tab(surface: surface)?.kind.rawValue ?? "unknown"
         let label = "close-tabs tab_kind=\(kind) entrypoint=cancelled_creation"
         let run: DaemonCommandBody = { connection in
-            if batch { _ = try await connection.closeTabs([surface], endTerminals: true, reason: reason) } else { try await connection.closeTab(surface) }
+            if batch {
+                _ = try await connection.closeTabs([surface], endTerminals: true, reason: reason, closeSizing: closeSizing)
+            } else {
+                try await connection.closeTab(surface, closeSizing: closeSizing)
+            }
         }
         // task-owner: one close of a cancelled creation's daemon tab; its failure shows what the daemon kept
         Task {

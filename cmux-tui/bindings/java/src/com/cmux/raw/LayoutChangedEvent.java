@@ -14,6 +14,8 @@ import java.util.Objects;
 public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, ProtocolEvent, SubscribeEvent {
     private final Field<UInt64> activePane;
     private final Field<Layout> layout;
+    /** Monotonic layout revision of the screen after this layout change. */
+    private final Field<UInt64> layoutRevision;
     private final UInt64 screen;
     private final Field<String> transaction;
     private final Field<UInt64> workspace;
@@ -22,6 +24,7 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
     private LayoutChangedEvent(Builder builder) {
         this.activePane = builder.activePane;
         this.layout = builder.layout;
+        this.layoutRevision = builder.layoutRevision;
         if (!builder.screenSet) throw new IllegalArgumentException("screen is required");
         this.screen = Wire.nonNull(builder.screen, "screen");
         this.transaction = builder.transaction;
@@ -33,6 +36,7 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
 
     public Field<UInt64> activePane() { return activePane; }
     public Field<Layout> layout() { return layout; }
+    public Field<UInt64> layoutRevision() { return layoutRevision; }
     public UInt64 screen() { return screen; }
     public Field<String> transaction() { return transaction; }
     public Field<UInt64> workspace() { return workspace; }
@@ -50,6 +54,10 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
         Object rawLayout = Wire.optional(object, "layout");
         if (!Wire.isMissing(rawLayout)) {
             builder.layout(Layout.fromWire(rawLayout));
+        }
+        Object rawLayoutRevision = Wire.optional(object, "layout_revision");
+        if (!Wire.isMissing(rawLayoutRevision)) {
+            builder.layoutRevision(Wire.uint64(rawLayoutRevision, "LayoutChangedEvent.layout_revision"));
         }
         Object rawScreen = Wire.required(object, "screen");
         builder.screen(Wire.uint64(rawScreen, "LayoutChangedEvent.screen"));
@@ -74,6 +82,7 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
         object.put("event", "layout-changed");
         Wire.put(object, "active_pane", activePane);
         Wire.put(object, "layout", layout);
+        Wire.put(object, "layout_revision", layoutRevision);
         Wire.put(object, "screen", screen);
         Wire.put(object, "transaction", transaction);
         Wire.put(object, "workspace", workspace);
@@ -84,11 +93,11 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof LayoutChangedEvent that)) return false;
-        return Objects.equals(activePane, that.activePane) && Objects.equals(layout, that.layout) && Objects.equals(screen, that.screen) && Objects.equals(transaction, that.transaction) && Objects.equals(workspace, that.workspace) && Objects.equals(zoomedPane, that.zoomedPane);
+        return Objects.equals(activePane, that.activePane) && Objects.equals(layout, that.layout) && Objects.equals(layoutRevision, that.layoutRevision) && Objects.equals(screen, that.screen) && Objects.equals(transaction, that.transaction) && Objects.equals(workspace, that.workspace) && Objects.equals(zoomedPane, that.zoomedPane);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(activePane, layout, screen, transaction, workspace, zoomedPane); }
+    public int hashCode() { return Objects.hash(activePane, layout, layoutRevision, screen, transaction, workspace, zoomedPane); }
 
     @Override
     public String toString() { return "LayoutChangedEvent" + toWire(); }
@@ -96,6 +105,7 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
     public static final class Builder {
         private Field<UInt64> activePane = Field.omitted();
         private Field<Layout> layout = Field.omitted();
+        private Field<UInt64> layoutRevision = Field.omitted();
         private UInt64 screen;
         private boolean screenSet;
         private Field<String> transaction = Field.omitted();
@@ -108,6 +118,10 @@ public final class LayoutChangedEvent implements WireValue, DeltaStreamEvent, Pr
         }
         public Builder layout(Layout value) {
             this.layout = Field.of(value);
+            return this;
+        }
+        public Builder layoutRevision(UInt64 value) {
+            this.layoutRevision = Field.of(value);
             return this;
         }
         public Builder screen(UInt64 value) {

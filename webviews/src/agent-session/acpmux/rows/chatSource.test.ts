@@ -3,11 +3,19 @@
 // kept windows, one chat on the store a pane, and the falls to v1. The recording's rows are of kind
 // `assistant`, which the adapter draws nothing of; here they are read as `text` rows, so each one
 // draws one view row.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test, beforeEach } from "bun:test";
 import { readFileSync } from "node:fs";
-import { ChatSource, HOLD_ATTACH_CAPABILITY, KEPT_WINDOWS, chatRowsState, resetChatRowsState } from "./chatSource";
-import { CHAT_ROWS_LATE, CHAT_ROWS_LOST, OPEN_ANSWER_MS } from "./host";
-import { receiveChatRows, resetChatRowsReceiver } from "./receiver";
+import {
+  ChatSource,
+  HOLD_ATTACH_CAPABILITY,
+  KEPT_WINDOWS,
+  chatRowsOtherSids,
+  chatRowsState,
+  resetChatRowsState,
+} from "./chatSource";
+import { CHAT_ROWS_LATE, CHAT_ROWS_LOST, CHAT_ROWS_SLOW, OPEN_ANSWER_MS } from "./host";
+import { receiveChatRows, resetChatRowsReceiver, listenForChatRows } from "./receiver";
+import { syncLanes } from "../../../../test/support/chatRowsFeed";
 
 const FIXTURES = `${import.meta.dir}/../../../../../Packages/macOS/CmuxNext/Tests/Fixtures/AgentChatStream`;
 const HOLDS: ReadonlySet<string> = new Set([HOLD_ATTACH_CAPABILITY]);
@@ -62,10 +70,14 @@ function source(answer?: (post: Post) => Promise<unknown> | undefined, prefix = 
   return { rows, posts, drawn, fell, feed, opens };
 }
 
+// These tests are about where changes go, not when (receiver.test.ts covers the frame pacing).
+beforeEach(() => listenForChatRows(syncLanes()));
+
 afterEach(() => {
   for (const rows of made.splice(0)) rows.dispose();
   resetChatRowsState();
   resetChatRowsReceiver();
+  jest.useRealTimers();
 });
 
 test("no open is asked of a daemon without the hold, and a host's off is remembered", async () => {
@@ -192,7 +204,7 @@ test(`at most ${KEPT_WINDOWS} chats keep a window, the least recently left going
   for (let n = 2; n <= KEPT_WINDOWS + 1; n += 1) expect(rows.drawKept(`chat-${n}`, HOLDS)).toBe(true);
 });
 
-test("a fall sends the chat to v1 until another is chosen; the client's close closes it", async () => {
+test("a daemon that grants no row store is not asked again on that connection; the client's close closes it", async () => {
   const fallback = steps("fallback").get("upgrade")!;
   const { rows, posts, fell, feed, opens } = source();
   await rows.choose("chat-a", HOLDS);
@@ -201,18 +213,91 @@ test("a fall sends the chat to v1 until another is chosen; the client's close cl
   expect(fell).toEqual([{ chat: "chat-a", code: "surface_off" }]);
   expect(rows.holds("chat-a")).toBe(false);
   expect(rows.view("chat-a")).toBeUndefined();
-  // Per chat, not remembered: the chat stays v1, and the page still asks for the next one.
+  // The daemon grants no row store: on this connection no chat is asked again, so no open falls and
+  // runs its select twice. The switch itself stays on for the next connection.
   expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(rows.asks(HOLDS)).toBe(false);
+  expect(rows.drawKept("chat-b", HOLDS)).toBe(false);
   expect(opens()).toBe(1);
   expect(chatRowsState()).toBe("on");
-  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
-  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  // A new connection (a daemon restart with the store on) asks again.
+  rows.connecting();
+  const next = HOLDS;
+  expect(rows.asks(next)).toBe(true);
+  expect(await rows.choose("chat-b", next)).toBe(true);
+  expect(await rows.choose("chat-a", next)).toBe(true);
   expect(opens()).toBe(3);
   // The client's close: the chat on the store is closed and keeps its window.
   feed(renamed(chat.get("window")!, "rows.3"));
   rows.close();
   expect(posts.at(-1)).toEqual({ method: "chat.rows.close", params: { sid: "rows.3" } });
-  expect(rows.drawKept("chat-a", HOLDS)).toBe(true);
+  expect(rows.drawKept("chat-a", next)).toBe(true);
+});
+
+test("a daemon whose handshake names no chat surface is asked for no chat, with no open posted", async () => {
+  const { rows, opens } = source();
+  // Before the field (an older daemon), or with `chat` named: the page asks, as it did.
+  rows.surfaces(undefined);
+  rows.surfaces(["books", "chat", "list"]);
+  expect(rows.asks(HOLDS)).toBe(true);
+  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  expect(chatRowsState()).toBe("on");
+  expect(rows.hostSaidOn()).toBe(true);
+  // The client connects again, and that daemon serves no chat rows (`[]`, or surfaces without `chat`).
+  rows.connecting();
+  rows.surfaces(["list"]);
+  expect(rows.asks(HOLDS)).toBe(false);
+  expect(rows.drawKept("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(rows.holds("chat-a")).toBe(false);
+  expect(opens()).toBe(1);
+  // What a host said of its switch is no word on this daemon: the next first open guesses plain, and
+  // the chat's saved copy records no `on` (App.tsx `chat.snapshot.put`).
+  expect(rows.hostSaidOn()).toBe(false);
+  expect(chatRowsState()).toBe("unknown");
+  // A new connection whose daemon names `chat` is asked again.
+  rows.connecting();
+  rows.surfaces(["books", "chat"]);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
+  expect(opens()).toBe(2);
+});
+
+test("a late refusal of a sid the old connection opened says nothing of the new connection's daemon", async () => {
+  const fallback = steps("fallback").get("upgrade")!;
+  let answer: (value: unknown) => void = () => {};
+  const { rows, feed, opens } = source((post) =>
+    post.method === "chat.rows.open" && post.params.sid === "rows.1"
+      ? new Promise((resolve) => (answer = () => resolve({ sid: post.params.sid })))
+      : undefined,
+  );
+  const opened = rows.choose("chat-a", HOLDS);
+  // The client connects again while the old open is out; the old daemon's refusal comes after.
+  rows.connecting();
+  feed(fallback);
+  answer(undefined);
+  await opened;
+  expect(rows.asks(HOLDS)).toBe(true);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
+  expect(opens()).toBe(2);
+});
+
+test("a refusal that comes while the open is out is remembered for the connection too", async () => {
+  const fallback = steps("fallback").get("upgrade")!;
+  let answer: (value: unknown) => void = () => {};
+  const { rows, fell, feed, opens } = source((post) =>
+    post.method === "chat.rows.open"
+      ? new Promise((resolve) => (answer = () => resolve({ sid: post.params.sid })))
+      : undefined,
+  );
+  const opened = rows.choose("chat-a", HOLDS);
+  feed(fallback);
+  answer(undefined);
+  expect(await opened).toBe(false);
+  expect(fell).toEqual([]);
+  expect(await rows.choose("chat-b", HOLDS)).toBe(false);
+  expect(opens()).toBe(1);
 });
 
 test("a chat.rows.limit fall is that chat's alone", async () => {
@@ -300,7 +385,7 @@ test("one store's throw leaves the other stores' changes applied and the batch t
   const two = source(undefined, "two");
   await one.rows.choose("chat-a", HOLDS);
   await two.rows.choose("chat-b", HOLDS);
-  one.rows.host.store.applyBatch = () => {
+  one.rows.host.store.applyPart = () => {
     throw new Error("broken store");
   };
   expect(() =>
@@ -312,4 +397,56 @@ test("one store's throw leaves the other stores' changes applied and the batch t
   expect(two.rows.view("chat-b")!.rows.length).toBe(11);
   const taken = [...one.posts, ...two.posts].filter((post) => post.method === "chat.rows.taken");
   expect(taken).toEqual([{ method: "chat.rows.taken", params: { batch: 10 } }]);
+});
+
+test("a chat whose first window does not come in time falls to v1 and its sid is closed", async () => {
+  jest.useFakeTimers();
+  const { rows, posts, fell, feed, opens } = source();
+  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  jest.advanceTimersByTime(rows.firstWindowMs - 1);
+  expect(fell).toHaveLength(0);
+  jest.advanceTimersByTime(1);
+  expect(fell).toEqual([{ chat: "chat-a", code: CHAT_ROWS_SLOW }]);
+  expect(posts.at(-1)).toEqual({ method: "chat.rows.close", params: { sid: "rows.1" } });
+  expect(rows.holds("chat-a")).toBe(false);
+  // What comes for it after is dropped, and the chat stays v1 until another is chosen.
+  feed(chat.get("window")!);
+  expect(rows.view("chat-a")).toBeUndefined();
+  expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(opens()).toBe(1);
+  // A first window in time stops the deadline.
+  expect(await rows.choose("chat-b", HOLDS)).toBe(true);
+  feed(renamed(chat.get("window")!, "rows.2"));
+  jest.advanceTimersByTime(rows.firstWindowMs * 2);
+  expect(fell).toHaveLength(1);
+  expect(rows.holds("chat-b")).toBe(true);
+});
+
+test("an open answered with another sid falls that chat once, counted, and the switch stays", async () => {
+  let other = true;
+  const { rows, opens } = source((post) =>
+    post.method === "chat.rows.open" && other ? Promise.resolve({ sid: "theirs" }) : undefined,
+  );
+  expect(await rows.choose("chat-a", HOLDS)).toBe(false);
+  expect(chatRowsOtherSids()).toBe(1);
+  expect(chatRowsState()).toBe("unknown");
+  other = false;
+  expect(await rows.choose("chat-a", HOLDS)).toBe(true);
+  expect(opens()).toBe(2);
+});
+
+test("a second choose of the chat whose open is out waits on that open, posting none", async () => {
+  let answer = () => {};
+  const gate = new Promise<void>((resolve) => (answer = resolve));
+  const { rows, posts, opens } = source((post) =>
+    post.method === "chat.rows.open" ? gate.then(() => ({ sid: post.params.sid })) : undefined,
+  );
+  const first = rows.choose("chat-a", HOLDS);
+  const second = rows.choose("chat-a", HOLDS);
+  answer();
+  expect(await first).toBe(true);
+  expect(await second).toBe(true);
+  expect(opens()).toBe(1);
+  expect(posts.some((post) => post.method === "chat.rows.close")).toBe(false);
+  expect(rows.holds("chat-a")).toBe(true);
 });

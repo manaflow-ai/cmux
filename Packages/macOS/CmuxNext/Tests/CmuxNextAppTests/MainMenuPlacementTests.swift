@@ -71,18 +71,24 @@ import Testing
         let registry = ActionRegistry.standard()
         let bar = MainMenu.make(registry: registry)
         // The audit counts the rows a menu shows. An alternate (Edit's Opt-Shift-Cmd-V Paste and
-        // Match Style, #27619) takes its primary's row while Option is held, so it adds none.
+        // Match Style, #27619) takes its primary's row while Option is held, so it adds none; a hidden item (a palette-only
+        // action's key holder, ``ActionID/isPaletteOnly``) shows none.
         let counts = ActionMainMenu.allCases.reduce(into: [ActionMainMenu: Int]()) { result, menu in
-            result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate }.count ?? 0
+            result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate && !$0.isHidden }.count ?? 0
         }
-        // Install an Earlier Nightly… (Leo 2026-11-02); Quit and End Sessions and Quit and End
-        // Everything under Quit, which no longer asks (Leo 2026-11-05).
-        #expect(counts[.app] == 11)
-        #expect(counts[.file] == 15)
+        // Install an Earlier Nightly… (Leo 2026-11-02); one Quit (CMUX-630, Leo 2026-11-15). Customize… and Set Up cmux…
+        // are palette rows only (Lucas 2026-12-09).
+        #expect(counts[.app] == 9)
+        // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
+        #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
-        #expect(counts[.view] == 10) // the right sidebar and Feed rows left with #41025
+        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854);
+        // Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (#74660).
+        #expect(counts[.view] == 13)
         #expect(counts[.server] == 2)
-        #expect(counts[.window] == 13) // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15)
+        // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
+        // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
+        #expect(counts[.window] == 15)
         #expect(counts[.help] == 5)
     }
 
@@ -97,6 +103,22 @@ import Testing
             let row = try #require(window.items.first { $0.representedObject as? String == id }, "\(id) not in Window")
             #expect(row.keyEquivalent == key, "\(id): \(row.keyEquivalent)")
             #expect(row.keyEquivalentModifierMask.intersection([.control, .option, .shift, .command]) == [.control, .option, .command], "\(id)")
+        }
+    }
+
+    /// One Quit (CMUX-630, Leo 2026-11-15: "we should just have the one quit and it's the same quit when i right
+    /// click the icon in the dock"): the cmux menu ends with Quit cmux (Cmd-Q) and no other quit; the quits that end
+    /// the sessions stay command palette rows.
+    @Test func appMenuHasOneQuit() throws {
+        _ = NSApplication.shared
+        let registry = ActionRegistry.standard()
+        let app = try #require(MainMenu.make(registry: registry).items.first?.submenu)
+        let quits = app.items.filter { ($0.representedObject as? String)?.hasPrefix("quit") == true }
+        #expect(quits.map { $0.representedObject as? String } == ["quit"], "quit rows: \(app.items.map(\.title))")
+        #expect(app.items.last?.representedObject as? String == "quit")
+        #expect(quits.first?.keyEquivalent == "q")
+        for id: ActionID in ["quitEndSessions", "quitEndEverything"] {
+            #expect(MainMenu.removedMainMenuActionIDs.contains(id), "\(id) is not a palette-only row")
         }
     }
 

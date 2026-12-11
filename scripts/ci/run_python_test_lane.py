@@ -17,6 +17,7 @@ first onto the least loaded part, and each part keeps registry order.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import os
@@ -30,7 +31,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from test_execution_registry import load_tree
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from test_execution_registry import load_tree  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +45,11 @@ TIMEOUT_EXIT = 124
 # Seconds per test on an owned Mac (CI logs' "==> path ok in Ns"); only balances shards.
 SECONDS_FILE = ROOT / "scripts" / "ci" / "python-test-lane-seconds.json"
 UNKNOWN_SECONDS = 5.0
+# Files whose `__main__` delegates to tests/unittest_shard.py fan out across up to this many
+# parallel `--shard K/N` workers when `--jobs > 1` so a long multi-case suite (such as
+# tests/test_cmux_next_prepush_gate.py, which runs 4x sharded in cmux-next-slow-checks.txt)
+# cannot bottleneck the lane past the step timeout.
+DEFAULT_FILE_SHARDS = 4
 
 
 @dataclass
@@ -67,7 +74,8 @@ def environment_for(entry: dict[str, object]) -> dict[str, str]:
     return env
 
 
-def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float) -> Result:
+def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float,
+            extra_args: tuple[str, ...] = ()) -> Result:
     # TMPDIR stays the inherited private per-user directory: tests keep Unix
     # sockets under it within macOS's 104-byte limit, and the Codex wrapper
     # refuses helpers below a world-writable ancestor such as /tmp.
@@ -88,7 +96,7 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float) -> R
         with log_path.open("wb") as log:
             try:
                 process = subprocess.Popen(
-                    [sys.executable, str(ROOT / path)],
+                    [sys.executable, str(ROOT / path), *extra_args],
                     cwd=ROOT,
                     env=env,
                     stdin=subprocess.DEVNULL,
@@ -104,6 +112,12 @@ def run_one(path: str, env: dict[str, str], log_path: Path, timeout: float) -> R
             try:
                 returncode = process.wait(timeout=timeout)
                 note = ""
+                # Whatever the test left running in its group (a fixture's child that never ended) goes with it:
+                # nothing a test started outlives it (a lead Mac, 2026-11-10: a fake git spun for hours).
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
             except subprocess.TimeoutExpired:
                 try:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -143,6 +157,75 @@ def recorded_seconds() -> dict[str, float]:
         return {}
 
 
+def _is_main_guard(node: ast.If) -> bool:
+    test = node.test
+    if not isinstance(test, ast.Compare) or len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq):
+        return False
+    if len(test.comparators) != 1:
+        return False
+    pair = (test.left, test.comparators[0])
+    return any(
+        isinstance(lhs, ast.Name) and lhs.id == "__name__"
+        and isinstance(rhs, ast.Constant) and rhs.value == "__main__"
+        for lhs, rhs in (pair, (pair[1], pair[0]))
+    )
+
+
+def supports_unittest_shard(path: Path) -> bool:
+    """True when `path` invokes `unittest_shard.main()` inside its `if __name__ == '__main__':` body."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, SyntaxError, ValueError):
+        return False
+    for node in tree.body:
+        if not isinstance(node, ast.If) or not _is_main_guard(node):
+            continue
+        for stmt in node.body:
+            for sub in ast.walk(stmt):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and isinstance(sub.func.value, ast.Name)
+                    and sub.func.value.id == "unittest_shard"
+                    and sub.func.attr == "main"
+                ):
+                    return True
+    return False
+
+
+def file_shard_count(path: str, jobs: int) -> int:
+    if jobs <= 1:
+        return 1
+    return min(DEFAULT_FILE_SHARDS, jobs) if supports_unittest_shard(ROOT / path) else 1
+
+
+def combine_shard_results(path: str, shard_results: list[Result]) -> Result:
+    returncode = 0
+    for result in shard_results:
+        if result.returncode == TIMEOUT_EXIT:
+            returncode = TIMEOUT_EXIT
+            break
+        if result.returncode != 0 and returncode == 0:
+            returncode = result.returncode
+    seconds = max((result.seconds for result in shard_results), default=0.0)
+    chunks = [
+        result.output if result.output.endswith("\n") else f"{result.output}\n"
+        for result in shard_results
+        if result.output
+    ]
+    return Result(path, returncode, seconds, "".join(chunks))
+
+
+def concurrent_submit_order(paths: list[str], seconds: dict[str, float],
+                            sharded: set[str] | None = None) -> list[int]:
+    """Indices into `paths` ordered sharded files first, then longest recorded runtime first, ties kept in registry order."""
+    sharded = sharded or set()
+    return sorted(
+        range(len(paths)),
+        key=lambda i: (0 if paths[i] in sharded else 1, -seconds.get(paths[i], UNKNOWN_SECONDS), i),
+    )
+
+
 def report(result: Result) -> None:
     status = "ok" if result.returncode == 0 else f"FAILED (exit {result.returncode})"
     sys.stdout.write(f"==> {result.path} {status} in {result.seconds:.1f}s\n")
@@ -153,6 +236,13 @@ def report(result: Result) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if "--list" not in argv:
+        # A fleet host that runs no tests (a person's own Mac) refuses and names the fleet command
+        # (tests/fleet_test_host.py; a lead Mac, 2026-11-10).
+        sys.path.insert(0, str(ROOT / "tests"))
+        import fleet_test_host
+
+        fleet_test_host.refuse_here()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lane", action="append", required=True, help="lane to run; repeat to run several together")
     parser.add_argument("--jobs", type=int, default=1, help="tests to run at once (serial entries always run alone)")
@@ -223,12 +313,29 @@ def main(argv: list[str]) -> int:
             report(result)
             results.append(result)
 
+        seconds = recorded_seconds()
+        shard_counts = {path: file_shard_count(path, args.jobs) for path, _, _ in concurrent}
+        sharded_paths = {path for path, count in shard_counts.items() if count > 1}
+        order = concurrent_submit_order([path for path, _, _ in concurrent], seconds, sharded_paths)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            futures = [pool.submit(run_one, path, env, slot(), args.timeout) for path, env, _ in concurrent]
+            submitted = {}
+            for i in order:
+                path, env, _ = concurrent[i]
+                count = shard_counts[path]
+                if count > 1:
+                    submitted[i] = [
+                        pool.submit(run_one, path, env, slot(), args.timeout, ("--shard", f"{k}/{count}"))
+                        for k in range(1, count + 1)
+                    ]
+                else:
+                    submitted[i] = [pool.submit(run_one, path, env, slot(), args.timeout)]
             # Print in registry order so logs stay comparable between runs;
-            # a slow early test only delays printing, not the others' work.
-            for future in futures:
-                result = future.result()
+            # submitting sharded and longest recorded tests first prevents a late straggler
+            # from holding one thread open after the rest of the pool finishes.
+            for i in range(len(concurrent)):
+                path = concurrent[i][0]
+                part_results = [future.result() for future in submitted[i]]
+                result = combine_shard_results(path, part_results) if len(part_results) > 1 else part_results[0]
                 report(result)
                 results.append(result)
     finally:

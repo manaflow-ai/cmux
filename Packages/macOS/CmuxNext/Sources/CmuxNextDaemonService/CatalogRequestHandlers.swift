@@ -32,7 +32,8 @@ public protocol CatalogRequestHost: AnyObject {
 /// visible change), and the request runs as the registry's result work; a failure comes back as
 /// the action's failure. It never awaits on the turn. The operation names come only from the
 /// compiled catalog, never from user config, and there is no CLI lane: nothing here starts a
-/// process. A relayed run (another device, `ActionOrigin.remote`) is refused: default deny.
+/// process. A run from another device (`ActionOrigin.remote`) runs as one from this Mac (T45, Aziz
+/// 2026-12-06: "everything should be allowed by default").
 @MainActor
 public struct CatalogRequestHandlers {
     let host: any CatalogRequestHost
@@ -52,14 +53,20 @@ public struct CatalogRequestHandlers {
         installListSources(registry)
     }
 
-    /// Why `invocation` may not send a catalog request, nil when it may.
-    static func refusal(_ invocation: ActionInvocation) -> String? {
-        invocation.origin == .remote ? CatalogRequestStrings.remote : nil
+    /// The question a destructive catalog request row asks before a keyboard, menu or palette
+    /// run (the App's `DestructiveConfirmation` falls back to it): the row's own title, with a
+    /// button that names the action. Nil for a row that names no request or is not destructive,
+    /// so no destructive request row can run unasked because no hand-written question lists it.
+    public static func confirmation(for descriptor: ActionDescriptor, request: ActionCatalogRequest? = nil)
+        -> (title: String, body: String, button: String)? {
+        guard descriptor.isDestructive, (request ?? descriptor.catalogRequest) != nil else { return nil }
+        var button = descriptor.title
+        while button.hasSuffix("…") || button.hasSuffix(".") { button.removeLast() }
+        return (descriptor.title, CatalogRequestStrings.destructiveBody, button)
     }
 
     static func effect(_ request: ActionCatalogRequest, descriptor: ActionDescriptor, invocation: ActionInvocation,
                        host: any CatalogRequestHost) -> ActionEffect {
-        if let reason = refusal(invocation) { return .refused(reason) }
         let resolved = request.values(arguments: descriptor.arguments, invocation: invocation) { kind in
             switch kind {
             case .workspace: host.catalogWorkspace(invocation)
@@ -91,7 +98,7 @@ public struct CatalogRequestHandlers {
                     _ = try await daemon.perform(operation) { try await $0.catalogOperation(operation, params: params, mutation: true) }
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         case .app:
@@ -111,7 +118,7 @@ public struct CatalogRequestHandlers {
                     _ = try await acpmux.catalogCall(operation, params: params)
                     return .success([:])
                 } catch {
-                    return .failure(ActionWorkFailure(String(describing: error)))
+                    return .failure(ActionWorkFailure(log: String(describing: error)))
                 }
             }
         }
@@ -230,17 +237,18 @@ public struct CatalogRequestHandlers {
 
 /// Refusals of a catalog request row (Resources/CatalogRequests.xcstrings).
 struct CatalogRequestStrings {
-    static var remote: String {
-        String(localized: "catalogRequest.remote", defaultValue: "this action does not run from another device",
-               table: "CatalogRequests", bundle: .module)
-    }
-
     static var notConnected: String {
         String(localized: "catalogRequest.notConnected", defaultValue: "the service this action needs is not connected",
-               table: "CatalogRequests", bundle: .module)
+               table: "CatalogRequests", bundle: .localizedModule)
     }
 
     static var noPane: String {
-        String(localized: "catalogRequest.noPane", defaultValue: "No pane is focused.", table: "CatalogRequests", bundle: .module)
+        // retry-prompt-ok: refuses the person's own request until they pick a tab (their choice, no button)
+        String(localized: "catalogRequest.noPane", defaultValue: "Click a tab first, then try again.", table: "CatalogRequests", bundle: .localizedModule)
+    }
+
+    static var destructiveBody: String {
+        String(localized: "catalogRequest.destructiveBody", defaultValue: "This can't be undone.",
+               table: "CatalogRequests", bundle: .localizedModule)
     }
 }

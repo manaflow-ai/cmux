@@ -1,0 +1,27 @@
+[package]
+name = "acpmux-sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "acpmux's Linux sandbox for remote chains (bwrap, seccomp, the supervisor and the proxy), out of acpmux so an edit to it does not recompile acpmux"
+
+[dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["raw_value"] }
+thiserror = "2"
+tokio = { version = "1.52", features = ["rt-multi-thread", "macros", "process", "io-util", "io-std", "net", "sync", "time", "fs", "signal"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+uuid = { version = "1.20", features = ["v7"] }
+wait-timeout.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1.52", features = ["test-util"] }
+
+[lints]
+workspace = true

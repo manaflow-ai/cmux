@@ -335,6 +335,58 @@ async fn compact_result_after_replayed_prompt_ends_the_turn() {
     assert_eq!(t.context_used.load(Ordering::SeqCst), 17414);
 }
 
+/// The /compact result names no window: the ring still drops to the boundary's size, against the
+/// window the last turn named, and does not wait for the next message.
+#[tokio::test]
+async fn compact_result_drops_the_context_ring_at_once() {
+    let ring = |msgs: &[Message]| {
+        msgs.iter().find_map(|m| match m {
+            Message::Notification { params: Some(p), .. }
+                if p["update"]["sessionUpdate"] == "usage_update" =>
+            {
+                Some(p["update"].clone())
+            }
+            _ => None,
+        })
+    };
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": "m", "usage": {"input_tokens": 2}}}})).await;
+    t.inbound(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 2, "cache_read_input_tokens": 150_000, "output_tokens": 30}}})).await;
+    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "result": "ok", "num_turns": 1, "modelUsage": {"haiku": {"contextWindow": 200_000}}})).await;
+    assert_eq!(ring(&msgs).map(|u| u["used"].clone()), Some(json!(150_002)), "{msgs:?}");
+    let prompt = Message::request(
+        4,
+        method::SESSION_PROMPT,
+        json!({"sessionId": "acp-1", "prompt": [{"type": "text", "text": "/compact"}]}),
+    );
+    let Outbound::Lines(lines) = t.outbound(&prompt).await else { panic!() };
+    t.inbound(&json!({"type": "system", "subtype": "status", "status": "compacting"})).await;
+    t.inbound(&json!({"type": "system", "subtype": "status", "status": null, "compact_result": "success"})).await;
+    t.inbound(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 150_032, "post_tokens": 17414}})).await;
+    t.inbound(&json!({"type": "user", "isReplay": true, "uuid": lines[0]["uuid"], "message": lines[0]["message"]})).await;
+    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "compact", "result": ""})).await;
+    let update =
+        ring(&msgs).unwrap_or_else(|| panic!("/compact left the ring at the old share: {msgs:?}"));
+    assert_eq!((update["used"].clone(), update["size"].clone()), (json!(17414), json!(200_000)));
+    assert_eq!(update["_meta"]["acpmux"]["compactionDerived"], json!(true));
+    // Once per boundary: a later local command's result sends the count no more.
+    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "cost", "result": ""})).await;
+    assert!(ring(&msgs).is_none(), "{msgs:?}");
+}
+
+/// With no window read yet (a resumed chat whose first act is /compact), the result sends no
+/// reading rather than one against a window of 0.
+#[tokio::test]
+async fn compact_result_without_a_known_window_sends_no_ring() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 9400, "post_tokens": 900}})).await;
+    let msgs = t.inbound(&json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0, "duration_api_ms": 0, "local_command": "compact", "result": ""})).await;
+    assert!(
+        !msgs.iter().any(|m| matches!(m, Message::Notification { params: Some(p), .. } if p["update"]["sessionUpdate"] == "usage_update")),
+        "{msgs:?}"
+    );
+}
+
 #[tokio::test]
 async fn a_subagent_result_does_not_clear_main_compaction() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");
@@ -643,6 +695,10 @@ async fn modes_are_claude_codes_own_labels_descriptions_and_order() {
 async fn versioned_family_names_reach_claude_code_as_full_ids() {
     assert_eq!(model_id("opus-5-5"), "claude-opus-5-5");
     assert_eq!(model_id("sonnet-5-5[1m]"), "claude-sonnet-5-5[1m]");
+    // Leo, 2026-11-22: Claude Code refused `fable-5.2` (`unrecognized_model`).
+    assert_eq!(model_id("fable-5.2"), "claude-fable-5-2");
+    assert_eq!(model_id("Fable 5.2"), "claude-fable-5-2");
+    assert_eq!(model_id("opus-5.5[1m]"), "claude-opus-5-5[1m]");
     for unchanged in ["opus", "opusplan", "opus[1m]", "claude-opus-5-5", "default", "gpt-6.1-sol"] {
         assert_eq!(model_id(unchanged), unchanged);
     }
@@ -726,4 +782,180 @@ fn claude_chats_keep_per_machine_sections_out_of_the_cached_system_prompt() {
         "{:?}",
         plan.args
     );
+}
+
+/// The mode the translator starts in is the mode the spawned Claude Code runs in: the one the
+/// profile's argv pins (both spellings), else the chat's, with `bypassPermissions` moved to Claude
+/// Code's own mode only when the process could not take it. `spawn_plan` puts that same mode on
+/// the command line, and never a second `--permission-mode` over a pinned one.
+#[test]
+fn the_translator_starts_in_the_mode_the_process_runs_in() {
+    let profile = |argv: Value| -> crate::config::HarnessProfile {
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": argv})).unwrap()
+    };
+    let flag_values = |plan: &SpawnPlan| -> Vec<String> {
+        plan.args
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| *a == "--permission-mode")
+            .map(|(i, _)| plan.args[i + 1].clone())
+            .collect()
+    };
+
+    for pinned in [
+        profile(json!(["claude", "--permission-mode", "default"])),
+        profile(json!(["claude", "--permission-mode=default"])),
+    ] {
+        for asked in ["auto", "bypassPermissions", "acceptEdits"] {
+            assert_eq!(spawn_mode(&pinned, asked), "default", "{:?} asked {asked}", pinned.argv);
+            let plan = spawn_plan(&pinned, None, false, Some("fresh"), None, asked, None);
+            let named = plan.args.iter().filter(|a| a.starts_with("--permission-mode")).count();
+            assert_eq!(named, 1, "only the profile's own mode: {:?}", plan.args);
+        }
+    }
+
+    let open = profile(json!(["claude"]));
+    for asked in ["auto", "default", "acceptEdits", "plan"] {
+        assert_eq!(spawn_mode(&open, asked), asked);
+        let plan = spawn_plan(&open, None, false, Some("fresh"), None, asked, None);
+        assert_eq!(flag_values(&plan), [asked], "{:?}", plan.args);
+    }
+    let bypass = spawn_mode(&open, "bypassPermissions");
+    let plan = spawn_plan(&open, None, false, Some("fresh"), None, "bypassPermissions", None);
+    assert_eq!(flag_values(&plan), [bypass], "{:?}", plan.args);
+    let expected = if bypass_allowed(&open) { "bypassPermissions" } else { OWN_MODE };
+    assert_eq!(bypass, expected);
+
+    // A profile passing a skip flag itself takes bypassPermissions as it is.
+    let skips = profile(json!(["claude", "--dangerously-skip-permissions"]));
+    assert_eq!(spawn_mode(&skips, "bypassPermissions"), "bypassPermissions");
+}
+
+/// A chat nothing chose a mode for (a pooled spare, a fresh cold start) on a profile that passes
+/// `--dangerously-skip-permissions` starts in Bypass permissions: acpmux sets no start mode over
+/// that pin, and spawned with `--permission-mode auto` a `claude-sr2` chat ran in Auto while the
+/// composer named Bypass permissions. Any other profile starts in Claude Code's own Auto, and a
+/// `--permission-mode` the argv pins still wins.
+#[test]
+fn an_unchosen_mode_is_the_profiles_skip_flag_else_claude_codes_own() {
+    let profile = |argv: Value| -> crate::config::HarnessProfile {
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": argv})).unwrap()
+    };
+    let skips = profile(json!(["claude-sr2", "--dangerously-skip-permissions"]));
+    assert_eq!(unchosen_mode(&skips), "bypassPermissions");
+    let plan = spawn_plan(&skips, None, false, Some("fresh"), None, unchosen_mode(&skips), None);
+    let at = plan.args.iter().position(|a| a == "--permission-mode").expect("a mode");
+    assert_eq!(plan.args[at + 1], "bypassPermissions", "{:?}", plan.args);
+    assert_eq!(spawn_mode(&skips, unchosen_mode(&skips)), "bypassPermissions");
+
+    for open in [
+        profile(json!(["claude"])),
+        profile(json!(["claude", "--allow-dangerously-skip-permissions"])),
+    ] {
+        assert_eq!(unchosen_mode(&open), OWN_MODE, "{:?}", open.argv);
+    }
+    let pinned = profile(json!([
+        "claude",
+        "--dangerously-skip-permissions",
+        "--permission-mode",
+        "default"
+    ]));
+    assert_eq!(spawn_mode(&pinned, unchosen_mode(&pinned)), "default");
+}
+
+/// A Stop hook that blocks the stop: Claude Code writes its reason as a synthetic user line
+/// (`Stop hook feedback:\n<reason>`). It becomes one `stop_hook_feedback` update with the reason;
+/// a subagent's own, or a synthetic line with another head, is none.
+#[tokio::test]
+async fn a_stop_hook_block_is_one_update_with_its_reason() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let kinds = |msgs: &[Message]| -> Vec<Value> {
+        msgs.iter()
+            .filter_map(|m| match m {
+                Message::Notification { params, .. } => {
+                    params.as_ref().and_then(|p| p.get("update")).cloned()
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let hook = json!({"type": "user", "session_id": "s", "parent_tool_use_id": null, "isSynthetic": true,
+        "message": {"role": "user", "content": [{"type": "text", "text": "Stop hook feedback:\n[~/.claude/hooks/check.sh]: 2 tests still fail."}]}});
+    let updates = kinds(&t.inbound(&hook).await);
+    assert_eq!(
+        updates,
+        [
+            json!({"sessionUpdate": "stop_hook_feedback", "text": "[~/.claude/hooks/check.sh]: 2 tests still fail."})
+        ]
+    );
+    let mut child = hook.clone();
+    child["parent_tool_use_id"] = json!("toolu_1");
+    assert!(
+        !kinds(&t.inbound(&child).await).iter().any(|u| u["sessionUpdate"] == "stop_hook_feedback"),
+        "a subagent's hook is its own"
+    );
+    let other = json!({"type": "user", "session_id": "s", "parent_tool_use_id": null, "isSynthetic": true,
+        "message": {"role": "user", "content": "hook text"}});
+    assert!(kinds(&t.inbound(&other).await).is_empty());
+}
+
+/// A pooled Claude Code is warmed with one side question while idle (`WARM`, `hub/pool/start.rs`):
+/// a `side_question` control request whose answer is the request's, never a prompt or a
+/// transcript event; a warm asked while a turn runs is refused before writing anything.
+#[tokio::test]
+async fn a_warm_is_one_idle_side_question_and_refused_in_a_turn() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let req = Message::request(30, WARM, json!({}));
+    let Outbound::Lines(lines) = t.outbound(&req).await else { panic!("an idle warm writes") };
+    assert_eq!(
+        lines,
+        vec![json!({
+            "type": "control_request",
+            "request_id": "side-30",
+            "request": {"subtype": "side_question", "question": WARM_QUESTION},
+        })]
+    );
+    let msgs = t
+        .inbound(&json!({
+            "type": "control_response",
+            "response": {"subtype": "success", "request_id": "side-30",
+                         "response": {"response": "ok", "synthetic": false}}
+        }))
+        .await;
+    assert!(
+        matches!(&msgs[..], [Message::Response { id, result: Some(_), error: None }] if *id == 30),
+        "{msgs:?}"
+    );
+    t.in_turn.store(true, Ordering::SeqCst);
+    let busy = Message::request(31, WARM, json!({}));
+    assert!(matches!(
+        t.outbound(&busy).await,
+        Outbound::Reply(Message::Response { error: Some(_), .. })
+    ));
+}
+
+/// Claude Code's `init` names the release it runs without the `[1m]` the chat asked for
+/// (`claude-fable-5-2` for `claude-fable-5-2[1m]`): the session keeps its 1M window, so its
+/// model option names the model the chat and the picker's live list name.
+#[tokio::test]
+async fn init_keeps_the_one_million_window_the_session_asked_for() {
+    assert_eq!(init_model("claude-fable-5-2[1m]", "claude-fable-5-2"), "claude-fable-5-2[1m]");
+    assert_eq!(
+        init_model("claude-fable-5-2[1m]", "claude-fable-5-2-20261109"),
+        "claude-fable-5-2-20261109[1m]"
+    );
+    assert_eq!(init_model("opus[1m]", "claude-opus-5-5"), "claude-opus-5-5[1m]");
+    assert_eq!(init_model("opus[1m]", "claude-opus-5-5[1m]"), "claude-opus-5-5[1m]");
+    assert_eq!(init_model("claude-fable-5-2[1m]", "claude-haiku-5-5"), "claude-haiku-5-5");
+    assert_eq!(init_model("opus", "claude-opus-5-5"), "claude-opus-5-5");
+    assert_eq!(init_model("claude-sonnet-5-5", "claude-sonnet-5-5"), "claude-sonnet-5-5");
+
+    let t = Translator::new("acp-1".into(), "default", "claude-fable-5-2[1m]", "default");
+    let _ = t
+        .inbound(&json!({"type": "system", "subtype": "init", "session_id": "claude-1",
+            "model": "claude-fable-5-2"}))
+        .await;
+    assert_eq!(*t.model.lock().await, "claude-fable-5-2[1m]");
+    let options = t.config_options_value().await;
+    assert_eq!(options[0]["currentValue"], "claude-fable-5-2[1m]");
 }

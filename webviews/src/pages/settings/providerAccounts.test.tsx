@@ -10,7 +10,8 @@ import type { HarnessesState, ProviderAccount } from "./ops";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { HarnessesCard } = await import("./components/HarnessesCard");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="harnesses"]')!;
 
@@ -58,7 +59,7 @@ const accounts: ProviderAccount[] = [
 ];
 
 async function withAccounts(extra: Partial<HarnessesState> = {}) {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   await act(async () => page.provider.setHarnesses({ ...page.provider.harnesses, accounts, ...extra }));
   await settle();
@@ -68,12 +69,11 @@ async function withAccounts(extra: Partial<HarnessesState> = {}) {
 test("a provider row says whose login it uses and its plan; each account shows who, plan, folder and its switch", async () => {
   const page = await withAccounts();
   const codex = card(page.container).querySelector<HTMLElement>('[data-harness="codex"]')!;
-  expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
+  expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro 200");
   const rows = [...codex.querySelectorAll<HTMLElement>("[data-account]")];
   expect(rows.map((row) => row.dataset.account)).toEqual(["codex-login", "codex-2"]);
-  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe(
-    "Authenticated as alex@example.com · ChatGPT Pro",
-  );
+  expect(rows[0]!.querySelector(".harness-account-name")?.textContent).toContain("alex@example.com");
+  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro 200");
   expect(rows[0]!.querySelector("[data-account-folder]")?.textContent).toBe("Login folder ~/.codex");
   // A shadow home names the folder whose settings and chats it shares (here by the account's id).
   expect(rows[1]!.querySelector("[data-account-folder]")?.textContent).toBe(
@@ -81,12 +81,11 @@ test("a provider row says whose login it uses and its plan; each account shows w
   );
   expect(rows[1]!.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("false");
   expect(codex.querySelector('[data-account-action="add"]')).not.toBeNull();
-  // The default says so and offers no Make Default; the other does, and only an added one is removable.
-  expect(rows[0]!.querySelector("[data-account-default]")?.textContent).toBe("Default");
-  expect(rows[0]!.querySelector('[data-account-action="default"]')).toBeNull();
+  // No account is marked Default and none offers Make Default: new chats start on the account last
+  // picked in the model picker. Only an added account is removable.
+  expect(card(page.container).querySelector("[data-account-default]")).toBeNull();
+  expect(card(page.container).querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[0]!.querySelector('[data-account-action="remove"]')).toBeNull();
-  // A disabled account offers no Make Default: new chats would run on an account turned off.
-  expect(rows[1]!.querySelector('[data-account-action="default"]')).toBeNull();
   expect(rows[1]!.querySelector('[data-account-action="remove"]')).not.toBeNull();
   // Signed in: Sign Out, not Sign In.
   expect(rows[1]!.querySelector('[data-account-action="signOut"]')).not.toBeNull();
@@ -185,27 +184,20 @@ test("Claude's Add account takes an API key by its reference, with the name type
   expect(added.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · API key");
   expect(added.querySelector("[data-account-folder]")).toBeNull();
   expect(added.querySelector('[data-account-action="signOut"]')).toBeNull();
-  // Its Remove question speaks of the key, not a login folder it does not have.
+  // Remove sends on the click, with no question first.
   await act(async () => added.querySelector<HTMLButtonElement>('[data-account-action="remove"]')!.click());
-  const ask = claude().querySelector<HTMLElement>('[data-account="claude-2"] [data-account-remove-confirm]')!;
-  expect(ask.textContent).toContain("The API key stays where it is stored.");
-  expect(ask.textContent).not.toContain("login folder");
+  await settle();
+  expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountRemove", account: "claude-2" });
   page.unmount();
 });
 
-test("Make Default, Rename, Sign Out and Remove each ask the host for their account", async () => {
+test("Rename, Sign Out and Remove each ask the host for their account", async () => {
   const page = await withAccounts();
   const row = () => card(page.container).querySelector<HTMLElement>('[data-account="codex-2"]')!;
   const press = async (action: string) => {
     await act(async () => row().querySelector<HTMLButtonElement>(`[data-account-action="${action}"]`)!.click());
     await settle();
   };
-  // Turned on for routing, it may be the default.
-  await act(async () => row().querySelector<HTMLElement>('[role="switch"]')!.click());
-  await settle();
-  await press("default");
-  expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountDefault", account: "codex-2" });
-  expect(row().querySelector("[data-account-default]")).not.toBeNull();
   await press("rename");
   const input = row().querySelector<HTMLInputElement>("[data-account-rename] input")!;
   expect(input.value).toBe("ChatGPT 2");
@@ -216,40 +208,10 @@ test("Make Default, Rename, Sign Out and Remove each ask the host for their acco
   expect(row().querySelector(".harness-account-name")?.textContent).toContain("Work");
   await press("signOut");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountSignOut", account: "codex-2" });
-  // Remove asks first, in the row; only the confirm sends it.
-  const runs = page.provider.harnessRuns.length;
+  // Remove sends on the click: the login folder and the CLI's own sign-in stay, so nothing asks.
   await press("remove");
-  expect(page.provider.harnessRuns.length).toBe(runs);
-  expect(row().querySelector("[data-account-remove-confirm]")?.textContent).toContain("Remove “Work” from cmux?");
-  expect(row().querySelector("[data-account-remove-confirm]")?.textContent).toContain("login folder stays");
-  await press("confirmRemove");
   expect(page.provider.harnessRuns.at(-1)).toEqual({ action: "accountRemove", account: "codex-2" });
   expect(card(page.container).querySelector('[data-account="codex-2"]')).toBeNull();
-  page.unmount();
-});
-
-test("Remove's confirm cancels with Cancel or Escape and sends nothing", async () => {
-  const page = await withAccounts();
-  const row = () => card(page.container).querySelector<HTMLElement>('[data-account="codex-2"]')!;
-  const confirm = () => row().querySelector<HTMLElement>("[data-account-remove-confirm]");
-  const runs = page.provider.harnessRuns.length;
-  await act(async () => row().querySelector<HTMLButtonElement>('[data-account-action="remove"]')!.click());
-  expect(confirm()?.getAttribute("role")).toBe("alertdialog");
-  // Remove gives way to the question while it is open.
-  expect(row().querySelector('[data-account-action="remove"]')).toBeNull();
-  await act(async () => row().querySelector<HTMLButtonElement>('[data-account-action="cancelRemove"]')!.click());
-  expect(confirm()).toBeNull();
-  // Opening it again puts focus on Cancel, and Escape there closes it.
-  await act(async () => row().querySelector<HTMLButtonElement>('[data-account-action="remove"]')!.click());
-  const cancel = row().querySelector<HTMLButtonElement>('[data-account-action="cancelRemove"]')!;
-  expect(document.activeElement).toBe(cancel);
-  await act(async () => {
-    cancel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  });
-  expect(confirm()).toBeNull();
-  await settle();
-  expect(page.provider.harnessRuns.length).toBe(runs);
-  expect(row()).not.toBeNull();
   page.unmount();
 });
 
@@ -280,7 +242,7 @@ function typeInto(input: HTMLInputElement, value: string) {
 }
 
 test("a daemon without accounts keeps today's card: no account lines, lists or Add account", async () => {
-  const page = await renderPage({ path: "/settings/agents" });
+  const page = await renderCard(<HarnessesCard />);
   await settle();
   expect(page.provider.harnesses.accounts).toBeUndefined();
   expect(card(page.container).querySelector("[data-harness-account-auth]")).toBeNull();
@@ -297,9 +259,25 @@ test("the header says when acpmux last checked", async () => {
   page.unmount();
 });
 
-test("plans read as their product names, other text as given; under a minute is just now", () => {
-  expect(planName("codex", "pro")).toBe("ChatGPT Pro");
+test("plans read as their product names for every provider, unknown ids as words, names as given; under a minute is just now", () => {
+  expect(planName("codex", "pro")).toBe("ChatGPT Pro 200");
+  expect(planName("codex", "prolite")).toBe("ChatGPT Pro 100");
+  expect(planName("codex", "PROLITE")).toBe("ChatGPT Pro 100");
+  expect(planName("codex", "team")).toBe("ChatGPT Business");
+  expect(planName("codex", "some_new_plan")).toBe("ChatGPT Some New Plan");
+  expect(planName("claude", "claude_team")).toBe("Claude Team");
+  expect(planName("claude", "team_tier_1")).toBe("Claude Team Premium");
+  expect(planName("antigravity", "g1-pro-tier")).toBe("Google AI Pro");
+  expect(planName("copilot", "individual_pro")).toBe("Copilot Pro+");
+  expect(planName("cursor", "unified_pro_plus")).toBe("Cursor Pro+");
+  expect(planName("grok", "SUPERGROK_HEAVY")).toBe("SuperGrok Heavy");
+  expect(planName("kimi", "LEVEL_BASIC")).toBe("Kimi Moderato");
+  expect(planName("kimi", "LEVEL_NEW")).toBe("Kimi New");
   expect(planName("claude", "max")).toBe("Claude Max");
+  expect(planName("claude", "max_5x")).toBe("Claude Max");
+  expect(planName("claude", "ultra")).toBe("Claude Ultra");
+  expect(planName("claude", "max_20x")).toBe("Claude Ultra");
+  expect(planName("claude", "default_claude_max_20x")).toBe("Claude Ultra");
   expect(planName("codex", "ChatGPT Pro 20x")).toBe("ChatGPT Pro 20x");
   expect(planName("codex", null)).toBeNull();
   expect(agoText(1_000_000, 1_030_000, "en")).toBeNull();
@@ -312,3 +290,14 @@ function page0(): HarnessesState["harnesses"] {
     { id: "codex", name: null, kind: "acp", source: "path", problem: null },
   ];
 }
+
+// Feature map `usage-per-account` (Leo, 2026-11-23): "a hover line names the last miss cause".
+test("an account's usage hover names its last prompt cache miss and its cause, and a cause it does not know reads as unknown", async () => {
+  const { cacheMissLine } = await import("./components/ProviderAccounts");
+  const at = Date.UTC(2026, 10, 23, 14, 5);
+  expect(cacheMissLine({ cause: "expired", at }, "en-US")).toMatch(/^Last prompt cache miss .*: the cache expired$/);
+  expect(cacheMissLine({ cause: "model", at }, "en-US")).toEndWith(": the model changed");
+  expect(cacheMissLine({ cause: "something-new", at }, "en-US")).toEndWith(": cause unknown");
+  expect(cacheMissLine({ cause: "expired", at: 0 })).toBeUndefined();
+  expect(cacheMissLine(undefined)).toBeUndefined();
+});

@@ -351,8 +351,9 @@ test("output that only names an internal tag keeps the text after it", async () 
   await render([
     {
       kind: "tool",
-      text: "Read",
-      tool: { id: "f2", title: "Read tags.ts", kind: "read", status: "completed", output: source },
+      // A search, since a read does not open (2026-11-14 change).
+      text: "Search",
+      tool: { id: "f2", title: "Search tags", kind: "search", status: "completed", output: source },
     },
   ]);
   await click(toggles()[0]!);
@@ -422,7 +423,7 @@ test("a hook-blocked cmux_exec call uses the same clean MCP details", async () =
   expect(activityText(item)).toContain("Run the checks first.");
   expect(activityText(item)).not.toContain("PreToolUse");
 });
-// Leo, 2026-10-31: "I FUCKING HATE THESE SPINNERS FOR TOOL CALLS AND SHIT" (#32196): the group and its
+// Leo, 2026-10-31: "I hate these spinners for tool calls and stuff" (#32196): the group and its
 // rows keep their glyphs while they run.
 test("three running MCP calls show no spinner, header or rows", async () => {
   const items = [1, 2, 3].map((n) => {

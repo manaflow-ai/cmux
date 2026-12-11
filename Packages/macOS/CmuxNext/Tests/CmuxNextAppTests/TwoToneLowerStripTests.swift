@@ -2,19 +2,25 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextDesignTokens
 @testable import CmuxNextTabs
+import CmuxNextTestSupport
 import Testing
 
 /// A lower split pane's strip is inside the content card, where a tab in the content's own colour would vanish, so it
 /// kept a gray pill while the top row's selected tab was a folder into the content. Leo, 2026-11-12: "fixing up the
 /// whole, like, polish of the two-tone mode". While the top row's tabs are folders (`CornerFlushChrome.markTopRow`), a
 /// strip inside the card tones its own row, less its selected tab, so that tab is a folder into its pane too.
-@MainActor @Suite(.serialized) struct TwoToneLowerStripTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct TwoToneLowerStripTests {
     @Test func aTonedStripInsideTheCardRunsItsSelectedTabIntoTheContent() throws {
         // The flush corner pinned on (Debug Settings), so the test always asserts.
         // Compact density keeps the pill before any override is read (`CornerFlush.current`): pin Default's.
         let density = DesignSettings.shared.densityTokens
         DesignSettings.shared.densityTokens = DensityPreset.cozy.tokens
         defer { DesignSettings.shared.densityTokens = density }
+        // Only Connected Tab Sheet connects a selected tab to the card (#76900, `TabLayoutStyle.connectsActiveTab`);
+        // Flat, the default window style, keeps every tab a pill.
+        let style = DesignSettings.shared.chromeStyle
+        DesignSettings.shared.chromeStyle = .connectedTabSheet
+        defer { DesignSettings.shared.chromeStyle = style }
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }

@@ -1,38 +1,15 @@
+import AppKit
+import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextLayout
 import CmuxNextOnboarding
 import CmuxNextSidebar
 import CmuxNextWakeups
 import Foundation
-
-/// What `workspace.importClassic` opened and what it left in classic.
-struct ClassicImportSummary: Equatable {
-    var opened = 0
-    /// Cloud VM workspaces: cmux-next cannot reach a classic VM.
-    var leftCloudVMs = false
-    /// SSH workspaces whose host did not connect.
-    var leftSSH = false
-    /// Scrollback of SSH terminals: their shells run on the host, where this
-    /// Mac's replay file is not.
-    var leftSSHScrollback = false
-    /// Markdown and file preview tabs: nothing here shows them.
-    var leftTabs = false
-    /// Classic workspaces an earlier run brought over that are still open here.
-    var alreadyHere = 0
-
-    /// Adds what `other` (one workspace's import) opened and left.
-    mutating func merge(_ other: ClassicImportSummary) {
-        opened += other.opened
-        leftCloudVMs = leftCloudVMs || other.leftCloudVMs
-        leftSSH = leftSSH || other.leftSSH
-        leftSSHScrollback = leftSSHScrollback || other.leftSSHScrollback
-        leftTabs = leftTabs || other.leftTabs
-        alreadyHere += other.alreadyHere
-    }
-}
 
 /// Classic cmux session import (Leo, cx-aha.5): one workspace at a time, for
 /// `workspace.importClassic` (cx-rwlb, cx-1uacm) and for the one-time
@@ -44,7 +21,7 @@ extension AppOnboardingServices {
     /// with its window, group, color and pin. `progress` hears the share of classic workspaces
     /// handled, 0...1. See ``migrateClassic(_:firstWorkspace:confirmation:progress:)``.
     func importClassicSessions(progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicImportSummary? {
-        let outcome = try await migrateClassic(.manual, confirmation: confirmClassicImport, progress: progress)
+        let outcome = try await migrateClassic(.manual, confirmation: { await self.confirmClassicImport($0) }, progress: progress)
         return outcome.confirmed ? outcome.summary : nil
     }
 
@@ -213,7 +190,8 @@ extension AppOnboardingServices {
             daemon: daemon, connection: connection,
             key: WorkspaceKey(rawValue: workspaceID),
             browsers: browsers,
-            defaultEngine: engine
+            defaultEngine: engine,
+            targetSize: servicesSinglePaneTerminalSize(services, in: nil)
         )
         // A replaying terminal names its own environment: this Mac's terminal one.
         if daemon.isLocal { builder.replayEnvironment = await services.environment.terminalEnvironmentProvider(prefersGhosttyTerm: { [weak services] in services?.settings?.snapshot.terminalTerm == .xtermGhostty })() }
@@ -313,6 +291,39 @@ extension AppOnboardingServices {
 }
 
 extension AppOnboardingServices {
+    /// Restores classic's per-window Dock into the window's right dock, hidden by default until Cmd-Opt-B opens it
+    /// (cmux#74660). Runs quietly so it never takes focus from the window's selected stage workspace.
+    func makeClassicDock(_ saved: ClassicSessionWorkspace, window index: Int, run: ClassicMigrationRunState) async throws {
+        let frame = index == 0 ? nil : run.plan.windows[index].frame(onScreens: NSScreen.screens.map(\.visibleFrame))
+        let client = run.client, target = run.targets[index]
+        try await client.record(.workspace(key: saved.key, stage: .pending))
+        var summary = ClassicImportSummary(), unreachable = run.unreachable
+        defer { run.outcome.summary.merge(summary); run.unreachable.formUnion(unreachable) }
+        let quiet = ActionRunScope(origin: .user, allowsViewChange: false)
+        let made: String?
+        do {
+            made = try await ActionRunScope.$current.withValue(quiet) { // concurrency-allow: binds quiet claim inside this run's task
+                try await importClassicWorkspace(saved, into: target, frame: frame, summary: &summary,
+                                                 unreachable: &unreachable) { id in
+                    _ = try? await client.record(.workspace(key: saved.key, stage: .created, nextWorkspace: id))
+                }
+            }
+        } catch {
+            run.lastError = error; run.outcome.failures[saved.key] = String(describing: error)
+            return
+        }
+        guard let made else { return }
+        if let controller = services.windows.controller(for: target) {
+            controller.frameDockWhenReported(made, at: .right, hidden: true)
+        } else if let state = services.windows.states[target] {
+            state.docks.dock(made, at: .right, hidden: true)
+            services.windows.recordSaver.stateDidChange(state)
+        }
+        try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made))
+        run.outcome.opened.append(made)
+        if run.parksBackgroundTerminals { await parkClassicTerminals(of: made, saved: saved) }
+    }
+
     /// What this Mac's acpmux would do with `adopt` (Open Chat's plan); nil
     /// when acpmux is not available.
     fileprivate func classicChatPlan(_ adopt: AgentPaneAdopt, cwd: String?) async throws -> AcpmuxChatOpenPlan? {
@@ -324,7 +335,7 @@ extension AppOnboardingServices {
 
 /// A classic tab and the daemon tab made for it.
 private struct ClassicPlacedTab {
-    var pane: PaneID
+    var pane: CmuxNextDaemon.PaneID
     var index: Int
     var surface: SurfaceID
     var tab: ClassicSessionTab?

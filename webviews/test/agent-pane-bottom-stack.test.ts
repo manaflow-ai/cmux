@@ -15,6 +15,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { MAIN_DOCK } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -205,30 +206,33 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
   type Box = { name: string; top: number; bottom: number; left: number; right: number };
   /// The drawn boxes of the bottom stack's parts, the transcript and the chat column.
   const layout = (page: Page) =>
-    page.evaluate(() => {
-      const box = (name: string, selector: string) => {
-        const node = document.querySelector(selector);
-        if (!node) return undefined;
-        const rect = node.getBoundingClientRect();
-        return { name, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
-      };
-      return {
-        main: box("main", ".acpmux-main")!,
-        transcript: box("transcript", ".acpmux-main .acpmux-scroll")!,
-        stack: box("stack", ".acpmux-main > .acpmux-dock")!,
-        parts: [
-          box("ask", ".acpmux-asks-stack"),
-          box("queue", ".acpmux-composer-queue"),
-          box("fold", ".acpmux-queue-foldbar"),
-          box("strip", ".acpmux-composer-strip"),
-          box("card", ".acpmux-composer-box"),
-        ].filter((part) => part !== undefined),
-        queueScrolls: (() => {
-          const queue = document.querySelector<HTMLElement>(".acpmux-composer-queue");
-          return queue ? queue.scrollHeight > queue.clientHeight + 1 : false;
-        })(),
-      };
-    });
+    page.evaluate(
+      ({ MAIN_DOCK }) => {
+        const box = (name: string, selector: string) => {
+          const node = document.querySelector(selector);
+          if (!node) return undefined;
+          const rect = node.getBoundingClientRect();
+          return { name, top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
+        };
+        return {
+          main: box("main", ".acpmux-main")!,
+          transcript: box("transcript", ".acpmux-main .acpmux-scroll")!,
+          stack: box("stack", MAIN_DOCK)!,
+          parts: [
+            box("ask", ".acpmux-asks-stack"),
+            box("queue", ".acpmux-composer-queue"),
+            box("fold", ".acpmux-queue-foldbar"),
+            box("strip", ".acpmux-composer-strip"),
+            box("card", ".acpmux-composer-box"),
+          ].filter((part) => part !== undefined),
+          queueScrolls: (() => {
+            const queue = document.querySelector<HTMLElement>(".acpmux-composer-queue");
+            return queue ? queue.scrollHeight > queue.clientHeight + 1 : false;
+          })(),
+        };
+      },
+      { MAIN_DOCK },
+    );
 
   /// Every part drawn, inside the chat column, in the stack over the transcript's foot, and over no other part.
   function expectStacked({ main, stack, parts }: { main: Box; stack: Box; parts: Box[] }) {
@@ -289,7 +293,7 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     await page.close();
   });
   // Leo 2026-10-22: "how did the bottom overflow!? maybe not overflow... the access to the composer
-  // got fucked". In a short pane the stack over the transcript (a question, the
+  // got stuck". In a short pane the stack over the transcript (a question, the
   // queue) gave the composer less height than its card and quiet row need, so the quiet row (the
   // mode, the model, the context ring) ran past the pane's bottom edge and could not be clicked. The
   // other parts give up their height first, then the queue, then the card's draft, which scrolls.

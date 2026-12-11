@@ -1,9 +1,13 @@
 import AppKit
+import CmuxHomeCore
+import CmuxNextActions
+import CmuxNextAgentLanes
 import CmuxNextAppCore
 import CmuxNextBridge
 import CmuxNextLayout
 import CmuxNextPages
 import CmuxNextCompat
+import CmuxNextSidebar
 import CmuxNextTabs
 
 /// A link dragged out of a chat bubble into the layout (Lawrence 2026-10-20: "drag a link, like a
@@ -33,9 +37,11 @@ final class LinkDragSession {
         /// The window whose layout shows the preview now, and the plan a release there runs.
         weak var window: WindowController?
         var plan: LinkDropPlan?
-        init(item: LinkDragItem, ghost: LinkDragGhost) {
+        var onEnd: (@MainActor () -> Void)?
+        init(item: LinkDragItem, ghost: LinkDragGhost, onEnd: (@MainActor () -> Void)? = nil) {
             self.item = item
             self.ghost = ghost
+            self.onEnd = onEnd
         }
     }
 
@@ -47,11 +53,11 @@ final class LinkDragSession {
 
     /// Starts dragging `url` from `screenPoint`; false (nothing starts) for a link that does not
     /// drag (``LinkDragItem``) or while another drag runs, so the chat selects text instead.
-    func begin(_ url: URL, screenPoint: CGPoint) -> Bool {
+    func begin(_ url: URL, screenPoint: CGPoint, onEnd: (@MainActor () -> Void)? = nil) -> Bool {
         guard let services, drag == nil, !services.dragSession.isDragging,
               let item = LinkDragItem(url, browserEnabled: LinkRouter.shared.routing().browserEnabled) else { return false }
-        let drag = Drag(item: item, ghost: LinkDragGhost(title: item.title))
-        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .keyDown]) { [weak self] event in
+        let drag = Drag(item: item, ghost: LinkDragGhost(title: item.title), onEnd: onEnd)
+        drag.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown, .mouseMoved, .mouseEntered, .keyDown]) { [weak self] event in
             self?.handle(event) ?? event
         }
         drag.resign = MainActorObservation(NSApplication.didResignActiveNotification) { [weak self] in
@@ -76,6 +82,8 @@ final class LinkDragSession {
             // A lost mouse-up (another tracking loop ate it): end with nothing opened.
             finish(commit: false)
             return event
+        case .mouseMoved, .mouseEntered:
+            return nil
         case .keyDown where event.keyCode == 53:
             finish(commit: false)
             return nil
@@ -87,8 +95,26 @@ final class LinkDragSession {
     /// The app window under `screenPoint` (a page's child window counts as its parent), below
     /// the ghost.
     private func window(at screenPoint: CGPoint, below ghost: NSWindow) -> WindowController? {
-        guard let services else { return nil }
-        let number = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: ghost.windowNumber)
+        services.flatMap { Self.window(at: screenPoint, below: ghost.windowNumber, in: $0) }
+    }
+
+    /// Home's drag out of the Chief's row (`chief`: its conversation now): sideways it goes on as a drag into a
+    /// window's sidebar, where its drop adds the Chief item (Leo 2026-10-21: drag in a Chief, like a special
+    /// workspace). Any other row stays Home's.
+    static func chiefDragOut(_ services: AppServices, chief: @escaping () -> String?) -> (ConversationID, CGPoint) -> Bool {
+        let registry = services.registry
+        let drag = ChiefDragIn(host: .init(
+            sidebar: { [weak services] point, below in
+                services.flatMap { window(at: point, below: below, in: $0) }?.sidebar.container.sidebarView
+            },
+            isBusy: { [weak services] in services.map { $0.dragSession.isDragging || $0.linkDrags.isDragging } ?? true },
+            drop: { _ = registry.perform("sidebar.item.add", invocation: ActionInvocation(arguments: ["item": .string(SidebarBuiltIn.chief.rawValue)], origin: .user)) }))
+        return { id, point in id.rawValue == chief() && drag.begin(at: point) }
+    }
+
+    /// The app window under `screenPoint` below window number `ghost` (a drag's ghost; the Chief's drag in too).
+    static func window(at screenPoint: CGPoint, below ghost: Int, in services: AppServices) -> WindowController? {
+        let number = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: ghost)
         var window = NSApp.window(withWindowNumber: number)
         while let child = window, !services.windows.controllers.contains(where: { $0.window === child }), let parent = child.parent {
             window = parent
@@ -122,6 +148,7 @@ final class LinkDragSession {
         drag.ghost.close()
         let content = drag.window?.content
         content?.layoutView.cancelTabDrag()
+        drag.onEnd?()
         guard commit, let plan = drag.plan, let content else { return }
         services?.linkOpener.drop(drag.item, plan: plan, in: content)
     }

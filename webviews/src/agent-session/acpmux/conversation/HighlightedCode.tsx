@@ -15,6 +15,7 @@ import { OpenPreview } from "./OpenPreview";
 import type { CodeBlockProps } from "./CodeBlock";
 import { currentChatMetrics } from "../chatDisplay";
 import { DiffsHost, usePierreCode } from "./usePierreCode";
+import { useSidewaysEdge } from "./blockPartsModel";
 
 /**
  * Fenced code card: language label with wrap and copy over a Pierre `File`, highlighted in the
@@ -31,6 +32,7 @@ export function HighlightedCode({
   actions,
   artifactIdentity,
   artifactRevision,
+  open,
 }: CodeBlockProps) {
   const t = useT();
   const look = useCodeHeaderLook(lang, label);
@@ -40,7 +42,10 @@ export function HighlightedCode({
     lang,
     look === "corner" ? cornerUnsafeCSS : codeUnsafeCSS,
     wrap,
+    open,
   );
+  // A line past the right edge fades there while more of it lies past (highlightedCodeModel.ts).
+  useSidewaysEdge(host);
   if (!workerAvailable)
     return (
       <PlainCode
