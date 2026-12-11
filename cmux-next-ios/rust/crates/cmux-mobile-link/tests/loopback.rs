@@ -767,7 +767,7 @@ async fn list_lane(mac: DialOptions, phone_options: DialOptions, own: bool) {
         dial::connect(&phone, &mac_id, TransportKind::WireGuard, &phone_options, LinkConfig::default())
             .await
             .expect("dial");
-    let mut bulk = connected.link.open("echo", serde_json::json!({})).await.unwrap();
+    let bulk = connected.link.open("echo", serde_json::json!({})).await.unwrap();
     bulk.send(Bytes::from(vec![9u8; 300_000])).await.unwrap();
     // Opened twice: a list channel that is opened again finds the same lane.
     for _ in 0..2 {

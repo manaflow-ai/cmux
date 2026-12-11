@@ -1127,12 +1127,15 @@ impl Pacer {
     }
 }
 
-/// The rank of a connection between `local` and `remote` ports.
+/// The rank of a connection between `local` and `remote` ports: the better one when both
+/// ports are named.
 fn rank_of(ranks: &[(u16, u8)], local: u16, remote: u16) -> u8 {
     ranks
         .iter()
-        .find(|(port, _)| *port == local || *port == remote)
-        .map_or(UNRANKED, |(_, rank)| *rank)
+        .filter(|(port, _)| *port == local || *port == remote)
+        .map(|(_, rank)| *rank)
+        .min()
+        .unwrap_or(UNRANKED)
 }
 
 #[cfg(test)]
