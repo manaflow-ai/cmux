@@ -153,6 +153,11 @@ still waits for everything queued before it on that queue.
 A new thread or queue in `Packages/macOS/CmuxNext/Sources` needs its label here (the `thread-doc` guardrail
 matches the label's literal text; `<x>` matches an interpolation). Its owner row above says what it may block on.
 
+- Real iPhone over Bluetooth: `cmux.iphone.bluetooth` (ClassicHIDDevice, userInitiated, serial: the private
+  classic Bluetooth manager's callbacks and the HID channels' report writes, one small `write(2)` per report to an
+  L2CAP socket; a send waits on it with `blockingSync` for that write only, never from the main thread; bounded by
+  one gesture's reports) and `cmux.iphone.capture` (IPhoneScreenCapture, userInitiated, serial: the phone's capture
+  session start and stop and its frame callbacks; keeps only the newest frame per phone)
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
 - The app's own output lines: `com.cmuxterm.app.next.output-lines` (OutputLines, utility, serial: writes the lines
   the app hands it to standard error in the order they came, one `write(2)` per line; it blocks only on that

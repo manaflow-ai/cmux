@@ -75,7 +75,7 @@ fn report_map_declares_the_four_report_ids_and_closes_every_collection() {
         REPORT_MAP.windows(2).filter(|w| w[0] == 0xA1 && (w[1] == 0x00 || w[1] == 0x01)).count();
     let closes = REPORT_MAP.iter().filter(|b| **b == 0xC0).count();
     assert_eq!(opens, closes);
-    for id in [KEYBOARD_REPORT, MOUSE_REPORT, POINTER_REPORT, CONSUMER_REPORT] {
+    for id in [KEYBOARD_REPORT, POINTER_REPORT, CONSUMER_REPORT] {
         assert!(REPORT_MAP.windows(2).any(|w| w == [0x85, id]), "report id {id}");
     }
 }
@@ -84,9 +84,8 @@ fn report_map_declares_the_four_report_ids_and_closes_every_collection() {
 fn reports_have_the_header_id_and_little_endian_fields() {
     assert_eq!(keyboard(SHIFT, &[0x04]), [0xA1, 1, 0x02, 0, 0x04, 0, 0, 0, 0, 0]);
     assert_eq!(keyboard(0, &[1, 2, 3, 4, 5, 6, 7]).len(), 10);
-    assert_eq!(mouse(1, -1, 300, -2, 0), [0xA1, 2, 1, 0xFF, 0xFF, 0x2C, 0x01, 0xFE, 0]);
-    assert_eq!(pointer(1, 0x1234, 40000), [0xA1, 3, 1, 0x34, 0x12, 0xFF, 0x7F]);
-    assert_eq!(consumer(AC_HOME), [0xA1, 4, 0x23, 0x02]);
+    assert_eq!(pointer(1, 0x1234, 40000), [0xA1, 2, 1, 0, 0, 0, 0x34, 0x12, 0xFF, 0x7F]);
+    assert_eq!(consumer(VOLUME_UP), [0xA1, 3, 0xE9, 0x00]);
 }
 
 #[test]
@@ -161,26 +160,38 @@ fn swipe_holds_the_button_along_the_path() {
 }
 
 #[test]
-fn relative_mode_pins_to_the_corner_then_moves_in_bounded_steps() {
-    let mode = PointerMode::Relative { points_per_count: 0.5, max_step: 100 };
+fn the_pointer_layout_is_the_one_phones_cache() {
+    // The pointer collection a phone may have cached for this Mac: 32 buttons, then X and Y, 16-bit absolute.
+    let pointer_collection: &[u8] = &[
+        0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x02, 0x09, 0x01, 0xA1, 0x00, 0x05, 0x09, 0x19,
+        0x01, 0x29, 0x20, 0x15, 0x00, 0x25, 0x01, 0x95, 0x20, 0x75, 0x01, 0x81, 0x02, 0x05, 0x01,
+        0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xFF, 0x7F, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02,
+        0xC0, 0xC0,
+    ];
+    assert!(REPORT_MAP.starts_with(pointer_collection));
+    // 4 button bytes + 2 + 2, after the header and id.
+    assert_eq!(pointer(0, 0, 0).len(), 2 + 8);
+    assert_eq!(keyboard(0, &[]).len(), 2 + 8);
+}
+
+#[test]
+fn home_is_a_swipe_up_from_the_bottom_edge() {
     let steps =
-        plan(&HidInput::Move { x: 100.0, y: 30.0 }, (400.0, 800.0), mode).unwrap_or_default();
-    let mut x = 0i64;
-    let mut y = 0i64;
-    let mut pinned = false;
-    for s in &steps {
-        let dx = i64::from(i16::from_le_bytes([s.report[3], s.report[4]]));
-        let dy = i64::from(i16::from_le_bytes([s.report[5], s.report[6]]));
-        assert!(dx.abs() <= 100 && dy.abs() <= 100);
-        if dx < 0 {
-            pinned = true;
-            continue;
-        }
-        x += dx;
-        y += dy;
-    }
-    assert!(pinned);
-    assert_eq!((x, y), (200, 60));
+        plan(&HidInput::Button { button: "home".into() }, (430.0, 932.0), PointerMode::default())
+            .unwrap_or_default();
+    let ys: Vec<u16> =
+        steps.iter().map(|s| u16::from_le_bytes([s.report[8], s.report[9]])).collect();
+    assert!(ys.first().copied().unwrap_or(0) > 32000, "{ys:?}");
+    assert!(ys.windows(2).all(|w| w[1] <= w[0]), "{ys:?}");
+    assert_eq!(steps.first().map(|s| s.report[2]), Some(0));
+    assert_eq!(steps.last().map(|s| s.report[2]), Some(0));
+    let switcher = plan(
+        &HidInput::Button { button: "app-switch".into() },
+        (430.0, 932.0),
+        PointerMode::default(),
+    )
+    .unwrap_or_default();
+    assert!(switcher.iter().any(|s| s.after_ms >= 600));
 }
 
 #[test]
@@ -217,18 +228,14 @@ fn text_and_keys_press_then_release() {
 }
 
 #[test]
-fn buttons_are_consumer_presses() {
-    let home =
-        plan(&HidInput::Button { button: "home".into() }, (1.0, 1.0), PointerMode::default())
+fn hardware_buttons_are_consumer_presses() {
+    let up =
+        plan(&HidInput::Button { button: "volume-up".into() }, (1.0, 1.0), PointerMode::default())
             .unwrap_or_default();
     assert_eq!(
-        home.iter().map(|s| s.report.clone()).collect::<Vec<_>>(),
-        [consumer(AC_HOME), consumer(0)]
+        up.iter().map(|s| s.report.clone()).collect::<Vec<_>>(),
+        [consumer(VOLUME_UP), consumer(0)]
     );
-    let switcher =
-        plan(&HidInput::Button { button: "app-switch".into() }, (1.0, 1.0), PointerMode::default())
-            .unwrap_or_default();
-    assert_eq!(switcher.len(), 4);
     assert!(
         plan(&HidInput::Button { button: "back".into() }, (1.0, 1.0), PointerMode::default())
             .is_err()
@@ -287,4 +294,18 @@ fn the_ops_answer_record_plan_and_fit() {
             "mode": "absolute", "x": {"scale": 1.0, "offset": 2.0}, "y": {"scale": 2.0, "offset": 0.0}
         })
     );
+}
+
+#[test]
+fn display_points_pick_the_lit_integrated_display_and_its_orientation() {
+    let phone = r#"{"result":{"displays":[{"backlightState":"activeOn","bounds":[[0,0],[1290,2796]],
+        "currentOrientation":"rot0","pointScale":3,"primary":true,"type":{"integrated":{}}}]}}"#;
+    assert_eq!(display_points(phone), Some((430.0, 932.0)));
+    // A foldable: the outer display is primary and dark, the inner one is lit and turned.
+    let foldable = r#"{"result":{"displays":[
+        {"backlightState":"off","bounds":[[0,0],[1080,2424]],"currentOrientation":"rot0","pointScale":3,"primary":true,"type":{"integrated":{}}},
+        {"backlightState":"activeOn","bounds":[[0,0],[2007,2853]],"currentOrientation":"rot90","pointScale":3,"primary":false,"type":{"integrated":{}}},
+        {"backlightState":"off","bounds":[[0,0],[2881,4096]],"currentOrientation":"rot0","pointScale":1,"primary":false,"type":{"wireless":{}}}]}}"#;
+    assert_eq!(display_points(foldable), Some((951.0, 669.0)));
+    assert_eq!(display_points("not json"), None);
 }

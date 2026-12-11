@@ -12,9 +12,8 @@ use crate::input::{self, OutsideScreen};
 
 /// Report ids in [`REPORT_MAP`].
 pub const KEYBOARD_REPORT: u8 = 1;
-pub const MOUSE_REPORT: u8 = 2;
-pub const POINTER_REPORT: u8 = 3;
-pub const CONSUMER_REPORT: u8 = 4;
+pub const POINTER_REPORT: u8 = 2;
+pub const CONSUMER_REPORT: u8 = 3;
 
 /// The largest absolute pointer coordinate (both axes run 0...this).
 pub const POINTER_MAX: u16 = 32767;
@@ -22,9 +21,63 @@ pub const POINTER_MAX: u16 = 32767;
 /// DATA | INPUT, the HIDP header every interrupt-channel report starts with.
 pub const HIDP_INPUT: u8 = 0xA1;
 
-/// Keyboard (boot layout), a relative 3-button mouse with 16-bit motion, wheel
-/// and pan, an absolute pointer (0...32767 per axis), and one consumer usage.
+/// Keyboard (boot layout), an absolute pointer (32 buttons, X and Y 0...32767), and one consumer usage.
+///
+/// iOS keeps the report map it read at the first HID connection from a Mac's Bluetooth address and reuses it on
+/// every reconnection (measured on iOS 27.2: a phone that had met another keyboard-and-pointer app on this Mac kept
+/// that app's map). So the keyboard and pointer reports keep this exact layout, the common one for an AssistiveTouch
+/// pointer, and never change: a phone that cached any map of this shape reads them right. The consumer report is an
+/// addition a phone that cached an older map ignores; nothing depends on it.
+/// AssistiveTouch follows the absolute pointer one to one (0.24 pt error measured), so no relative mode is needed.
 pub const REPORT_MAP: &[u8] = &[
+    // 2: absolute pointer
+    0x05,
+    0x01,
+    0x09,
+    0x02,
+    0xA1,
+    0x01,
+    0x85,
+    POINTER_REPORT,
+    0x09,
+    0x01,
+    0xA1,
+    0x00, //
+    0x05,
+    0x09,
+    0x19,
+    0x01,
+    0x29,
+    0x20,
+    0x15,
+    0x00,
+    0x25,
+    0x01,
+    0x95,
+    0x20,
+    0x75,
+    0x01,
+    0x81,
+    0x02,
+    0x05,
+    0x01,
+    0x09,
+    0x30,
+    0x09,
+    0x31,
+    0x15,
+    0x00,
+    0x26,
+    0xFF,
+    0x7F,
+    0x75,
+    0x10,
+    0x95,
+    0x02,
+    0x81,
+    0x02, //
+    0xC0,
+    0xC0, //
     // 1: keyboard
     0x05,
     0x01,
@@ -55,7 +108,7 @@ pub const REPORT_MAP: &[u8] = &[
     0x75,
     0x08,
     0x81,
-    0x01, //
+    0x03, //
     0x95,
     0x05,
     0x75,
@@ -73,157 +126,25 @@ pub const REPORT_MAP: &[u8] = &[
     0x75,
     0x03,
     0x91,
-    0x01, //
+    0x03, //
     0x95,
     0x06,
     0x75,
     0x08,
     0x15,
     0x00,
-    0x26,
-    0xFF,
-    0x00,
+    0x25,
+    0x65,
     0x05,
     0x07,
     0x19,
     0x00,
-    0x2A,
-    0xFF,
-    0x00,
-    0x81,
-    0x00, //
-    0xC0, //
-    // 2: relative mouse
-    0x05,
-    0x01,
-    0x09,
-    0x02,
-    0xA1,
-    0x01,
-    0x85,
-    MOUSE_REPORT,
-    0x09,
-    0x01,
-    0xA1,
-    0x00, //
-    0x05,
-    0x09,
-    0x19,
-    0x01,
     0x29,
-    0x03,
-    0x15,
-    0x00,
-    0x25,
-    0x01,
-    0x95,
-    0x03,
-    0x75,
-    0x01,
+    0x65,
     0x81,
-    0x02,
-    0x95,
-    0x01,
-    0x75,
-    0x05,
-    0x81,
-    0x01, //
-    0x05,
-    0x01,
-    0x09,
-    0x30,
-    0x09,
-    0x31,
-    0x16,
-    0x01,
-    0x80,
-    0x26,
-    0xFF,
-    0x7F,
-    0x75,
-    0x10,
-    0x95,
-    0x02,
-    0x81,
-    0x06, //
-    0x09,
-    0x38,
-    0x15,
-    0x81,
-    0x25,
-    0x7F,
-    0x75,
-    0x08,
-    0x95,
-    0x01,
-    0x81,
-    0x06, //
-    0x05,
-    0x0C,
-    0x0A,
-    0x38,
-    0x02,
-    0x95,
-    0x01,
-    0x81,
-    0x06, //
-    0xC0,
-    0xC0, //
-    // 3: absolute pointer
-    0x05,
-    0x01,
-    0x09,
-    0x02,
-    0xA1,
-    0x01,
-    0x85,
-    POINTER_REPORT,
-    0x09,
-    0x01,
-    0xA1,
     0x00, //
-    0x05,
-    0x09,
-    0x19,
-    0x01,
-    0x29,
-    0x03,
-    0x15,
-    0x00,
-    0x25,
-    0x01,
-    0x95,
-    0x03,
-    0x75,
-    0x01,
-    0x81,
-    0x02,
-    0x95,
-    0x01,
-    0x75,
-    0x05,
-    0x81,
-    0x01, //
-    0x05,
-    0x01,
-    0x09,
-    0x30,
-    0x09,
-    0x31,
-    0x15,
-    0x00,
-    0x26,
-    0xFF,
-    0x7F,
-    0x75,
-    0x10,
-    0x95,
-    0x02,
-    0x81,
-    0x02, //
-    0xC0,
     0xC0, //
-    // 4: consumer control
+    // 3: consumer control
     0x05,
     0x0C,
     0x09,
@@ -377,19 +298,10 @@ pub fn keyboard(modifiers: u8, keys: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A relative mouse report: buttons (bit 0 primary), motion, wheel and pan.
-pub fn mouse(buttons: u8, dx: i16, dy: i16, wheel: i8, pan: i8) -> Vec<u8> {
-    let mut out = vec![HIDP_INPUT, MOUSE_REPORT, buttons & 0x07];
-    out.extend_from_slice(&dx.to_le_bytes());
-    out.extend_from_slice(&dy.to_le_bytes());
-    out.push(wheel as u8);
-    out.push(pan as u8);
-    out
-}
-
-/// An absolute pointer report at `x`, `y` (0...POINTER_MAX).
-pub fn pointer(buttons: u8, x: u16, y: u16) -> Vec<u8> {
-    let mut out = vec![HIDP_INPUT, POINTER_REPORT, buttons & 0x07];
+/// An absolute pointer report at `x`, `y` (0...POINTER_MAX); bit 0 of `buttons` is the primary button.
+pub fn pointer(buttons: u32, x: u16, y: u16) -> Vec<u8> {
+    let mut out = vec![HIDP_INPUT, POINTER_REPORT];
+    out.extend_from_slice(&buttons.to_le_bytes());
     out.extend_from_slice(&x.min(POINTER_MAX).to_le_bytes());
     out.extend_from_slice(&y.min(POINTER_MAX).to_le_bytes());
     out
@@ -445,27 +357,14 @@ pub fn fit_axis(samples: &[(f64, f64)]) -> Axis {
     Axis { scale, offset: mean_l - scale * mean_c }
 }
 
-/// How the pointer reaches a point.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "mode", rename_all = "snake_case")]
-pub enum PointerMode {
-    /// The absolute pointer report, corrected by a measured mapping per axis.
-    Absolute {
-        #[serde(default)]
-        x: Axis,
-        #[serde(default)]
-        y: Axis,
-    },
-    /// Relative moves: first pinned to the top-left corner, then `points_per_count` points per mouse count
-    /// (AssistiveTouch's tracking speed, measured), in steps no larger than `max_step` counts so pointer
-    /// acceleration stays linear.
-    Relative { points_per_count: f64, max_step: i16 },
-}
-
-impl Default for PointerMode {
-    fn default() -> Self {
-        PointerMode::Absolute { x: Axis::default(), y: Axis::default() }
-    }
+/// How the pointer reaches a point: the absolute report, corrected by a measured mapping per axis (the identity
+/// until a calibration measures one).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PointerMode {
+    #[serde(default)]
+    pub x: Axis,
+    #[serde(default)]
+    pub y: Axis,
 }
 
 /// The absolute report coordinate for `point` (points) on a `screen` (points), after the measured mapping.
@@ -598,87 +497,18 @@ struct Planner {
 }
 
 impl Planner {
-    /// The pointer report for `buttons` at `point`; relative mode moves from the corner (or `from`).
-    fn at(
-        &mut self,
-        buttons: u8,
-        point: (f64, f64),
-        from: Option<(f64, f64)>,
-        after_ms: u32,
-    ) -> Result<(), PlanError> {
-        match self.mode {
-            PointerMode::Absolute { x, y } => {
-                let (ax, ay) = absolute(self.screen, point, x, y)?;
-                self.steps.push(step(pointer(buttons, ax, ay), after_ms));
-            }
-            PointerMode::Relative { points_per_count, max_step } => {
-                if !((0.0..=self.screen.0).contains(&point.0)
-                    && (0.0..=self.screen.1).contains(&point.1))
-                {
-                    return Err(PlanError::OutsideScreen);
-                }
-                let start = match from {
-                    Some(start) => start,
-                    None => {
-                        // Pin to the top-left corner: more travel than the screen in large steps.
-                        let reach = ((self.screen.0.max(self.screen.1)
-                            / points_per_count.max(1e-3))
-                            * 1.5) as i64;
-                        let max = i64::from(max_step.max(1));
-                        let mut left = reach.max(1);
-                        while left > 0 {
-                            let chunk = left.min(max) as i16;
-                            self.steps.push(step(mouse(buttons, -chunk, -chunk, 0, 0), 8));
-                            left -= i64::from(chunk);
-                        }
-                        (0.0, 0.0)
-                    }
-                };
-                let counts = |delta: f64| (delta / points_per_count.max(1e-3)).round() as i64;
-                let (mut dx, mut dy) = (counts(point.0 - start.0), counts(point.1 - start.1));
-                let max = i64::from(max_step.max(1));
-                while dx != 0 || dy != 0 {
-                    let sx = dx.clamp(-max, max);
-                    let sy = dy.clamp(-max, max);
-                    self.steps.push(step(mouse(buttons, sx as i16, sy as i16, 0, 0), 8));
-                    dx -= sx;
-                    dy -= sy;
-                }
-                if let Some(last) = self.steps.last_mut() {
-                    last.after_ms = last.after_ms.max(after_ms);
-                } else {
-                    self.steps.push(step(mouse(buttons, 0, 0, 0, 0), after_ms));
-                }
-            }
-        }
+    fn at(&mut self, buttons: u32, point: (f64, f64), after_ms: u32) -> Result<(), PlanError> {
+        let (x, y) = absolute(self.screen, point, self.mode.x, self.mode.y)?;
+        self.steps.push(step(pointer(buttons, x, y), after_ms));
         Ok(())
     }
 
-    fn release(&mut self, point: (f64, f64), after_ms: u32) -> Result<(), PlanError> {
-        match self.mode {
-            PointerMode::Absolute { .. } => self.at(0, point, None, after_ms),
-            PointerMode::Relative { .. } => {
-                self.steps.push(step(mouse(0, 0, 0, 0, 0), after_ms));
-                Ok(())
-            }
-        }
-    }
-
-    fn press(&mut self, point: (f64, f64), after_ms: u32) -> Result<(), PlanError> {
-        match self.mode {
-            PointerMode::Absolute { .. } => self.at(1, point, None, after_ms),
-            PointerMode::Relative { .. } => {
-                self.steps.push(step(mouse(1, 0, 0, 0, 0), after_ms));
-                Ok(())
-            }
-        }
-    }
-
     fn click(&mut self, point: (f64, f64), hold_ms: u32) -> Result<(), PlanError> {
-        self.press(point, hold_ms)?;
-        self.release(point, MOVE_SETTLE_MS)
+        self.at(1, point, hold_ms)?;
+        self.at(0, point, MOVE_SETTLE_MS)
     }
 
+    /// Press at `from`, hold, move frame by frame to `to`, release: a touch drag (swipe, scroll, the home gesture).
     fn path(
         &mut self,
         from: (f64, f64),
@@ -687,16 +517,13 @@ impl Planner {
         hold: f64,
     ) -> Result<(), PlanError> {
         let touches = input::swipe(self.screen, from, to, seconds)?;
-        self.at(0, from, None, MOVE_SETTLE_MS)?;
+        self.at(0, from, MOVE_SETTLE_MS)?;
         let hold_ms = (hold.max(0.0) * 1000.0).round() as u32;
-        self.press(from, hold_ms.max(FRAME_MS))?;
-        let mut previous = from;
+        self.at(1, from, hold_ms.max(FRAME_MS))?;
         for touch in touches.iter().skip(1) {
-            let point = (touch.x * self.screen.0, touch.y * self.screen.1);
-            self.at(1, point, Some(previous), FRAME_MS)?;
-            previous = point;
+            self.at(1, (touch.x * self.screen.0, touch.y * self.screen.1), FRAME_MS)?;
         }
-        self.release(to, MOVE_SETTLE_MS)
+        self.at(0, to, MOVE_SETTLE_MS)
     }
 
     fn keys(&mut self, modifiers: u8, usage: u8) {
@@ -713,6 +540,22 @@ impl Planner {
     fn consumer_press(&mut self, usage: u16, hold_ms: u32) {
         self.steps.push(step(consumer(usage), hold_ms));
         self.steps.push(step(consumer(0), 60));
+    }
+
+    /// The home gesture: a quick swipe up from the bottom edge. `pause` holds midway (the app switcher).
+    fn home_swipe(&mut self, pause_ms: u32) -> Result<(), PlanError> {
+        let (width, height) = self.screen;
+        let from = (width / 2.0, height - 2.0);
+        let to = (width / 2.0, height * 0.5);
+        self.at(0, from, MOVE_SETTLE_MS)?;
+        self.at(1, from, 30)?;
+        let frames = 15;
+        for frame in 1..=frames {
+            let t = f64::from(frame) / f64::from(frames);
+            let point = (from.0, from.1 + (to.1 - from.1) * t);
+            self.at(1, point, if frame == frames { pause_ms.max(FRAME_MS) } else { FRAME_MS })?;
+        }
+        self.at(0, to, MOVE_SETTLE_MS)
     }
 }
 
@@ -750,8 +593,7 @@ pub fn modifier_bits(names: &[String]) -> Option<u8> {
     })
 }
 
-/// Consumer usages iOS acts on: AC Home, Power, volume, and Voice Command (Siri).
-pub const AC_HOME: u16 = 0x0223;
+/// Consumer usages for the hardware buttons: Power, volume, and Voice Command (Siri).
 pub const POWER: u16 = 0x0030;
 pub const VOLUME_UP: u16 = 0x00E9;
 pub const VOLUME_DOWN: u16 = 0x00EA;
@@ -765,18 +607,18 @@ pub fn plan(
 ) -> Result<Vec<Step>, PlanError> {
     let mut planner = Planner { screen, mode, steps: Vec::new() };
     match input {
-        HidInput::Move { x, y } => planner.at(0, (*x, *y), None, MOVE_SETTLE_MS)?,
+        HidInput::Move { x, y } => planner.at(0, (*x, *y), MOVE_SETTLE_MS)?,
         HidInput::Tap { x, y } => {
-            planner.at(0, (*x, *y), None, MOVE_SETTLE_MS)?;
+            planner.at(0, (*x, *y), MOVE_SETTLE_MS)?;
             planner.click((*x, *y), CLICK_MS)?;
         }
         HidInput::DoubleTap { x, y } => {
-            planner.at(0, (*x, *y), None, MOVE_SETTLE_MS)?;
+            planner.at(0, (*x, *y), MOVE_SETTLE_MS)?;
             planner.click((*x, *y), CLICK_MS)?;
             planner.click((*x, *y), CLICK_MS)?;
         }
         HidInput::LongPress { x, y, seconds } => {
-            planner.at(0, (*x, *y), None, MOVE_SETTLE_MS)?;
+            planner.at(0, (*x, *y), MOVE_SETTLE_MS)?;
             let hold = (seconds.clamp(0.1, 30.0) * 1000.0).round() as u32;
             planner.click((*x, *y), hold)?;
         }
@@ -804,11 +646,9 @@ pub fn plan(
             }
         }
         HidInput::Button { button } => match button.as_str() {
-            "home" => planner.consumer_press(AC_HOME, 60),
-            "app-switch" => {
-                planner.consumer_press(AC_HOME, 40);
-                planner.consumer_press(AC_HOME, 40);
-            }
+            // A keyboard has no Home key iOS honors (Command-H does nothing on an iPhone); the touch gesture does.
+            "home" => planner.home_swipe(0)?,
+            "app-switch" => planner.home_swipe(600)?,
             "lock" => planner.consumer_press(POWER, 60),
             "volume-up" => planner.consumer_press(VOLUME_UP, 60),
             "volume-down" => planner.consumer_press(VOLUME_DOWN, 60),
@@ -817,6 +657,55 @@ pub fn plan(
         },
     }
     Ok(planner.steps)
+}
+
+// MARK: screen
+
+#[derive(Deserialize)]
+struct DisplaysFile {
+    result: Displays,
+}
+
+#[derive(Deserialize)]
+struct Displays {
+    displays: Vec<Display>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Display {
+    #[serde(default)]
+    backlight_state: String,
+    bounds: ((f64, f64), (f64, f64)),
+    #[serde(default)]
+    current_orientation: String,
+    #[serde(default = "one_f64")]
+    point_scale: f64,
+    #[serde(default)]
+    primary: bool,
+    #[serde(default, rename = "type")]
+    kind: serde_json::Value,
+}
+
+fn one_f64() -> f64 {
+    1.0
+}
+
+/// The screen in points, current orientation, from `devicectl device info displays --json-output`: the lit
+/// integrated display (a foldable has two and lights one), else the primary one.
+pub fn display_points(output: &str) -> Option<(f64, f64)> {
+    let file: DisplaysFile = serde_json::from_str(output).ok()?;
+    let integrated = |d: &&Display| d.kind.get("integrated").is_some();
+    let displays = &file.result.displays;
+    let display = displays
+        .iter()
+        .filter(integrated)
+        .find(|d| d.backlight_state == "activeOn")
+        .or_else(|| displays.iter().find(|d| d.primary))?;
+    let scale = if display.point_scale > 0.0 { display.point_scale } else { 1.0 };
+    let (width, height) = (display.bounds.1.0 / scale, display.bounds.1.1 / scale);
+    let turned = matches!(display.current_orientation.as_str(), "rot90" | "rot270");
+    Some(if turned { (height, width) } else { (width, height) })
 }
 
 #[cfg(test)]

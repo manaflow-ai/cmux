@@ -81,6 +81,10 @@ enum Request {
         #[serde(default)]
         pointer: bluetooth_hid::PointerMode,
     },
+    /// `devicectl device info displays --json-output` output; answers the screen in points.
+    BluetoothDisplayPoints {
+        output: String,
+    },
     /// The measured pointer mapping from (commanded, landed) point pairs per axis.
     BluetoothHidFit {
         x: Vec<(f64, f64)>,
@@ -344,8 +348,14 @@ fn answer(request: Request) -> Value {
                 }
             }
         }
+        Request::BluetoothDisplayPoints { output } => {
+            match bluetooth_hid::display_points(&output) {
+                Some((width, height)) => json!({ "width": width, "height": height }),
+                None => unreadable("devicectl's display list"),
+            }
+        }
         Request::BluetoothHidFit { x, y } => json!({
-            "pointer": bluetooth_hid::PointerMode::Absolute {
+            "pointer": bluetooth_hid::PointerMode {
                 x: bluetooth_hid::fit_axis(&x),
                 y: bluetooth_hid::fit_axis(&y),
             }
