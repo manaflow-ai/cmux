@@ -163,14 +163,27 @@ public final class HomeSidebarSource {
         #endif
     }
 
-    /// Whether `row` stays listed: not deleted, or a message came after the delete.
-    private func shows(_ row: InboxRow) -> Bool {
-        guard let seq = hidden[row.id] else { return true }
-        return row.summary.lastSeq > seq
+    /// `rows` without the deleted ones (no message since the delete), in order
+    /// (`home_source.hiddenRows`).
+    private func shown(_ rows: [InboxRow]) -> [InboxRow] {
+        guard !hidden.isEmpty else { return rows }
+        let request = HiddenRequest(rows: rows.map { SeqRow(id: $0.id.rawValue, lastSeq: $0.summary.lastSeq) },
+                                    hidden: Self.wire(hidden))
+        let reply: HiddenReply = homeSourceRule("hiddenRows", request, fallback: HiddenReply(hidden: []))
+        let gone = Set(reply.hidden)
+        return gone.isEmpty ? rows : rows.filter { !gone.contains($0.id.rawValue) }
+    }
+
+    private static func wire(_ hidden: [ConversationID: Seq]) -> [String: Seq] {
+        Dictionary(hidden.map { ($0.key.rawValue, $0.value) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func unwire(_ hidden: [String: Seq]) -> [ConversationID: Seq] {
+        Dictionary(hidden.map { (ConversationID($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func model(query: String, now: Date) -> HomeSidebarModel {
-        let listed = listed().filter(shows)
+        let listed = shown(listed())
         let replies = inboxes.compactMap(\.reply)
         guard !replies.isEmpty else {
             return HomeSidebarModel(rows: listed, pins: pins, me: me(), query: query, contacts: people(),
@@ -179,7 +192,7 @@ public final class HomeSidebarSource {
         }
         let owned = HomeInboxMapping.ordered(replies.map(\.rows))
         let list = HomeInboxMapping(owned: owned, listed: listed, pins: pins, unreadMarks: unreadMarks)
-        var model = HomeSidebarModel(ordered: list.rows.filter(shows), pinned: list.pinned, me: me(), query: query, contacts: people(),
+        var model = HomeSidebarModel(ordered: shown(list.rows), pinned: list.pinned, me: me(), query: query, contacts: people(),
                                      unreadMarks: list.unreadMarks, chiefAvatars: chiefAvatars(), defaultChiefAvatar: defaultChiefAvatar(),
                                      chiefHarnesses: chiefHarnesses(), chiefRoster: chiefRoster(), chiefNames: chiefNames(), now: now)
         model.cloudState = replies.compactMap(\.cloud).first { $0 != "not_asked" }
@@ -244,7 +257,7 @@ public final class HomeSidebarSource {
     /// The conversations the list dots, unfiltered by the search (``HomeSidebarModel/unreadConversations``), from the
     /// same rows, pins and marks as ``model(now:)`` but with none of its display work (the Dock badge reads it at launch).
     public var unreadConversations: [ConversationID] {
-        let listed = listed().filter(shows)
+        let listed = shown(listed())
         let replies = inboxes.compactMap(\.reply)
         guard !replies.isEmpty else {
             let (pinned, rest) = pins.split(listed)
@@ -252,7 +265,7 @@ public final class HomeSidebarSource {
                                                         mainChief: pins.leading(chiefRoster().main))
         }
         let list = HomeInboxMapping(owned: HomeInboxMapping.ordered(replies.map(\.rows)), listed: listed, pins: pins, unreadMarks: unreadMarks)
-        let rows = list.rows.filter(shows)
+        let rows = shown(list.rows)
         return HomeSidebarModel.unreadConversations(pinned: rows.filter { list.pinned.contains($0.id) },
                                                     rest: rows.filter { !list.pinned.contains($0.id) },
                                                     unreadMarks: list.unreadMarks, mainChief: nil)
@@ -295,17 +308,28 @@ public final class HomeSidebarSource {
     /// Lists `id` again after ``hide(_:)`` (its toast's Undo), across launches too.
     public func unhide(_ id: ConversationID) {
         hidden = store.hidden(account: account())
-        guard hidden.removeValue(forKey: id) != nil else { return }
+        let next = unhidden(id)
+        guard next.removed > 0 else { return }
+        hidden = Self.unwire(next.hidden)
         store.save(hidden: hidden, account: account())
     }
 
     /// Lists every deleted conversation again; returns how many were hidden.
     @discardableResult
     public func unhideAll() -> Int {
-        let count = store.hidden(account: account()).count
-        hidden = [:]
-        store.save(hidden: [:], account: account())
-        return count
+        hidden = store.hidden(account: account())
+        let next = unhidden(nil)
+        hidden = Self.unwire(next.hidden)
+        store.save(hidden: hidden, account: account())
+        return next.removed
+    }
+
+    /// The deleted conversations after Undo (`id`) or Show Hidden Conversations (`nil`)
+    /// (`home_source.unhide`); a failed call lists nothing again.
+    private func unhidden(_ id: ConversationID?) -> Unhidden {
+        let wire = Self.wire(hidden)
+        return homeSourceRule("unhide", UnhideRequest(id: id?.rawValue, hidden: wire),
+                              fallback: Unhidden(hidden: wire, removed: 0))
     }
 
     /// The signed-in account changed: its own pins, unread marks and deleted conversations.
@@ -327,4 +351,8 @@ public final class HomeSidebarSource {
     private nonisolated struct MarkRequest: Encodable { var on: Bool; var id: String; var marks: [String] }
     private nonisolated struct SeqRow: Encodable { var id: String; var lastSeq: Seq }
     private nonisolated struct HideRequest: Encodable { var id: String; var rows: [SeqRow]; var hidden: [String: Seq] }
+    private nonisolated struct HiddenRequest: Encodable { var rows: [SeqRow]; var hidden: [String: Seq] }
+    private nonisolated struct HiddenReply: Decodable { var hidden: [String] }
+    private nonisolated struct UnhideRequest: Encodable { var id: String?; var hidden: [String: Seq] }
+    private nonisolated struct Unhidden: Decodable { var hidden: [String: Seq]; var removed: Int }
 }
