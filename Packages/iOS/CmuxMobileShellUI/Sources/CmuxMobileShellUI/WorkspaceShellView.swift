@@ -798,10 +798,18 @@ struct WorkspaceShellView: View {
         // `initial` gives the coordinator the launch layout before any
         // scaffold callback can arrive.
         .onChange(of: usesCompactStack, initial: true) { _, isCompact in
+            let carriedWorkspaceID = isCompact
+                ? MobileWorkspaceShellLayoutPolicy.workspaceCarriedIntoCompactStack(
+                    hasPresentedSplitDetail: hasPresentedSplitDetail,
+                    splitDetailAwaitsWorkspacePick: splitDetailAwaitsWorkspacePick,
+                    selectedWorkspaceID: store.selectedWorkspaceID
+                )
+                : nil
             #if os(iOS)
             primarySearchCoordinator.updateLayout(
                 isCompact: isCompact,
-                hostsDestinationsInSidebar: hostsSplitDestinationsInSidebar
+                hostsDestinationsInSidebar: hostsSplitDestinationsInSidebar,
+                opensWorkspace: carriedWorkspaceID != nil
             )
             if isCompact {
                 splitColumnVisibility = MobileWorkspaceShellLayoutPolicy.splitColumnVisibilityWhileCompactStack(
@@ -810,14 +818,7 @@ struct WorkspaceShellView: View {
                 )
             }
             #endif
-            guard isCompact,
-                  let carriedWorkspaceID = MobileWorkspaceShellLayoutPolicy.workspaceCarriedIntoCompactStack(
-                      hasPresentedSplitDetail: hasPresentedSplitDetail,
-                      splitDetailAwaitsWorkspacePick: splitDetailAwaitsWorkspacePick,
-                      selectedWorkspaceID: store.selectedWorkspaceID
-                  ) else {
-                return
-            }
+            guard let carriedWorkspaceID else { return }
             compactNavigationPath = [carriedWorkspaceID]
         }
         #if os(iOS)

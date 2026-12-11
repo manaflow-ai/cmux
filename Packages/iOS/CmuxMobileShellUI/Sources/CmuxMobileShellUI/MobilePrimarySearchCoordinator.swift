@@ -74,7 +74,8 @@ final class MobilePrimarySearchCoordinator {
     /// - Parameters:
     ///   - isCompact: Whether the shell now uses the compact stack.
     ///   - hostsDestinationsInSidebar: Whether the split sidebar now hosts destinations.
-    func updateLayout(isCompact: Bool, hostsDestinationsInSidebar: Bool) {
+    ///   - opensWorkspace: Whether the stack opens the workspace the split detail showed.
+    func updateLayout(isCompact: Bool, hostsDestinationsInSidebar: Bool, opensWorkspace: Bool = false) {
         self.hostsDestinationsInSidebar = hostsDestinationsInSidebar
         if isCompact {
             if isPresented {

@@ -492,6 +492,30 @@ import Testing
         #expect(coordinator.searchDestinationText(for: .notifications) == "deploy")
     }
 
+    /// Folding a Duo while the detail shows a workspace lands on that
+    /// workspace, not on the destination the sidebar happened to show.
+    @Test func foldingWithAWorkspaceOpenReturnsToWorkspaces() {
+        for sidebarDestination in [MobilePrimaryTab.feed, .notifications, .cloud] {
+            let coordinator = MobilePrimarySearchCoordinator(initialScope: .workspaces)
+            coordinator.updateLayout(isCompact: false, hostsDestinationsInSidebar: true)
+            coordinator.selectDestination(sidebarDestination)
+
+            coordinator.updateLayout(isCompact: true, hostsDestinationsInSidebar: false, opensWorkspace: true)
+
+            #expect(coordinator.destination == .workspaces)
+            #expect(coordinator.scaffoldTab == .workspaces)
+            #expect(coordinator.scope == .workspaces)
+        }
+
+        // With no workspace open, the stack keeps the sidebar's destination.
+        let coordinator = MobilePrimarySearchCoordinator(initialScope: .workspaces)
+        coordinator.updateLayout(isCompact: false, hostsDestinationsInSidebar: true)
+        coordinator.selectDestination(.feed)
+        coordinator.updateLayout(isCompact: true, hostsDestinationsInSidebar: false, opensWorkspace: false)
+        #expect(coordinator.destination == .feed)
+        #expect(coordinator.scaffoldTab == .feed)
+    }
+
     @Test func scaffoldTabFollowsTheDestinationUnlessTheSidebarHostsIt() {
         let coordinator = MobilePrimarySearchCoordinator(initialScope: .workspaces)
         for destination in [MobilePrimaryTab.home, .workspaces, .feed, .notifications, .cloud] {
