@@ -45,8 +45,16 @@ owner_pkg() { # the package whose Cargo.toml is nearest above $1
   while [ "$d" != . ] && [ "$d" != / ] && [ ! -f "$d/Cargo.toml" ]; do d="$(dirname "$d")"; done
   sed -n '/^\[package\]/,/^\[/{s/^name *= *"\(.*\)"/\1/p;}' "$d/Cargo.toml" | head -n 1
 }
+# A default file an RFD 0280 cut moved (config.rs into acpmux-base, hub/mod.rs into acpmux-hub) is found at the same
+# path under the acpmux-* crate that holds it now, so every cut reports before and after from one unchanged command
+# and each row names the crate it rebuilt.
+moved() { # the one cmux-tui/crates/acpmux*/src/REL for a default $src/REL that is gone, else $1
+  local rel="${1#"$src"/}" hits=()
+  [ -f "$1" ] || [ "$rel" = "$1" ] || hits=(cmux-tui/crates/acpmux*/src/"$rel")
+  if [ "${#hits[@]}" = 1 ] && [ -f "${hits[0]}" ]; then echo "${hits[0]}"; else echo "$1"; fi
+}
 for a in "${areas[@]}"; do
-  f="$(getv path "$a")"
+  f="$(moved "$(getv path "$a")")"; setv path "$a" "$f"
   [ -f "$f" ] || { echo "acpmux-incremental-rebuild: $a: no file $f" >&2; exit 2; }
   [ -n "$(getv test_pkg "$a")" ] || setv test_pkg "$a" "$(owner_pkg "$f")"
   git diff --quiet -- "$f" || { echo "acpmux-incremental-rebuild: $f has local changes" >&2; exit 2; }
