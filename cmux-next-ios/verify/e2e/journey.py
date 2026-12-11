@@ -366,8 +366,9 @@ class Journey:
                 self.sim.tap_el(p[0]); notes.append("team: Personal")
             i, _ = self.sim.wait_any([dict(contains="Connect your Mac"), dict(label="Workspaces", kind="RadioButton")], timeout=20)
         if i is not None and self.sim.find(contains="Connect your Mac"):
-            st = self.sim.wait(ident="connect-mac.status", timeout=30)
-            notes.append(f"connect step: {st.label if st else 'no status'}")
+            # The rig Mac's row says "is ready" once it allowed the phone; Continue shows then.
+            st = self.sim.wait(ident="connect-mac.mac.allowed", timeout=90)
+            notes.append(f"connect step: {st.label if st else 'no Mac allowed the phone'}")
             # The page is still sliding in when its status shows; a tap then
             # can be dropped (the rig stalled here on a loaded Mac: Continue
             # never fired, then back_to_list swiped back to "Choose a space").

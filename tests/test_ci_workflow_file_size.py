@@ -9,11 +9,15 @@ the CI guard group, a different workflow, so it still runs when the one that gre
 it fails a margin before the limit so the next author learns while the workflow still starts.
 
 A failure names the file, its size, the limit and what to do: move long comments to
-docs/ci/<workflow>-workflow-notes.md (cmux-next.yml keeps a `# Why: ...#note-N` line), or move a
-job or a long script out of the file.
+docs/ci/<workflow>-workflow-notes/<date>-<slug>.md, one file per note so two pull requests never
+add to one line (scripts/ci/entry_logs.py), and leave a `# Why: docs/ci/<workflow>-workflow-notes/<file>`
+line; or move a job or a long script out of the file. It also names the largest inline `run:` blocks
+and comment runs in that file, by line and bytes, so the split is a real one (the biggest piece) and
+not whichever few lines the author happened to touch.
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -28,6 +32,37 @@ LIMIT = 512_000
 MARGIN = 32_000
 
 
+RUN_BLOCK = re.compile(r"^(\s*)(?:- )?run: *(?:&[\w-]+ +)?[|>][-+]?\s*$")
+
+
+def largest_pieces(text: str, top: int = 3) -> list[tuple[int, str, int]]:
+    """(line, kind, bytes) of the biggest inline run blocks and comment runs of 4+ lines, largest first."""
+    lines = text.splitlines(keepends=True)
+    pieces: list[tuple[int, str, int]] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        m = RUN_BLOCK.match(line)
+        if m:
+            indent = len(m.group(1))
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or len(lines[j]) - len(lines[j].lstrip()) > indent):
+                j += 1
+            pieces.append((i + 1, "run block", sum(len(x.encode()) for x in lines[i:j])))
+            i = j
+            continue
+        if line.lstrip().startswith("#"):
+            j = i
+            while j < len(lines) and lines[j].lstrip().startswith("#"):
+                j += 1
+            if j - i >= 4:
+                pieces.append((i + 1, "comment", sum(len(x.encode()) for x in lines[i:j])))
+            i = j
+            continue
+        i += 1
+    return sorted(pieces, key=lambda p: -p[2])[:top]
+
+
 def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN) -> list[str]:
     findings = []
     for path in sorted(paths):
@@ -38,9 +73,11 @@ def oversized(paths: list[Path], limit: int = LIMIT, margin: int = MARGIN) -> li
                      if size > limit else f"within {margin:,} bytes of the limit")
             findings.append(
                 f"{rel}: {size:,} bytes, {state} ({limit:,} bytes, GitHub's 500 KB workflow file limit). "
-                f"Bring it under {limit - margin:,} bytes: move long comments to "
-                f"docs/ci/{path.stem}-workflow-notes.md and leave a `# Why: ...#note-N` line, "
-                f"or move a long script to scripts/ci/ or a job to its own workflow.")
+                f"Bring it under {limit - margin:,} bytes: move each long comment to its own file under "
+                f"docs/ci/{path.stem}-workflow-notes/ and leave a `# Why: docs/ci/{path.stem}-workflow-notes/<file>` line, "
+                f"or move a long script to scripts/ci/ or a job to its own workflow."
+                + "".join(f" Largest: {rel}:{ln} {kind}, {n:,} bytes;"
+                          for ln, kind, n in largest_pieces(path.read_text(errors="replace"))).rstrip(";"))
     return findings
 
 
@@ -64,7 +101,16 @@ class WorkflowFileSize(unittest.TestCase):
         self.assertEqual(len(findings), 2, findings)
         self.assertIn("near.yml: 480,001 bytes, within 32,000 bytes of the limit", findings[0])
         self.assertIn("over.yml: 512,001 bytes, over the limit", findings[1])
-        self.assertIn("docs/ci/over-workflow-notes.md", findings[1])
+        self.assertIn("docs/ci/over-workflow-notes/", findings[1])
+
+    def test_the_largest_run_block_and_comment_are_named_first(self) -> None:
+        text = ("on: push\n# a\n# b\n# c\n# d\njobs:\n  j:\n    steps:\n"
+                "      - run: |\n          echo small\n"
+                "      - name: big\n        run: &big |\n" + "          echo big\n" * 50 +
+                "      - run: echo inline\n")
+        pieces = largest_pieces(text)
+        self.assertEqual(pieces[0][:2], (12, "run block"))
+        self.assertEqual({p[1] for p in pieces}, {"run block", "comment"})
 
 
 if __name__ == "__main__":

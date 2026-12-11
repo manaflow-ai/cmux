@@ -1,0 +1,173 @@
+{
+  "data": {
+    "type": "subscriptionAvailabilities",
+    "id": "6838160918",
+    "attributes": {
+      "availableInNewTerritories": true
+    },
+    "relationships": {
+      "availableTerritories": {
+        "meta": {
+          "paging": {
+            "total": 175,
+            "limit": 10
+          }
+        },
+        "data": [
+          {
+            "type": "territories",
+            "id": "USA"
+          },
+          {
+            "type": "territories",
+            "id": "FRA"
+          },
+          {
+            "type": "territories",
+            "id": "DEU"
+          },
+          {
+            "type": "territories",
+            "id": "GBR"
+          },
+          {
+            "type": "territories",
+            "id": "AUT"
+          },
+          {
+            "type": "territories",
+            "id": "BEL"
+          },
+          {
+            "type": "territories",
+            "id": "FIN"
+          },
+          {
+            "type": "territories",
+            "id": "GRC"
+          },
+          {
+            "type": "territories",
+            "id": "IRL"
+          },
+          {
+            "type": "territories",
+            "id": "ITA"
+          }
+        ],
+        "links": {
+          "self": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6838160918/relationships/availableTerritories",
+          "related": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6838160918/availableTerritories"
+        }
+      }
+    },
+    "links": {
+      "self": "https://api.appstoreconnect.apple.com/v1/subscriptionAvailabilities/6838160918"
+    }
+  },
+  "included": [
+    {
+      "type": "territories",
+      "id": "USA",
+      "attributes": {
+        "currency": "USD"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/USA"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "FRA",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/FRA"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "DEU",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/DEU"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "GBR",
+      "attributes": {
+        "currency": "GBP"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/GBR"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "AUT",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/AUT"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "BEL",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/BEL"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "FIN",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/FIN"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "GRC",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/GRC"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "IRL",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/IRL"
+      }
+    },
+    {
+      "type": "territories",
+      "id": "ITA",
+      "attributes": {
+        "currency": "EUR"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/territories/ITA"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6838160918/subscriptionAvailability?include=availableTerritories"
+  }
+}

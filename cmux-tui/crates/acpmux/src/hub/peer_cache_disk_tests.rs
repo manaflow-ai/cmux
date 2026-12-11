@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! The peer cache's disk cost (`peer_cache_disk.rs`): bytes written per change for a peer that
 //! lists ten sessions and for one that lists five thousand (about 5 KB each, some 84 KB, as a
 //! real busy peer did), side by side, plus what a restart reads back.

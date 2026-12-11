@@ -7,7 +7,7 @@ cmux-managed: true
 # Sign-ins for the user, down to one touch
 
 The user wants sign-ins to cost them one finger on the Touch ID sensor and
-nothing else (Lawrence 2026-10-20). A subagent never waits on a login tab:
+nothing else. A subagent never waits on a login tab:
 it calls `escalate_auth`, and you, the Chief, do the rest at once, before
 other queued work.
 
@@ -47,16 +47,19 @@ password) or `oauth` (a "Sign in with ..." page).
 ## 4. Trigger the Touch ID sheet
 
 Never move focus yourself: no `select`, no window raise. Raise the passkey
-step with `cmux browser right passkey REF --agent "<your name>" --reason
-"aN: REASON"`, where REF is the snapshot ref of the "Sign in with a
-passkey", "Security key" or "Touch ID" button (no REF when the page already
-called WebAuthn and waits). It answers:
+step with `cmux browser right passkey --agent "<your name>" --reason
+"aN: REASON"`. With no REF the app finds the page's "Sign in with a
+passkey", "Security key" or "Touch ID" button itself, else the passkey
+autofill field, and leaves a page that already called WebAuthn to ask by
+itself. Pass REF (a snapshot ref) only when it would pick the wrong
+control. It answers:
 
-- `triggered`: the tab was shown in the key window, the app clicked REF
-  and macOS shows its Touch ID sheet now.
+- `triggered`: the tab was shown in the key window, the app clicked the
+  control and macOS shows its Touch ID sheet now.
 - `pending` with a request id: the tab is hidden, so the app posted a
   banner "<you> needs your passkey"; the user's click on it shows the page
-  and clicks REF once (expires after 5 minutes; a new raise replaces it).
+  and clicks the control once (expires after 5 minutes; a new raise
+  replaces it).
 
 WebAuthn runs only in a shown, focused page: in a hidden tab WebKit fails
 at once with "The document is not focused" (checked live 2026-10-20), which
@@ -102,4 +105,11 @@ the line is `Needs you: sign in to SITE in the right pane` instead.
 - The cmux NEXT app (`com.cmuxterm.app.nightly.cmux-next`) is signed
   without that entitlement, so its WebKit panes cannot offer the user's
   passkeys; use the NIGHTLY app or a CEF pane.
-- CEF (Chromium) panes use Chromium's own macOS WebAuthn; not checked yet.
+- CEF (Chromium) panes use Chromium's own macOS WebAuthn (security keys, iCloud Keychain, phone QR).
+  A tab an agent acted in (click, fill, press, eval, navigate) refuses WebAuthn (NotAllowedError) until
+  the user clicks or types in the page themselves, or until the `passkey` verb hands it over; your next
+  action refuses again. Reads (`state`, `snapshot`, `text`, `value`, `screenshot`, `wait` without
+  `--function`) never refuse, so watching the tab while the user signs in is safe. So a
+  request the page started on its own failed (Cloudflare's 2FA: "Security key verification did not
+  finish"): raise `passkey` with the page's "try again" or "Use security key" control as REF, or ask
+  the user to click it.
