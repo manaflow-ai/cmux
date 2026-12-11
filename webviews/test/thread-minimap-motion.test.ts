@@ -407,9 +407,13 @@ await requireBrowserLane("thread-minimap-motion.test.ts", async () => {
     const page = await open(false);
     await page.mouse.move(900, 400);
     await settled(page);
-    // Observe the motion's own per-frame event and then wait for the painted scroll position to hold.
+    // Observe the motion's per-frame writes and then wait for the painted scroll position to hold.
     // This checks that Next Turn glides without making the result depend on elapsed milliseconds or
-    // how many WebKit frames a loaded runner happened to paint.
+    // how many WebKit frames a loaded runner happened to paint. The list that draws the transcript by
+    // default, TanStackTranscript (#76468, list/listFlag.ts `tanStackVirtualEnabled`), runs the step's
+    // glide on its own frames and places the rail's band itself (`minimapPlaced`), so it sends no
+    // `acpmux-motion-scroll` (only scrollMotion.ts `animateScroll` does): each glide frame's write is
+    // heard as the scroller's own `scroll` event instead, and both are recorded.
     const glide = await page.evaluate(() => {
       const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
       const motionFrames: number[] = [];
@@ -419,6 +423,7 @@ await requireBrowserLane("thread-minimap-motion.test.ts", async () => {
         let previous = node.scrollTop;
         let steady = 0;
         node.addEventListener("acpmux-motion-scroll", recordMotion);
+        node.addEventListener("scroll", recordMotion, { passive: true });
         const before = node.scrollTop;
         window.dispatchEvent(new CustomEvent("cmux-acpmux-nextTurn"));
         window.cmuxAfterPaint(() => {
@@ -429,6 +434,7 @@ await requireBrowserLane("thread-minimap-motion.test.ts", async () => {
           previous = current;
           if (steady >= 2) {
             node.removeEventListener("acpmux-motion-scroll", recordMotion);
+            node.removeEventListener("scroll", recordMotion);
             resolve({ before, painted, motion: motionFrames });
             return false;
           }
