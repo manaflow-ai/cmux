@@ -56,13 +56,16 @@ public struct TranscriptWindow: Hashable, Sendable {
     /// Replaces the window with a fetched tail. Buffered messages newer than
     /// the page and loaded history right before it are kept. Returns false
     /// when buffered newer messages do not join the page (a hole: refetch).
+    /// One past the page's end but written before its last message is left
+    /// from a rolled-back history (a moved chat reuses seqs), so it goes.
     mutating func adopt(page: [Message]) -> Bool {
         let sorted = page.sorted { $0.seq < $1.seq }
-        guard let pageFirst = sorted.first?.seq, let pageLast = sorted.last?.seq else {
+        guard let pageFirst = sorted.first?.seq, let pageLast = sorted.last?.seq,
+              let pageLastAt = sorted.last?.createdAt else {
             if messages.isEmpty { reachedStart = true }
             return true
         }
-        let newer = messages.filter { $0.seq > pageLast }
+        let newer = messages.filter { $0.seq > pageLast && $0.createdAt >= pageLastAt }
         let joins = newer.first.map { $0.seq == pageLast + 1 } ?? true
         let older = messages.filter { $0.seq < pageFirst }
         let keepOlder = older.last.map { $0.seq == pageFirst - 1 } ?? false
