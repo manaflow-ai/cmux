@@ -175,16 +175,21 @@ DYNAMIC_INDEX = re.compile(r"\b(?:secrets|needs|outputs)\s*\[")
 REF_CONDITION = re.compile(r"\bgithub\.ref(?:_name)?\b")
 AFTER_STEP = re.compile(r"^\s*steps\.([\w-]+)\.outcome\s*==\s*'failure'\s*$")
 RUNS_AFTER_FAILURE = keychain_guard.runs_after_failure
-AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*!=\s*'skipped'")
+AFTER_STEP_RAN = re.compile(r"always\(\)\s*&&\s*steps\.([\w-]+)\.outcome\s*(?:!=\s*'skipped'|==\s*'success')")
 # A Sparkle EdDSA private key (SPARKLE_PRIVATE_KEY, NIGHTLY_SPARKLE_PRIVATE_KEY, SPARKLE_NEXT_PRIVATE_KEY, ...),
 # as a secret name tests/workflow_jobs.py reads in any form.
 SPARKLE_KEY = re.compile(r"\w*SPARKLE\w*PRIVATE_KEY")
 
 
+# #78289: most nightly.yml jobs read this one to fetch cmux-infra's scripts/ci at its ci-stable ref. It reads that one
+# private repo and nothing else, so it is no signing or routing secret and holds no step to a trusted ref.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN'})
+
+
 def reads_any_secret(value: Any) -> bool:
-    """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets))."""
-    # The live-ref overlay's read-only token on cmux-infra's scripts/ci (cmux/live_ref_steps.py, #78289) is no credential.
-    return bool(workflow_jobs.secret_names(value) - {"CI_INFRA_READ_TOKEN"})
+    """value names a secret in any form (tests/workflow_jobs.py: secrets.X, secrets['X'], any case, toJSON(secrets)),
+    other than the read-only ones."""
+    return bool(workflow_jobs.secret_names(value) - READ_ONLY_SECRETS)
 
 
 def reads_sparkle_key(value: Any) -> bool:
@@ -412,9 +417,6 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
                 failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
                 continue
-            if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
-                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
-                continue
             runs_on = runs_on_text(job)
             if runs_on is None:
                 if workflow_jobs.audited_matrix(workflow, name) is None:
@@ -451,7 +453,10 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
                                              re.escape(read), runs_on) for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read}"
                 else:
-                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*" + re.escape(read)
+                    # The pin is read as `read && fromJSON(read)` or, since #76932, behind a startsWith check of
+                    # its own shape: `startsWith(read, '[...') && fromJSON(read)`.
+                    route_ok = any(re.search(re.escape(clause).replace(r"\ ", r"\s*") + r"\s*&&\s*(?:" + re.escape(read)
+                                             + r"|startsWith\(\s*" + re.escape(read) + r"\s*,\s*'[^']*'\s*\))"
                                              + r"\s*&&\s*fromJSON\(\s*" + re.escape(read) + r"\s*\)", runs_on)
                                    for clause in clauses)
                     route_shape = f"{' or '.join(clauses)} && {read} && fromJSON({read})"
@@ -1831,7 +1836,7 @@ class ClaimScriptTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertIn("did not give the job its signing slot", refused.stdout)
             # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
             linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
             self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
@@ -1849,7 +1854,7 @@ class ClaimScriptTests(unittest.TestCase):
             legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
-            self.assertIn("holds the whole mini", claimed.stdout)
+            self.assertIn("holds the signing slot", claimed.stdout)
             self.assertIn("kept build.keychain: it is recent", claimed.stdout)
             self.assertTrue(legacy.exists())
             # The shared legacy name is safe to clean only after every signing job using it has ended.
@@ -2110,7 +2115,7 @@ class ClaimGateTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = gate(**env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job the whole mini", refused.stdout)
+                    self.assertIn("did not give the job its signing slot", refused.stdout)
                     self.assertEqual(output.read_text(), "", "a refused owned attempt leaves claim empty: the twin signs")
             # A new glaeda hook release never fails a signing job: whichever hook wrote the exclusive claim, it passes.
             owned = {"RUNNER_NAME": "cmux72-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}
