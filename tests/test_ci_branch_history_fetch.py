@@ -32,7 +32,7 @@ JOBS = {
     # And in the production promote on 2026-11-24: promote-production 138367811946 picked 3bbe7dc (the
     # owner.state_full sign-in fix every production Cloud probe was failing on) and died in checkout.
     "backend.yml": ["deploy-staging", "deploy-dashboard-staging", "deploy-development", "promote-gates",
-                    "promote-production", "rollback-production", "chief-off-production", "journey-production"],
+                    "promote-production", "rollback-production", "chief-off-production"],
 }
 
 
@@ -125,7 +125,7 @@ class ReusedWorkspaceFetch(unittest.TestCase):
     def run_script(self):
         env = dict(os.environ, GIT_TRACE="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
         out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
-                             check=True, capture_output=True, text=True, env=env)
+                             check=True, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         return out.stderr
 
     def assert_complete(self):
@@ -164,7 +164,7 @@ class ReusedWorkspaceFetch(unittest.TestCase):
         self.checkout_tip()
         env = dict(os.environ, GIT_TRACE="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", FETCH_ALSO=head)
         out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
-                             check=True, capture_output=True, text=True, env=env)
+                             check=True, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stderr.count("built-in: git fetch"), 1, out.stderr)
         self.assert_complete()
         self.assertEqual(_git(self.ws, "cat-file", "-t", head), "commit")
@@ -172,7 +172,7 @@ class ReusedWorkspaceFetch(unittest.TestCase):
     def test_fetch_also_refuses_a_non_commit_id(self):
         env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", FETCH_ALSO="main; rm")
         out = subprocess.run(["bash", str(ROOT / "scripts" / "ci" / "fetch_branch_history.sh"), "main", str(self.ws)],
-                             capture_output=True, text=True, env=env)
+                             capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
         self.assertEqual(out.returncode, 2)
 
 

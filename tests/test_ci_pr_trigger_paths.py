@@ -154,13 +154,9 @@ class DerivedTests(unittest.TestCase):
         config = api.load_config(ROOT / "scripts/ci/classic-auto-deploy.json")
         rules = frozen.load(ROOT / ".github/classic-frozen.txt")
         api_globs = router.pr_events((ROOT / ".github/workflows/classic-api-guard.yml").read_text())["pull_request"]["paths"]
-        frozen_globs = router.pr_events(
-            (ROOT / ".github/workflows/classic-frozen-guard.yml").read_text())["pull_request_target"]["paths"]
         for path in sorted(router.tracked(ROOT)):
             if api.guarded_hits(config, [path]):
                 self.assertTrue(router.starts(api_globs, [path]), path)
-            if frozen.frozen(rules, "main", [path]):
-                self.assertTrue(router.starts(frozen_globs, [path]), path)
 
     def test_a_stale_block_fails_and_write_mends_it(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

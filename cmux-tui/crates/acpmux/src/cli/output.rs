@@ -17,7 +17,7 @@ pub(crate) fn caller_deadline(timeout: Option<u64>) -> Result<Option<tokio::time
     timeout
         .map(|seconds| {
             tokio::time::Instant::now().checked_add(Duration::from_secs(seconds)).ok_or_else(|| {
-                crate::cli::errors::AppError::usage("--timeout is too large for this clock").into()
+                crate::errors::AppError::usage("--timeout is too large for this clock").into()
             })
         })
         .transpose()
@@ -30,7 +30,7 @@ pub(crate) async fn before_deadline<T>(
 ) -> Result<T> {
     match deadline {
         Some(deadline) => tokio::time::timeout_at(deadline, future).await.map_err(|_| {
-            crate::cli::errors::AppError::timeout("prompt deadline passed").with_session(id)
+            crate::errors::AppError::timeout("prompt deadline passed").with_session(id)
         })?,
         None => future.await,
     }
@@ -125,8 +125,8 @@ async fn reconnect_prompt(
 ) -> Result<Arc<Client>> {
     before_deadline(deadline, id, reconnect_after_update()).await.map_err(|reconnect| {
         if reconnect
-            .downcast_ref::<crate::cli::errors::AppError>()
-            .is_some_and(|a| a.code == crate::cli::errors::Code::Timeout)
+            .downcast_ref::<crate::errors::AppError>()
+            .is_some_and(|a| a.code == crate::errors::Code::Timeout)
         {
             reconnect
         } else {
@@ -139,9 +139,7 @@ async fn reconnect_prompt(
 /// ([`daemon_restarting_error`]). Every prompt path (queue, stream, wait, send) reconnects to
 /// the next daemon on it, or tells the caller to send again with the same prompt id.
 pub(crate) fn daemon_closed_error(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<crate::cli::errors::AppError>()
-        .is_some_and(|app| app.detail == "daemon_closed")
+    error.downcast_ref::<crate::errors::AppError>().is_some_and(|app| app.detail == "daemon_closed")
         || error.is::<crate::client::TransportClosed>()
         || daemon_restarting_error(error)
 }
@@ -169,15 +167,14 @@ pub(crate) fn refused_before_create(error: &anyhow::Error) -> bool {
 
 /// The turn's failure as `agent_error`. ACP internal (-32603) or parse (-32700) errors with
 /// nothing produced are the only retryable failures.
-fn agent_error(e: &anyhow::Error, id: &str, produced: bool) -> crate::cli::errors::AppError {
+fn agent_error(e: &anyhow::Error, id: &str, produced: bool) -> crate::errors::AppError {
     let msg = e.to_string();
     let retryable = !produced
         && (msg.contains("-32603")
             || msg.contains("-32700")
             || msg.to_lowercase().contains("internal error"));
-    let mut app =
-        crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "agent_error", msg)
-            .with_session(id);
+    let mut app = crate::errors::AppError::new(crate::errors::Code::Runtime, "agent_error", msg)
+        .with_session(id);
     if retryable {
         app = app.retryable();
     }
@@ -209,10 +206,7 @@ pub(crate) fn arg_or_stdin(words: &[String]) -> Result<String> {
 pub(crate) const SUBAGENT_META: &str = "callerSubagent";
 /// `_meta.acpmux` key: refuse a message the receiver's inbox would hold without waking it.
 pub(crate) const WAKE_OR_FAIL_META: &str = "wakeOrFail";
-/// `_meta.acpmux` key: this call waits for the reply and gives it to its caller ([`collect_reply`]),
-/// so a lane's report of the turn does not reach the same session again
-/// (`hub/lane_report_reads.rs`).
-pub(crate) const READS_REPLY_META: &str = "readsReply";
+pub(crate) use crate::rpc::READS_REPLY_META;
 
 /// A client prompt id (`_meta.acpmux.promptId`). The daemon runs each id
 /// once, so the same prompt sent again after its connection closed answers
@@ -325,7 +319,7 @@ impl PromptId {
     /// `acpmux new` with a prompt, which a subagent runs in its lead's session as it runs
     /// `acpmux send`. The lane then reads that subagent as its sender, and its reports reach it.
     pub(crate) fn naming_this_caller(mut self) -> Self {
-        self.subagent = crate::cli::sender::subagent_of_this_process().map(|s| s.to_value());
+        self.subagent = crate::sender::subagent_of_this_process().map(|s| s.to_value());
         self
     }
 
@@ -400,8 +394,8 @@ impl PromptId {
     /// The error for a connection that closed while this prompt was in
     /// flight: the prompt may have started, and resending it is safe.
     pub(crate) fn closed(&self, client: &Client, session: &str, context: &str) -> anyhow::Error {
-        crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::Runtime,
+        crate::errors::AppError::new(
+            crate::errors::Code::Runtime,
             "daemon_closed",
             format!(
                 "{} The prompt may have started; send it again with --prompt-id {} to get its outcome without running it twice.",
@@ -553,9 +547,7 @@ pub(crate) fn sent_lines_to(accepted: &Value, supersede: bool, key: &str) -> Vec
     lines
 }
 
-/// On an acceptance: the receiver's inbox holds the message, and the idle receiver does not wake
-/// for it (`hub/inbox.rs` `wakes`).
-pub(crate) const HELD_IN_INBOX: &str = "heldInInbox";
+pub(crate) use crate::rpc::HELD_IN_INBOX;
 /// What a send held so prints.
 pub(crate) const HELD_LINE: &str = "held in the receiver's inbox: the receiver is idle and this \
     message does not wake it now; it reads it with its next turn or by its deadline";
@@ -635,7 +627,7 @@ impl OnPermission {
             "wait" => Ok(Self::Wait),
             "deny" => Ok(Self::Deny),
             "fail" => Ok(Self::Fail),
-            other => Err(crate::cli::errors::AppError::usage(format!(
+            other => Err(crate::errors::AppError::usage(format!(
                 "--on-permission must be wait, deny or fail, got {other:?}"
             ))
             .into()),
@@ -758,6 +750,145 @@ pub(crate) async fn stream_prompt(
     }
 }
 
+enum PromptMode {
+    Stream,
+    Collect,
+}
+
+struct PromptRun {
+    result: Result<Value>,
+    steered: crate::steer_reply::SteerReply,
+    activity: bool,
+    asked: u64,
+    denied: u64,
+    saw_pending: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_prompt(
+    client: &Arc<Client>,
+    id: &str,
+    text: &str,
+    opts: CollectOpts,
+    prompt: &PromptId,
+    deadline: Option<tokio::time::Instant>,
+    mode: PromptMode,
+    mut observe: impl FnMut(&str, Value),
+) -> Result<PromptRun> {
+    let mut notes =
+        client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
+    before_deadline(
+        deadline,
+        id,
+        client.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})),
+    )
+    .await?;
+    let c = client.clone();
+    let mut params = prompt.params(id, text, opts.steer, None);
+    // Inbox prompts wait for the notice's answer only for callers that read a reply.
+    if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
+        mux.set(READS_REPLY_META, json!(true));
+    }
+    let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
+    let mut steered = crate::steer_reply::SteerReply::new(&prompt.id, opts.steer);
+    let mut end_wait: Option<crate::steer_reply::EndWait> = None;
+    let started = tokio::time::Instant::now();
+    let mut activity = false;
+    let mut saw_pending = false;
+    let mut asked = 0u64;
+    let mut denied = 0u64;
+    let mut fail_permission = false;
+    let result = loop {
+        let stall_at = if opts.stall_secs > 0 && !activity {
+            Some(started + std::time::Duration::from_secs(opts.stall_secs))
+        } else {
+            None
+        };
+        let next_tick = [deadline, stall_at].into_iter().flatten().min();
+        let tick = async {
+            match next_tick {
+                Some(t) => tokio::time::sleep_until(t).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
+        tokio::select! {
+            r = &mut turn, if !steered.waiting() => match steered.answered(r?) {
+                Some(answer) => break answer,
+                None => {
+                    let turn = steered.turn().unwrap_or_default().to_owned();
+                    let end = crate::steer_reply::wait_end(client.clone(), id.to_owned(), turn);
+                    end_wait = Some(Box::pin(end));
+                    continue;
+                }
+            },
+            // The turn it steered into ended, as the daemon tells it (`steer_reply.rs`).
+            end = ended(&mut end_wait), if end_wait.is_some() => break end,
+            _ = tick => {
+                if let Some(d) = deadline
+                    && tokio::time::Instant::now() >= d {
+                        return Err(timed_out(client, id, opts, &steered, &mut turn).await);
+                    }
+                if !activity {
+                    return Err(crate::errors::AppError::new(crate::errors::Code::Runtime, "prompt_stalled", format!("no update from the agent within {}s of sending; the turn keeps running (acpmux last {id} to check)", opts.stall_secs)).with_session(id).into());
+                }
+            }
+            n = notes.recv() => {
+                let Some(m) = n else { return Err(prompt.closed(client, id, "streaming the session")) };
+                let Message::Notification { method: m, params } = m else { continue };
+                if m == method::MUX_DISCONNECTED { return Err(prompt.closed(client, id, "streaming the session")); }
+                let p = params.unwrap_or(Value::Null);
+                if crate::resolve::routed_id(&p).ok().as_deref() != Some(id) { continue; }
+                if let Some(answer) = steered.heard(&m, &p) { break answer; }
+                if agent_activity(&m, &p) {
+                    activity = true;
+                }
+                if m == method::MUX_PERMISSION_PENDING {
+                    asked += 1;
+                    saw_pending = true;
+                    if opts.on_permission != OnPermission::Wait {
+                        denied += 1;
+                        // This future only errors when the deadline expires. Use the same
+                        // ownership-aware cancellation as the ordinary timeout branch.
+                        let failed = match before_deadline(deadline, id, async { Ok(auto_answer(client, id, &p, opts.on_permission).await) }).await {
+                            Ok(failed) => failed,
+                            Err(_) => return Err(timed_out(client, id, opts, &steered, &mut turn).await),
+                        };
+                        if failed {
+                            fail_permission = true;
+                            let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
+                        }
+                        continue;
+                    }
+                }
+                // Only the collected reply includes the server's permission decisions.
+                if matches!(mode, PromptMode::Collect)
+                    && m == method::MUX_EVENT
+                    && p.get("kind").and_then(Value::as_str) == Some("permission_auto")
+                {
+                    asked += 1;
+                    if p.pointer("/msg/optionId").and_then(Value::as_str)
+                        .is_some_and(|o| o.starts_with("reject") || o == "no")
+                    {
+                        denied += 1;
+                    }
+                }
+                observe(&m, p);
+            }
+        }
+    };
+    if fail_permission || (asked > 0 && denied == asked && opts.on_permission == OnPermission::Deny)
+    {
+        return Err(crate::errors::AppError::new(
+            crate::errors::Code::PermissionDenied,
+            "all_denied",
+            format!("every permission in the turn was denied ({denied}/{asked})"),
+        )
+        .with_session(id)
+        .into());
+    }
+    Ok(PromptRun { result, steered, activity, asked, denied, saw_pending })
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn stream_prompt_once(
     client: Arc<Client>,
@@ -772,154 +903,68 @@ async fn stream_prompt_once(
     progress: &mut StreamProgress,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<()> {
-    let mut notes =
-        client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
-    before_deadline(
-        deadline,
-        id,
-        client.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})),
-    )
-    .await?;
-    let c = client.clone();
-    let mut params = prompt.params(id, text, steer, None);
-    // It waits for the reply and prints it, as `collect_once` does: an inbox message's request
-    // waits for the notice's answer only for such a caller (`hub/inbox.rs`).
-    if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
-        mux.set(READS_REPLY_META, json!(true));
-    }
-    let turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
-    let mut steered = crate::cli::steer_reply::SteerReply::new(&prompt.id, steer);
-    let mut end_wait: Option<crate::cli::steer_reply::EndWait> = None;
     let mut t = Transcript::default();
     let stdout = std::io::stdout();
-    let mut turn = turn;
-    let started = tokio::time::Instant::now();
-    let mut activity = false;
-    let mut asked = 0u64;
-    let mut denied = 0u64;
-    let mut fail_permission = false;
     let mut suppressor = crate::cli::orchestrate::ReadSuppressor::default();
-    let result = loop {
-        let stall_at = if opts.stall_secs > 0 && !activity {
-            Some(started + std::time::Duration::from_secs(opts.stall_secs))
-        } else {
-            None
-        };
-        let next_tick = match (deadline, stall_at) {
-            (Some(d), Some(s)) => Some(d.min(s)),
-            (Some(d), None) => Some(d),
-            (None, Some(s)) => Some(s),
-            (None, None) => None,
-        };
-        let tick = async {
-            match next_tick {
-                Some(t) => tokio::time::sleep_until(t).await,
-                None => std::future::pending::<()>().await,
+    let PromptRun { result, steered, .. } = run_prompt(
+        &client,
+        id,
+        text,
+        CollectOpts { steer, ..opts },
+        prompt,
+        deadline,
+        PromptMode::Stream,
+        |m, p| {
+            if json_out {
+                let p = match m {
+                    method::MUX_EVENT if suppress_reads => suppressor.apply(p),
+                    method::SESSION_UPDATE if suppress_reads => suppressor.apply_update(p),
+                    _ => p,
+                };
+                println!("{}", json!({"method": m, "params": p}));
+                return;
             }
-        };
-        tokio::select! {
-            r = &mut turn, if !steered.waiting() => match steered.answered(r?) {
-                Some(answer) => break answer,
-                None => {
-                    let turn = steered.turn().unwrap_or_default().to_owned();
-                    let end = crate::cli::steer_reply::wait_end(client.clone(), id.to_owned(), turn);
-                    end_wait = Some(Box::pin(end));
-                    continue;
-                }
-            },
-            // The turn it steered into ended, as the daemon tells it (`steer_reply.rs`).
-            end = ended(&mut end_wait), if end_wait.is_some() => break end,
-            _ = tick => {
-                if let Some(d) = deadline
-                    && tokio::time::Instant::now() >= d {
-                        return Err(timed_out(&client, id, opts, &steered, &mut turn).await);
+            match m {
+                method::SESSION_UPDATE => {
+                    t.apply_update(&p);
+                    if quiet || progress.reconnecting {
+                        return;
                     }
-                if !activity {
-                    return Err(crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "prompt_stalled", format!("no update from the agent within {}s of sending; the turn keeps running (acpmux last {id} to check)", opts.stall_secs)).with_session(id).into());
-                }
-            }
-            n = notes.recv() => {
-                let Some(m) = n else { return Err(prompt.closed(&client, id, "streaming the session")) };
-                let Message::Notification { method: m, params } = m else { continue };
-                if m == method::MUX_DISCONNECTED { return Err(prompt.closed(&client, id, "streaming the session")); }
-                let p = params.unwrap_or(Value::Null);
-                if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(id) { continue; }
-                if let Some(answer) = steered.heard(&m, &p) { break answer; }
-                if agent_activity(&m, &p) {
-                    activity = true;
-                }
-                if m == method::MUX_PERMISSION_PENDING {
-                    asked += 1;
-                    if opts.on_permission != OnPermission::Wait {
-                        denied += 1;
-                        // This future only errors when the deadline expires. Use the same
-                        // ownership-aware cancellation as the ordinary timeout branch.
-                        let failed = match before_deadline(deadline, id, async { Ok(auto_answer(&client, id, &p, opts.on_permission).await) }).await {
-                            Ok(failed) => failed,
-                            Err(_) => return Err(timed_out(&client, id, opts, &steered, &mut turn).await),
-                        };
-                        if failed {
-                            fail_permission = true;
-                            let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
+                    let mut out = stdout.lock();
+                    if let Some(Item::Assistant { text }) = t.items.last() {
+                        let item = t.items.len() - 1;
+                        if progress.assistant_item != Some(item) {
+                            progress.printed_assistant.clear();
+                            progress.assistant_item = Some(item);
                         }
-                        continue;
-                    }
-                }
-                if json_out {
-                    let p = match m.as_str() {
-                        method::MUX_EVENT if suppress_reads => suppressor.apply(p),
-                        method::SESSION_UPDATE if suppress_reads => suppressor.apply_update(p),
-                        _ => p,
-                    };
-                    println!("{}", json!({"method": m, "params": p}));
-                    continue;
-                }
-                match m.as_str() {
-                    method::SESSION_UPDATE => {
-                        t.apply_update(&p);
-                        if quiet || progress.reconnecting { continue; }
-                        let mut out = stdout.lock();
-                        if let Some(Item::Assistant { text }) = t.items.last() {
-                            let item = t.items.len() - 1;
-                            if progress.assistant_item != Some(item) {
-                                progress.printed_assistant.clear();
-                                progress.assistant_item = Some(item);
-                            }
-                            if text.len() > progress.printed_assistant.len() {
-                                let _ = write!(out, "{}", &text[progress.printed_assistant.len()..]);
-                                let _ = out.flush();
-                                progress.printed_assistant = text.clone();
-                            }
-                        }
-                        if let Some(Item::Tool { title, status, kind, .. }) = t.items.last() {
-                            let line = format!("[{kind} {status}] {title}");
-                            if line != progress.last_tool {
-                                let _ = writeln!(out, "\n\x1b[2m{line}\x1b[0m");
-                                progress.last_tool = line;
-                            }
+                        if text.len() > progress.printed_assistant.len() {
+                            let _ = write!(out, "{}", &text[progress.printed_assistant.len()..]);
+                            let _ = out.flush();
+                            progress.printed_assistant = text.clone();
                         }
                     }
-                    method::MUX_PERMISSION_PENDING => {
-                        let title = p.pointer("/request/toolCall/title").and_then(Value::as_str).unwrap_or("permission");
-                        let request = p.get("request").cloned().unwrap_or(Value::Null);
-                        let hint = crate::question_answer::pending_hint(&request, id);
-                        eprintln!("\n\x1b[33mpermission needed:\x1b[0m {title}  (answer with: {hint})");
+                    if let Some(Item::Tool { title, status, kind, .. }) = t.items.last() {
+                        let line = format!("[{kind} {status}] {title}");
+                        if line != progress.last_tool {
+                            let _ = writeln!(out, "\n\x1b[2m{line}\x1b[0m");
+                            progress.last_tool = line;
+                        }
                     }
-                    _ => {}
                 }
+                method::MUX_PERMISSION_PENDING => {
+                    let title = p
+                        .pointer("/request/toolCall/title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("permission");
+                    let request = p.get("request").unwrap_or(&Value::Null);
+                    let hint = crate::question_answer::pending_hint(request, id);
+                    eprintln!("\n\x1b[33mpermission needed:\x1b[0m {title}  (answer with: {hint})");
+                }
+                _ => {}
             }
-        }
-    };
-    if fail_permission || (asked > 0 && denied == asked && opts.on_permission == OnPermission::Deny)
-    {
-        return Err(crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::PermissionDenied,
-            "all_denied",
-            format!("every permission in the turn was denied ({denied}/{asked})"),
-        )
-        .with_session(id)
-        .into());
-    }
+        },
+    )
+    .await?;
     // A steer's reply is the reply of the turn it went into, from the log: the stream may have
     // missed it (a resend after that turn ended, dropped events).
     let streamed = t.items.iter().rev().find_map(|i| match i {
@@ -974,7 +1019,7 @@ async fn stream_prompt_once(
     }
 }
 
-pub(crate) use super::plain_attach::plain_attach;
+pub(crate) use crate::cli::plain_attach::plain_attach;
 
 pub(crate) fn print_item(item: &Item) {
     match item {
@@ -1010,18 +1055,18 @@ async fn timed_out(
     client: &Arc<Client>,
     id: &str,
     opts: CollectOpts,
-    steered: &crate::cli::steer_reply::SteerReply,
+    steered: &crate::steer_reply::SteerReply,
     turn: &mut tokio::task::JoinHandle<Result<Value>>,
 ) -> anyhow::Error {
     let secs = opts.timeout.unwrap_or(0);
     if steered.in_another_turn() {
         let text = format!("no reply after {secs}s; the turn it steered into runs on");
-        return crate::cli::errors::AppError::timeout(text).with_session(id).into();
+        return crate::errors::AppError::timeout(text).with_session(id).into();
     }
     let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
     let _ = tokio::time::timeout(std::time::Duration::from_millis(2500), turn).await;
     let text = format!("turn cancelled after {secs}s");
-    crate::cli::errors::AppError::timeout(text).with_session(id).into()
+    crate::errors::AppError::timeout(text).with_session(id).into()
 }
 
 /// Send a prompt and return the reply without printing. Honors the timeout
@@ -1057,7 +1102,7 @@ pub(crate) async fn collect_reply(
                     continue;
                 }
                 let retryable = e
-                    .downcast_ref::<crate::cli::errors::AppError>()
+                    .downcast_ref::<crate::errors::AppError>()
                     // A closed connection is retryable for the caller (resend
                     // with the same --prompt-id), never here under a new id:
                     // the turn may have run.
@@ -1093,126 +1138,28 @@ async fn collect_once(
     prompt: &PromptId,
     deadline: Option<tokio::time::Instant>,
 ) -> Result<CollectResult> {
-    let mut notes =
-        client.notifications().await.ok_or_else(|| anyhow!("notifications already taken"))?;
-    before_deadline(
-        deadline,
-        id,
-        client.request(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})),
-    )
-    .await?;
-    let c = client.clone();
-    let mut params = prompt.params(id, text, opts.steer, None);
-    if let Some(mux) = params.pointer_mut("/_meta/acpmux") {
-        mux.set(READS_REPLY_META, json!(true));
-    }
-    let mut turn = tokio::spawn(async move { c.request(method::SESSION_PROMPT, params).await });
-    let mut steered = crate::cli::steer_reply::SteerReply::new(&prompt.id, opts.steer);
-    let mut end_wait: Option<crate::cli::steer_reply::EndWait> = None;
     let mut t = Transcript::default();
-    let started = tokio::time::Instant::now();
-    let mut activity = false;
     let mut produced = false;
-    let mut asked = 0u64;
-    let mut denied = 0u64;
-    let mut fail_permission = false;
-    let result = loop {
-        let stall_at = if opts.stall_secs > 0 && !activity {
-            Some(started + std::time::Duration::from_secs(opts.stall_secs))
-        } else {
-            None
-        };
-        let next_tick = [deadline, stall_at].into_iter().flatten().min();
-        let tick = async {
-            match next_tick {
-                Some(t) => tokio::time::sleep_until(t).await,
-                None => std::future::pending::<()>().await,
-            }
-        };
-        tokio::select! {
-            r = &mut turn, if !steered.waiting() => match steered.answered(r?) {
-                Some(answer) => break answer,
-                None => {
-                    let turn = steered.turn().unwrap_or_default().to_owned();
-                    let end = crate::cli::steer_reply::wait_end(client.clone(), id.to_owned(), turn);
-                    end_wait = Some(Box::pin(end));
-                    continue;
-                }
-            },
-            // The turn it steered into ended, as the daemon tells it (`steer_reply.rs`).
-            end = ended(&mut end_wait), if end_wait.is_some() => break end,
-            _ = tick => {
-                if let Some(d) = deadline
-                    && tokio::time::Instant::now() >= d {
-                        return Err(timed_out(&client, id, opts, &steered, &mut turn).await);
-                    }
-                if !activity {
-                    return Err(crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "prompt_stalled", format!("no update from the agent within {}s of sending; the turn keeps running (acpmux last {id} to check)", opts.stall_secs)).with_session(id).into());
-                }
-            }
-            n = notes.recv() => {
-                let Some(m) = n else { return Err(prompt.closed(&client, id, "streaming the session")) };
-                let Message::Notification { method: m, params } = m else { continue };
-                if m == method::MUX_DISCONNECTED { return Err(prompt.closed(&client, id, "streaming the session")); }
-                let p = params.unwrap_or(Value::Null);
-                if crate::cli::resolve::routed_id(&p).ok().as_deref() != Some(id) { continue; }
-                if let Some(answer) = steered.heard(&m, &p) { break answer; }
-                if agent_activity(&m, &p) {
-                    activity = true;
-                }
-                match m.as_str() {
-                    method::SESSION_UPDATE => {
-                        if renders_output(&p) {
-                            produced = true;
-                        }
-                        t.apply_update(&p)
-                    }
-                    method::MUX_EVENT => {
-                        // Rules and policies answer on the server; count those too.
-                        if p.get("kind").and_then(Value::as_str) == Some("permission_auto") {
-                            asked += 1;
-                            if p.pointer("/msg/optionId").and_then(Value::as_str).map(|o| o.starts_with("reject") || o == "no").unwrap_or(false) {
-                                denied += 1;
-                            }
-                        }
-                        t.apply_event(&p)
-                    }
-                    method::MUX_PERMISSION_PENDING => {
-                        asked += 1;
-                        produced = true;
-                        match opts.on_permission {
-                            OnPermission::Wait => {
-                                let title = p.pointer("/request/toolCall/title").and_then(Value::as_str).unwrap_or("permission");
-                                eprintln!("permission needed: {title}  ({})", crate::question_answer::pending_hint(p.get("request").unwrap_or(&Value::Null), id));
-                            }
-                            mode => {
-                                denied += 1;
-                                let failed = match before_deadline(deadline, id, async { Ok(auto_answer(&client, id, &p, mode).await) }).await {
-                                    Ok(failed) => failed,
-                                    Err(_) => return Err(timed_out(&client, id, opts, &steered, &mut turn).await),
-                                };
-                                if failed {
-                                    fail_permission = true;
-                                    let _ = client.notify(method::SESSION_CANCEL, json!({"sessionId": id})).await;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
+    let observe = |m: &str, p: Value| match m {
+        method::SESSION_UPDATE => {
+            produced |= renders_output(&p);
+            t.apply_update(&p);
         }
+        method::MUX_EVENT => t.apply_event(&p),
+        method::MUX_PERMISSION_PENDING => {
+            let title = p
+                .pointer("/request/toolCall/title")
+                .and_then(Value::as_str)
+                .unwrap_or("permission");
+            let request = p.get("request").unwrap_or(&Value::Null);
+            let hint = crate::question_answer::pending_hint(request, id);
+            eprintln!("permission needed: {title}  ({hint})");
+        }
+        _ => {}
     };
-    if fail_permission || (asked > 0 && denied == asked && opts.on_permission == OnPermission::Deny)
-    {
-        return Err(crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::PermissionDenied,
-            "all_denied",
-            format!("every permission in the turn was denied ({denied}/{asked})"),
-        )
-        .with_session(id)
-        .into());
-    }
+    let PromptRun { result, steered, activity, asked, denied, saw_pending } =
+        run_prompt(&client, id, text, opts, prompt, deadline, PromptMode::Collect, observe).await?;
+    let produced = produced || saw_pending;
     let result = match result {
         Ok(v) => v,
         // A daemon that answered it is restarting handed the turn to the next one, as one that
@@ -1226,9 +1173,9 @@ async fn collect_once(
     // there and read its reply (`hub_reply.rs`), never `no_turn`.
     if !prompt.resend
         && steered.turn().is_none()
-        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
+        && let Some(sent) = crate::hub_reply::mesh_prompt(&result)
     {
-        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
+        return crate::hub_reply::wait(&client, id, &result, &sent, deadline).await;
     }
     let mut reply = t
         .items
@@ -1276,8 +1223,8 @@ async fn collect_once(
         && steered.turn().is_none()
         && let Some(why) = ran_no_turn(&result, activity, &reply)
     {
-        return Err(crate::cli::errors::AppError::new(
-            crate::cli::errors::Code::Runtime,
+        return Err(crate::errors::AppError::new(
+            crate::errors::Code::Runtime,
             "no_turn",
             format!("the daemon answered the prompt without running a turn: {why}"),
         )
@@ -1308,7 +1255,7 @@ fn ran_no_turn(result: &Value, activity: bool, reply: &str) -> Option<String> {
 }
 
 /// The end of the turn a steer went into, once `end_wait` is armed; never before.
-async fn ended(end_wait: &mut Option<crate::cli::steer_reply::EndWait>) -> Result<Value> {
+async fn ended(end_wait: &mut Option<crate::steer_reply::EndWait>) -> Result<Value> {
     match end_wait.as_mut() {
         Some(wait) => wait.await,
         None => std::future::pending().await,
@@ -1461,7 +1408,7 @@ mod prompt_tests {
     async fn daemon_with_env(
         env: BTreeMap<String, String>,
     ) -> (Arc<crate::hub::Hub>, Arc<Client>, cmux_unix_socket::TestDir) {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut harnesses = BTreeMap::new();
         harnesses.insert(
             "fake".to_owned(),
@@ -1691,9 +1638,9 @@ mod prompt_tests {
         assert_eq!(last_replies(&client, &id, 1).await.unwrap(), vec!["the reply".to_owned()]);
         // `session tail --since`: every event after the cursor, through the newest.
         let mut after = Vec::new();
-        crate::cli::session_tail::stream_after(&client, &id, 0, None, |page| {
+        crate::session_tail::stream_after(&client, &id, 0, None, |page| {
             after.extend(page);
-            Ok(crate::cli::session_tail::Flow::Go)
+            Ok(crate::session_tail::Flow::Go)
         })
         .await
         .unwrap();
@@ -1761,8 +1708,8 @@ fn daemon_error_text_is_not_a_transport_restart() {
         crate::client::DaemonError(crate::rpc::RpcError::internal("daemon connection closed"));
     let wire: anyhow::Error = wire.into();
     assert!(!daemon_closed_error(&wire));
-    let agent: anyhow::Error = crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Runtime,
+    let agent: anyhow::Error = crate::errors::AppError::new(
+        crate::errors::Code::Runtime,
         "agent_error",
         "-32603: daemon connection closed",
     )

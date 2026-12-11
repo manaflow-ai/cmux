@@ -421,6 +421,11 @@ def healthy_role_label(live: str, runners: Sequence[Mapping[str, Any]] | None, s
 # session label (session_runner).
 SESSION_SPILL_JOBS = ("daemon-test", "generated-files")
 
+# These jobs need a logged-in GUI session for their Mac fallback. A packed side
+# runner can execute each run step through overmacd when the owned GUI and
+# session labels have no room.
+OVERMAC_JOBS = ("swift-test", "daemon-test", "generated-files")
+
 
 def _queue_depth(online: int, idle: int, queued: int) -> float:
     """Jobs ahead of a new one per online runner: below 0 while a runner is idle beyond the queue."""
@@ -721,7 +726,7 @@ def light_side_label(label: str) -> str:
 def _family(label: str) -> str:
     """`<class>-xcode-<version>` for any glaeda label naming a class, whatever its role or namespace
     (side, fast, trusted, nightly, promote, signing, aws), else "". Wider than pool.OWNED_LABEL alone:
-    the nightly builder's pool (glaeda-trusted-light-xcode-26.6, cmux22) is a light mini, and its queue must
+    the nightly builder's pool (glaeda-trusted-light-xcode-26.6) is a light mini, and its queue must
     hold the light minis too."""
     parts = (label or "").split("-")
     if not parts or parts[0] != "glaeda":
@@ -737,7 +742,7 @@ def light_fast_route(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]
 
     Leo, 2026-11-08, on the PR verdict taking p50 31 minutes against 10: "Ci it's fine to start stuff in
     parallel sometimes the light minis are largely idling rn". Over the 7 days to 2026-11-08 the light
-    minis (cmux17 to cmux23, 16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
+    minis (16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
     12 capacity units, while the std minis averaged 63 to 80% and glaeda-side-std-xcode-26.6 queued its
     jobs p50 4.7 min and p90 34 min (ci-dash speed.json). On the fast lane the light minis already run
     the fast tier (1,371 runs in 4 days, p50 8.8 min against 10.1 min on the std minis), but only on
@@ -1039,7 +1044,16 @@ def gateway_taken(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] |
 
 # cmux-next.yml fast-tier-fleet's `cmux-ci ... --queue-timeout`: past it the client gives up with no verdict.
 FLEET_CLIENT_QUEUE_WAIT_S = 1200
-FLEET_CONTROLLER = "http://100.89.225.106:18765"
+
+
+def _fleet_controller(env: Mapping[str, str]) -> str:
+    """The controller URL from fleet_config.py's sources (the environment, the worker or client config, the registry,
+    else its public listener): no address is written here, since this file is published to public cmux."""
+    path = Path(__file__).with_name("fleet_config.py")
+    spec = importlib.util.spec_from_file_location("fleet_config", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.controller(env)
 
 
 def fleet_queue_p90(env: Mapping[str, str], read: Any = None) -> float | None:
@@ -1049,8 +1063,8 @@ def fleet_queue_p90(env: Mapping[str, str], read: Any = None) -> float | None:
     """
     import json
     import urllib.request
-    base = (env.get("CMUX_FLEET_CONTROLLER") or FLEET_CONTROLLER).rstrip("/")
     try:
+        base = (env.get("CMUX_FLEET_CONTROLLER") or _fleet_controller(env)).rstrip("/")
         if read is None:
             with urllib.request.urlopen(f"{base}/v1/status", timeout=5) as response:
                 body = response.read()
@@ -1141,7 +1155,7 @@ FEAT_BRANCH = "refs/heads/feat-cmux-next"
 # on) runs its Mac jobs on the std minis' nightly slot, glaeda-nightly-std-xcode-26.6, a label no other PR job asks
 # for, so a busy side label's queue never holds it. GitHub hands a label's queued jobs out in arrival order, so on
 # 2026-11-17 cmux#45498, the repair of a daemon-test red on every feat-cmux-next head, queued behind about 70 PR jobs
-# on glaeda-side-std-xcode-26.6. claude-sr2-coord, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
+# on glaeda-side-std-xcode-26.6. The coordinator, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
 # need every day ... build it as the standing mechanism (the stack-blocker path), with a test." glaeda's runner hook
 # admits such a job on the slot (STACK_SLOT there) and ranks it right after nightly jobs. The workflow sets STACK_SLOT
 # only on attempt 1 of a labelled same-repository pull request; it overrides every route a Mac job's runs-on reads
@@ -1182,7 +1196,7 @@ def rerun_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | No
     """The rescue's full re-run (next_macos_cascade.bot_rerun()): only the cascade is placed afresh.
 
     The side runner is emitted only for freshly allocated owned jobs (the idle minis `owned` names);
-    fast_runner and gateway_runner stay empty here (fast-tier-rerun-placement may still give the fast tier an idle gateway on the bot's attempt 3): those jobs keep the routes their
+    fast_runner and gateway_runner stay empty here: those jobs keep the routes their
     runs-on gives a re-run. With no gateway the build-fleet compiles skip, so their Mac fallbacks cascade.
     The GUI jobs follow the routing order, as on attempt 1: gui_runner and session_runner (and the free
     labels) name only a GUI or session runner idle now, else gui_overflow names the Blacksmith leg.
@@ -1274,59 +1288,6 @@ def read_runners(env: Mapping[str, str]) -> list[dict[str, Any]] | None:
     return runners
 
 
-def rerun_fleet(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
-    """(the gateway label the fast tier's build-fleet client takes on a person's re-run, why), or ("", why).
-
-    A person's re-run carries attempt 1's macos-placement and its outputs (a successful job is not
-    re-run), so the fast tier took vars.MACOS_RUNNER_26, Blacksmith 6 vCPU, and fast-tier-fleet skipped
-    the stale gateway reading. On #38130 (run 42434830670) attempt 2 then ran out its 20 minutes on the
-    same cold build as attempt 1. cmux-next.yml's fast-tier-rerun-placement is skipped on attempt 1, so
-    a re-run evaluates it again and it reads the runners now: the client takes GATEWAY_LABEL (or a wider
-    class of it) while a runner there is idle for it, as attempt 1's fleet_gateway() requires, and the
-    tier only reports its verdict. The other gateway jobs skip on a re-run (their reading is attempt
-    1's), so the client needs one idle runner.
-
-    Nothing is listed on attempt 1 or the rescue's re-run (macos-placement places those), when the fast
-    tier does not run again in this attempt (FAST_TIER_STATUS, its status in this attempt, is
-    `completed`: its earlier result is carried), when that status is unread, or with no idle runner:
-    the tier keeps its re-run route.
-    """
-    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip() or "1"
-    # The rescue's attempt 2 always runs macos-placement; its attempt 3 only as a re-placement, and a re-run of
-    # failed jobs on attempt 3 (a refusal) carries attempt 2's, so it still reads the gateway here.
-    if attempt == "1" or attempt == "2" and cascade.bot_rerun(env):
-        return "", f"attempt {attempt} is placed by macos-placement"
-    status = (env.get("FAST_TIER_STATUS") or "").strip()
-    if not status:
-        return "", "the fast tier's status in this attempt is unread, so it keeps its re-run route"
-    if status == "completed":
-        return "", "the fast tier does not run again in this attempt (its earlier result is carried)"
-    label = (env.get("GATEWAY_LABEL") or "").strip()
-    gateway = gateway_route({"GATEWAY_LABEL": label, "GATEWAY_JOBS": f"{FAST_JOB}-fleet"}, runners)
-    if not gateway:
-        why = "owned runners unread" if runners is None else f"no idle `{label or 'gateway'}` runner (or a wider class's)"
-        return "", f"{why}, so the fast tier keeps its re-run route"
-    return gateway, (f"{FAST_JOB}-fleet takes idle `{gateway}` (a warm owned build before a cold Blacksmith "
-                     "macOS one); the fast tier reports its verdict")
-
-
-def rerun_fleet_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> int:
-    """Write rerun_fleet()'s reading in macos-placement's names: fleet_jobs, gateway_runner, gateway_attempt."""
-    gateway, why = rerun_fleet(env, runners)
-    attempt = (env.get("GITHUB_RUN_ATTEMPT") or "").strip() or "1"
-    print(f"fast tier re-run placement: {why}")
-    output = env.get("GITHUB_OUTPUT")
-    if output:
-        with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"fleet_jobs={delimited((FAST_JOB,) if gateway else ())}\ngateway_runner={gateway}\n"
-                         f"gateway_attempt={attempt if gateway else ''}\n")
-    summary = env.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"### Fast tier re-run placement\n\n{why}\n")
-    return 0
-
-
 def app_compile_gateway(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> tuple[str, str]:
     """(the gateway label a pull request's app-compile-fleet takes now, why), or ("", why).
 
@@ -1363,70 +1324,6 @@ def app_compile_gateway_main(env: Mapping[str, str], runners: Sequence[Mapping[s
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(f"### App compile placement\n\n{why}\n")
-    return 0
-
-
-def handback(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None,
-             live: Mapping[str, int] | None, waiting: Mapping[str, int] | None, seen: Any) -> tuple[str, str]:
-    """(the label the fast tier takes when its build-fleet client hands it back, why).
-
-    cmux-next.yml's fast-tier-fleet hands the tier back (verdict `queued`) when a fleet step is still
-    queued after the client's 20-minute wait, and the tier then runs its Swift suites itself. macos-placement's
-    reading is from the start of the run, so fast-tier-handback-placement reads the runners and Blacksmith's
-    health again here, after that wait: the fast tier's own label while a runner there is idle, else an idle
-    owned side runner (a warm build), else Blacksmith 6 vCPU, the cascade's last resort, unless it has no free
-    slot now, is full, under a declared outage, dead or stalled (cmux#38627's review: the hand-back then queued
-    on an excluded label with no verdict). Then the owned route: the tier waits for a mini, as macos-placement's deferred_runner
-    does. Unread runners vouch for no idle mini; an unread Blacksmith reading excludes nothing.
-    """
-    fast = fast_route(env, runners)
-    if fast:
-        return fast, f"the fast tier takes idle `{fast}`, its own label"
-    label = (env.get("SIDE_LABEL") or "").strip()
-    side = side_route(label, runners, 1)
-    if side and runners is not None and pool.live_owned_free(runners, [side])[side] > 0:
-        return side, f"idle `{side}` takes the fast tier (a warm owned build before a cold Blacksmith one)"
-    small = cascade.SMALL
-    out = ""
-    # The pool snapshot carries only queued and running counts (no cap or health), so label_full_or_dead()
-    # never calls the label full from it: count its free slots here, as the cascade's retry label does.
-    slots = (min(cascade.CAPACITY[small] - live.get(small, 0) - waiting.get(small, 0),
-                 cascade.pool_room(live, waiting) // cascade.vcpus(small))
-             if live is not None and waiting is not None else 1)
-    if slots <= 0:
-        out = (f"full ({live.get(small, 0)} in flight + {waiting.get(small, 0)} queued of "
-               f"{cascade.CAPACITY[small]}, {max(cascade.pool_room(live, waiting), 0)} of the pool's "
-               f"{cascade.POOL_VCPU} vCPU free)")
-    elif seen is not None and cascade.label_full_or_dead(small, seen.snapshot, live=(live or {}).get(small, 0),
-                                                       queued=(waiting or {}).get(small, 0), now=seen.observed_at):
-        out = "full or under a declared outage"
-    elif small in cascade.seen_dead(seen):
-        out = "dead (nothing running, no job started in an hour)"
-    elif (seen is not None and live is not None and waiting is not None
-          and small in cascade.stalled(live, waiting, seen.waits, seen.age)):
-        out = f"stalled (oldest queued job {seen.waits.get(small, 0.0):.0f} min)"
-    owned = route_label(label, runners, 1) or label
-    if not out and not cascade.blacksmith_on(env):
-        # With Blacksmith macOS off no runner serves its label, so a hand-back there would queue with no runner.
-        out = f"off (vars.{cascade.BLACKSMITH_SWITCH} is not `on`)"
-    if not out or not owned.startswith("glaeda-"):
-        return small, f"no idle owned Mac, so the fast tier takes `{small}`"
-    return owned, f"no idle owned Mac and `{small}` is {out}, so the fast tier waits on the owned route `{owned}`"
-
-
-def handback_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | None) -> int:
-    """Write handback()'s label as `runner`."""
-    live, waiting, seen = cascade.read(env, pool, now=dt.datetime.now(dt.timezone.utc))
-    label, why = handback(env, runners, live, waiting, seen)
-    print(f"fast tier hand-back placement: {why}")
-    output = env.get("GITHUB_OUTPUT")
-    if output:
-        with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"runner={label}\n")
-    summary = env.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"### Fast tier hand-back placement\n\n{why}\n")
     return 0
 
 
@@ -1475,10 +1372,6 @@ def promote_main(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]] | 
 
 def _main(env: Mapping[str, str] = os.environ) -> int:
     runners = read_runners(env)
-    if (env.get("PLACEMENT") or "").strip() == "rerun-fleet":
-        return rerun_fleet_main(env, runners)
-    if (env.get("PLACEMENT") or "").strip() == "handback":
-        return handback_main(env, runners)
     if (env.get("PLACEMENT") or "").strip() == "app-compile":
         return app_compile_gateway_main(env, runners)
     if (env.get("PLACEMENT") or "").strip() == "promote":
@@ -1519,6 +1412,19 @@ def _main(env: Mapping[str, str] = os.environ) -> int:
     if session_jobs:
         why += (f"; no idle side runner for {', '.join(session_jobs)}, and `{spill_session}`'s queue is shorter "
                 f"than `{route or label}`'s, so they take it")
+
+    overmac_runner = ""
+    overmac_jobs: tuple[str, ...] = ()
+    if not gui_route and not session_route and runners is not None:
+        candidate = (env.get("OVERMAC_RUNNER") or route or label).strip()
+        online, _ = _role_online(candidate, runners)
+        if online:
+            overmac_jobs = tuple(job for job in OVERMAC_JOBS if job in (env.get("JOBS") or "").split())
+            if overmac_jobs:
+                overmac_runner = candidate
+                env = without_jobs(env, overmac_jobs)
+                why += (f"; owned GUI and session routes have no room, so {', '.join(overmac_jobs)} "
+                        f"take packed `{overmac_runner}` runners through overmacd leases")
     # The side jobs nothing above took: an idle lender pool (the gui label) while the side route is backed up and the
     # lender has nothing queued, after this run's own GUI-label jobs, within BORROW_CAP (borrow_route()).
     runs = (env.get("CASCADE_RUNS") or "").split() if "CASCADE_RUNS" in env else (env.get("JOBS") or "").split()
@@ -1609,6 +1515,7 @@ def _main(env: Mapping[str, str] = os.environ) -> int:
             free_session = free_session_route_label(label, runners)
             handle.write(f"owned_jobs={delimited(owned)}\nfallback_jobs={delimited(fallback)}\n"
                          f"runner={route}\ndeferred_runner={route or label}\ngui_runner={gui_route}\n"
+                         f"overmac_runner={overmac_runner}\novermac_jobs={delimited(overmac_jobs)}\n"
                          f"session_runner={session_route}\n"
                          f"session_spill_runner={spill_session}\nsession_jobs={delimited(session_jobs)}\n"
                          f"free_gui_runner={free_gui}\nfree_session_runner={free_session}\n"
@@ -1641,6 +1548,7 @@ def _timeout_fallback(env: Mapping[str, str]) -> int:
             handle.write(
                 f"owned_jobs=\nfallback_jobs=\nrunner={cascade.SMALL}\ndeferred_runner=\n"
                 f"gui_runner=\nsession_runner=\nfree_gui_runner=\nfree_session_runner=\n"
+                f"overmac_runner=\novermac_jobs=\n"
                 f"gui_overflow={cascade.SMALL}\nsession_lane_runner=\n"
                 f"nightly_runner_ready=\nfast_runner=\nfresh_runner=\nfresh_jobs=\nlight_runner=\nlight_jobs=\n"
                 f"gateway_runner=\ngateway_attempt=\npromote_runner=\nwatch=false\n"

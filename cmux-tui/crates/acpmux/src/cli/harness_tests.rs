@@ -1,6 +1,8 @@
 use super::*;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 fn temp(name: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
@@ -43,7 +45,7 @@ fn folder_fixture(name: &str) -> (PathBuf, Config) {
     std::fs::create_dir_all(folder.join("sub")).unwrap();
     let path = dir.join("fakefolder.toml");
     let text =
-        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{FAKE:?}]\n");
+        format!("schema = 1\nid = \"fakefolder\"\ncommand = \"python3\"\nargs = [{:?}]\n", fake());
     std::fs::write(&path, text).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let gate = folder_profiles::FolderGate {
@@ -301,4 +303,29 @@ fn cursor_example_profile_loads_as_an_acp_harness() {
     assert_eq!(profile.argv.last().map(String::as_str), Some("acp"));
     assert_eq!(meta.display_name.as_deref(), Some("Cursor"));
     assert_eq!(meta.auth.and_then(|a| a.login).as_deref(), Some("cursor-agent login"));
+}
+
+/// `cmux harness add --example kiro` (or `kiro-cli` / `kiro-code`) writes a profile
+/// that loads as an ACP harness running `kiro-cli acp`, signed in by `kiro-cli login`.
+#[test]
+fn kiro_example_profile_loads_as_an_acp_harness() {
+    let text = example("kiro").expect("a kiro example");
+    assert_eq!(example("kiro-cli"), Some(text));
+    assert_eq!(example("kiro-code"), Some(text));
+    let path = std::path::Path::new("/tmp/kiro.toml");
+    let (id, profile, meta, warnings) = crate::config::profiles::parse_profile_toml(
+        text,
+        path,
+        Some("kiro"),
+        crate::config::ProfileSource::UserFile,
+    )
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(id, "kiro");
+    assert_eq!(profile.kind, crate::config::HarnessKind::Acp);
+    assert_eq!(profile.argv.first().map(String::as_str), Some("kiro-cli"));
+    assert_eq!(profile.argv.last().map(String::as_str), Some("acp"));
+    assert_eq!(meta.display_name.as_deref(), Some("Kiro"));
+    assert_eq!(meta.icon.as_deref(), Some("kiro"));
+    assert_eq!(meta.auth.and_then(|a| a.login).as_deref(), Some("kiro-cli login"));
 }

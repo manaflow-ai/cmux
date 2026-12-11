@@ -60,6 +60,54 @@ public final class GitHubConnections {
     public var signInBackend: String?
     public var busy: Bool { workingScope != nil && workingScope == scope() }
     public var currentConnections: [JSONValue] { loadedScope == scope() ? connections : [] }
+
+    /// Canonical installation/account key (`account.key`, lowercased) when present; nil for rows without one.
+    private static func accountKey(of row: JSONValue) -> String? {
+        guard let raw = row["account"]?["key"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        return raw.lowercased()
+    }
+
+    private static func timestamp(of row: JSONValue) -> Double {
+        let updated = row["updated_at"]?.doubleValue ?? row["updated_at"]?.intValue.map(Double.init) ?? 0
+        if updated > 0 { return updated }
+        return row["created_at"]?.doubleValue ?? row["created_at"]?.intValue.map(Double.init) ?? 0
+    }
+
+    /// Deduplicates backend rows referencing the same `account.key` (for example two active ConnectionDO rows
+    /// created for the same `github:installation:<id>`), keeping the preferred row: active first, then owned
+    /// (`canDisconnect`), then newest timestamp. Rows without `account.key` are preserved as-is.
+    public var visibleConnections: [JSONValue] {
+        var result: [JSONValue] = []
+        var indexByKey: [String: Int] = [:]
+        for row in currentConnections {
+            guard let key = Self.accountKey(of: row) else {
+                result.append(row)
+                continue
+            }
+            guard let existingIndex = indexByKey[key] else {
+                indexByKey[key] = result.count
+                result.append(row)
+                continue
+            }
+            let existing = result[existingIndex]
+            let newActive = row["status"]?.stringValue == "active"
+            let oldActive = existing["status"]?.stringValue == "active"
+            if newActive != oldActive {
+                if newActive { result[existingIndex] = row }
+                continue
+            }
+            let newOwned = canDisconnect(row)
+            let oldOwned = canDisconnect(existing)
+            if newOwned != oldOwned {
+                if newOwned { result[existingIndex] = row }
+                continue
+            }
+            if Self.timestamp(of: row) >= Self.timestamp(of: existing) {
+                result[existingIndex] = row
+            }
+        }
+        return result
+    }
     /// `integration.connect`'s params: GitHub, the card's repository, and the app's completion link when one is set
     /// (``completionLink``: the app finishes the connect, and the chat's card goes on when the person comes back), else
     /// the chat's own link (`returnTo`).
@@ -151,8 +199,18 @@ public final class GitHubConnections {
                 guard scope() == bound, generation == ticket else { return }
                 open(page)
             case "githubDisconnect":
-                guard let connection, currentConnections.contains(where: { $0["id"]?.stringValue == connection && canDisconnect($0) }) else { return }
-                _ = try await call(bound, "integration.revoke", ["connection": .string(connection)], UUID().uuidString)
+                guard let connection, let target = currentConnections.first(where: { $0["id"]?.stringValue == connection && canDisconnect($0) }) else { return }
+                // Also revoke any hidden owned duplicates sharing the same `account.key` so disconnecting
+                // an installation never resurfaces a stale duplicate record for that same installation.
+                var toRevoke: [String] = [connection]
+                if let key = Self.accountKey(of: target) {
+                    for row in currentConnections where canDisconnect(row) && Self.accountKey(of: row) == key {
+                        if let id = row["id"]?.stringValue, !toRevoke.contains(id) { toRevoke.append(id) }
+                    }
+                }
+                for id in toRevoke {
+                    _ = try await call(bound, "integration.revoke", ["connection": .string(id)], UUID().uuidString)
+                }
             default: break
             }
             // The same list after every gesture, and on Settings focus. No polling loop.

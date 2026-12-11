@@ -75,22 +75,6 @@ const ALLOWED: &[(&str, &str, &str, &str)] = &[
      which checks the home's file id again (#41372).",
     ),
     (
-        "src/auto_session/import/folder.rs",
-        "*",
-        "fs::write",
-        "git's input, the patch and the bundle go into a fresh `tempfile` file or folder under the \
-     system's temp folder, never the home: `home_fs::write` would replace the temp file's inode \
-     and narrow its mode for no gain.",
-    ),
-    (
-        "src/auto_session/export/leftover.rs",
-        "put",
-        "OpenOptions::open",
-        "Only the shared scratch case (`std::env::temp_dir()`, never the home) opens by path: made \
-     new and owner-only so a path anyone made first is refused (security review of cmux#52931, \
-     item 5); a patch beside its record goes through `config::write_atomic`.",
-    ),
-    (
         "src/memory_mount/link.rs",
         "symlink",
         "fs::symlink_dir",
@@ -1599,7 +1583,7 @@ fn analyze(sources: &[Source]) -> Vec<Row> {
 }
 
 fn crate_sources() -> Vec<Source> {
-    let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let crate_dir = PathBuf::from(crate::manifest_dir());
     let mut sources = Vec::new();
     let lib = crate_dir.join("src").join("lib.rs");
     load(&crate_dir, &lib, Vec::new(), crate_dir.join("src"), &mut sources);
@@ -1990,7 +1974,7 @@ fn every_open_in_home_fs_names_its_mode() {
             }
         }
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/home_fs.rs");
+    let path = PathBuf::from(crate::manifest_dir()).join("src/home_fs.rs");
     let file = syn::parse_file(&std::fs::read_to_string(&path).unwrap()).unwrap();
     let mut opens = Opens(Vec::new());
     opens.visit_file(&file);

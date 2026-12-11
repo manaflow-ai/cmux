@@ -2,23 +2,27 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.tabShape` (Leo, 2026-11-18: "the blockiness of tabs both horizontal the the vertical ones in the sidebar
 /// should be customized/customizable too. like the "gooey" is each tab looking like it's morphing into the visible pane.
 /// the two tone thing."): block draws today's chrome, rounded makes capsules; the gooey look is `appearance.cornerFlush`
 /// flush-goo, which on a block shape flares the selected tab and sidebar row into the card on two tones.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabShapeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabShapeTests {
     @Test func blockIsTheDefaultAndDrawsTodaysChrome() {
         let design = DesignSettings.shared
-        let before = (design.densityTokens, design.chromeStyle, design.tabShape, design.titleAreaTone)
-        defer { (design.densityTokens, design.chromeStyle, design.tabShape, design.titleAreaTone) = before }
+        let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabShape, design.titleAreaTone)
+        defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabShape, design.titleAreaTone) = before }
         #expect(TabShape.allCases.first == .block)
         design.densityTokens = DensityPreset.cozy.tokens
         design.chromeStyle = .flat
+        design.cornerFlush = nil
         design.titleAreaTone = .oneColor
         design.tabShape = .block
-        #expect(CornerFlush.current == .flush, "block keeps the default flush corner, no goo")
+        #expect(CornerFlush.current == .off, "flat keeps edge-to-edge panes")
+        design.cornerFlush = .flush
+        #expect(CornerFlush.current == .flush, "block keeps the explicit flush corner, no goo")
         #expect(Metrics.titleAreaShadeScale == 0, "block keeps One Color's single colour")
         #expect(TabShape.block.fillCornerRadius(6, height: 28, tabHeight: 28) == 6)
     }

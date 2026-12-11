@@ -36,7 +36,7 @@ public final class TerminalHostView: NSView {
     /// workspace switch, STATUS 8158).
     private var scroller: TerminalScroller?
     /// The surface's last scrollbar state (Ghostty's scrollbar action), kept while no scroller is built.
-    private var scrollbar: TerminalScrollbar?
+    private var scrollbar: TerminalScrollbar?, scrollbarTracking: CancellableTracking.Held?
     private var shownStatus: TerminalConnectionStatus = .connected
     private var hostLoss: TerminalHostLoss?
     private var hostLossCause: TerminalHostLossCause?
@@ -297,13 +297,13 @@ public final class TerminalHostView: NSView {
     /// every change, while the surface is the current one.
     private func followScrollbar(of surfaceView: TerminalSurfaceView) {
         guard current === surfaceView, let model = surfaceView.session?.model else { return }
-        let bar = withObservationTracking { model.scrollbar } onChange: { [weak self, weak surfaceView] in
+        scrollbarTracking = CancellableTracking.track { model.scrollbar } onChange: { [weak self, weak surfaceView] in
             Task { @MainActor in
                 guard let self, let surfaceView else { return }
                 self.followScrollbar(of: surfaceView)
             }
-        }
-        showScrollbar(bar)
+        }.registration.held // one armed at a time: each show of a surface armed one beside the last
+        showScrollbar(model.scrollbar)
     }
 
     /// Shows `bar` on the scroller. With none built yet, it is built on the first move through the
@@ -382,8 +382,10 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
-    /// Monotonic token bumped each time a commit motion begins so stale pre-resize frames never unlock it.
-    var commitMotionGeneration: UInt64 = 0
+    /// The commit motion that moves this host's pane is a zoom (``paneCommitMotionWillZoom()``), until its end.
+    var commitMotionZooms = false
+    /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
+    var commitWait = TerminalCommitWait()
 
     /// Keeps the surface at `size` pinned to `anchor` while its pane's layout spring runs (reflows once).
     func holdSurface(size: CGSize, anchor: PaneMotionAnchor) {
@@ -430,9 +432,9 @@ public final class TerminalHostView: NSView {
         layoutOverlays()
     }
 
-    /// The status banner centered 12 pt above the bottom (at most the width
-    /// less 24), the restart button centered 8 pt above it, and
-    /// the find bar in the top-trailing corner. Hidden ones are skipped.
+    /// The status banner centered 12 pt above the bottom (or centered in the pane
+    /// when showing only the in-between loading mark), the restart button centered
+    /// 8 pt above it, and the find bar in the top-trailing corner. Hidden ones are skipped.
     private func layoutOverlays() {
         let buttons: [NSView] = ([restartButton] as [NSButton?]).compactMap { $0 }.filter { !$0.isHidden }
         if statusLabel.banner?.isHidden == false || !buttons.isEmpty {
@@ -481,7 +483,7 @@ public final class TerminalHostView: NSView {
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in
             place(label, maxWidth: bounds.width - 24) { size in
-                CGPoint(x: (self.bounds.width - size.width) / 2, y: self.terminalBounds.minY + 12)
+                CGPoint(x: (self.bounds.width - size.width) / 2, y: label.showsMark && buttons.isEmpty ? self.terminalBounds.midY - size.height / 2 : self.terminalBounds.minY + 12)
             }
         } ?? bottom
         for button in buttons {
