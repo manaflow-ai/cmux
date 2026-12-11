@@ -170,6 +170,52 @@ struct AgentPaneChromiumMoveTests {
         #expect(view.pageContent.frame == pagePlace(view, in: view.bounds))
     }
 
+    /// The kept page of a closed chat waits in its window's parking, out of sight (``AgentPageRetirer``), where it draws
+    /// a frame and then reports hidden again. That frame out of sight is not one Undo's pane can show: the page still
+    /// waits outside the window for its frame when the move brings it back.
+    @Test func aHiddenPageThatDrewOnlyInItsParkingStillWaitsForItsFrameWhenShownAgain() async throws {
+        let (view, page) = try await parkedChromiumPage()
+        let window = pane(NSSize(width: 800, height: 600))
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        root.addSubview(view)
+        view.frame = root.bounds
+        view.layoutSubtreeIfNeeded()
+        view.page?.notePainted()
+        view.model.markPainted()
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == true, "the chat did not show in its pane")
+        // Cmd-W: the pane hides the page, then the retirer parks it in its window, out of sight, where it draws once.
+        view.isHidden = true
+        PageWebView.syncChromiumVisibility(in: view)
+        try #require(page.visibility.last == false)
+        let parking = PageOffscreenParking(frame: PageOffscreenParking.frame(in: root.bounds, size: view.frame.size))
+        root.addSubview(parking)
+        parking.addSubview(view)
+        view.frame = CGRect(origin: .zero, size: parking.frame.size)
+        view.isHidden = false
+        PageWebView.syncChromiumVisibility(in: view)
+        let drewAway = Date().addingTimeInterval(5)
+        while sizeWaits(page) == 0, Date() < drewAway { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        try #require(sizeWaits(page) == 1, "the parked page did not draw out of sight")
+        let waitsBefore = sizeWaits(page)
+
+        // Undo: the pane takes it back at the size it showed at.
+        view.placeMovedChromiumPage()
+        root.addSubview(view)
+        view.frame = root.bounds
+        #expect(view.movedPageWaits, "the hold ends on a page whose only frame since it was hidden was drawn out of sight")
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway, "the page showed in place with no frame in its pane since it was hidden")
+        let deadline = Date().addingTimeInterval(5)
+        while view.holdsPageAway, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!view.holdsPageAway)
+        #expect(sizeWaits(page) == waitsBefore + 1)
+        #expect(!view.movedPageWaits)
+        parking.removeFromSuperview()
+    }
+
     @Test func aReservedPageWaitsForItsFrameEvenWhenItsNativeSizeAlreadyMatches() async throws {
         let (view, page) = try await parkedChromiumPage()
         view.placeMovedChromiumPage(requiringFrame: true)
