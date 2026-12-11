@@ -220,21 +220,10 @@ struct PendingGroupEdits: Sendable {
         ledger.removeAll()
     }
 
-    /// The Mac refused the edit. `old` are its workspaces as they showed just before it; returns
-    /// those it was still the latest edit of (to roll back), each with the group the Mac holds:
-    /// an earlier edit's group it accepted, or the group from before this run of quick taps,
-    /// never an earlier tap it refused too.
-    mutating func refused(_ old: [Workspace], generation: Int) -> [String: MacWorkspaceGroup?] {
-        let back = ledger.refused(rows: old.map { GroupEditRow(id: $0.id, group: $0.group?.phone) },
-                                  generation: UInt64(generation))
-        let shown = Dictionary(old.map { ($0.id, $0.group) }, uniquingKeysWith: { first, _ in first })
-        var groups: [String: MacWorkspaceGroup?] = [:]
-        for row in back {
-            // The group it showed, kept as is when that is the one to go back to.
-            let before = shown[row.id] ?? nil
-            groups[row.id] = before?.phone == row.group ? before : row.group.map(MacWorkspaceGroup.init(phone:))
-        }
-        return groups
+    /// The Mac refused the edit: the workspaces it was still the latest edit
+    /// of (those to roll back).
+    mutating func refused(_ workspaceIDs: [String], generation: Int) -> Set<String> {
+        Set(ledger.refused(workspaceIds: workspaceIDs, generation: UInt64(generation)))
     }
 
     /// One Mac's refreshed rows, with the edits they do not show yet.
@@ -251,9 +240,7 @@ struct PendingGroupEdits: Sendable {
     mutating func sent(_ workspaceIDs: [String], generation: Int, at date: Date) {}
     mutating func answered(_ workspaceIDs: [String], generation: Int, at date: Date) {}
     mutating func removeAll() {}
-    mutating func refused(_ old: [Workspace], generation: Int) -> [String: MacWorkspaceGroup?] {
-        Dictionary(old.map { ($0.id, $0.group) }, uniquingKeysWith: { first, _ in first })
-    }
+    mutating func refused(_ workspaceIDs: [String], generation: Int) -> Set<String> { Set(workspaceIDs) }
     mutating func apply(to rows: inout [Workspace], now: Date) {}
     #endif
 }
@@ -467,8 +454,7 @@ extension WorkspaceCreator {
 
     /// Sends a group edit already shown, after the Mac's earlier group
     /// requests. `generation` (`PendingGroupEdits`) holds it over refreshes;
-    /// a refusal rolls back only the workspaces whose latest edit it still is,
-    /// to the group the Mac holds, and says so only when that changes what shows.
+    /// a refusal rolls back only the workspaces whose latest edit it still is.
     private func regroup(_ old: [Workspace], generation: Int, workspace: Workspace, failure: String,
                          _ work: @escaping @MainActor () async throws -> Void) {
         let ids = old.map(\.id)
@@ -483,17 +469,9 @@ extension WorkspaceCreator {
                 store.groupEdits.answered(ids, generation: generation, at: store.now())
             } catch {
                 guard let self else { return }
-                let back = store.groupEdits.refused(old, generation: generation)
-                var undone = false
-                for ws in old {
-                    guard let group = back[ws.id], let shown = store.updateWorkspace(ws.id, { $0.group = group }) else { continue }
-                    if shown.group != group { undone = true }
-                }
-                // Said only when it changes what shows. A tap a later one replaced, or one whose
-                // workspaces already show what the Mac holds, says nothing: eight quick folder taps,
-                // all refused when their channel closed, ended on the open folder the last one
-                // asked for under "Couldn't expand …" (2026-11-28).
-                if undone { onManageFailure?(workspace, failure, Self.message(error)) }
+                let latest = store.groupEdits.refused(ids, generation: generation)
+                for ws in old where latest.contains(ws.id) { store.updateWorkspace(ws.id) { $0.group = ws.group } }
+                onManageFailure?(workspace, failure, Self.message(error))
             }
         }
         groupRequestTail[macID] = task

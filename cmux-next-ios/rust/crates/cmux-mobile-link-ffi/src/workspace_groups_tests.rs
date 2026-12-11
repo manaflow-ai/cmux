@@ -312,93 +312,14 @@ fn ledger_queued_edit_never_expires_before_it_is_sent() {
     assert_eq!(held, [GroupEditHeld { index: 0, group: None }]);
 }
 
-/// The workspaces a refusal rolls back, in order.
-fn rolled_back(back: &[GroupEditRow]) -> Vec<&str> {
-    back.iter().map(|row| row.id.as_str()).collect()
-}
-
 #[test]
 fn only_the_latest_edit_is_refused_or_answered() {
     let ledger = GroupEditLedger::new();
     let early = ledger.begin(ids(&["a", "b"]), None, true);
     let late = ledger.begin(ids(&["b"]), Some(group("g", 0, None)), true);
-    let shown = group("s", 1, None);
-    let early_back = ledger.refused(vec![edit_row("a", Some(shown.clone())), edit_row("b", Some(shown.clone()))], early);
-    assert_eq!(rolled_back(&early_back), ["a"]);
-    assert_eq!(early_back[0].group, Some(shown.clone()));
-    // `b`'s earlier tap was refused too: the Mac still holds what showed before it.
-    let late_back = ledger.refused(vec![edit_row("b", None)], late);
-    assert_eq!(late_back, [edit_row("b", Some(shown))]);
+    assert_eq!(ledger.refused(ids(&["a", "b"]), early), ["a"]);
+    assert_eq!(ledger.refused(ids(&["b"]), late), ["b"]);
     assert!(ledger.is_empty());
-}
-
-/// Eight quick folder taps (collapse, expand, ...), all refused when their channel closed
-/// (2026-11-28): the folder goes back to what the Mac holds, open, not to the seventh tap,
-/// closed, which the Mac never took either.
-#[test]
-fn quick_taps_all_refused_go_back_to_the_macs_group() {
-    let ledger = GroupEditLedger::new();
-    let open = named("grp_p", "Pressure agents", Some("blue"), false, 0);
-    let closed = PhoneWorkspaceGroup { is_collapsed: true, ..open.clone() };
-    let members = ["a", "b"];
-    let mut shown = open.clone();
-    let mut taps = Vec::new();
-    for tap in 0..8 {
-        let next = if tap % 2 == 0 { closed.clone() } else { open.clone() };
-        let before: Vec<GroupEditRow> = members.iter().map(|id| edit_row(id, Some(shown.clone()))).collect();
-        taps.push((ledger.begin(ids(&members), Some(next.clone()), true), before));
-        shown = next;
-    }
-    let mut last = Vec::new();
-    for (generation, before) in taps {
-        ledger.sent(ids(&members), generation, 0.0);
-        last = ledger.refused(before, generation);
-    }
-    assert_eq!(last, [edit_row("a", Some(open.clone())), edit_row("b", Some(open))]);
-    assert!(ledger.is_empty());
-}
-
-/// The Mac took the first tap and refused the second: the refusal goes back to the first tap's group.
-#[test]
-fn a_refused_tap_after_an_accepted_one_goes_back_to_the_accepted_one() {
-    let ledger = GroupEditLedger::new();
-    let open = named("grp", "G", None, false, 0);
-    let closed = PhoneWorkspaceGroup { is_collapsed: true, ..open.clone() };
-    let first = ledger.begin(ids(&["a"]), Some(closed.clone()), true);
-    let second = ledger.begin(ids(&["a"]), Some(open.clone()), true);
-    let third = ledger.begin(ids(&["a"]), Some(closed.clone()), true);
-    ledger.sent(ids(&["a"]), first, 0.0);
-    ledger.answered(ids(&["a"]), first, 1.0);
-    ledger.sent(ids(&["a"]), second, 1.0);
-    ledger.answered(ids(&["a"]), second, 2.0);
-    ledger.sent(ids(&["a"]), third, 2.0);
-    // The row before the third tap showed the second (open), which the Mac took.
-    assert_eq!(ledger.refused(vec![edit_row("a", Some(open.clone()))], third), [edit_row("a", Some(open.clone()))]);
-
-    // Accepted, then a later edit of the same run refused: back to the accepted group, though the
-    // row before the refused edit showed another tap.
-    let accepted = ledger.begin(ids(&["b"]), Some(closed.clone()), true);
-    let lost = ledger.begin(ids(&["b"]), Some(open.clone()), true);
-    let refused = ledger.begin(ids(&["b"]), Some(closed.clone()), true);
-    ledger.answered(ids(&["b"]), accepted, 3.0);
-    assert!(ledger.refused(vec![edit_row("b", Some(closed.clone()))], lost).is_empty());
-    assert_eq!(ledger.refused(vec![edit_row("b", Some(open))], refused), [edit_row("b", Some(closed))]);
-    assert!(ledger.is_empty());
-}
-
-/// An edit that began after an answered one (still held until a refresh shows it) goes back to
-/// the answered group when refused.
-#[test]
-fn a_refused_edit_after_an_answered_held_one_goes_back_to_it() {
-    let ledger = GroupEditLedger::new();
-    let g = named("grp", "G", None, true, 0);
-    let first = ledger.begin(ids(&["a"]), Some(g.clone()), true);
-    ledger.sent(ids(&["a"]), first, 0.0);
-    ledger.answered(ids(&["a"]), first, 1.0);
-    let second = ledger.begin(ids(&["a"]), None, true);
-    ledger.sent(ids(&["a"]), second, 1.0);
-    // The row before it showed the first edit's group (held), which the Mac took.
-    assert_eq!(ledger.refused(vec![edit_row("a", Some(g.clone()))], second), [edit_row("a", Some(g))]);
 }
 
 #[test]
@@ -407,7 +328,7 @@ fn non_holding_edit_marks_latest_only_and_ends_on_answer() {
     let moved = ledger.begin(ids(&["a"]), Some(group("g", 0, None)), true);
     let made = ledger.begin(ids(&["a"]), Some(named("tmp", "New Group", Some("yellow"), false, 9)), false);
     assert!(ledger.apply(vec![edit_row("a", None)], 0.0).is_empty());
-    assert!(ledger.refused(vec![edit_row("a", None)], moved).is_empty());
+    assert!(ledger.refused(ids(&["a"]), moved).is_empty());
     ledger.answered(ids(&["a"]), made, 10.0);
     assert!(ledger.is_empty());
 }
@@ -419,5 +340,5 @@ fn remove_all_keeps_generations_counting() {
     ledger.remove_all();
     let second = ledger.begin(ids(&["a"]), None, true);
     assert!(second > first);
-    assert!(ledger.refused(vec![edit_row("a", None)], first).is_empty());
+    assert!(ledger.refused(ids(&["a"]), first).is_empty());
 }

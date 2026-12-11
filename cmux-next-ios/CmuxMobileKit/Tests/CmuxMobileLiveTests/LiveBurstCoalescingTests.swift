@@ -141,7 +141,7 @@ import Testing
         #expect(published.isEmpty)
         let start = try #require(await sync.catchUpStart())
         let applied = await sync.applyCatchUp(try Self.catchUpTree(5, titles: [2: "caught up"]), unchanged: false,
-                                              coveredThrough: start.coveredThrough, line: start.line)
+                                              coveredThrough: start.coveredThrough)
         #expect(applied)
         #expect(published == ["caught up"])
         for frame in frames { frame() }
