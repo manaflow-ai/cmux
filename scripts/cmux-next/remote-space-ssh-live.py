@@ -51,7 +51,7 @@ UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`
 app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png.
 The app uses a host cmux-tui session of its own (`--host-session`, default rs-proof-<tag>), so a proof of another tag
 that runs at the same time against the same host never adds to this run's workspace counts. Exits 1 unless every
-check passes. The app quits and the tag's daemons stop at the end; the host's server, the
+check passes. The app quits and the tag's daemons and its host session stop at the end; the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
 import argparse, hashlib, json, os, plistlib, random, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
@@ -202,9 +202,11 @@ def workspaces():
 
 def remote_workspace_ids():
     """The topology ids (ws_...) of the host's workspaces: `remote.machines` lists their store keys, and a topology
-    workspace names its key and its session."""
+    workspace names its key and its session (the last session id the row named: offline, the row has none)."""
     row = machine() or {}
-    keys, session = {w.get("id") for w in row.get("workspaces") or []}, row.get("session_id")
+    keys, session = {w.get("id") for w in row.get("workspaces") or []}, row.get("session_id") or S.get("host_session_id")
+    if row.get("session_id"):
+        S["host_session_id"] = row["session_id"]
     return {wid for wid, w in workspaces().items() if w.get("key") in keys or (session and w.get("session") == session)}
 
 
@@ -748,35 +750,53 @@ def link_state():
 def held_link(label, during):
     """The link dropped and held down by the rig (test-only timing): the link's ssh is ended by its pid, and the next ssh
     the app starts for the host is stopped (SIGSTOP) as soon as it shows, so the host stays away while `during()` runs;
-    then that ssh continues (SIGCONT) and the link comes back. Returns (sample, during's result); `sample["held"]` is
-    False when no next ssh was caught (`during` did not run then); `sample["down"]` whether the app read the link down."""
+    then that ssh continues (SIGCONT) and the link comes back. Returns (sample, during's result); `during` runs only
+    once a next ssh was caught (`sample["held"]`) and the app read the link down (`sample["down"]`), and every retry
+    the app starts meanwhile is held too."""
     carrier, ssh_proc = carrier_ssh()
     if not ssh_proc:
         raise RuntimeError(f"{label}: no ssh process of the link under the app")
     dropped, stopped = time.time(), []
 
     def catch():
-        """Stops every new ssh of the link the app starts (a retry after its liveness check gives up on a held one)."""
+        """Stops every new ssh of the link the app starts (a retry after its liveness check gives up on a held one).
+        One that exits between the read and the signal is skipped."""
         found = [r for _, r in link_ssh(descendants(app.pid)) if r[0] != ssh_proc[0]]
         for r in found:
             if r[0] not in stopped:
-                os.kill(r[0], signal.SIGSTOP)
-                stopped.append(r[0])
+                try:
+                    os.kill(r[0], signal.SIGSTOP)
+                    stopped.append(r[0])
+                except ProcessLookupError:
+                    pass
         return bool(found)
     os.kill(ssh_proc[0], 15)
-    result = None
+    result, holding = None, threading.Event()
+
+    def keep_holding():  # every retry the app starts while `during()` runs is held too
+        while not holding.wait(0.2):
+            catch()
     try:
         caught = wait(catch, "the link's next ssh", 20)
         # The app reads the link down only once its own liveness check gives up on the held ssh.
         down = wait(lambda: (catch(), not linked())[1], "the link reads down", 60) if caught else None
-        if caught:
-            result = during()
-    finally:
-        for pid in stopped:
+        if caught and down:
+            holder = threading.Thread(target=keep_holding, daemon=True)
+            holder.start()
             try:
-                os.kill(pid, signal.SIGCONT)
-            except ProcessLookupError:
-                pass
+                result = during()
+            finally:
+                holding.set()
+                holder.join(5)
+    finally:
+        holding.set()
+        live = {r[0] for _, r in link_ssh(descendants(app.pid))}  # a stopped pid the app ended is never signalled again
+        for pid in stopped:
+            if pid in live:
+                try:
+                    os.kill(pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
     back = probe_back(dropped)
     connected = wait(linked, "remote.machines reads connected", 30)
     sample = {"label": label, "pid": ssh_proc[0], "held": bool(caught), "down": bool(down), "stopped": stopped, "back": back,
@@ -976,9 +996,10 @@ def chat_in_mac_workspace():
 
 def new_workspaces(before, remote_before):
     """The workspaces made since `before`: (on the host, on this Mac), each described."""
-    remote = remote_workspace_ids()
-    made = set(workspaces()) - before
-    return described(sorted(made & remote - remote_before)), described(sorted(made - remote))
+    remote, now = remote_workspace_ids(), workspaces()
+    made = set(now) - before
+    # On this Mac: no machine (a row of another host session is neither this run's host nor this Mac).
+    return described(sorted(made & remote - remote_before)), described(sorted(w for w in made - remote if not now[w].get("machine")))
 
 
 def in_background(call):
@@ -1015,8 +1036,11 @@ def carrier_repeats():
 def cut_loop(rounds=8):
     """R10: carrier losses in a loop, in the Space that shows the host's workspaces. Even rounds are a plain loss (no
     act: no new workspace anywhere); odd rounds press Cmd-N at once (exactly one new workspace, on the host). Each round
-    counts after the link is back and an observation window; any extra fails the check, with the round named."""
-    rounds_seen, bad = [], []
+    counts after the link is back and an observation window, and one count spans the whole loop (an extra that lands
+    between rounds); any extra fails the check, with the round named. A round whose link did not come back: UNVERIFIED."""
+    rounds_seen, bad, unreached = [], [], []
+    probe_back(time.time(), 60)
+    loop_before, loop_remote_before = set(workspaces()), remote_workspace_ids()
     for index in range(rounds):
         probe_back(time.time(), 60)
         before, remote_before = set(workspaces()), remote_workspace_ids()
@@ -1030,9 +1054,20 @@ def cut_loop(rounds=8):
         on_host, here = new_workspaces(before, remote_before)
         seen = {"round": index + 1, "cmd_n": press, "new_on_host": on_host, "new_on_this_mac": here, "back": sample.get("back")}
         rounds_seen.append(seen)
+        if sample.get("back") is None or sample.get("connected") is None:
+            unreached.append(index + 1)
         if len(on_host) != (1 if press else 0) or here:
             bad.append(index + 1)
-    check("reconnect", "R10", not bad, bad_rounds=bad, rounds=rounds_seen)
+    probe_back(time.time(), 60)
+    time.sleep(5)  # sleep-ok: an observation window after the last round; the whole loop's count follows
+    loop_on_host, loop_here = new_workspaces(loop_before, loop_remote_before)
+    presses = rounds // 2
+    evidence = dict(bad_rounds=bad, unreached_rounds=unreached, rounds=rounds_seen, loop_new_on_host=len(loop_on_host),
+                    loop_new_on_this_mac=loop_here, loop_expected=presses)
+    if unreached and not bad:
+        record("reconnect", "R10", "UNVERIFIED", why="the link did not come back in a round", **evidence)
+    else:
+        check("reconnect", "R10", not bad and len(loop_on_host) == presses and not loop_here, **evidence)
 
 
 @owns("R5")
@@ -1175,8 +1210,8 @@ def two_windows_one_waits():
     evidence = dict(count=len(on_host) + len(here), new_on_host=on_host, new_on_this_mac=here, windows={"waiting": waiting, "second": second},
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
     shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
-    if not sample.get("held") or not got:
-        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught)", **evidence)
+    if not sample.get("held") or not sample.get("down") or not got:
+        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught, or the link never read down)", **evidence)
     elif got.get("front") != second or got.get("live_at_press") or got.get("listed_at_switch"):
         record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one, or the link read live at the press, "
                "or a workspace listed at the switch: the race was not reached", **evidence)
@@ -1325,6 +1360,8 @@ finally:
     except subprocess.TimeoutExpired:
         app.kill()  # the exact PID this script started
         app.wait()
+    # The run's own host session stops (its topology stays for the tag's next run); the host's other sessions are not touched.
+    safe_print(ssh(f"~/.local/bin/cmux-tui daemon stop --session {HOST_SESSION} --end-terminals 2>&1 | tail -2; true"), flush=True)
     teardown.end()
 
 RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
