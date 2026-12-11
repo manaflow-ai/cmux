@@ -65,6 +65,5 @@ extension DevSwitches {
         .tabsStillsOnOpen,
         .chatOpenWarm,
         .chatComposerLayout,
-        .shellTabBarHide,
     ]
 }

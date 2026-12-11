@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
 import CmuxMobileDesign
-import CmuxMobileModel
 import OSLog
 import SwiftUI
 import UIKit
@@ -29,7 +28,7 @@ struct TabBarVisibility: ViewModifier {
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
                 if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }
-            }, hidesOnPush: { [shell, tab, layoutClass] in tab == .workspaces && layoutClass != .wide && !shell.tabBarPressed }))
+            }))
     }
 }
 
@@ -42,17 +41,12 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
     /// A finger went down on the bar (true), or the last one lifted or was cancelled (false):
     /// ``TabBarTouchWatch``, for ``ShellModel/tabBarPressed``.
     let pressed: @MainActor (Bool) -> Void
-    /// A workspace pushed on this tab's stack now would hide the bar (``TabBarEarlyHide``): the
-    /// Workspaces tab in the phone layout, with no finger on the bar.
-    let hidesOnPush: @MainActor () -> Bool
 
     func makeUIViewController(context: Context) -> Controller { Controller() }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
         controller.hidden = hidden
         controller.pressed = pressed
-        controller.hidesOnPush = hidesOnPush
-        controller.followEarlyHide()
         controller.applyAfterUpdate(animated: !context.transaction.disablesAnimations)
     }
 
@@ -74,30 +68,6 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
         private var hideWaited = false
         #endif
         var pressed: (@MainActor (Bool) -> Void)?
-        var hidesOnPush: (@MainActor () -> Bool)?
-        private var followsEarlyHide = false
-
-        /// `devswitch.shell.tabBarHide` = `before`: this tab's bar hides before the shell's path grows.
-        func followEarlyHide() {
-            guard TabBarEarlyHide.isOn, !followsEarlyHide else { return }
-            followsEarlyHide = true
-            TabBarEarlyHide.follow { [weak self] in
-                guard let self else { return false }
-                self.hideEarly()
-                return true
-            }
-        }
-
-        /// A workspace is about to be pushed (the path is still empty, so the layout this starts
-        /// lays out the list alone and no push begins inside it): the bar hides now, and the page
-        /// SwiftUI builds next is built once, for the screen without the bar. SwiftUI's update then
-        /// asks for the same value (`applyAfterUpdate`, nothing to do), or for the bar back if the
-        /// push did not happen. A show, and every other hide, goes through `applyAfterUpdate` as before.
-        private func hideEarly() {
-            guard view.window != nil, !hidden, pendingAnimated == nil, let hidesOnPush, hidesOnPush() else { return }
-            hidden = true
-            apply(animated: true)
-        }
         /// A change from an update waits for the update to end (`applyAfterUpdate`).
         private var pendingAnimated: Bool?
         /// `apply` is moving the bar. Moving it lays the tab container out at once, and a tab
@@ -198,35 +168,6 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
             }
             return false
         }
-    }
-}
-
-/// `devswitch.shell.tabBarHide` = `before` (read once a launch; `after`, today's, by default).
-///
-/// A workspace row's tap grows the stack's path. Today the bar hides a main-queue turn after
-/// SwiftUI's update for that (`applyAfterUpdate`): the update builds the workspace page for the
-/// safe area with the bar, the hide changes the safe area, and the page's views that read it
-/// (the tab page, the transcript, the composer's accessory) are evaluated and laid out again, all
-/// in the frame of the tap (the open bench counted each of them three times in that frame,
-/// 2026-12-11). On, ``ShellModel/workspacesPath`` tells this before it grows from empty: the
-/// Workspaces tab's enforcer hides its bar then, while the list is still the only page. A path's
-/// setter runs from a tap's action or a link, never inside a view update, so the hide changes no
-/// safe area under a view being computed (the cycle `applyAfterUpdate` avoids). Hiding it after
-/// the path changed, still before the update, was tried first and was worse: the layout the hide
-/// starts ran SwiftUI's update and the push inside itself, and the page's views ran 8 times.
-@MainActor
-enum TabBarEarlyHide {
-    static let isOn = DevSwitch.shellTabBarHide.current() == "before"
-    /// Each enforcer's hide; false once its controller is gone.
-    private static var followers: [@MainActor () -> Bool] = []
-
-    static func follow(_ hide: @escaping @MainActor () -> Bool) {
-        followers.append(hide)
-    }
-
-    static func pathWillGrow() {
-        guard isOn, !followers.isEmpty else { return }
-        followers = followers.filter { $0() }
     }
 }
 
