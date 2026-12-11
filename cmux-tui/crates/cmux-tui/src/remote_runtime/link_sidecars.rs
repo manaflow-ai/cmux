@@ -26,8 +26,8 @@ pub(super) struct PendingSidecars {
     /// What wakes a dial or the link: every network change, and every time the SSH share's dial
     /// saw the host's path come back with no network event (`SshConnectionShare::reachability`).
     wakes: NetworkWatch,
-    /// Moved to [`LinkSidecars`] by [`PendingSidecars::attach`].
-    merge: Option<tokio::task::JoinHandle<()>>,
+    /// The task that merges the wakes; moved to [`LinkSidecars`] by [`PendingSidecars::attach`].
+    merge: Option<cmux_scope::Scope>,
     changes: watch::Receiver<u64>,
     cell: Arc<LinkCell>,
     ports: Arc<LinkPorts>,
@@ -54,8 +54,12 @@ impl PendingSidecars {
     ) -> Self {
         let wakes = NetworkWatch::manual();
         let changes = wakes.subscribe();
-        let merge =
-            Some(tokio::spawn(merge_wakes(watch.subscribe(), reachability, wakes.clone())));
+        let merge = cmux_scope::Scope::new("remote link wakes");
+        merge.spawn_until_cancelled(
+            "merge",
+            merge_wakes(watch.subscribe(), reachability, wakes.clone()),
+        );
+        let merge = Some(merge);
         let cell = LinkCell::new();
         let ports = LinkPorts::new();
         #[cfg(unix)]
@@ -130,9 +134,8 @@ impl PendingSidecars {
 
 impl Drop for PendingSidecars {
     fn drop(&mut self) {
-        if let Some(merge) = &self.merge {
-            merge.abort();
-        }
+        // Dropping the scope ends the merge.
+        self.merge.take();
         // A first dial cancelled midway: every waiter returns. A failed one keeps its reason, and
         // after `attach` [`LinkSidecars`] owns the close.
         if matches!(
@@ -149,7 +152,7 @@ impl Drop for PendingSidecars {
 pub(super) struct LinkSidecars {
     _watch: NetworkWatch,
     wakes: NetworkWatch,
-    merge: Option<tokio::task::JoinHandle<()>>,
+    merge: Option<cmux_scope::Scope>,
     forward: tokio::task::JoinHandle<()>,
     /// The port forwards' moves to the newest session (`LinkPorts::relink`), beside the
     /// session's serving: a terminal does not wait for the forwards' routes. They run one after
@@ -204,9 +207,8 @@ impl LinkSidecars {
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
-        if let Some(merge) = &self.merge {
-            merge.abort();
-        }
+        // Dropping the scope ends the merge.
+        self.merge.take();
         self.ports_relinks.abort_all();
         self.cell.close();
     }

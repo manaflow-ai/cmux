@@ -104,10 +104,11 @@ pub(super) enum DialState {
 }
 
 /// A share's dial for one target, held in the target's entry while it runs. Dropping it (the
-/// share went away) ends the dial and its ssh.
+/// share went away) cancels the dial's task, which ends its ssh.
 pub(super) struct Opening {
     state: watch::Receiver<DialState>,
-    task: Option<tokio::task::JoinHandle<()>>,
+    task: tokio::task::JoinHandle<Option<()>>,
+    _owner: cmux_scope::Scope,
 }
 
 impl Opening {
@@ -117,20 +118,7 @@ impl Opening {
 
     /// The dial's task is over but left this entry in place (it panicked): the entry is free.
     pub(super) fn abandoned(&self) -> bool {
-        self.task.as_ref().is_none_or(tokio::task::JoinHandle::is_finished)
-    }
-
-    /// The dial itself replaced this entry: let it finish.
-    fn disarm(&mut self) {
-        self.task.take();
-    }
-}
-
-impl Drop for Opening {
-    fn drop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
+        self.task.is_finished()
     }
 }
 
@@ -203,11 +191,12 @@ pub(super) fn start(
     let clock = Arc::clone(&inner.clock);
     let target = target.clone();
     let open_args = open_args.to_vec();
-    let task = tokio::spawn(async move {
+    let owner = cmux_scope::Scope::new("cmux-remote ssh dial");
+    let task = owner.spawn_until_cancelled("dial", async move {
         let outcome = dial(&share, &target, &open_args, &clock, &state).await;
         finish(&share, &entry, generation, outcome, &state).await;
     });
-    Opening { state: receiver, task: Some(task) }
+    Opening { state: receiver, task, _owner: owner }
 }
 
 /// The dial's loop: probe, log in once; on a login that could not reach the host after probes
@@ -296,9 +285,12 @@ async fn finish(
                 Ok(None) => Some(Shared::Unavailable(generation)),
                 Err(_) => None,
             };
-            if let Some(Shared::Opening(mut opening)) = std::mem::replace(&mut *shared, next) {
-                opening.disarm();
-            }
+            // The waiters hear the outcome first: dropping this dial's own entry cancels its task,
+            // which ends right here anyway.
+            let own = std::mem::replace(&mut *shared, next);
+            state.send_replace(DialState::Ended(outcome));
+            drop(own);
+            return;
         }
     }
     state.send_replace(DialState::Ended(outcome));
@@ -538,9 +530,13 @@ impl SshConnectionShare {
         login_slot(target).acquire_owned().await.ok()
     }
 
-    /// The slot this share's attended master open holds while a person may type into it.
-    pub(super) async fn attended_login_slot(&self, target: &SshTarget) -> OwnedSemaphorePermit {
-        login_slot(target).acquire_owned().await.expect("login slots are never closed")
+    /// The slot this share's attended master open holds while a person may type into it (`None`
+    /// only if the slot were closed, which it never is).
+    pub(super) async fn attended_login_slot(
+        &self,
+        target: &SshTarget,
+    ) -> Option<OwnedSemaphorePermit> {
+        login_slot(target).acquire_owned().await.ok()
     }
 
     /// A count that grows each time a dial's probe answered after one failed: the host's path
