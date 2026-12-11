@@ -5,7 +5,7 @@ import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
-import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
+import { menuSizeNames, useAccountList, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { SignInContext, type SignIn } from "./signIn";
 import { translate } from "./i18n";
@@ -2692,6 +2692,71 @@ test("rapid family account picks keep the latest selection and serialize mutatio
   expect(activeName()).toBe("Second account");
   expect(accountsPanel()).toBeNull();
 });
+
+// List replies are independent of mutation replies. Exercise both the New Tab
+// family default and the started chat's account using controlled promises.
+for (const binding of ["family", "chat"] as const) {
+  test(`a stale ${binding} list cannot overwrite a newer pick`, async () => {
+    const container = installDom();
+    const reads: ((list: ChatAccountList) => void)[] = [];
+    const writes: (() => void)[] = [];
+    const read = () => new Promise<ChatAccountList>((resolve) => reads.push(resolve));
+    const write = () => new Promise<void>((resolve) => writes.push(resolve));
+    const accounts: ChatAccounts = {
+      list: read,
+      listFamily: read,
+      set: write,
+      setDefault: binding === "family" ? write : async () => {},
+    };
+    const account = binding === "chat" ? { sessionId: "chat", accounts } : { family: "codex", accounts };
+    const snapshot = (active: string): ChatAccountList => ({
+      accounts: [{ id: active, name: active }],
+      family: "codex",
+      active,
+      scope: binding,
+    });
+    function Reader() {
+      const state = useAccountList(true, account, "codex");
+      return (
+        <>
+          <span data-testid="active">{state.list?.active}</span>
+          <button data-testid="reload" onClick={state.reload}>Reload</button>
+          <button data-testid="pick-b" onClick={() => void state.pick("b")}>B</button>
+          <button data-testid="pick-c" onClick={() => void state.pick("c")}>C</button>
+        </>
+      );
+    }
+    const press = (id: string) => click(container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!);
+    const active = () => container.querySelector('[data-testid="active"]')?.textContent;
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<Reader />);
+    });
+    expect(reads).toHaveLength(1);
+    await act(async () => reads[0]!(snapshot("a")));
+    expect(active()).toBe("a");
+
+    // A list already on its way at pick time may arrive after the write reply.
+    await press("reload");
+    expect(reads).toHaveLength(2);
+    await press("pick-b");
+    expect(active()).toBe("b");
+    expect(writes).toHaveLength(1);
+    await act(async () => writes[0]!());
+    await act(async () => reads[1]!(snapshot("a")));
+    expect(active()).toBe("b");
+
+    // A list requested during a pick must read the post-mutation binding.
+    await press("pick-c");
+    expect(active()).toBe("c");
+    await press("reload");
+    expect(reads).toHaveLength(2);
+    await act(async () => writes[1]!());
+    expect(reads).toHaveLength(3);
+    await act(async () => reads[2]!(snapshot("c")));
+    expect(active()).toBe("c");
+  });
+}
 
 test("active added route or activeFamilyRoutes prevents signed-out built-in note from marking codex-app-server unsigned", async () => {
   const codexAppServer: QuickFamily = {
