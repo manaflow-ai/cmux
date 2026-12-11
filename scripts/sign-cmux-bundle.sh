@@ -39,8 +39,12 @@
 #   3. Each nested plugin under Contents/PlugIns/* with --deep; cmux NEXT's
 #      CmuxShare.appex with the App Sandbox (scripts/cmux-next/share-extension.entitlements),
 #      without which macOS never loads it (the cmux NEXT DEV publisher signs with this copy).
+#   2b. cmux NEXT's Screen Sharing helper ("<app> Helper.app" in Contents/Library, the
+#      cmux-screen-sharing executable) as its own app, hardened runtime, no entitlements.
 #   4. Each nested framework under Contents/Frameworks/* with --deep
-#      (covers Sparkle's XPCServices and Updater.app).
+#      (covers Sparkle's XPCServices and Updater.app). cmux NEXT's Chromium engine first,
+#      with its per-helper entitlements (scripts/cmux-next/sign-cef.sh; --deep would drop
+#      them), then the remote browser host under Contents/Helpers (rbh_sign).
 #   4b. The Cloud tunnel system extension under
 #      Contents/Library/SystemExtensions/* with its own entitlements and its
 #      own embedded provisioning profile. The extension is signed with the
@@ -56,6 +60,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHARE_EXTENSION=CmuxShare.appex
+CEF_FRAMEWORK_NAME="Chromium Embedded Framework.framework"
 SHARE_EXTENSION_ENTITLEMENTS="$SCRIPT_DIR/cmux-next/share-extension.entitlements"
 
 if [[ $# -lt 3 ]]; then
@@ -174,6 +179,17 @@ if [[ "$SIGN_MODE" == "all" || "$SIGN_MODE" == "all-except-computer-use" ]]; the
       "$COMPUTER_USE_HELPER"
   fi
 
+  # 2b. cmux NEXT's Screen Sharing helper. Its bundle id and team are what macOS keeps its Screen
+  # Recording and Accessibility grants under. The cmux NEXT DEV app is not renamed after its build,
+  # so the build's stamp (bundle-screen-sharing-helper.sh on feat-cmux-next) is already final.
+  if [[ "$SIGN_MODE" == "all" ]]; then
+    for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+      [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
+      echo "==> signing the Screen Sharing helper $(basename "$screen_helper")"
+      "$SCRIPT_DIR/codesign-retry.sh" "${COMMON[@]}" "$screen_helper"
+    done
+  fi
+
   # 3. Plugins
   if [[ -d "$APP_PATH/Contents/PlugIns" ]]; then
     while IFS= read -r -d '' plugin; do
@@ -189,7 +205,23 @@ if [[ "$SIGN_MODE" == "all" || "$SIGN_MODE" == "all-except-computer-use" ]]; the
   # 4. Frameworks
   if [[ -d "$APP_PATH/Contents/Frameworks" ]]; then
     "$SCRIPT_DIR/remove-sparkle-sandbox-xpc-services.sh" "$APP_PATH"
+    # cmux NEXT's Chromium engine (CEF framework, its libraries, the shim, the helper apps): the
+    # plain, GPU and Renderer helpers need allow-jit under the hardened runtime, or every page
+    # process dies with SIGTRAP (sign-cef.sh, the copy feat-cmux-next's signer runs).
+    if [[ -d "$APP_PATH/Contents/Frameworks/$CEF_FRAMEWORK_NAME" ]]; then
+      echo "==> signing the Chromium engine (CEF framework, shim, helpers)"
+      "$SCRIPT_DIR/cmux-next/sign-cef.sh" "$APP_PATH" "$IDENTITY"
+    fi
+    # The remote browser host (Contents/Helpers), after the CEF framework it links through a symlink.
+    for rb_host in "$APP_PATH/Contents/Helpers/"*.app; do
+      [[ -d "$rb_host" ]] || continue
+      echo "==> signing the remote browser host $(basename "$rb_host")"
+      ( source "$SCRIPT_DIR/cmux-next/remote-browser-host-layout.sh" && rbh_sign "$rb_host" "$IDENTITY" )
+    done
     while IFS= read -r -d '' framework; do
+      case "$(basename "$framework")" in
+        "$CEF_FRAMEWORK_NAME"|libcmux_cef_shim.dylib|*" Helper.app"|*" Helper ("*").app") continue ;;
+      esac
       echo "==> signing framework $(basename "$framework")"
       /usr/bin/codesign "${COMMON[@]}" --deep "$framework"
     done < <(find "$APP_PATH/Contents/Frameworks" -mindepth 1 -maxdepth 1 -print0)
@@ -237,6 +269,12 @@ fi
 if [[ -d "$COMPUTER_USE_HELPER" ]]; then
   /usr/bin/codesign --verify --strict --verbose=2 "$COMPUTER_USE_HELPER"
 fi
+for screen_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
+  [[ -e "$screen_helper/Contents/MacOS/cmux-screen-sharing" ]] || continue
+  /usr/bin/codesign --verify --strict --verbose=2 "$screen_helper"
+done
+# The Chromium helpers that run V8 can JIT (a no-op note for an app without the engine).
+"$SCRIPT_DIR/cmux-next/check-cef-helper-jit.sh" "$APP_PATH"
 if [[ "${CMUX_SIGN_SKIP_NUCLEO_FFI:-}" != 1 ]]; then
   "$SCRIPT_DIR/verify-command-palette-nucleo-ffi-artifact.sh" "$APP_PATH"
 fi
