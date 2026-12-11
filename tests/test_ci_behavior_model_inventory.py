@@ -51,22 +51,52 @@ def domain(values, label):
     return set(values)
 
 
+# Dimensions are declared independently of the rows: deriving their values from
+# the export would let a missing mode or generation silently reduce coverage.
+SIDEBAR_SOURCE = WATCHED["schemas/sidebar-row/table.json"]
+TERMINAL_SOURCE = WATCHED["schemas/terminal-size-claim/table.json"]
+ROW_FIELDS = {"from", "event", "to", "refusal", "effects", "verdict", "write", "generation_moved"}
+
+
+def axis_options(source, event):
+    if source == SIDEBAR_SOURCE and event != "interact":
+        return tuple((("generation", value),) for value in ("older", "same", "newer"))
+    if source == TERMINAL_SOURCE:
+        return tuple((("mode", value),) for value in ("fit", "keep_host_size"))
+    return ((),)
+
+
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        require(key not in obj, f"duplicate JSON key: {key}")
+        obj[key] = value
+    return obj
+
+
 def graph(table):
-    """Read the two existing export formats without inventing absent transitions."""
+    """Require one transition per full sample coordinate, including its axes."""
     require(table.get("version") == 1, "unsupported table version")
     raw_states = table.get("states", table.get("phases"))
     require(isinstance(raw_states, list), "missing state domain")
     states = domain([v.get("state") if isinstance(v, dict) else v for v in raw_states], "states")
     events = domain(table.get("events"), "events")
     rows = table.get("transitions")
+    source = table.get("source")
+    expected = {(state, event, axes)
+                for state in states for event in events
+                for axes in axis_options(source, event)}
     seen, outside = set(), set()
     count = 0
 
-    def edge(state, event, target):
+    def edge(state, event, target, axes=()):
         nonlocal count
         require(state in states and event in events, f"unknown origin/event: {state}, {event}")
         require(isinstance(target, str) and bool(target), f"invalid target: {state}, {event}")
-        seen.add((state, event))
+        key = (state, event, axes)
+        require(key in expected, f"unknown sample coordinate: {key}")
+        require(key not in seen, f"duplicate sample coordinate: {key}")
+        seen.add(key)
         if target not in states:
             outside.add(target)
         count += 1
@@ -75,12 +105,16 @@ def graph(table):
         for row in rows:
             require(isinstance(row, dict), "invalid transition row")
             state, event = row.get("from"), row.get("event")
+            extra = row.keys() - ROW_FIELDS
+            require(extra <= {"mode", "generation"}, f"unknown row fields: {sorted(extra)}")
+            require(all(isinstance(row[k], str) for k in extra), "invalid sample axis")
+            axes = tuple((k, row[k]) for k in sorted(extra))
             if "refusal" in row:
                 require("to" not in row and isinstance(row["refusal"], str), "ambiguous refusal row")
                 target = state
             else:
                 target = row.get("to")
-            edge(state, event, target)
+            edge(state, event, target, axes)
     elif isinstance(rows, dict):
         for state, mapping in rows.items():
             require(isinstance(mapping, dict), f"{state}: invalid event map")
@@ -89,14 +123,14 @@ def graph(table):
                 edge(state, event, state if value == "-" else value.partition(":")[0])
     else:
         raise ValueError("unsupported transition encoding")
-    missing = {(s, e) for s in states for e in events} - seen
-    require(not missing, f"missing state/event pairs: {sorted(missing)}")
+    missing = expected - seen
+    require(not missing, f"missing state/event pairs (sample coordinates): {sorted(missing)}")
     return len(states), count, outside
 
 
 def inspect(root, path):
     name = path.relative_to(root).as_posix()
-    table = json.loads(path.read_text(encoding="utf-8"))
+    table = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     source = table.get("source")
     require(isinstance(source, str) and source, f"{name}: missing source")
     source_path = root / source
@@ -165,6 +199,43 @@ class BehaviorModelInventoryTests(unittest.TestCase):
             path = self.fixture(root, {"source": "../outside.rs"})
             with self.assertRaisesRegex(ValueError, "source escapes repository"):
                 inspect(root, path)
+
+
+    def test_sidebar_generation_and_terminal_mode_are_independent_axes(self):
+        for source, event, axis, values in (
+            (SIDEBAR_SOURCE, "listed", "generation", ("older", "same", "newer")),
+            (TERMINAL_SOURCE, "stop", "mode", ("fit", "keep_host_size")),
+        ):
+            with self.subTest(source=source):
+                rows = [{"from": "idle", "event": event, "to": "idle", axis: value}
+                        for value in values]
+                table = {"version": 1, "source": source, "states": ["idle"],
+                         "events": [event], "transitions": rows}
+                self.assertEqual(graph(table), (1, len(values), set()))
+                with self.assertRaisesRegex(ValueError, "missing state/event pairs"):
+                    graph({**table, "transitions": rows[:-1]})
+                with self.assertRaisesRegex(ValueError, "duplicate sample coordinate"):
+                    graph({**table, "transitions": rows[:-1] + [rows[0]]})
+                with self.assertRaisesRegex(ValueError, "duplicate sample coordinate"):
+                    graph({**table, "transitions": rows + [rows[0]]})
+                with self.assertRaisesRegex(ValueError, "unknown sample coordinate"):
+                    graph({**table, "transitions": [{**rows[0], axis: "impossible"}, *rows[1:]]})
+
+    def test_dimensionless_events_reject_axes_and_duplicate_rows(self):
+        row = {"from": "idle", "event": "interact", "to": "idle"}
+        table = {"version": 1, "source": SIDEBAR_SOURCE, "states": ["idle"],
+                 "events": ["interact"], "transitions": [row]}
+        self.assertEqual(graph(table), (1, 1, set()))
+        with self.assertRaisesRegex(ValueError, "unknown sample coordinate"):
+            graph({**table, "transitions": [{**row, "generation": "same"}]})
+        with self.assertRaisesRegex(ValueError, "duplicate sample coordinate"):
+            graph({**table, "transitions": [row, row]})
+        with self.assertRaisesRegex(ValueError, "unknown row fields"):
+            graph({**table, "transitions": [{**row, "new_axis": "value"}]})
+
+    def test_duplicate_json_keys_are_refused_before_compact_rows_can_collapse(self):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key: tick"):
+            json.loads('{"idle":{"tick":"-","tick":"other"}}', object_pairs_hook=unique_object)
 
 
 if __name__ == "__main__":
