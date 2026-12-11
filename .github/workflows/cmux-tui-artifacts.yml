@@ -7142,7 +7142,7 @@ jobs:
   # point-mac-live-channel keeps this per-commit file and still moves the channel (cmux-machine-channel-point.sh).
   publish-try-mac-live:
     name: publish the Mac live update (try build)
-    needs: [tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
+    needs: [ci-infra-overlay, tree-preflight, build, darwin-fallback-plan, build-darwin-fallback]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') }}
     environment:
       name: artifacts
@@ -7158,6 +7158,15 @@ jobs:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
+
+      # try-upload and the payload's --machine-path live in cmux-infra's copy (manaflow-ai/cmux-infra#5193), not in
+      # this checkout's scripts/ci: without this step the job ran a copy with no try-upload and exited 2.
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
 
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         run: bash scripts/ci/ensure-openssl-pq.sh
