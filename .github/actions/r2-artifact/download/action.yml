@@ -24,7 +24,15 @@ inputs:
   repository:
     description: Accepted for download-artifact's sake; only this repository's artifacts are readable.
     default: ""
+  max-wait-seconds:
+    description: >-
+      Longest the download retries a store outage, from its start. Keep it under the calling step's
+      timeout-minutes so the download gives up with an infrastructure error before the step is killed.
+    default: "120"
 outputs:
+  failure_kind:
+    description: "`infrastructure` when the fleet store was down for the whole retry window."
+    value: ${{ steps.download.outputs.failure_kind }}
   download-path:
     description: The directory the files went to.
     value: ${{ steps.download.outputs.download-path }}
@@ -40,6 +48,7 @@ runs:
         INPUT_PATH: ${{ inputs.path }}
         INPUT_MERGE_MULTIPLE: ${{ inputs.merge-multiple }}
         INPUT_RUN_ID: ${{ inputs.run-id }}
+        INPUT_MAX_WAIT_SECONDS: ${{ inputs.max-wait-seconds }}
       run: |
         if [ "$RUNNER_OS" = Windows ]; then py=python; else py="$(command -v python3 || command -v python)"; fi
         "$py" -I "$GITHUB_ACTION_PATH/../artifact.py" download
