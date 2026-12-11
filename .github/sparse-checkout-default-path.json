@@ -123,6 +123,7 @@
   "cmux-next-tip-compile.yml:tell",
   "cmux-next-tip-test-compile.yml:compile-fleet",
   "cmux-next-ui-shells.yml:build-fleet",
+  "cmux-next-ui-shells.yml:gallery-shots-fleet",
   "cmux-next-web-bundle-publish.yml:cas",
   "cmux-next-web-bundle-publish.yml:publish",
   "cmux-next-web-perf.yml:stress-compare",
