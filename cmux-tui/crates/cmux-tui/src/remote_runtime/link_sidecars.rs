@@ -134,8 +134,10 @@ impl PendingSidecars {
 
 impl Drop for PendingSidecars {
     fn drop(&mut self) {
-        // Dropping the scope ends the merge.
-        self.merge.take();
+        // The merge ends with its scope, aborted here (a drop cannot wait for it).
+        if let Some(merge) = self.merge.take() {
+            let _aborted = merge.abort();
+        }
         // A first dial cancelled midway: every waiter returns. A failed one keeps its reason, and
         // after `attach` [`LinkSidecars`] owns the close.
         if matches!(
@@ -207,8 +209,10 @@ impl LinkSidecars {
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
-        // Dropping the scope ends the merge.
-        self.merge.take();
+        // The merge ends with its scope, aborted here (a drop cannot wait for it).
+        if let Some(merge) = self.merge.take() {
+            let _aborted = merge.abort();
+        }
         self.ports_relinks.abort_all();
         self.cell.close();
     }

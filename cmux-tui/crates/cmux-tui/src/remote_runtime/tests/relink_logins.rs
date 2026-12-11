@@ -155,7 +155,12 @@ else:
     login("login-direct")
     note("ready")
 # One word is a shell line (a folded probe); words are run as they are, so this process
-# becomes the remote command and a kill of it ends the command.
+# becomes the remote command and a kill of it ends the command. Any other shell line (an
+# install's steps) is refused: no test here installs.
+if len(command) == 1 and "remote-probe --json" not in command[0]:
+    note("refused-command")
+    sys.stderr.write("stand-in host: only the probe and the link run here\n")
+    sys.exit(1)
 if len(command) == 1:
     os.execv("/bin/sh", ["sh", "-c", command[0]])
 os.execv(command[0], command)
@@ -578,12 +583,21 @@ async fn a_daemon_restart_costs_no_ssh_login() {
 
 /// What `remote-probe --json` of this build prints; `app` names another program.
 fn probe_answer(app: &str) -> String {
+    probe_answer_of(app, None)
+}
+
+/// [`probe_answer`] of another build (`other`: its version and identity) when set.
+fn probe_answer_of(app: &str, other: Option<&str>) -> String {
+    let version = other.unwrap_or(crate::distribution::DISTRIBUTION_VERSION);
     serde_json::to_string(&cmux_remote::ssh_bootstrap::RemoteProbe {
         app: app.into(),
-        version: crate::distribution::DISTRIBUTION_VERSION.into(),
-        distribution_version: Some(crate::distribution::DISTRIBUTION_VERSION.into()),
-        npm_bootstrap_version: crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
-        build_identity: Some(crate::build_identity::identity().into()),
+        version: version.into(),
+        distribution_version: Some(version.into()),
+        npm_bootstrap_version: match other {
+            Some(other) => Some(other.into()),
+            None => crate::distribution::NPM_BOOTSTRAP_VERSION.map(str::to_owned),
+        },
+        build_identity: Some(other.unwrap_or(crate::build_identity::identity()).into()),
         remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
         remote_protocol_min: None,
         os: "test".into(),
@@ -638,6 +652,36 @@ async fn a_first_connect_whose_folded_probe_finds_another_build_runs_its_bootstr
     assert_eq!(host.count_since(0, "probe"), 2, "the folded probe, then the bootstrap's: {log:?}");
     assert_eq!(host.count_since(0, "link"), 1, "only a checked binary links: {log:?}");
     assert_eq!(host.count_since(0, "login"), 1, "{log:?}");
+
+    tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
+    server.shutdown().await.unwrap();
+}
+
+/// The case the first connect's rule exists for: a client that installs finds cmux-tui of
+/// another build. A relink's rule would link to it (it frames the link); the bootstrap replaces
+/// it. The folded probe refuses it before `remote-link` runs, and the bootstrap takes over (here
+/// its install is refused by the stand-in host): no link to that build ever starts.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_connect_that_would_install_never_links_another_build() {
+    let host = StandInHost::new();
+    let other = probe_answer_of("cmux-tui", Some("0.0.1-other-build"));
+    fs::write(host.path("probes"), format!("{other}\n")).unwrap();
+    let (server, _clients) = host.serve("daemon.sock", Duration::from_secs(60)).await;
+    let mut options = host.options();
+    options.ssh_bootstrap.forced_command = false;
+    options.ssh_bootstrap.auto_install = true;
+    let runtime = start(options).await;
+    // The bootstrap's own probe ran after the folded one, then its install was refused.
+    tokio::time::timeout(HANG_GUARD, async {
+        while host.count_since(0, "probe") < 2 || host.count_since(0, "refused-command") < 1 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("the bootstrap did not take over: {:?}", host.log()));
+
+    assert_eq!(host.count_since(0, "link"), 0, "a link to another build: {:?}", host.log());
+    assert_ne!(host.link_state().await, "connected");
 
     tokio::task::spawn_blocking(move || runtime.shutdown()).await.unwrap().unwrap();
     server.shutdown().await.unwrap();

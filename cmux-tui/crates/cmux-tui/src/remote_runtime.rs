@@ -37,11 +37,10 @@ use cmux_remote::identity::{
 use cmux_remote::observability::ClientConnectionSnapshot;
 use cmux_remote::provider::{
     ConnectRequest, Dialer, DirectWebSocketProvider, IrohPathMode, LinkGroup, ProviderError,
-    RelayClientConfig, RelayCredentialSource, RelayDaemonConfig, RelayDaemonRegistration,
-    ROUTING_SSH_PROBE_INSTALLED, RelayProvider, SshProvider, SshProviderConfig,
-    SupportedClientAuthModes, TailnetCarrierMode,
-    TailnetDialer, TailnetHints, TransportProvider, UnixProvider, sanitized_route,
-    sanitized_route_text, spawn_relay_daemon_registration,
+    ROUTING_SSH_PROBE_INSTALLED, RelayClientConfig, RelayCredentialSource, RelayDaemonConfig,
+    RelayDaemonRegistration, RelayProvider, SshProvider, SshProviderConfig,
+    SupportedClientAuthModes, TailnetCarrierMode, TailnetDialer, TailnetHints, TransportProvider,
+    UnixProvider, sanitized_route, sanitized_route_text, spawn_relay_daemon_registration,
 };
 #[cfg(feature = "iroh-transport")]
 use cmux_remote::provider::{
@@ -1120,8 +1119,7 @@ async fn dial_first_connection(
     let last_good = LastGoodRoute::open(Some(&options.state_dir), options.expected_daemon);
     let last_good = last_good.as_ref();
     let dial = cell.dial(options.reconnect, network, || {
-        let attempt =
-            RuntimeInitialRouteAttempt::new(options, attempt_shutdown.clone(), last_good);
+        let attempt = RuntimeInitialRouteAttempt::new(options, attempt_shutdown.clone(), last_good);
         // Read each round: a remembered route that failed last round is forgotten by now.
         let first = last_good
             .and_then(|memory| memory.first(&options.routes, options.ssh_bootstrap.upgrade));
@@ -1428,10 +1426,7 @@ impl<'a> RuntimeInitialRouteAttempt<'a> {
             memory.failed(endpoint);
             memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
         }
-        InitialRouteAttemptError::Route {
-            retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
-            error,
-        }
+        bootstrap_failure(upgrade, error)
     }
 
     /// [`Self::connect_route`], with the probe folded into the link when this round's
@@ -1464,7 +1459,8 @@ impl<'a> RuntimeInitialRouteAttempt<'a> {
                     Some(self.shutdown.clone()),
                 )
                 .await
-                .map_err(|error| self.bootstrap_failed(endpoint, false, error))?;
+                // Counted in the route's memory once, by `connect`, which reports this dial.
+                .map_err(|error| bootstrap_failure(false, error.context("SSH bootstrap failed")))?;
                 self.connect_route(index, request).await
             }
             other => other,
@@ -1702,6 +1698,18 @@ async fn fold_initial_ssh_probe(
     let bootstrap = initial_ssh_bootstrapper(endpoint, ssh, options)?;
     authenticate_initial_ssh_route(&bootstrap, shutdown).await?;
     Ok(Some(serde_json::to_string(&bootstrap.installed_rule())?))
+}
+
+/// How a failed SSH bootstrap ends its route's dial: a cancel ends the start, any other failure
+/// is the route's (retried when the carrier failed, never for an upgrade).
+fn bootstrap_failure(upgrade: bool, error: anyhow::Error) -> InitialRouteAttemptError {
+    if error.is::<SshBootstrapInterrupted>() {
+        return InitialRouteAttemptError::Fatal(error);
+    }
+    InitialRouteAttemptError::Route {
+        retryable: !upgrade && ssh_bootstrap_failure_is_retryable(&error),
+        error,
+    }
 }
 
 /// A first connect's folded probe found a build its bootstrap does not take as installed: the

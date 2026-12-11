@@ -164,9 +164,11 @@ impl TransportProvider for SshProvider {
         }
         let (destination, description) = ssh_destination(&request.endpoint)?;
         let probe = match request.routing.get(ROUTING_SSH_PROBE_INSTALLED) {
-            Some(rule) => Some(FoldedProbeRule::Installed(serde_json::from_str(rule).map_err(
-                |error| ProviderError::Configuration(format!("folded probe rule: {error}")),
-            )?)),
+            Some(rule) => {
+                Some(FoldedProbeRule::Installed(serde_json::from_str(rule).map_err(|error| {
+                    ProviderError::Configuration(format!("folded probe rule: {error}"))
+                })?))
+            }
             None => request
                 .routing
                 .get(ROUTING_SSH_PROBE_LINK)
@@ -322,6 +324,14 @@ impl LinkGroup for SshLinkGroup {
         if self.closed.load(Ordering::Acquire) {
             return Err(ProviderError::Transport("SSH connection group is closed".into()));
         }
+        // A first connect whose folded probe refused its link never opens another on this
+        // group: a redial (no probe) would link to the binary the bootstrap did not take as
+        // installed. Its caller bootstraps and connects on a new group.
+        if self.wants_bootstrap.load(Ordering::Acquire) {
+            return Err(ProviderError::Configuration(
+                "the remote binary must be checked by the SSH bootstrap first".into(),
+            ));
+        }
         // With a shared connection the link is a client of its master (no
         // second authentication). Otherwise forwarding stays as configured
         // unless `extra_args` pin `ControlMaster=no`: this run can become the
@@ -409,6 +419,9 @@ impl LinkGroup for SshLinkGroup {
                     if matches!(rule, FoldedProbeRule::Installed(_)) {
                         self.wants_bootstrap.store(true, Ordering::Release);
                     }
+                    // A gated shell waits for its go on stdin: closed, it ends, and so does
+                    // its stderr, which is then read whole without the settle's wait.
+                    drop(stdin);
                     let said = match &tail {
                         Some(tail) => tail.settled().await,
                         None => None,
@@ -759,12 +772,15 @@ fn remote_link_command(config: &SshProviderConfig) -> Vec<String> {
 /// may start a daemon of that build). The shell reads stdin one byte at a time, so the frames
 /// the client writes right after that line reach the link.
 fn folded_probe_command(config: &SshProviderConfig, gated: bool) -> String {
-    let go = if gated { " && read -r go && [ \"$go\" = link ]" } else { "" };
-    posix_shell_command(&format!(
-        "{} remote-probe --json{go} && exec {}",
-        config.remote_binary,
-        remote_link_command(config).join(" ")
-    ))
+    let probe = format!("{} remote-probe --json", config.remote_binary);
+    let link = remote_link_command(config).join(" ");
+    // No double quote: PowerShell before 7.3 strips one inside a native program's argument.
+    let script = if gated {
+        format!("{probe} && read -r go && case $go in link) exec {link};; esac; exit 1")
+    } else {
+        format!("{probe} && exec {link}")
+    };
+    posix_shell_command(&script)
 }
 
 /// The line a gated folded probe waits for ([`folded_probe_command`]).

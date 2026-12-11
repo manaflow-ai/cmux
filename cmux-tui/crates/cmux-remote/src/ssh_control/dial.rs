@@ -108,7 +108,15 @@ pub(super) enum DialState {
 pub(super) struct Opening {
     state: watch::Receiver<DialState>,
     task: tokio::task::JoinHandle<Option<()>>,
-    _owner: cmux_scope::Scope,
+    owner: cmux_scope::Scope,
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        // The dial's task ends with its scope, aborted here (a drop cannot wait for it); its
+        // ssh ends with it (`kill_on_drop`).
+        let _aborted = self.owner.abort();
+    }
 }
 
 impl Opening {
@@ -196,7 +204,7 @@ pub(super) fn start(
         let outcome = dial(&share, &target, &open_args, &clock, &state).await;
         finish(&share, &entry, generation, outcome, &state).await;
     });
-    Opening { state: receiver, task, _owner: owner }
+    Opening { state: receiver, task, owner }
 }
 
 /// The dial's loop: probe, log in once; on a login that could not reach the host after probes
