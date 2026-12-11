@@ -204,13 +204,23 @@ SWIFT_WEB_PAGES = {
     "CmuxNextPages/AppsPageNativeOps.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
     "CmuxNextPages/AppsPageConfirmations.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
     "CmuxNextPages/AppsPageConfirmations+Source.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsStoreChange.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
     "CmuxNextPages/ArtifactsPageProvider.swift": ("webviews/src/pages/artifacts/artifacts.gallery.tsx",),
+    "CmuxNextPages/BackdropImagesPageProvider.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
     "CmuxNextPages/ChiefUsagePageProvider.swift": ("webviews/src/pages/chief-usage/usage-billing.gallery.tsx",),
     "CmuxNextPages/ContextMenusPageProvider.swift": ("webviews/src/pages/settings/contextMenus.gallery.ts",),
     "CmuxNextPages/CustomizeDoctorNotice.swift": ("webviews/src/pages/settings/customizeDoctor.gallery.ts",),
+    "CmuxNextPages/FileTreePageProvider.swift": ("webviews/src/pages/files/files.gallery.tsx",),
+    "CmuxNextPages/IconPickerSymbolCatalog.swift": ("webviews/src/pages/icon-picker/icon-picker.gallery.ts",),
+    "CmuxNextPages/LocalFilePageFiles.swift": ("webviews/src/pages/files/files.gallery.tsx",),
     "CmuxNextPages/PageDescriptor+Onboarding.swift": ("webviews/src/pages/onboarding/Onboarding.gallery.tsx",),
+    "CmuxNextPages/SettingsAgentConfig.swift": ("webviews/src/pages/settings/agentCustomization.gallery.ts",),
+    "CmuxNextPages/SettingsCustomizeLibrary.swift": ("webviews/src/pages/settings/customizeLibrary.gallery.ts",),
     "CmuxNextPages/SettingsHostSection.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/SettingsThemeFileOpener.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/SlackPageProvider.swift": ("webviews/src/pages/settings/slackConnection.gallery.tsx",),
     "CmuxNextPages/StatsPageProvider.swift": ("webviews/src/pages/stats/stats.gallery.tsx",),
+    "CmuxNextPages/WhatsNewTunables.swift": ("webviews/src/pages/changelog/changelog.gallery.ts",),
     # CmuxNextPages owns the bundled page hosts. A Swift change can affect any of these page
     # surfaces, so the worker shoots the page gallery fixtures instead of reporting needs_build.
     "CmuxNextPages": (
