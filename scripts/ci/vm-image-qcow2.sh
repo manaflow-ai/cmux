@@ -73,7 +73,7 @@ if [ -n "$rootfs_tar" ]; then
   $as_root env WORK="$work" TARBALL="$rootfs_tar" DECOMPRESS="$decompress" SIZE_MIB="$size_mib" LABEL="$label" \
     bash -euo pipefail -c '
       mkdir "$WORK/root"
-      $DECOMPRESS "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$WORK/root"
+      $DECOMPRESS < "$TARBALL" | tar -x --numeric-owner --xattrs -p -f - -C "$WORK/root"
       echo "vm-image-qcow2: unpacked $(du -s -h --apparent-size "$WORK/root" | cut -f1)"
       if [ -z "$SIZE_MIB" ]; then
         used_kib="$(du -s -k --apparent-size "$WORK/root" | cut -f1)"
