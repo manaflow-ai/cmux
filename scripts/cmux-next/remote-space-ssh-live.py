@@ -1449,7 +1449,7 @@ finally:
         f.write(unified)
     with open(os.path.join(opts.out, "host-slow-requests.txt"), "w") as f:
         f.write(ssh("find ~ -maxdepth 7 -name slow-requests.jsonl -mmin -360 "
-                    "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null", timeout=90) + "\n")
+                    "-exec sh -c 'for f; do echo \"== $f\"; tail -n 120 \"$f\"; done' sh {} + 2>/dev/null; true", timeout=90) + "\n")
     if S.get("harness_written"):
         ssh(f"rm -f {HARNESS_FILE}")
     if not opts.keep_host_files:
