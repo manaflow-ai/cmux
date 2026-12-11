@@ -102,6 +102,7 @@ final class AccountDeletionAppStoreUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance == .dark ? "dark" : "light"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_ACCOUNT_DELETION_DEMO"] = demo
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 3), app.buttons["Manaflow"].exists { app.buttons["Manaflow"].tap() }

@@ -17,6 +17,7 @@ final class AgentChatLoadingUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "slow-history-chat"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

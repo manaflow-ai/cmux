@@ -15,6 +15,7 @@ final class ScreenSharingEntryUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 // Hidden for v1 (UnfinishedFeature); its DEV switch shows it.
                                 "-devswitch.features.screenSharing", "on"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         app.passFirstRunSetup()

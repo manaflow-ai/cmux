@@ -18,6 +18,7 @@ final class AgentIncomingCaptureUITests: XCTestCase {
             // The app's own Appearance setting (system by default) draws the mode asked for.
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", name,
                                     "-cmux-mobile-demo", "disclosure-chat"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
 
             let more = app.navigationBars.buttons["More"].firstMatch

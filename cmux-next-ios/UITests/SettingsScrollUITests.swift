@@ -105,6 +105,7 @@ final class SettingsScrollUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
                                 "-cmuxMobile.settings.appearance", "dark", "-cmux-mobile-settings-scroll-probe"] + args
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

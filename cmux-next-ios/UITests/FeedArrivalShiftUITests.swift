@@ -118,6 +118,7 @@ final class FeedArrivalShiftUITests: XCTestCase {
         if which == .restAfterFling { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "tail" }
         if which == .creepingFinger { app.launchEnvironment["CMUX_MOBILE_FEED_SHIFT_ARRIVE"] = "touch" }
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         _ = feedChipsAfterSetup(app)

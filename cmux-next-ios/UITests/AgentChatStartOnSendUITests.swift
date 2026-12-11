@@ -155,6 +155,7 @@ final class AgentChatStartOnSendUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_START_PAUSE"] = pause
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "start-on-send",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

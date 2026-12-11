@@ -18,6 +18,7 @@ final class CaretTraceUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-cmux-mobile-kbd-pin-trace"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let field = app.textViews["conversation.composer.text"]
         let probe = app.staticTexts["debug.kbd-pin"]

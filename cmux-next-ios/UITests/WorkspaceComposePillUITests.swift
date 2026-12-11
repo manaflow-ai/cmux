@@ -16,6 +16,7 @@ final class WorkspaceComposePillUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         // A Mac's folders allowed afresh, so Browse Folders… is offered whatever an earlier test chose.
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-reset-folder-access"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let new = app.buttons.matching(identifier: "workspaces.new").firstMatch

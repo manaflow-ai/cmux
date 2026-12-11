@@ -306,6 +306,7 @@ final class TopScrollEdgeAuditUITests: XCTestCase {
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top", "-cmux-scroll-edge-probe"] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

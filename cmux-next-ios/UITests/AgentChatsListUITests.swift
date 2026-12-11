@@ -106,6 +106,7 @@ final class AgentChatsListUITests: XCTestCase {
     private func launch(_ scene: String) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-paged-screen", scene]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

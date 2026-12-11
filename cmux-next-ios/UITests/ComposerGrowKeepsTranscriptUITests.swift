@@ -20,6 +20,7 @@ final class ComposerGrowKeepsTranscriptUITests: XCTestCase {
         // The pin trace's probe gives the composer's top edge as the app lays it out.
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat",
                                 "-cmux-mobile-kbd-pin-trace"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 
@@ -66,6 +67,7 @@ final class ComposerGrowKeepsTranscriptUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-chat"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

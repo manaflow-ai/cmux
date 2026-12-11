@@ -135,6 +135,7 @@ final class WorkspacesStressUITests: XCTestCase {
         if moveSeconds > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_MOVE_SECONDS"] = "\(moveSeconds)" }
         if burst > 0 { app.launchEnvironment["CMUX_MOBILE_LIST_FLOOD_BURST"] = "\(burst)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }

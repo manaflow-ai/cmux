@@ -293,6 +293,7 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
                                         "-cmux-mobile-gallery-appearance", look.rawValue, "-devswitch.ui.spinner", style]
                 app.launchArguments += place.args
                 for (key, value) in place.env { app.launchEnvironment[key] = value }
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 _ = app.wait(for: .runningForeground, timeout: 20)
                 Self.pause(place.settle)

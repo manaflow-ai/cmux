@@ -101,6 +101,7 @@ final class BrowserLocalhostErrorUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-browser-placement", kind, "-cmuxMobile.settings.browserOpenDefault", choice,
                                 "-cmux-mobile-gallery-appearance", look] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

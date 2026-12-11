@@ -33,6 +33,7 @@ final class EventInspectorEdgeUITests: XCTestCase {
         // The rig's frame-interval windows (the burst's summary, `list.burst.frames`).
         app.launchEnvironment["CMUX_MOBILE_FRAMELOG"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.navigationBars["Event Inspector"].waitForExistence(timeout: 40), "the inspector opens\n\(app.debugDescription)")
         let rows = app.buttons.matching(identifier: "chat.inspector.row")

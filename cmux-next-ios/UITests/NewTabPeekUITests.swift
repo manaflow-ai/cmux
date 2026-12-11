@@ -125,6 +125,7 @@ final class NewTabPeekUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

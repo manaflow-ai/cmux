@@ -168,6 +168,7 @@ final class ConnectionSectionOrderUITests: XCTestCase {
                                 // The v1 picker: Built-in and Tailscale only (UnfinishedFeature.webrtcTransport).
                                 "-devswitch.features.webrtcTransport", "off"]
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

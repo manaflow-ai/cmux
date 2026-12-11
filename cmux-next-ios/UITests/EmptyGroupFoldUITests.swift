@@ -42,6 +42,7 @@ final class EmptyGroupFoldUITests: XCTestCase {
         // No saved folds for this launch (`WorkspaceGroupFolds.freshArgument` forgets what earlier
         // tests saved; the launch still saves its own taps for the next one).
         if fresh { app.launchArguments.append("-cmux-mobile-fresh-group-folds") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

@@ -26,6 +26,7 @@ final class FolderTrustUITests: UIStateCaptureCase {
                                 // (MacFolderAccessUITests covers the note).
                                 "-cmuxMobile.settings.macFolderAccess.allMacs", "YES"]
         if home { app.launchArguments.append("-cmux-mobile-mock-trust-home") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         C.pause(2)

@@ -147,6 +147,7 @@ final class CodePasteUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH_DELAY"] = "10"
         app.launchArguments += ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.staticTexts["Check your email"].waitForExistence(timeout: 30), "code step\n\(app.debugDescription)")
         dismissKeyboardTip(app)
@@ -159,6 +160,7 @@ final class CodePasteUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-code-boxes", "pairing",
                                 "-cmux-mobile-gallery-appearance", look == .dark ? "dark" : "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         dismissKeyboardTip(app)
         return app

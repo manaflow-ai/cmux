@@ -116,6 +116,7 @@ final class WelcomeGlideUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         app.launchArguments += arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

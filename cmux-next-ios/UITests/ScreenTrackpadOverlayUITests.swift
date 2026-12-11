@@ -21,6 +21,7 @@ final class ScreenTrackpadOverlayUITests: XCTestCase {
     func testTrackpadIsUpUnderTheScreenAndItsNotchTucksItAwayAndBack() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let screen = app.scrollViews["screen.view"]
@@ -158,6 +159,7 @@ final class ScreenTrackpadOverlayUITests: XCTestCase {
     func testTrackpadHintPlaysUntilItEnds() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let handle = app.descendants(matching: .any)["screen.trackpad.handle"]
         XCTAssertTrue(handle.waitForExistence(timeout: 60), "trackpad notch once connected\n\(app.debugDescription)")

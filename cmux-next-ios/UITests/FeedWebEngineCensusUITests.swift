@@ -18,6 +18,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "3"
         app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = feedChipsAfterSetup(app)
         let census = app.descendants(matching: .any)["feed.webCensus"]
@@ -79,6 +80,7 @@ final class FeedWebEngineCensusUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "\(liveHz)"
         app.launchEnvironment["CMUX_MOBILE_WEB_CENSUS"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = feedChipsAfterSetup(app)
         app.buttons["Finished"].firstMatch.tap()

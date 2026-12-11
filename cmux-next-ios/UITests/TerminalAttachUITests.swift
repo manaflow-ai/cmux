@@ -120,6 +120,7 @@ final class TerminalAttachUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-cmux-mobile-mock-mac-terminals", link] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

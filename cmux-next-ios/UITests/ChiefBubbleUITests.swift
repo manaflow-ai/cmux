@@ -17,6 +17,7 @@ final class ChiefBubbleUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", name,
                                     "-cmux-mobile-demo", "disclosure-chat"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
 
             let more = app.navigationBars.buttons["More"].firstMatch

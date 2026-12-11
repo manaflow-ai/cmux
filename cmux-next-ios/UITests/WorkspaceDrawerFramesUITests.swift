@@ -19,6 +19,7 @@ final class WorkspaceDrawerFramesUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.settings.appearance", "dark",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                 "-cmux-mobile-term-no-intro"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
 

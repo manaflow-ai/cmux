@@ -403,6 +403,7 @@ final class ClosedUnderYouUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-cmux-mobile-demo", demo] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

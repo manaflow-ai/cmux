@@ -32,6 +32,7 @@ final class PaletteStylesUITests: XCTestCase {
                                     "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                     "-devswitch.shell.toolbarPlacement", "top",
                                     "-devswitch.palette.style", style]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup()
             let row = app.buttons["workspace.row.ws-strip"]

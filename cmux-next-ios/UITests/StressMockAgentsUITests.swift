@@ -26,6 +26,7 @@ final class StressMockAgentsUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", tab,
                                 "-cmuxMobile.settings.appearance", appearance, "-devswitch.stress.mockAgents", "on"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

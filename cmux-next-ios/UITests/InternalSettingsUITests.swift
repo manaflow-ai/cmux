@@ -134,6 +134,7 @@ final class InternalSettingsUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "settings",
                                 "-cmuxMobile.settings.appearance", look]
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

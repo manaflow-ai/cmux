@@ -54,6 +54,7 @@ class WorkspacesVolatilityUITests: XCTestCase {
         }
         for (key, value) in extra.merging(variant.environment, uniquingKeysWith: { $1 }) { app.launchEnvironment[key] = value }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let choose = app.scrollViews["setup.teams.choose"]

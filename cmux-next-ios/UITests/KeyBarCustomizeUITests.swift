@@ -36,6 +36,7 @@ final class KeyBarCustomizeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
         if reset { app.launchArguments.append("-cmux-mobile-keybar-reset") }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

@@ -42,6 +42,7 @@ final class TerminalTUITabCaptureUITests: XCTestCase {
                 app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
                                         "-CmuxMobileTerminalDemo", "-CmuxMobileHostGridDemo", "30x12,tui"]
                 if scene.embedded { app.launchArguments.append("-CmuxMobileTerminalDemoEmbedded") }
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 let probe = app.staticTexts["debug.terminal-demo"]
                 XCTAssertTrue(probe.waitForExistence(timeout: 30), "\(scene.id): the terminal demo did not open")

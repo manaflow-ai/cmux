@@ -18,6 +18,7 @@ final class WorkspacesLaunchStatesUITests: XCTestCase {
                                 "-cmux-mobile-demo", demo] + extra
         // The app's own appearance setting wins over the device's (HomeNewMessageUITests sets both).
         if let appearance { app.launchArguments += ["-cmuxMobile.settings.appearance", appearance] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

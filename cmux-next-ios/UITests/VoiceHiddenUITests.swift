@@ -103,6 +103,7 @@ final class VoiceHiddenUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmux-mobile-demo", demo,
                                 "-devswitch.features.voice", on ? "on" : "off"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

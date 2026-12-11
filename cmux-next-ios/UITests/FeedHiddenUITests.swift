@@ -93,6 +93,7 @@ final class FeedHiddenUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                 "-cmuxMobile.settings.appearance", appearance == .dark ? "dark" : "light",
                                 "-devswitch.features.feed", switchOn ? "on" : "off"] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

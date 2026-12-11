@@ -332,6 +332,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
             if !extra.contains("-cmux-mobile-demo") { app.launchArguments += ["-cmux-mobile-no-restore"] }
         }
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // Setup is marked done: a page of it would show at once, so the wait for one stays short (it
         // counts in the busy launch's time to the page).

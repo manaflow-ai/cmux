@@ -19,6 +19,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore",
                                     "-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", mode]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             let choose = app.scrollViews["setup.teams.choose"]
             if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }

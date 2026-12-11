@@ -178,6 +178,7 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEMO_CATALOG_DELAY"] = "6"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "start-on-send",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

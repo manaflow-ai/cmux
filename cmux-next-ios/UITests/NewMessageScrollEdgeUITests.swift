@@ -19,6 +19,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
                                     "-cmux-mobile-demo", "new-message-many"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup(appearTimeout: 6)
 
@@ -135,6 +136,7 @@ final class NewMessageScrollEdgeUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
                                     "-cmux-mobile-demo", "new-message-many", "-cmux-scroll-edge-probe"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             app.passFirstRunSetup(appearTimeout: 6)
             XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")

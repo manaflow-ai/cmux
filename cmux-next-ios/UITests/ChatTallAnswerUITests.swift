@@ -76,6 +76,7 @@ final class ChatTallAnswerUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_STALL_WATCHDOG"] = "1"
         app.launchEnvironment["CMUX_MOBILE_STALL_LOG"] = stallLog
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

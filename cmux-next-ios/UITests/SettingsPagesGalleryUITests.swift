@@ -167,6 +167,7 @@ final class SettingsPagesGalleryUITests: XCTestCase {
         let hiddenOff = Self.hiddenSwitches.isEmpty || extra.contains(Self.hiddenSwitches[0]) ? []
             : Self.hiddenSwitches.enumerated().map { $0.offset % 2 == 1 ? "off" : $0.element }
         app.launchArguments += hiddenOff + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

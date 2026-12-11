@@ -126,6 +126,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-browser-events", "resize", "-cmuxMobile.settings.horizontalTabs", "YES",
                                 "-devswitch.shell.toolbarPlacement", "top", "-devswitch.browser.keybar", "groups",
                                 "-cmuxMobile.settings.appearance", name]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let page = app.descendants(matching: .any)["browser.stream"]
         XCTAssertTrue(page.waitForExistence(timeout: 30), "the streamed page\n\(app.debugDescription)")
@@ -145,6 +146,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEMO_BROWSER_URL"] = Self.fieldPage
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-browser-idle",
                                 "-cmuxMobile.settings.appearance", appearance]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let field = app.webViews.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 30), "the web page's field\n\(app.debugDescription)")
@@ -298,6 +300,7 @@ final class TabZoomOutKeyboardUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", demo,
                                 "-cmuxMobile.settings.appearance", appearance]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

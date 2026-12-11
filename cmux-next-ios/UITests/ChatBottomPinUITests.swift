@@ -128,6 +128,7 @@ final class ChatBottomPinUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", demo, "-cmux-mobile-kbd-pin-trace"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup(appearTimeout: 6)
         XCTAssertTrue(app.staticTexts["debug.kbd-pin"].waitForExistence(timeout: 30), "the app's keyboard pin probe")

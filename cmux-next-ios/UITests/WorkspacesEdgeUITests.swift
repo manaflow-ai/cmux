@@ -34,6 +34,7 @@ final class WorkspacesEdgeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_REMOVE_ID"] = Self.removed
         app.launchEnvironment["CMUX_MOBILE_LIST_BUMP_ID"] = Self.busy
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }

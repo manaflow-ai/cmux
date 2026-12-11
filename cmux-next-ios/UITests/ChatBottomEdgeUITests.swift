@@ -157,6 +157,7 @@ final class ChatBottomEdgeUITests: XCTestCase {
         for (key, value) in environment { app.launchEnvironment[key] = value }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

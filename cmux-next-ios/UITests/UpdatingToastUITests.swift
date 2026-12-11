@@ -299,6 +299,7 @@ final class UpdatingToastUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look, "-cmux-mobile-demo", page.demo]
         if let banner { app.launchArguments += ["-cmux-mobile-banner-demo", banner] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // The space chooser, when the mock account asks (its first row, Personal).
         let choose = app.scrollViews["setup.teams.choose"]

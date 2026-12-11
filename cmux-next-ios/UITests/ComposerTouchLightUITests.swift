@@ -87,6 +87,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let field = app.textViews["terminal.composer.field"]
@@ -118,6 +119,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", appearance == .light ? "light" : "dark",
                                 "-cmux-mobile-demo", newMessage ? "new-message-many" : "chief-open"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let field: XCUIElement

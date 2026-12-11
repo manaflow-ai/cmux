@@ -22,6 +22,7 @@ final class ReviewDemoUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look]
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }
@@ -90,6 +91,7 @@ final class ReviewDemoUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", "light"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let composer = app.textViews["conversation.composer.text"].firstMatch

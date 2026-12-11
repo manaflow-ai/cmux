@@ -12,6 +12,7 @@ final class TabHistoryStylesUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-tab-history", style, "-cmux-mobile-tab-history-steps", "2",
                                 "-cmux-mobile-tab-history-back", "1"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.buttons["Back"].waitForExistence(timeout: 20), "\(style) Back\n\(app.debugDescription)")
         pause(14)

@@ -46,6 +46,7 @@ final class OnboardingPushShotUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
             app.launchEnvironment["CMUX_MOBILE_DEV_SERVICE_PUSH"] = body
             app.launchArguments = ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
+            app.launchArguments += ZeroArm.arguments
             app.launch()
             if index == 0 {
                 let allow = springboard.alerts.buttons["Allow"].firstMatch

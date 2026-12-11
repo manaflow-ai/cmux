@@ -55,6 +55,7 @@ final class ChiefSendLinkDropUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-cmux-mobile-chief-link-drop", mode,
                                 "-cmux-mobile-chief-link-back", String(linkBack)]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let field = app.textViews["conversation.composer.text"]

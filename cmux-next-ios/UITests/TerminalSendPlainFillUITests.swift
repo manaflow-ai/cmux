@@ -47,6 +47,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_DEMO_COMPOSER"] = "sending"
         app.launchEnvironment["CMUX_MOBILE_DEMO_UPLOAD_SECONDS"] = "2"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-composer"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 
@@ -98,6 +99,7 @@ final class TerminalSendPlainFillUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

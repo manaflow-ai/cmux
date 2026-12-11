@@ -196,6 +196,7 @@ final class MacFolderAccessUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         let tab = extra.contains("-cmux-mobile-tab") ? [] : ["-cmux-mobile-tab", "workspaces"]
         app.launchArguments += tab + ["-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         if list {

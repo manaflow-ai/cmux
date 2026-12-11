@@ -168,6 +168,7 @@ final class WorkspacesLargeTypeUITests: XCTestCase {
                                 "-AppleInterfaceStyle", look == "dark" ? "Dark" : "Light",
                                 "-UIPreferredContentSizeCategoryName", category]
         if let banner { app.launchArguments += ["-cmux-mobile-banner-demo", banner] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

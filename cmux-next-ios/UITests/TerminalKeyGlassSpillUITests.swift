@@ -298,6 +298,7 @@ final class TerminalKeyGlassSpillUITests: XCTestCase {
         if let start { app.launchArguments += ["-cmux-mobile-keybar-offset", start] }
         // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
         app.launchArguments += ["-cmuxMobile.settings.appearance", look]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let customize = app.buttons["terminal.key.customize"]
         XCTAssertTrue(customize.waitForExistence(timeout: 30), "\(look): key row\n\(app.debugDescription)")

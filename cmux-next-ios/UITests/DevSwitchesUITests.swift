@@ -14,6 +14,7 @@ final class DevSwitchesUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "devSwitches",
                                 "-cmuxMobile.settings.appearance", appearance] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         // Switches persist in the app's defaults (another suite's run, an earlier failure): start clean,

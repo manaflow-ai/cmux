@@ -298,6 +298,7 @@ final class ComposerNoticesToastUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", demo]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

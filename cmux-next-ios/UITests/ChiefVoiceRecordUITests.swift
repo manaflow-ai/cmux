@@ -20,6 +20,7 @@ final class ChiefVoiceRecordUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-devswitch.features.voice", "on"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let record = app.buttons["conversation.composer.record"]
@@ -39,6 +40,7 @@ final class ChiefVoiceRecordUITests: XCTestCase {
         app.launchEnvironment["CMUX_CONVERSATION_AUDIO_INPUT"] = "synthetic"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open",
                                 "-devswitch.features.voice", "on"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let record = app.buttons["conversation.composer.record"]

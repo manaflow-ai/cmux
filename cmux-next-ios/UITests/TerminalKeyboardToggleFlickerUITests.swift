@@ -173,6 +173,7 @@ final class TerminalKeyboardToggleFlickerUITests: XCTestCase {
                                 "-CmuxMobileTerminalDemoPhases", phase]
         for (key, value) in defaults { app.launchArguments += ["-\(key)", value] }
         app.launchArguments += arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let demo = app.staticTexts["debug.terminal-demo"]

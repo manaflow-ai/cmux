@@ -413,6 +413,7 @@ final class PagedTabStripUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", strip ? "<true/>" : "<false/>"]
         if let quickSlide { app.launchArguments += ["-devswitch.tabs.quickSlide", quickSlide] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

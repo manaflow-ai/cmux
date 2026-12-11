@@ -51,6 +51,7 @@ final class AgentChatSlashLargeTextUITests: XCTestCase {
         ]
         app.launchEnvironment["CMUX_MOBILE_STALL_WATCHDOG"] = "1"
         app.launchEnvironment["CMUX_MOBILE_STALL_LOG"] = stallLog
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.composer-focused"].waitForExistence(timeout: 30),
                       "the gallery's focused composer never became ready")

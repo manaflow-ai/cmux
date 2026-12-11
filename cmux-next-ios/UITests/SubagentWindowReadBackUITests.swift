@@ -39,6 +39,7 @@ final class SubagentWindowReadBackUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         for (key, value) in env { app.launchEnvironment[key] = value }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"] + args
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         XCTAssertNil(S.opened(app))

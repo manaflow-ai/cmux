@@ -20,6 +20,7 @@ final class ChatOlderPageTouchUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_EARLIER_DELAY"] = "\(delay)"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "short-first-page-chat"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let newest = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", Self.newestAnswer)).firstMatch
         XCTAssertTrue(newest.waitForExistence(timeout: 30), "the chat opens on its newest turn\n\(app.debugDescription)")

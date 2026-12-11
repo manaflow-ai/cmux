@@ -78,6 +78,7 @@ final class ChiefComposerContinuityUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "chief-open"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

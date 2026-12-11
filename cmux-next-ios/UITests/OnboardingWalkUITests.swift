@@ -22,6 +22,7 @@ final class OnboardingWalkUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO",
                                 "-cmux-mobile-setup-approval", "demo", "-cmuxMobile.settings.appearance", look]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         func shot(_ step: String) {

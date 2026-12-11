@@ -34,6 +34,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "\(rows)"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         let done = XCTDarwinNotificationExpectation(notificationName: "dev.cmux.mobile.paging-matrix.done")
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let choose = app.scrollViews["setup.teams.choose"]

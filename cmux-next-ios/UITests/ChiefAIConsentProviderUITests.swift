@@ -104,6 +104,7 @@ final class ChiefAIConsentProviderUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"
         app.launchArguments += english + ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore",
                                           "-cmuxMobile.chief.aiSharingConsent", "NO"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // The Chief tab's root is the demo Mac's Chief: its message box, no list in front of it.
         let demoField = composer(app)
@@ -156,6 +157,7 @@ final class ChiefAIConsentProviderUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += english + ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                           "-cmux-mobile-demo", "chief-open", "-cmuxMobile.chief.mockHarness", harness] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(composer(app).waitForExistence(timeout: 30), "Chief opens\n\(app.debugDescription)")
         pause(1.5)

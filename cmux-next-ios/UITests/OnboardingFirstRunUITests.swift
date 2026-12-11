@@ -33,6 +33,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let app = XCUIApplication()
         app.launchArguments += args
         for (key, value) in env { app.launchEnvironment[key] = value }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

@@ -18,6 +18,7 @@ final class RetryAnimationUITests: XCTestCase {
     func testHomeRetryTapKeepsTheCapsuleSteady() throws {
         let app = XCUIApplication()
         app.launchArguments += ["-cmux-mobile-recovery-gallery", "home"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let instant = app.buttons["recoveryGallery.home.retry.instant"]

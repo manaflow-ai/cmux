@@ -20,6 +20,7 @@ final class AgentCardOpenShiftUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces"]
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

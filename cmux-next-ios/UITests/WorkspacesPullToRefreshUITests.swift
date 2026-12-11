@@ -24,6 +24,7 @@ final class WorkspacesPullToRefreshUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_REFRESH_SECONDS"] = "3"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", appearance]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

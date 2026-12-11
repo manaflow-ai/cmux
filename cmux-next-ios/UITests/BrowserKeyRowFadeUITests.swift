@@ -196,6 +196,7 @@ final class BrowserKeyRowFadeUITests: XCTestCase {
                                 "-devswitch.browser.keybar", "groups",
                                 "-cmuxMobile.settings.appearance", look]
         if let offset { app.launchArguments += ["-cmux-mobile-keybar-offset", offset] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

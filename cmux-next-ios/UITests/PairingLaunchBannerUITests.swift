@@ -71,6 +71,7 @@ final class PairingLaunchBannerUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", demo]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

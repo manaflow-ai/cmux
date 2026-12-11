@@ -26,6 +26,7 @@ final class WorkspaceRowNoHighlightUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", appearance,
                                 "-cmux-mobile-tab", "workspaces"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-cmux"]

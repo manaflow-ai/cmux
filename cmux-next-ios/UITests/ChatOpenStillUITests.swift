@@ -189,6 +189,7 @@ final class ChatOpenStillUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", look, "-cmux-mobile-kbd-pin-trace"]
         if stress { app.launchArguments += ["-devswitch.stress.mockAgents", "on"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         XCTAssertTrue(app.collectionViews["workspaces.list"].firstMatch.waitForExistence(timeout: 30),

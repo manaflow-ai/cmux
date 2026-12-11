@@ -149,6 +149,7 @@ final class ChiefContactCardMorphUITests: XCTestCase {
                                 "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look,
                                 "-cmuxMobile.chief.aiSharingConsent", "YES", "-cmux-mobile-demo", "new-message-mac-only",
                                 "-cmux-mobile-bar-trace"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         return app

@@ -14,6 +14,7 @@ final class FeedNewPillUITests: XCTestCase {
         // and it shows no new event (no pill) at all.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "3"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
 
         let all = feedChipsAfterSetup(app)

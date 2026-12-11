@@ -203,6 +203,7 @@ final class SignInHandoffUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", look]
         if largeType { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

@@ -175,6 +175,7 @@ final class ChiefVideoUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-demo", "chief-videos"]
         if let limitBytes { app.launchArguments += ["-cmux-mobile-video-limit-bytes", "\(limitBytes)"] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         return app

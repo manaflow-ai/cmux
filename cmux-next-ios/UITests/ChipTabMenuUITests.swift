@@ -41,6 +41,7 @@ final class ChipTabMenuUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top"]
         if let quickSlide { app.launchArguments += ["-devswitch.tabs.quickSlide", quickSlide] }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         app.passFirstRunSetup()

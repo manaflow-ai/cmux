@@ -39,6 +39,7 @@ final class AgentToolOutputParityUITests: XCTestCase {
         if let category = Self.sizes[size] ?? nil {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", category]
         }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let ready = app.descendants(matching: .any)["chatGallery.ready.\(id)"]
         guard ready.waitForExistence(timeout: 30) else {

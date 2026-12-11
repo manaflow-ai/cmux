@@ -27,6 +27,7 @@ final class BillingHiddenUITests: XCTestCase {
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.appearance", look == .dark ? "dark" : "light"] + args
         for (key, value) in env { app.launchEnvironment[key] = value }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

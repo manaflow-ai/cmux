@@ -121,6 +121,7 @@ final class ComposerTallRimUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-idle",
                                 "-cmux-scroll-edge-probe"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 
@@ -238,6 +239,7 @@ final class ComposerTallRimUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance == .light ? "light" : "dark",
                                 "-cmux-mobile-demo", newMessage ? "new-message-many" : "chief-open",
                                 "-cmux-scroll-edge-probe"] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

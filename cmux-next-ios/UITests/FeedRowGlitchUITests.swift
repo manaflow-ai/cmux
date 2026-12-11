@@ -25,6 +25,7 @@ final class FeedRowGlitchUITests: XCTestCase {
         // A fixed Feed with no live traffic: only the drag moves anything.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "60"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = feedChipsAfterSetup(app)
         app.buttons["Finished"].firstMatch.tap()
@@ -89,6 +90,7 @@ final class FeedRowGlitchUITests: XCTestCase {
         // The app's own Dark setting as well: the fleet's UI simulator boots light, and the device
         // appearance call does not reach it there.
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", "dark"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = feedChipsAfterSetup(app)
         let list = app.tables["feed.list"]

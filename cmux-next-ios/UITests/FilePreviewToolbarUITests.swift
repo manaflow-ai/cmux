@@ -215,6 +215,7 @@ final class FilePreviewToolbarUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look,
                                 "-AppleInterfaceStyle", look == "dark" ? "Dark" : "Light",
                                 "-cmux-mobile-demo", "file-preview"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

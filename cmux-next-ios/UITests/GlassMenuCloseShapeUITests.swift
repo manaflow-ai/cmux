@@ -188,6 +188,7 @@ final class GlassMenuCloseShapeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", appearance,
                                 "-AppleInterfaceStyle", appearance == "dark" ? "Dark" : "Light"] + arguments
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

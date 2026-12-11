@@ -53,6 +53,7 @@ final class TerminalTypingWhileStreamingUITests: XCTestCase {
             Self.warmedUp = true
             let warm = XCUIApplication()
             warm.launchArguments += ["-CmuxMobileFloodBench", "-CmuxMobileFloodBenchSeconds", "1"]
+            warm.launchArguments += ZeroArm.arguments
             warm.launch()
             _ = warm.staticTexts["flood-bench.result"].waitForExistence(timeout: 120)
             warm.terminate()
@@ -62,6 +63,7 @@ final class TerminalTypingWhileStreamingUITests: XCTestCase {
             "-CmuxMobileFloodBench", "-CmuxMobileFloodBenchMode", mode,
             "-CmuxMobileFloodBenchSeconds", "10",
         ] + extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // Attach, 2 s settle, 3 s idle, then the stream: a shot in the middle of it.
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the agent streams")], timeout: 10)

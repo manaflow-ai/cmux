@@ -12,6 +12,7 @@ final class TerminalOriginalResetUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments = ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "ws-terminal-fit",
                                "-cmux-mobile-seed-projection-era"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         let fit = app.buttons["terminal.fitToPhone"]
@@ -24,6 +25,7 @@ final class TerminalOriginalResetUITests: XCTestCase {
         expectSelected(fit, false)
         app.terminate()
         app.launchArguments.removeAll { $0 == "-cmux-mobile-seed-projection-era" }
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(fit.waitForExistence(timeout: 30))
         expectSelected(fit, false)

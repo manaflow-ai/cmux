@@ -281,6 +281,7 @@ final class ReviewerWalkUITests: XCTestCase {
             app.launchEnvironment["CMUX_MOBILE_CLEAR_AUTH"] = "1"
         }
         app.launchArguments += extra
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

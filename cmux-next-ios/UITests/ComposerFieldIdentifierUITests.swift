@@ -15,6 +15,7 @@ final class ComposerFieldIdentifierUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-demo", "kbd-tab"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
         XCTAssertTrue(app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 30),

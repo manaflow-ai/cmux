@@ -79,6 +79,7 @@ final class WindowHomeNotAWorkspaceUITests: XCTestCase {
                                 "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
                                 "-cmuxMobile.settings.appearance", dark ? "dark" : "light",
                                 "-cmux-mobile-demo", "workspaces-window-home"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

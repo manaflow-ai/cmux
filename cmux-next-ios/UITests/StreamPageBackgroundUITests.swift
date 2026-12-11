@@ -105,6 +105,7 @@ final class StreamPageBackgroundUITests: XCTestCase {
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.shell.toolbarPlacement", "top",
                                 "-cmux-mobile-browser-events", scene]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         let page = app.descendants(matching: .any)["browser.stream"]
         XCTAssertTrue(page.waitForExistence(timeout: 20), "\(scene): the streamed page\n\(app.debugDescription)")

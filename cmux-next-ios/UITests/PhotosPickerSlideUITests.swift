@@ -79,6 +79,7 @@ final class PhotosPickerSlideUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmuxMobile.settings.appearance", look.rawValue,
                                 "-cmux-mobile-sheet-trace"] + args
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
         C.pause(settle)

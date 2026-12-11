@@ -44,6 +44,7 @@ final class TerminalPasteKeyUITests: XCTestCase {
         // runs, it reaches the app only when the app next becomes active, so
         // the control would stay dimmed.)
         UIPasteboard.general.string = "echo \(Self.marker)"
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         defer { app.terminate() }
 

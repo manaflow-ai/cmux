@@ -57,6 +57,7 @@ final class BrowserNavDimUITests: XCTestCase {
                                         "-cmux-mobile-browser-nav-steps", "\(steps)", "-cmux-mobile-browser-nav-back", "\(back)",
                                         // The app's own appearance setting: the simulator does not follow `XCUIDevice.appearance` on macOS 27 hosts.
                                         "-cmuxMobile.settings.appearance", mode]
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 capture(app, prefix: prefix, name: name, state: state, back: back < steps, forward: back > 0)
                 app.terminate()

@@ -108,6 +108,7 @@ final class StripPanesMatrixUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance,
                                 "-cmuxMobile.settings.horizontalTabs", "<true/>",
                                 "-devswitch.tabs.quickSlide", quickSlide]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

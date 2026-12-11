@@ -24,6 +24,7 @@ final class SubagentTranscriptUITests: XCTestCase {
         if let after { app.launchEnvironment["CMUX_MOBILE_LIST_EDGE_AFTER"] = "\(after)" }
         if let hz { app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = "\(hz)" }
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

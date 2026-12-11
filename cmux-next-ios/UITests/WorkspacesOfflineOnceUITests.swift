@@ -129,6 +129,7 @@ final class WorkspacesOfflineOnceUITests: XCTestCase {
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-AppleInterfaceStyle", look == "dark" ? "Dark" : "Light"] + args
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

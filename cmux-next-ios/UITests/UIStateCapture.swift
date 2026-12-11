@@ -60,6 +60,7 @@ class UIStateCaptureCase: XCTestCase {
                 app.launchArguments += ["-cmuxMobile.settings.appearance", look.rawValue]
                 app.launchArguments += scene.args
                 for (key, value) in scene.env { app.launchEnvironment[key] = value }
+                app.launchArguments += ZeroArm.arguments
                 app.launch()
                 // Scene-level settle: demo drivers pace themselves with no signal to wait on.
                 _ = app.wait(for: .runningForeground, timeout: 20)

@@ -21,6 +21,7 @@ final class PredictiveEchoDefaultUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-settings-page", "terminal",
                                 "-cmuxMobile.settings.appearance", look.rawValue]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         return app
     }

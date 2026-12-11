@@ -28,6 +28,7 @@ final class AgentChatAtSignPlainTextUITests: XCTestCase {
             "-cmux-mobile-agent-chat-gallery", "composer-at-text",
             "-cmux-mobile-gallery-appearance", appearance,
         ]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["chatGallery.ready.composer-at-text"].waitForExistence(timeout: 30),
                       "the gallery's composer-at-text state never became ready")

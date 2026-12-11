@@ -33,6 +33,7 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
                                 "-cmuxMobile.settings.terminalChatToggle", "YES"]
         // The address capsule this test drives (Settings › Horizontal tabs off).
         app.launchArguments += ["-cmuxMobile.settings.horizontalTabs", "<false/>"]
+        app.launchArguments += ZeroArm.arguments
         app.launch()
         // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
         app.passFirstRunSetup()
