@@ -95,6 +95,7 @@ MOVED = {
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -286,7 +287,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertNotIn("./.github/actions/fleet-client", yaml.safe_dump(read["steps"]))
         self.assertIn("--registry scripts/cmux-next/fast-tier.json", read["steps"][-1]["run"])
         report = dict(found["cmux-next-fast-tier-batch.yml#swift-fleet"])
-        report["steps"] = [s for s in report["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
+        report["steps"] = [s for s in report["steps"] if not str(s.get("name", "")).startswith("Lay ci-stable ")]  # RFD 0284 lay steps (scripts/ci, copied tests) are not this job's own
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
