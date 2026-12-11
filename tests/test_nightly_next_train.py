@@ -108,6 +108,17 @@ class FakeApi:
         raise AssertionError(f"unexpected api {path}")
 
 
+class FetchHistory(unittest.TestCase):
+    def test_unshallow_fallback_fetches_both_commits_explicitly(self) -> None:
+        base, tip = "a" * 40, "b" * 40
+        missing = subprocess.CompletedProcess([], 1)
+        with unittest.mock.patch.object(train, "git", side_effect=["true", "", "", ""]) as git:
+            with unittest.mock.patch.object(train.subprocess, "run", return_value=missing):
+                train.ensure_history(base, tip)
+
+        git.assert_called_with("fetch", "--no-tags", "--filter=blob:none", "--unshallow", "origin", base, tip, check=False)
+
+
 class History(unittest.TestCase):
     """base -> pr-1 (a.txt) -> push (b.txt, 2 commits) -> pr-3 (a.txt, on
     pr-1's line) -> pr-4 (c.txt)."""
@@ -567,8 +578,8 @@ class OwnedRefusal(unittest.TestCase):
         self.assertIsNotNone(cells, "build: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
         self.assertEqual(
-            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && "
-            "vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}",
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+            "vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
             cells[0])
 
 
@@ -611,7 +622,7 @@ class Wiring(unittest.TestCase):
     def test_the_tick_starts_the_train(self) -> None:
         tick = self.read("nightly-next-tick.yml")
         self.assertIn("gh workflow run nightly-next-train.yml", tick)
-        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN != 'on'", tick)
+        self.assertIn("if: vars.NIGHTLY_NEXT_TRAIN == 'on'", tick)
 
 
 class CarGuardBounds(unittest.TestCase):

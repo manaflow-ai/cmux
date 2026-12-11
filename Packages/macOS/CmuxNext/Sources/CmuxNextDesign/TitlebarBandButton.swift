@@ -38,6 +38,20 @@ public final class TitlebarBandButton: ClickableButton {
     public var roundsAsTabBarControl = false {
         didSet { if roundsAsTabBarControl != oldValue { needsLayout = true } }
     }
+    /// The square's side when it is not the tab row's (``Metrics/tabBarControlSide``) or the band's (``side``): a
+    /// page's own tools keep the web header's square (`PaneToolbarView`, Leo 2026-12-09), read at layout so the
+    /// interface size applies live.
+    public var controlSide: (() -> CGFloat)? {
+        didSet { needsLayout = true }
+    }
+    /// Accepts the keyboard until it next resigns it: the page hands it back after Escape closes the popup it
+    /// opened (`PaneToolbarView.pagePopupClosed`), so Space opens it again. A click never focuses it.
+    public var takesKeyFocus = false
+    override public var acceptsFirstResponder: Bool { takesKeyFocus || super.acceptsFirstResponder }
+    override public func resignFirstResponder() -> Bool {
+        takesKeyFocus = false
+        return super.resignFirstResponder()
+    }
     private let badgeLabel = NSTextField(labelWithString: "")
     private var renderedIconSize: CGFloat = 0
     public private(set) lazy var hover = ChromeHover(self, behindContent: true)
@@ -146,7 +160,7 @@ public final class TitlebarBandButton: ClickableButton {
     /// A tab-row tool (``roundsAsTabBarControl``) is a tab tall and as wide (``Metrics/tabBarControlSide``); the band's
     /// are the top row's (``side``).
     public var preferredWidth: CGFloat {
-        let side = roundsAsTabBarControl ? Metrics.tabBarControlSide : Self.side
+        let side = controlSide?() ?? (roundsAsTabBarControl ? Metrics.tabBarControlSide : Self.side)
         guard let text, !text.isEmpty else { return side }
         let textWidth = ceil((text as NSString).size(withAttributes: [.font: Typography.caption]).width)
         let badgeClearance = badge == nil ? 0 : Metrics.space3 + Metrics.space1
@@ -188,7 +202,7 @@ public final class TitlebarBandButton: ClickableButton {
     public var pressMenu: (() -> NSMenu?)?
     /// Shows a menu under the button (tests record it instead).
     public var presentMenu: @MainActor (NSMenu, TitlebarBandButton) -> Void = { menu, button in
-        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: Metrics.space1), in: button)
+        menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: button, gap: PopupPlacement.defaultGap), in: button)
     }
 
     /// The right-click (and Control-click) menu opens while the button is disabled too (Back

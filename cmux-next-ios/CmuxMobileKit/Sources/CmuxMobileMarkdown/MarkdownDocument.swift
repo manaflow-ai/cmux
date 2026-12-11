@@ -41,7 +41,7 @@ public struct MarkdownBlock: Hashable, Sendable, Identifiable {
         case math(String)
         case rule
 
-        var needsWebRenderer: Bool {
+        public var needsWebRenderer: Bool {
             switch self {
             case .math: true
             case .paragraph(let text): MarkdownInlineMath.contains(text)
@@ -97,19 +97,38 @@ public struct MarkdownTable: Hashable, Sendable {
 /// Detects `$...$` / `\(...\)` inline math without tripping on prices ("$5 and $6").
 struct MarkdownInlineMath {
     static func contains(_ text: String) -> Bool {
+        // Math needs a `$` or a backslash: prose without either (nearly all of it) is one scan of
+        // its bytes. As an array of characters, a long paragraph took 100 ms and more a time.
+        let dollar = MarkdownScan.has(text, UInt8(ascii: "$"))
+        if !dollar, !MarkdownScan.has(text, UInt8(ascii: "\\")) { return false }
         if text.contains("\\(") && text.contains("\\)") { return true }
-        guard text.contains("$") else { return false }
-        let chars = Array(text)
-        var index = 0
-        while index < chars.count {
-            defer { index += 1 }
-            guard chars[index] == "$" else { continue }
-            if index > 0, chars[index - 1] == "\\" || chars[index - 1] == "$" || chars[index - 1].isLetter || chars[index - 1].isNumber { continue }
-            guard index + 1 < chars.count, !chars[index + 1].isWhitespace, chars[index + 1] != "$" else { continue }
-            var end = index + 1
-            while end < chars.count, chars[end] != "$", chars[end] != "\n" { end += 1 }
-            guard end < chars.count, chars[end] == "$", !chars[end - 1].isWhitespace else { continue }
-            if end + 1 < chars.count, chars[end + 1].isLetter || chars[end + 1].isNumber { continue }
+        guard dollar else { return false }
+        // Each `$` in turn, with the characters beside it and the next `$` on its line.
+        let utf8 = text.utf8
+        var search = utf8.startIndex
+        while let at = utf8[search...].firstIndex(of: UInt8(ascii: "$")) {
+            search = utf8.index(after: at)
+            guard text[at] == "$" else { continue }
+            if at > text.startIndex {
+                let before = text[text.index(before: at)]
+                if before == "\\" || before == "$" || before.isLetter || before.isNumber { continue }
+            }
+            let next = text.index(after: at)
+            guard next < text.endIndex, !text[next].isWhitespace, text[next] != "$" else { continue }
+            // The next `$` or line end, as characters: a `\r\n` is one character and not a line end here.
+            var scan = next
+            var close: String.Index?
+            while let found = utf8[scan...].firstIndex(where: { $0 == UInt8(ascii: "$") || $0 == UInt8(ascii: "\n") }) {
+                let character = text[found]
+                if character == "$" || character == "\n" {
+                    close = found
+                    break
+                }
+                scan = utf8.index(after: found)
+            }
+            guard let end = close, text[end] == "$", !text[text.index(before: end)].isWhitespace else { continue }
+            let after = text.index(after: end)
+            if after < text.endIndex, text[after].isLetter || text[after].isNumber { continue }
             return true
         }
         return false
@@ -120,7 +139,38 @@ struct MarkdownParser {
     let lines: [Substring]
 
     init(text: String) {
-        self.lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        // By bytes where no carriage return is in the text (a `\r\n` is one character, which a
+        // split by characters keeps whole): the same lines, without reading every character.
+        if MarkdownScan.has(text, 13) {
+            self.lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        } else {
+            self.lines = text.utf8.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false).map { Substring($0) }
+        }
+    }
+
+    /// `text` without the spaces and tabs at its ends, as `trimmingCharacters(in: .whitespaces)`
+    /// gives it: read from its bytes when the text starts and ends in ASCII (a line of a code
+    /// block is trimmed once for every stretch of the answer that streams in).
+    static func trim(_ text: Substring) -> String {
+        let utf8 = text.utf8
+        var start = utf8.startIndex
+        var end = utf8.endIndex
+        while start < end, utf8[start] == 0x20 || utf8[start] == 0x09 { start = utf8.index(after: start) }
+        while start < end {
+            let last = utf8.index(before: end)
+            guard utf8[last] == 0x20 || utf8[last] == 0x09 else { break }
+            end = last
+        }
+        if start == end { return "" }
+        if utf8[start] < 0x80, utf8[utf8.index(before: end)] < 0x80 { return String(text[start..<end]) }
+        return text.trimmingCharacters(in: .whitespaces)
+    }
+
+    static func trim(_ text: String) -> String { trim(text[...]) }
+
+    /// The line's first byte after its leading spaces and tabs (nil: none).
+    private static func firstByte(_ line: Substring) -> UInt8? {
+        line.utf8.first { $0 != 0x20 && $0 != 0x09 }
     }
 
     func parse() -> [MarkdownBlock] {
@@ -139,7 +189,7 @@ struct MarkdownParser {
         }
         while index < lines.count {
             let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let trimmed = Self.trim(line)
             if trimmed.isEmpty {
                 index += 1
                 continue
@@ -148,12 +198,16 @@ struct MarkdownParser {
             // Fenced code.
             if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
                 let fence = String(trimmed.prefix(3))
-                let language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                let language = Self.trim(trimmed.dropFirst(3))
                 var body: [Substring] = []
                 index += 1
                 var closed = false
+                let fenceByte = fence.utf8.first
                 while index < lines.count {
-                    if lines[index].trimmingCharacters(in: .whitespaces).hasPrefix(fence) {
+                    // A closing fence starts with the fence's own character (or with white space
+                    // that is not ASCII, which the trim reads): no other line is trimmed.
+                    let first = Self.firstByte(lines[index])
+                    if first == fenceByte || (first ?? 0) >= 0x80, Self.trim(lines[index]).hasPrefix(fence) {
                         closed = true
                         index += 1
                         break
@@ -170,7 +224,7 @@ struct MarkdownParser {
                 var tex = String(trimmed.dropFirst(2))
                 if tex.hasSuffix(close), tex.count >= 2 {
                     tex.removeLast(2)
-                    append(.math(tex.trimmingCharacters(in: .whitespaces)))
+                    append(.math(Self.trim(tex)))
                     index += 1
                     continue
                 }
@@ -178,7 +232,7 @@ struct MarkdownParser {
                 var closed = false
                 index += 1
                 while index < lines.count {
-                    let current = lines[index].trimmingCharacters(in: .whitespaces)
+                    let current = Self.trim(lines[index])
                     index += 1
                     if current.hasSuffix(close) {
                         let rest = String(current.dropLast(2))
@@ -207,11 +261,11 @@ struct MarkdownParser {
             // Table: a pipe row followed by a delimiter row with as many cells.
             if index + 1 < lines.count, Self.startsTable(trimmed, delimiter: lines[index + 1]) {
                 let header = Self.cells(trimmed)
-                let alignments = Self.cells(lines[index + 1].trimmingCharacters(in: .whitespaces)).map(Self.alignment)
+                let alignments = Self.cells(Self.trim(lines[index + 1])).map(Self.alignment)
                 var rows: [[String]] = []
                 index += 2
                 while index < lines.count {
-                    let row = lines[index].trimmingCharacters(in: .whitespaces)
+                    let row = Self.trim(lines[index])
                     guard !row.isEmpty, row.contains("|") else { break }
                     rows.append(Self.cells(row))
                     index += 1
@@ -223,9 +277,9 @@ struct MarkdownParser {
             if trimmed.hasPrefix(">") {
                 var body: [String] = []
                 while index < lines.count {
-                    let current = lines[index].trimmingCharacters(in: .whitespaces)
+                    let current = Self.trim(lines[index])
                     guard current.hasPrefix(">") else { break }
-                    body.append(String(current.dropFirst()).trimmingCharacters(in: .whitespaces))
+                    body.append(Self.trim(String(current.dropFirst())))
                     index += 1
                 }
                 append(.quote(body.joined(separator: "\n")))
@@ -239,10 +293,10 @@ struct MarkdownParser {
                     if let item = Self.listItem(current) {
                         items.append(item)
                         index += 1
-                    } else if !current.trimmingCharacters(in: .whitespaces).isEmpty,
+                    } else if !Self.trim(current).isEmpty,
                               current.first == " " || current.first == "\t", !items.isEmpty {
                         // Continuation line of the previous item.
-                        items[items.count - 1].text += " " + current.trimmingCharacters(in: .whitespaces)
+                        items[items.count - 1].text += " " + Self.trim(current)
                         index += 1
                     } else {
                         break
@@ -255,7 +309,7 @@ struct MarkdownParser {
             var body: [String] = []
             while index < lines.count {
                 let current = lines[index]
-                let currentTrimmed = current.trimmingCharacters(in: .whitespaces)
+                let currentTrimmed = Self.trim(current)
                 if currentTrimmed.isEmpty { break }
                 if !body.isEmpty, Self.startsBlock(currentTrimmed, raw: current) { break }
                 // GFM lets a table interrupt a paragraph: a table right under a bold line is a table
@@ -290,16 +344,24 @@ struct MarkdownParser {
     /// A pipe row over a delimiter row with as many cells, as GFM reads a table's start.
     static func startsTable(_ trimmed: String, delimiter: Substring) -> Bool {
         trimmed.contains("|") && isTableDelimiter(delimiter)
-            && cells(trimmed).count == cells(delimiter.trimmingCharacters(in: .whitespaces)).count
+            && cells(trimmed).count == cells(Self.trim(delimiter)).count
     }
 
     static func isTableDelimiter(_ line: Substring) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = Self.trim(line)
         guard trimmed.contains("-"), trimmed.contains("|") || trimmed.hasPrefix(":") else { return false }
         return trimmed.allSatisfy { "|-: ".contains($0) }
     }
 
     static func cells(_ row: String) -> [String] {
+        // No inline code and no escape (most rows): the row's bytes split at each pipe. A table
+        // that streams in is read again from its first row for every stretch of text.
+        if !MarkdownScan.has(row, UInt8(ascii: "`")), !MarkdownScan.has(row, UInt8(ascii: "\\")) {
+            var bytes = row.utf8[...]
+            if bytes.first == UInt8(ascii: "|") { bytes = bytes.dropFirst() }
+            if bytes.last == UInt8(ascii: "|") { bytes = bytes.dropLast() }
+            return bytes.split(separator: UInt8(ascii: "|"), omittingEmptySubsequences: false).map { trim(Substring($0)) }
+        }
         var row = row
         if row.hasPrefix("|") { row.removeFirst() }
         if row.hasSuffix("|") { row.removeLast() }
@@ -311,14 +373,14 @@ struct MarkdownParser {
         for character in row {
             if character == "`" { inCode.toggle() }
             if character == "|", !inCode, previous != "\\" {
-                cells.append(current.trimmingCharacters(in: .whitespaces))
+                cells.append(Self.trim(current))
                 current = ""
             } else {
                 current.append(character)
             }
             previous = character
         }
-        cells.append(current.trimmingCharacters(in: .whitespaces))
+        cells.append(Self.trim(current))
         return cells.map { $0.replacingOccurrences(of: "\\|", with: "|") }
     }
 

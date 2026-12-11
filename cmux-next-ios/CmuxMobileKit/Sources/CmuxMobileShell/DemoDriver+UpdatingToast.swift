@@ -1,5 +1,4 @@
 #if os(iOS) && DEBUG
-import CmuxMobileChief
 import CmuxMobileModel
 import Foundation
 
@@ -8,10 +7,11 @@ import Foundation
 /// (UpdatingToastUITests; Aziz, 2026-12-05: "the updating chip below is redundant ui. we already have
 /// a toast in the app that's also used in chief and says "Reconnecting", so we should use that same
 /// toast as well when updating is happening"):
-/// - `updating-home`: Home with eight rows, its Mac linked; at the update's start they become rows
-///   kept from an earlier read while the Mac's list is on its way;
 /// - `updating-workspaces`: Workspaces; at the update's start every online Mac's rows become its
 ///   last-known rows while its link connects.
+/// - `updating-workspaces-unlinked`: the same, and no Mac can take a new workspace until the list
+///   answers (its link is connecting, as live): the list dimmed with New Workspace's + dimmed over
+///   its rows, with eight more rows so one sits under the + (WorkspaceComposeDimmedTapUITests).
 ///
 /// The update starts at `CMUX_MOBILE_DEMO_UPDATE_AT` (seconds since 1970, the wall clock the simulator
 /// shares with the UI test runner, so the test times the toast from it), else as soon as the page
@@ -21,7 +21,7 @@ import Foundation
 /// Workspaces at the same time (the one toast it shows). Only what the tree before the move had, so
 /// the same test shows the chip there.
 extension DemoDriver {
-    nonisolated static let updatingToastNames: Set<String> = ["updating-home", "updating-workspaces"]
+    nonisolated static let updatingToastNames: Set<String> = ["updating-workspaces", "updating-workspaces-unlinked"]
 
     /// How long the list takes to answer, from the update's start.
     nonisolated static var updateSeconds: Double {
@@ -42,34 +42,40 @@ extension DemoDriver {
     }
 
     func updatingToast(_ name: String) async {
-        switch name {
-        case "updating-home":
-            MacHomeFeed.shared.seedStressRows(count: 8, macID: "mac-studio")
-            shell.store.tracksMacData = true
-            shell.store.macConnection["mac-studio"] = .connected
-            shell.tab = .home
-            let start = Self.updateAt ?? Date()
-            await wait(until: start)
-            MacHomeFeed.shared.seedKeptRowsForDemo(count: 8, macID: "mac-studio")
-            await wait(until: start.addingTimeInterval(Self.updateSeconds))
-            MacHomeFeed.shared.answerKeptRowsForDemo()
-        default:
-            let store = shell.store
-            shell.tab = .workspaces
-            let start = Self.updateAt ?? Date()
-            await wait(until: start)
-            let macIDs = store.teams.flatMap(\.macs).filter(\.isOnline).map(\.id)
-            for id in macIDs {
-                var machine = MacDataMachine()
-                machine.handle(.restored(count: store.workspaces.filter { $0.macID == id }.count, savedAt: Date()))
-                machine.handle(.connecting)
-                store.macData[id] = machine
+        let store = shell.store
+        shell.tab = .workspaces
+        let start = Self.updateAt ?? Date()
+        let macIDs = store.teams.flatMap(\.macs).filter(\.isOnline).map(\.id)
+        let unlinked = name == "updating-workspaces-unlinked"
+        if unlinked, let mac = macIDs.first {
+            // Enough rows that one sits under the + at the bottom right, as on a phone with a long list.
+            let oldest = store.workspaces.map(\.lastActivityAt).min() ?? Date()
+            let more = (1...8).map { n in
+                Workspace(id: "ws-more-\(n)", macID: mac, title: "project \(n)", directory: "~/Development/project-\(n)",
+                          branch: "main", tabs: [WorkspaceTab(id: "t-more-\(n)", kind: .terminal, title: "zsh", subtitle: "~")],
+                          lastActivityAt: oldest.addingTimeInterval(Double(-3600 * n)))
             }
-            store.tracksMacData = true
-            await wait(until: start.addingTimeInterval(Self.updateSeconds))
-            for id in macIDs {
-                store.macData[id]?.handle(.received(count: store.workspaces.filter { $0.macID == id }.count))
-            }
+            store.workspaces += more
+        }
+        await wait(until: start)
+        for id in macIDs {
+            var machine = MacDataMachine()
+            machine.handle(.restored(count: store.workspaces.filter { $0.macID == id }.count, savedAt: Date()))
+            machine.handle(.connecting)
+            store.macData[id] = machine
+        }
+        if unlinked {
+            for id in macIDs { store.macConnection[id] = .connecting }
+            shell.mockCreation.linkDown = Set(macIDs)
+        }
+        store.tracksMacData = true
+        await wait(until: start.addingTimeInterval(Self.updateSeconds))
+        for id in macIDs {
+            store.macData[id]?.handle(.received(count: store.workspaces.filter { $0.macID == id }.count))
+        }
+        if unlinked {
+            for id in macIDs { store.macConnection[id] = .connected }
+            shell.mockCreation.linkDown = []
         }
     }
 }

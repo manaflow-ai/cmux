@@ -1232,7 +1232,7 @@
     },
     {
       "verb": "docs search",
-      "reason": "keep: searches the CLI's command catalog for scripts; the palette's cmux Documentation… is the person's row"
+      "reason": "keep: searches the CLI's command catalog for scripts; the palette's cmux Documentation is the person's row"
     },
     {
       "verb": "env add-file",

@@ -88,9 +88,14 @@ import Testing
         #expect(page === spare)
         #expect(page.lastClaim?.path == .loaded,
                 "the claim went to the outgoing document; the reload's document is never claimed")
-        #expect(await page.waitUntilLoaded(within: .seconds(10)), "the claimed Settings document never loaded")
-        let parked = try await page.webKitView.callAsyncJavaScript("return globalThis.__cmuxPageParked === true;",
-                                                                   arguments: [:], in: nil, contentWorld: .page) as? Bool
+        // The page host's own engine-neutral script seam reads the flag (its document-start script sets it, not
+        // the built bundle), so this suite runs no page JavaScript of its own.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while page.navigationPending || !page.loaded, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(page.loaded && !page.navigationPending, "the claimed Settings document never loaded")
+        let parked = try await page.callPageScript("return globalThis.__cmuxPageParked === true;") as? Bool
         #expect(parked == false, "the claimed Settings document started parked and holds every call")
     }
 

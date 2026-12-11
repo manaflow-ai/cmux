@@ -43,8 +43,13 @@ extension BrowserChromeTabSwitch {
         // editor stays first responder under the next tab's omnibar, which says it is not editing, and Cmd-L never
         // focused it again (Lawrence 2026-11-20: Shift-Cmd-L, Cmd-W, then Cmd-L did nothing).
         let bar = chrome.addressBar
-        if bar.field.currentEditor() != nil, let window = chrome.window { FocusRoute(.system, "a closing tab's omnibar edit ends").moveKeyboard(in: window, to: nil) }
-        if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
+        _ = bar.endEditingForTabSwitch()
+        bar.restore(OmnibarState())
+        bar.setMachineBadge(nil, help: nil)
+        bar.setEgressSwitch(nil)
+        bar.setAnnotatePage(available: false, on: false)
+        chrome.isOmnibarHidden = false
+        chrome.wakingAddress = nil
         chrome.extensionToolbar.hidePopups()
         chrome.pageInfoIfMade?.close()
         chrome.hideNotice()
