@@ -709,7 +709,7 @@ export const nextDocPages: NextDocPage[] = [
       { p: "When cmux is not on the client's PATH, use the one in the app: /Applications/cmux.app/Contents/Resources/bin/cmux. Each agent's own mcp remove cmux takes it out again. Settings > Agents lists any other cmux entry in an agent's own settings, with a Remove button that runs that line. An entry with settings cmux could not put back, such as a token, stays, and Settings says why." },
       { p: "Only two cmux commands write an agent's own settings, and only when you run them: cmux acp desktop link (gives Claude desktop, Claude Code and Codex this Mac's sessions) and cmux acp bridge connect (connects Claude desktop and Codex desktop to cmux). Turning cmux Tools on writes nothing." },
       { h2: "Tools" },
-      { p: "By default the server offers two tools: cmux_docs searches every cmux tool, and cmux_exec runs a short script that calls them. This keeps the client's tool list small. With --all-tools it offers every tool directly:" },
+      { p: "By default the server lists one tool, cmux_exec. Its script can discover tool schemas with cmux.docs(\"workspace rename\") and call the tools it finds. For example, pass {\"script\":\"return await cmux.docs(\\\"workspace rename\\\");\"} to cmux_exec. The older cmux_docs call remains available for compatibility, but is absent from tools/list. With --all-tools the server lists every available tool directly:" },
       { ul: [
         "one tool per app action, named app_ and the CLI words (cmux workspace rename is app_workspace_rename). The CLI and MCP reference lists each name;",
         "tools for workspaces, panes, tabs, terminals, and git (workspace_list, terminal_input_write, git_status);",

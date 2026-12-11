@@ -8,9 +8,9 @@
 //! public ids, idempotency keys, read barriers and deadlines. Off by default:
 //! `serve` refuses unless cmux.json sets `"mcp": {"enabled": true}`, it
 //! speaks only on stdin and stdout, and nothing listens on the network
-//! (plans/cmux-next/mcp.md). `serve` speaks code mode (`code_mode`): two
-//! tools that search this tool list and run scripts against it;
-//! `serve --all-tools` lists every tool instead. `CMUX_MCP_TOOLS` (a
+//! (plans/cmux-next/mcp.md). `serve` speaks code mode (`code_mode`):
+//! one listed tool, `cmux_exec`, whose scripts discover tools with
+//! `cmux.docs`. `serve --all-tools` lists every available tool instead. `CMUX_MCP_TOOLS` (a
 //! comma-separated allowlist, the Chief's turns) lists exactly those tools
 //! and refuses every other call, from a script too.
 
@@ -835,7 +835,7 @@ pub(super) struct Server<B> {
     list_changed: bool,
     /// The client sent `notifications/initialized`.
     initialized: bool,
-    /// `tools/list` offers only `cmux_docs` and `cmux_exec` (`code_mode`).
+    /// `tools/list` offers only `cmux_exec` in code mode.
     code_mode: bool,
     /// What one `cmux_exec` script may use.
     script_limits: code_mode::Limits,
