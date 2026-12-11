@@ -12,11 +12,13 @@ import UIKit
 /// The scroll bench (`ChatScrollBench`) asks the same question, but it moves the offset itself, on a
 /// fixture, and reads 0 where a phone shifts. This reads the real list under real touches:
 ///
-/// - A frame is the rows and the offset as the main run loop last left them before a display
-///   refresh: read each time the loop goes idle, after Core Animation's commit has laid the list
-///   out, and kept at the next tick of the display link. A state the loop left and changed again
-///   before the display took it is not a frame (`chat.shift.subFramePt` counts those: a row put
-///   back by a later pass of the same refresh, which shows if the refresh falls between the two).
+/// - A frame is the rows and the offset as the list's last layout pass before a display refresh
+///   left them: read at the end of each pass (`ChatTranscriptCollectionView.laidOut`), where the
+///   cells are where the offset and the layout have them, and kept at the next tick of the display
+///   link. Read between passes (a run loop observer did, first), the offset was the new one and the
+///   cells the old ones: a page landing read as a 4,146 pt shift that no frame showed. A pass that
+///   another follows before the display's tick is not a frame (`chat.shift.subFramePt` counts what
+///   such a pass moved and the next took back: it shows if the refresh falls between the two).
 /// - The reader's row is the first row that started under the header in the frame before. Its move
 ///   on screen from one frame to the next is `m`.
 /// - What explains a move: at rest, nothing; under a finger, the finger's own move since the frame
@@ -33,8 +35,8 @@ import UIKit
 ///
 /// It runs only while something listens (`isWanted`): the performance dashboard's sampler, the
 /// performance monitor, or the scroll bench. Otherwise no observer, no display link, and every
-/// hook below returns at once. On, a pass of the run loop in which nothing was laid out costs two
-/// compares; the display link is asked for only while rows move.
+/// hook below returns at once. On, each layout pass of the list reads the frames of the cells on
+/// screen; the display link is asked for only while rows move.
 ///
 /// The events go the way every `ChatPerfSignal.event` goes: the dashboard's sampler
 /// (`PerfDashboardSampler`) posts them to the Mac's collector with the second they happened in.
@@ -163,18 +165,17 @@ final class ChatShiftRecorder {
     }
 
     private let port: Port
-    private var observer: CFRunLoopObserver?
+    private var running = false
     private var token: FrameClock.Token?
     /// The frame the display last took, and the list as laid out since (the next one, unless a later
     /// pass of the run loop changes it before the display's next tick).
     private var shown: Frame?
     private var pending: Frame?
     private var idleTicks = 0
-    private var seenPasses = -1
     /// The rows' explained speed on screen in the frame before (points a second), while they moved.
     private var velocity: CGFloat?
     private var drivenDelta: CGFloat?
-    /// Within one display frame: the unexplained moves of each pass of the run loop, summed, and their sizes summed.
+    /// Within one display frame: the unexplained moves of each layout pass, summed, and their sizes summed.
     private var passSum: CGFloat = 0
     private var passSize: CGFloat = 0
     private var run: Run?
@@ -191,19 +192,15 @@ final class ChatShiftRecorder {
     }
 
     private func start() {
-        guard observer == nil else { return }
+        guard !running else { return }
+        running = true
         Self.current = self
-        // After Core Animation's commit (order 2,000,000) and UIKit's own pass after it: the list is laid out.
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_500_000) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.committed() }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-        self.observer = observer
+        port.scrollView?.laidOut = { [weak self] in self?.laidOut() }
     }
 
     func stop() {
-        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
-        observer = nil
+        running = false
+        port.scrollView?.laidOut = nil
         finishDrawn()
         unsubscribe()
         flush()
@@ -218,29 +215,15 @@ final class ChatShiftRecorder {
         if causes.count > 12 { causes.removeFirst(causes.count - 12) }
     }
 
-    /// The run loop goes idle: what it leaves is the next frame, unless a later pass changes it first.
-    private func committed() {
-        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0 else {
-            // Off screen: the next frame seen starts fresh.
-            shown = nil
-            pending = nil
-            velocity = nil
-            drivenDelta = nil
-            passSum = 0
-            passSize = 0
-            finishDrawn()
-            flush()
-            return
-        }
+    /// A layout pass ended: what it leaves is the next frame, unless another pass follows first.
+    private func laidOut() {
+        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0 else { return offScreen() }
         // The transcript on screen is the one the list's and the controller's notes are about.
         Self.current = self
-        let before = pending ?? shown
-        if let before, scroll.layoutPasses == seenPasses, scroll.contentOffset.y == before.offset, drivenDelta == nil { return }
-        seenPasses = scroll.layoutPasses
         var frame = snapshot(scroll, list)
         let driven = drivenDelta
         drivenDelta = nil
-        if let before { notePass(before, frame, driven: driven) }
+        if let before = pending ?? shown { notePass(before, frame, driven: driven) }
         if let pending {
             // The same display frame: what the bench drove and what the controller did in it add up.
             if driven != nil || pending.driven != nil { frame.driven = (pending.driven ?? 0) + (driven ?? 0) }
@@ -253,8 +236,24 @@ final class ChatShiftRecorder {
         if token == nil { token = FrameClock.shared.subscribe { [weak self] tick in self?.displayed(tick) } }
     }
 
+    /// Off screen: the next frame seen starts fresh.
+    private func offScreen() {
+        shown = nil
+        pending = nil
+        velocity = nil
+        drivenDelta = nil
+        passSum = 0
+        passSize = 0
+        finishDrawn()
+        flush()
+    }
+
     /// The display's tick: what was laid out since the last one is the frame it takes.
     private func displayed(_ tick: FrameClock.Tick) {
+        if port.scrollView?.window == nil {
+            offScreen()
+            return unsubscribe()
+        }
         if var frame = pending {
             pending = nil
             frame.time = tick.timestamp
@@ -286,7 +285,7 @@ final class ChatShiftRecorder {
         token = nil
     }
 
-    /// One pass of the run loop inside a display frame, where nothing but the list moved the rows
+    /// One layout pass inside a display frame, where nothing but the list moved the rows
     /// (at rest, or under the bench, whose own move is known): how far the reader's row went.
     private func notePass(_ before: Frame, _ frame: Frame, driven: CGFloat?) {
         guard frame.mode == nil, !frame.following, benched || (!frame.tracking && !frame.decelerating),

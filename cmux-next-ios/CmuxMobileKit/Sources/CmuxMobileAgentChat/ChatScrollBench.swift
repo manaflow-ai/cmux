@@ -885,9 +885,14 @@ final class ChatScrollBench: NSObject {
         case .flingToRows:
             velocity = -speed
             flingFrame(scrollView, list)
-            // Held at the rows' top by the list (`holdFlingAtRows`), or at the chat's first turn.
+            // Held at the rows' top by the list (`holdFlingAtRows`), with room for older turns above
+            // them (more than the paging block's: the turns' own, once their mean is taken), or at
+            // the chat's first turn.
             let room = list.layout.room.before
-            let atRows = room > 0 ? abs(offset - (room - scrollView.adjustedContentInset.top)) < 1 : offset <= minOffset + 0.5
+            let more = store.hasEarlierHistory || store.turnsOnDisk > 0 || store.isLoadingEarlier || list.steadyWaitingTurns > 0
+            let atRows = room > scrollView.bounds.height
+                ? abs(offset - (room - scrollView.adjustedContentInset.top)) < 1
+                : !more && offset <= minOffset + 0.5
             edgeFrames = atRows ? edgeFrames + 1 : 0
             if edgeFrames >= 6 {
                 stats.reachedEdge = room > 0

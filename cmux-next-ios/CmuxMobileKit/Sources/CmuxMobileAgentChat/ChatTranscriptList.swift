@@ -525,15 +525,16 @@ final class ChatTranscriptCollectionView: UICollectionView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        #if DEBUG
-        layoutPasses &+= 1
-        #endif
         didLayout?()
+        #if DEBUG
+        laidOut?()
+        #endif
     }
 
     #if DEBUG
-    /// Layout passes so far (`ChatShiftRecorder`: a frame with none, at the same offset, moved no row).
-    private(set) var layoutPasses = 0
+    /// After each layout pass, the controller's placing included: the rows are where the offset has
+    /// them (`ChatShiftRecorder` reads them here; nil unless it runs).
+    var laidOut: (() -> Void)?
 
     // Every move of the offset that the reader's finger does not drive, with its callers, in the
     // motion log (`ChatMotionLog`, written by `-cmux-mobile-kbd-pin-trace`): what moved a chat
