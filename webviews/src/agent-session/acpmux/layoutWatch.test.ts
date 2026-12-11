@@ -50,6 +50,7 @@ beforeAll(() => {
   });
 });
 afterEach(() => {
+  performance.clearMarks?.();
   doc.body.replaceChildren();
   before = () => {};
 });
@@ -573,4 +574,55 @@ test("a relaunch copy that shows in another layout than the live chat still scor
   const report = await watch();
   expect(report.first_content_ms).toBe(0);
   expect(report.shifts.map((shift) => shift.element).sort()).toEqual(["chip:Model", "composer", "row#cv-message:Last"]);
+});
+
+/// The live page's empty chat as it lays out before its rows: a short composer, no transcript.
+function emptyLiveChat() {
+  doc.body.insertAdjacentHTML(
+    "afterbegin",
+    `<main id="root"><p>Loading</p><form class="acpmux-composer"><button data-menu="Model">Model</button></form></main>`,
+  );
+  place(doc.querySelector("#root .acpmux-composer")!, 0, 575, 787, 88);
+  place(doc.querySelector("#root button[data-menu]")!, 630, 627, 141, 28);
+}
+
+test("what the live page lays out under the host's cover, before any paint mark, is not scored", async () => {
+  emptyLiveChat();
+  const host = copyHost(DOCKED, LAST_ROW);
+  before = (index) => {
+    if (index === 3) {
+      // The copy shows, in the live chat's final layout, and marks it (chatSnapshot/paint.ts).
+      host.style.removeProperty("opacity");
+      performance.mark("cmux-chat:snapshot-paint", { startTime: clock });
+    }
+    if (index === 6) {
+      doc.querySelector("#root")!.remove();
+      liveChat(DOCKED, LAST_ROW);
+      host.remove();
+      performance.mark("cmux-chat:painted", { startTime: clock + 5 });
+    }
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    first_from_copy: boolean;
+    seen_from_ms: number;
+  };
+  expect(report.seen_from_ms).toBe(30);
+  expect(report.first_content_ms).toBe(30);
+  expect(report.first_from_copy).toBe(true);
+  expect(report.shifts).toEqual([]);
+});
+
+test("a change after the page reported painted is scored, from the frame it reported", async () => {
+  emptyLiveChat();
+  before = (index) => {
+    // The page reports painted after the frame it drew (App.tsx `afterNextPaint`).
+    if (index === 3) performance.mark("cmux-chat:painted", { startTime: clock - 5 });
+    if (index === 5) place(doc.querySelector("#root .acpmux-composer")!, 0, 529, 787, 134);
+  };
+  const report = (await watch()) as Awaited<ReturnType<typeof watch>> & {
+    seen_from_ms: number;
+  };
+  expect(report.seen_from_ms).toBe(20);
+  expect(report.first_content_ms).toBe(20);
+  expect(report.shifts.map((shift) => shift.element)).toEqual(["composer"]);
 });

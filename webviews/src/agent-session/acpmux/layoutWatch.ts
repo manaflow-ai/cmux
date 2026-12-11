@@ -14,6 +14,38 @@
 
 import { chatSnapshotReport } from "./chatSnapshot/live";
 import { SNAPSHOT_HOST_TAG } from "./chatSnapshot/shared";
+import { PANE_PAINTED_MARK } from "./firstLoadWatch";
+
+/// The mark the relaunch copy sets as it shows (chatSnapshot/paint.ts), in the same task as its own
+/// `pane.painted` report (live.ts): from that frame the host shows the page.
+const SNAPSHOT_PAINT_MARK = "cmux-chat:snapshot-paint";
+
+/// The index of the first frame the person could see, or 0 when the page set no paint mark (a page
+/// painted before the watch, or one that never reports). Until the page reports `pane.painted`, the
+/// host covers it with its saved picture of the pane (AgentPaneView), so what the page laid out under
+/// that cover was never on screen: firstLoadWatch.ts counts the same frames apart (`seen`). After a
+/// relaunch the live page drew an empty chat with its composer 88 px tall, then its rows and a 134 px
+/// composer, all under the cover, and the watch scored 2 chat shifts that no recorded screen frame
+/// showed (relaunch-shift bench, 2026-12-11). The copy's mark is set as it shows, so the first frame at
+/// or after it is seen; the page's own mark is set after the frame it reported painted, so the last
+/// frame at or before it is.
+function firstSeen(frames: Frame[], start: number): number {
+  const at = (name: string) => performance.getEntriesByName?.(name, "mark")[0]?.startTime;
+  const indexes: number[] = [];
+  const copy = at(SNAPSHOT_PAINT_MARK);
+  if (copy !== undefined) {
+    const index = frames.findIndex((frame) => start + frame.at >= copy);
+    if (index >= 0) indexes.push(index);
+  }
+  const painted = at(PANE_PAINTED_MARK);
+  if (painted !== undefined) {
+    const before = frames.findLastIndex((frame) => start + frame.at <= painted);
+    indexes.push(Math.max(0, before));
+  }
+  if (copy === undefined && painted === undefined) return 0;
+  // A mark after the watch's last frame: nothing in it was seen.
+  return indexes.length ? Math.min(...indexes) : frames.length;
+}
 
 export type LayoutWatchOptions = { ms?: number; tolerance?: number };
 
@@ -227,7 +259,8 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     root_ms: rooted ? Math.round(rooted.at) : null,
     root_page_ms: rooted ? Math.round(start + rooted.at) : null,
   };
-  const first = frames.findIndex(shown);
+  const seenFrom = firstSeen(frames, start);
+  const first = frames.findIndex((frame, index) => index >= seenFrom && shown(frame));
   if (first < 0)
     return {
       frames: frames.length,
@@ -305,6 +338,8 @@ export async function layoutWatch(options: LayoutWatchOptions = {}): Promise<Rec
     started_wall_ms: startedWallMs,
     first_content_ms: Math.round(base.at),
     first_content_page_ms: Math.round(start + base.at),
+    // The first frame the host showed (`firstSeen`): 0 when the page was on screen from the watch's start.
+    seen_from_ms: Math.round(frames[seenFrom]?.at ?? 0),
     ...root,
     // The transcript rows the first paint drew: 0 when it was the empty chat (or a page still loading its
     // transcript, which reads the same), so a caller that opened a chat with messages can tell them apart.
