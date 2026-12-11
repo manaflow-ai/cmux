@@ -21,9 +21,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GUARD = "[deterministic guard]"
 PIN_PATH = re.compile(r"\.github/[A-Za-z0-9_./-]*\.pin\b")
-# The copy is edited in cmux-infra; this file names the class it refuses.
+# The copy is edited in cmux-infra; this file names the class it refuses; the overlay test asserts a nightly step
+# never copies the pin (assertNotIn), which is this guard's side, not a reader.
 EXEMPT_PREFIXES = ("scripts/ci/",)
-EXEMPT = {"tests/test_no_pin_file_under_github.py"}
+EXEMPT = {"tests/test_no_pin_file_under_github.py", "tests/test_nightly_overlay_source_outside_workspace.py"}
 
 
 def tracked(*pathspec: str) -> list[str]:

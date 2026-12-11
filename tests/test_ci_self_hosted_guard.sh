@@ -1103,7 +1103,7 @@ check_no_github_hosted_runners() {
   # Resolve exact YAML job locations from the central table; an identical route
   # copied into an undeclared or signing job gets no exception.
   # The policy lives in scripts/ci/hosted_light_policy.py (RFD 0106 row R3 moves it out of the routing table
-  # before the table is deleted); the routing table's own command answers until the ci-infra copy carries it. Its
+  # before the table is deleted); the routing table's own command answers until the ci-infra pin carries it. Its
   # name is split so cmux-infra's guard that the table stays deleted (RFD 0106 R3) finds no reader of it here.
   local light_locations light_policy="$ROOT_DIR/scripts/ci/hosted_light_policy.py"
   [[ -f "$light_policy" ]] || light_policy="$ROOT_DIR/scripts/ci/runner_""routing_table.py"
