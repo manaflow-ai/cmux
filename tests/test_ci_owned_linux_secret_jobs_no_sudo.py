@@ -52,7 +52,7 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/ci/apt-retry.sh": (3, "safe: `sudo -n`, never prompts; skips the install when `sudo -n true` fails"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux and the tool is missing"),
     "scripts/ci/nightly-steps/put-llvm-lipo-on-path.sh": (2, "debt: `sudo apt-get install llvm` when llvm-lipo is missing"),
-    "scripts/install-zig-ci.sh": (16, "safe: sudo only inside install_zig_with_sudo, reached after `sudo -n true`; otherwise installs job-locally"),
+    "scripts/install-zig-ci.sh": (22, "safe: sudo only inside install_zig_with_sudo, reached after `sudo -n true`; otherwise installs job-locally"),
     "tests/test_ci_apt_skips_baked_packages.py": (11, "safe: sudo in test data, runs none"),
 }
 

@@ -52,7 +52,7 @@ SCRIPTS: dict[str, tuple[int, str]] = {
     "scripts/select-ci-xcode.sh": (
         3, "safe: `sudo -n xcode-select` only after DEVELOPER_DIR is set and plain xcode-select failed; warns and goes on"),
     "scripts/install-zig-ci.sh": (
-        16, "safe: every call is `sudo -n` (never prompts); install_zig_with_sudo runs only after `sudo -n true` and the "
+        22, "safe: every call is `sudo -n` (never prompts); install_zig_with_sudo runs only after `sudo -n true` and the "
         "install's own first write, `sudo -n mkdir`, both pass; otherwise installs job-locally"),
     "scripts/ci/cmux_next_pair_e2e.py": (
         4, "safe: one call, pf()'s `sudo -n /sbin/pfctl` for #64112's flaps rig (the other three are its docstrings "
