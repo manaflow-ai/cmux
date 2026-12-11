@@ -7,7 +7,7 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { click, fire, renderPage, settle } = await import("./testing");
+const { click, renderPage, settle } = await import("./testing");
 const { routeSection } = await import("./sectionQueries");
 const { APPEARANCE_CATEGORIES } = await import("./appearanceUndo");
 const { categories } = await import("./categories");
@@ -34,48 +34,10 @@ test("Appearance's undo and reset cover only real categories, never General by f
   expect(APPEARANCE_CATEGORIES.filter((id) => !ids.has(id))).toEqual([]);
 });
 
-test("the rows of a closed More Options are no arrow-key stops", async () => {
-  page = await renderPage({ path: "/settings/chief", closedMore: true });
-  const toggle = page.container.querySelector<HTMLElement>(".more-options")!;
-  // Open, then close: the rows stay mounted, inert.
-  await act(async () => toggle.click());
-  await settle();
-  await act(async () => toggle.click());
-  await settle();
-  const hidden = [...page.container.querySelectorAll<HTMLElement>(".more-options-rows [data-row-key]")];
-  expect(hidden.length).toBeGreaterThan(0);
-  const rows = [...page.container.querySelectorAll<HTMLElement>(".content [data-row-key]")];
-  const before = rows[rows.indexOf(hidden[0]!) - 1]!;
-  before.focus();
-  await fire(before, "keydown", { key: "ArrowDown" });
-  expect(hidden).not.toContain(document.activeElement as HTMLElement);
-});
-
-test("Curated Phase 1 + Phase 2 pages render with zero More Options drawers", async () => {
-  for (const path of [
-    "/settings/general",
-    "/settings/updates",
-    "/settings/appearance",
-    "/settings/sidebar",
-    "/settings/tabs",
-    "/settings/terminal",
-    "/settings/editor",
-    "/settings/browser",
-    "/settings/chat",
-    "/settings/agents",
-    "/settings/models",
-    "/settings/cloud",
-    "/settings/mcpServers",
-    "/settings/accounts",
-    "/settings/notifications",
-    "/settings/keyboard",
-    "/settings/mobile",
-    "/settings/developer",
-    "/settings/devices",
-    "/settings/privacy",
-  ]) {
+test("no settings page draws a More Options drawer", async () => {
+  for (const category of categories) {
     page?.unmount();
-    page = await renderPage({ path });
+    page = await renderPage({ path: `/settings/${category.id}` });
     expect(page.container.querySelectorAll(".more-options").length).toBe(0);
   }
 });
@@ -103,12 +65,35 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector('[data-row-key="general.storage"]')).not.toBeNull();
   expect(page.container.querySelector('[data-phase1-action="local-storage"]')?.textContent).toBe("Manage…");
 
-  // Updates: unified Application card containing the hero + Changelog row
+  // Updates: one Application card: the app card (View changelog sits on it, by the version; no
+  // Changelog row), then Show What's New right under it, the channel and Automatic Updates. Show
+  // Feature Tips moved to General (Leo 2026-12-08: "agreed updates").
   page.unmount();
-  page = await renderPage({ path: "/settings/updates" });
+  page = await renderPage({
+    path: "/settings/updates",
+    setup: (provider) =>
+      provider.setHost({
+        ...provider.host,
+        app_update: {
+          title: "App Update",
+          phase: "idle",
+          status: "You have 0.70.0",
+          detail: null,
+          actions: [{ id: "check" as never, title: "Check Now", prominent: false }],
+        },
+      }),
+  });
+  await settle();
   expect(page.container.querySelectorAll(".group").length).toBe(1);
-  expect(page.container.querySelector('[data-row-key="updates.changelog"]')).not.toBeNull();
-  expect(page.container.querySelector('[data-phase1-action="changelog"]')?.textContent).toBe("View changelog");
+  expect(page.container.querySelector('[data-row-key="updates.changelog"]')).toBeNull();
+  const hero = page.container.querySelector('[data-card="app-update"]')!;
+  expect(hero.querySelector('[data-phase1-action="changelog"]')?.textContent).toBe("View changelog");
+  expect([...page.container.querySelectorAll("[data-row-key]")].map((row) => row.getAttribute("data-row-key"))).toEqual(
+    ["updates.showWhatsNew", "updates.channel", "updates.automatic"],
+  );
+  page.unmount();
+  page = await renderPage({ path: "/settings/general" });
+  expect(page.container.querySelector('[data-row-key="updates.showFeatureTips"]')).not.toBeNull();
 
   // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Transparency thumbnails, Open theme file button, and visual Background shelf + expandable library
   page.unmount();
@@ -134,14 +119,13 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
 });
 
 // Leo, 2026-11-19: "just have them be highlights." The active pane highlight color
-// (focusRing.color) is on its home page, Tabs and Panes, behind the More Options of the card that
-// holds the focus ring rows (Pane Style), and a link to the key opens that page.
+// (focusRing.color) is on its home page, Tabs and Panes, in the card that holds the focus ring rows
+// (Pane Style), and a link to the key opens that page.
 test("the active pane highlight color shows directly on Tabs and Panes inside the Focus and Style card", async () => {
   expect(routeSection("appearance", "focusRing.color")).toBe("tabs");
   page = await renderPage({ path: "/settings/tabs" });
   const rows = [...page.container.querySelectorAll<HTMLElement>('[data-row-key="focusRing.color"]')];
   expect(rows.length).toBe(1);
-  expect(rows[0]!.closest(".more-options-rows")).toBeNull();
   const card = rows[0]!.closest("[data-group]");
   expect(card?.querySelector('[data-row-key="focusRing.enabled"]')).not.toBeNull();
 });

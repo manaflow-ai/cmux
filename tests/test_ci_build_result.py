@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """cmux-tui-build-package.yml's build legs reuse a stored green result only when every byte matches.
 
-scripts/ci/build_result.py keys a leg on its commit, workflow, inputs, matrix leg, runner and compiled-in variables;
-a hit restores files whose sha256 all match the stored manifest and skips every build step. Any tampered, missing
+scripts/ci/build_result.py keys a leg on its source tree (the commit only without a tree key or on a leg that
+packages the commit), inputs, matrix leg, runner and compiled-in variables, so two feat-cmux-next pushes with the
+same tree share a result; a hit restores files whose sha256 all match the stored manifest and skips every build step. Any tampered, missing
 or extra file, or a result stored for another key, is a miss and the leg builds.
 """
 from __future__ import annotations
@@ -25,11 +26,16 @@ sys.modules["build_result"] = build_result
 SPEC.loader.exec_module(build_result)
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
+OTHER_COMMIT = "89abcdef0123456789abcdef0123456789abcdef"
+TREE = "f713929fd88c2a27c2039c688ca5574ee8e7b304"
 BASE_ENV = {
     "BUILD_RESULT_JOB": "build",
     "BUILD_RESULT_COMMIT": COMMIT,
-    "BUILD_RESULT_WORKFLOW_SHA": "f" * 40,
-    "BUILD_RESULT_INPUTS": json.dumps({"lto": "fat", "artifact_prefix": "a", "retention_days": 3}),
+    "BUILD_RESULT_TREE_KEY": TREE,
+    "BUILD_RESULT_WORKFLOW_SHA": COMMIT,
+    "BUILD_RESULT_INPUTS": json.dumps({"lto": "fat", "artifact_prefix": "a", "retention_days": 3,
+                                       "version": f"0.0.0-r2.sha-{COMMIT}", "package_npm": False,
+                                       "reuse_by_tree": True}),
     "BUILD_RESULT_MATRIX": json.dumps({"target": "x86_64-unknown-linux-musl", "runner": "linux"}),
     "BUILD_RESULT_VARS": "keys",
     "RUNNER_OS": "Linux",
@@ -49,13 +55,14 @@ RUN_ON_HIT = {
 
 class KeyTests(unittest.TestCase):
     def test_artifact_naming_inputs_do_not_change_the_key(self):
-        other = dict(BASE_ENV, BUILD_RESULT_INPUTS=json.dumps({"retention_days": 9, "lto": "fat", "artifact_prefix": "b"}))
+        inputs = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"]) | {"retention_days": 9, "artifact_prefix": "b"}
+        other = dict(BASE_ENV, BUILD_RESULT_INPUTS=json.dumps(inputs))
         self.assertEqual(build_result.key(BASE_ENV), build_result.key(other))
 
     def test_every_byte_input_changes_the_key(self):
         changes = {
             "BUILD_RESULT_JOB": "cross-build-windows",
-            "BUILD_RESULT_COMMIT": "1" * 40,
+            "BUILD_RESULT_TREE_KEY": "1" * 40,
             "BUILD_RESULT_WORKFLOW_SHA": "e" * 40,
             "BUILD_RESULT_INPUTS": json.dumps({"lto": "thin"}),
             "BUILD_RESULT_MATRIX": json.dumps({"target": "aarch64-unknown-linux-musl", "runner": "linux"}),
@@ -69,6 +76,48 @@ class KeyTests(unittest.TestCase):
         for name, value in changes.items():
             with self.subTest(name=name):
                 self.assertNotEqual(base, build_result.key(dict(BASE_ENV, **{name: value})))
+
+    def test_another_commit_with_the_same_tree_shares_the_key(self):
+        other = dict(BASE_ENV, BUILD_RESULT_COMMIT=OTHER_COMMIT, BUILD_RESULT_WORKFLOW_SHA=OTHER_COMMIT,
+                     BUILD_RESULT_INPUTS=BASE_ENV["BUILD_RESULT_INPUTS"].replace(COMMIT, OTHER_COMMIT))
+        self.assertEqual(build_result.key(BASE_ENV), build_result.key(other))
+
+    def test_the_commit_keys_a_leg_without_a_tree_key(self):
+        for tree in ("", "not-a-key"):
+            with self.subTest(tree=tree):
+                bare = dict(BASE_ENV, BUILD_RESULT_TREE_KEY=tree)
+                self.assertNotEqual(build_result.key(bare), build_result.key(dict(bare, BUILD_RESULT_COMMIT=OTHER_COMMIT)))
+
+    def test_only_listed_callers_reuse_by_tree(self):
+        # Every caller that ships a commit-identified binary (npm, PyPI, attestations, artifacts, release) stays off.
+        callers = {}
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for name, job in (yaml.safe_load(path.read_text(encoding="utf-8")).get("jobs") or {}).items():
+                if str(job.get("uses", "")).endswith("cmux-tui-build-package.yml"):
+                    callers[f"{path.name}:{name}"] = (job.get("with") or {}).get("reuse_by_tree", False)
+        self.assertEqual({c for c, on in callers.items() if on},
+                         {"cmux-tui.yml:build-artifacts", "macos-cross-parity.yml:mac-build",
+                          "cmux-machine-channel.yml:build-x86_64", "cmux-machine-channel.yml:build-aarch64"})
+
+    def test_a_leg_that_packages_the_commit_keeps_it(self):
+        for name in build_result.COMMIT_BOUND:
+            with self.subTest(name=name):
+                inputs = json.loads(BASE_ENV["BUILD_RESULT_INPUTS"]) | {name: True}
+                leg = dict(BASE_ENV, BUILD_RESULT_INPUTS=json.dumps(inputs))
+                moved = dict(leg, BUILD_RESULT_COMMIT=OTHER_COMMIT, BUILD_RESULT_WORKFLOW_SHA=OTHER_COMMIT)
+                self.assertNotEqual(build_result.key(leg), build_result.key(moved))
+
+    def test_two_jobs_never_share_a_result(self):
+        # Same tree, commit, inputs and no matrix: only the job tells them apart.
+        for tree in (TREE, ""):
+            with self.subTest(tree=tree):
+                leg = dict(BASE_ENV, BUILD_RESULT_TREE_KEY=tree, BUILD_RESULT_MATRIX="{}")
+                self.assertNotEqual(build_result.key(leg),
+                                    build_result.key(dict(leg, BUILD_RESULT_JOB="cross-build-windows")))
+
+    def test_another_commits_workflow_is_keyed(self):
+        self.assertNotEqual(build_result.key(BASE_ENV),
+                            build_result.key(dict(BASE_ENV, BUILD_RESULT_WORKFLOW_SHA=OTHER_COMMIT)))
 
     def test_a_missing_commit_is_refused(self):
         for bad in ("", "HEAD", "0" * 39):
@@ -94,8 +143,9 @@ class PackUnpackTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_round_trip_restores_identical_bytes_and_modes(self):
-        hit, line = build_result.unpack(self.store, self.key, self.dest)
+        hit, line, commit = build_result.unpack(self.store, self.key, self.dest)
         self.assertTrue(hit, line)
+        self.assertEqual(commit, COMMIT, "a hit names the commit that built the bytes")
         for rel in ("dist/cmux-tui-linux", "dist/sub/notes.txt"):
             self.assertEqual((self.src / rel).read_bytes(), (self.dest / rel).read_bytes())
         self.assertTrue(os.access(self.dest / "dist" / "cmux-tui-linux", os.X_OK))
@@ -103,7 +153,7 @@ class PackUnpackTests(unittest.TestCase):
         self.assertIn("every sha256 matched", line)
 
     def assertMiss(self, result_key=None):
-        hit, _ = build_result.unpack(self.store, result_key or self.key, self.dest)
+        hit, _, _ = build_result.unpack(self.store, result_key or self.key, self.dest)
         self.assertFalse(hit)
         self.assertEqual(list(self.dest.iterdir()), [], "a miss places nothing")
 
@@ -121,6 +171,12 @@ class PackUnpackTests(unittest.TestCase):
 
     def test_another_key_is_a_miss(self):
         self.assertMiss("0" * 64)
+
+    def test_a_result_with_no_build_commit_is_a_miss(self):
+        manifest = json.loads((self.store / "manifest.json").read_text())
+        manifest["commit"] = ""
+        (self.store / "manifest.json").write_text(json.dumps(manifest))
+        self.assertMiss()
 
     def test_no_manifest_is_a_miss(self):
         (self.store / "manifest.json").unlink()
@@ -151,7 +207,12 @@ JOBS = {
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+        self.jobs = {name: dict(job, steps=[step for step in job["steps"]
+                                          if step.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"])
+                     for name, job in yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"].items()}
+        # RFD 0284's lay step is not one of a job's own
+        self.steps = self.jobs["build"]["steps"]
+        self.names = [step.get("name") for step in self.steps]
 
     def each_job(self):
         for job, run_on_hit in JOBS.items():
@@ -212,6 +273,18 @@ class WorkflowTests(unittest.TestCase):
                 uploaded |= {p.strip() for p in step["with"]["path"].split() if p.strip()}
         packed = steps[names.index("Pack the build result for the store")]["run"]
         self.assertEqual({p for p in packed.replace("\\", " ").split() if p.startswith(("dist/", "dist-tests/"))}, uploaded)
+
+    def test_the_key_and_the_stored_result_carry_the_tree(self):
+        keyed = self.steps[self.names.index("Key the stored build result")]
+        self.assertIn("cmux_tui_tree_key.py key --version v1 HEAD", keyed["run"])
+        pack = self.steps[self.names.index("Pack the build result for the store")]
+        self.assertEqual(pack["env"]["BUILD_RESULT_TREE_KEY"], "${{ steps.stored-key.outputs.tree }}")
+
+    def test_a_reused_binary_is_checked_against_the_commit_that_built_it(self):
+        verify = self.steps[self.names.index("Verify non-npm binaries disable SSH auto-install")]
+        self.assertIn("steps.stored.outputs.commit", verify["env"]["STORED_BUILD_COMMIT"])
+        self.assertIn("steps.stored.outputs.hit == 'true'", verify["env"]["STORED_BUILD_COMMIT"])
+        self.assertIn('"${STORED_BUILD_COMMIT:-$(git rev-parse HEAD)}"', verify["run"])
 
 
 if __name__ == "__main__":
