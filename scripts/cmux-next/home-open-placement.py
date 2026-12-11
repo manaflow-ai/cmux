@@ -129,7 +129,9 @@ def open_chat(conversation):
         time.sleep(0.5)  # test harness: one request per half second while Home starts, not app code
         return None
     ok = poll(opened, 120)
-    return ok and settled_rows()
+    if not ok:
+        return {}
+    return settled_rows()
 
 
 def same_place(before, after):
