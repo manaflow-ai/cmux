@@ -119,6 +119,24 @@ def test_working_directory_resolves_scripts_and_artifact_checkouts():
     assert "script-missing" not in rules(w)
 
 
+def test_shell_script_dependencies_are_checked_for_missing_helpers():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        parent = root / "scripts/ci/parent.sh"
+        parent.parent.mkdir(parents=True)
+        parent.write_text("#!/usr/bin/env bash\nbash scripts/ci/child.sh\n")
+        workflow = wf({"name": "Checkout", "uses": "actions/checkout@v6"},
+                      {"name": "Run parent", "run": "bash scripts/ci/parent.sh"})
+        findings = lint.lint(workflow, root, None)
+        assert any(item["rule"] == "script-missing" and "child.sh" in item["message"]
+                   for item in findings), findings
+
+        (root / "scripts/ci/child.sh").write_text("#!/usr/bin/env bash\necho child\n")
+        assert not [item for item in lint.lint(workflow, root, None) if item["rule"] == "script-missing"]
+
+
 def test_nightly_workflows_have_every_started_script_checked_out():
     import yaml
     bad = []
