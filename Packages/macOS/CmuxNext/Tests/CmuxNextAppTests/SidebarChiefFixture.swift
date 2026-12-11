@@ -3,10 +3,10 @@ import CmuxNextAgentActivity
 import CmuxNextBridge
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
-@testable import CmuxNextChiefPetWiring
 @testable import CmuxNextDaemon
 @testable import CmuxNextDesign
 @testable import CmuxNextHomeEngine
+import CmuxNextHomeModel
 import CmuxNextSidebar
 import Foundation
 
@@ -17,9 +17,8 @@ import Foundation
 /// `workspaces` daemon workspaces, each with one agent chat whose lane five Chiefs own (`chiefChildren` /
 /// `parent`, as ChiefFaceFlushBenchTests builds them), a settings file of `ChiefFaceFlushBenchTests`'s shape
 /// (`bigConfig`, ~160 KB), and the row mapping the sidebar uses: a `SidebarRowFeed` over
-/// `SidebarLaneStatus.applying` with the `chiefAvatar` SidebarBridge passes (every Chief's face from
-/// `HomeService.chiefFaces`, each picture from `ChiefPetSettingsRows.chosenPicture` with the real settings
-/// file root, as `AppServices.chosenPicture` asks it). Keep `avatar(_:)` equal to SidebarBridge's closure.
+/// `SidebarLaneStatus.applying` with the `chiefAvatar` SidebarBridge passes (each Chief's own face from
+/// `HomeService.chiefFaces`; none here). Keep `avatar(_:)` equal to SidebarBridge's closure.
 ///
 /// A tick changes the ticked chats' lanes (their step), as the acpmux watch does, then runs the feed's flush,
 /// which maps those rows again; the mapped Chief avatar goes on the bench's row.
@@ -28,24 +27,23 @@ final class SidebarChiefFixture {
     static let host = "install:sidebar-chiefs"
     static let chiefs = [HomeChiefAvatars.defaultChief, "agent_scout01", "agent_scout02", "agent_scout03", "agent_scout04"]
 
-    /// A cmux.json of about 160 KB: the mascot key plus a large unrelated object, as a long-lived config has
-    /// (ChiefFaceFlushBenchTests.bigConfig's shape).
+    /// A cmux.json of about 160 KB: a large object, as a long-lived config has (ChiefFaceFlushBenchTests.bigConfig's shape).
     static func bigConfig() -> String {
         let filler = (0..<1800).map { #""key\#($0)":{"command":"echo \#(String(repeating: "x", count: 48))","title":"bench \#($0)"}"# }
-        return #"{"home":{"chiefPetMascot":"fox"},"bench":{"# + filler.joined(separator: ",") + "}}"
+        return #"{"bench":{"# + filler.joined(separator: ",") + "}}"
     }
 
     final class Pending { var work: [@MainActor @Sendable () -> Void] = [] }
 
     let workspaces: Int
-    let harness: PerChiefPetTests.Harness
+    /// The folder that holds the settings file.
+    let directory: URL
     /// The settings file's size on disk.
     let configBytes: Int
     let store = DaemonStore(), turns = AgentTurnStateStore(), lanes = AgentLaneStore(), chiefLanes = AgentLaneStore()
     let feed: SidebarRowFeed
     let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
     private let pending = Pending()
-    private let picks: ChiefMascotPicks
     private var source: SidebarMapping.RowSource!
     /// The feed's workspace ids in sidebar order (index i is chat `s-i`).
     private(set) var ids: [WorkspaceID] = []
@@ -55,35 +53,33 @@ final class SidebarChiefFixture {
     private(set) var avatarCalls = 0
     private var inputs = 0, tickCount = 0
 
-    private init(workspaces: Int, harness: PerChiefPetTests.Harness) {
+    private init(workspaces: Int, directory: URL, configBytes: Int) {
         self.workspaces = workspaces
-        self.harness = harness
-        configBytes = (try? Data(contentsOf: harness.url).count) ?? 0
-        picks = harness.picks()
-        picks.remember("moon", for: "agent_scout01")
+        self.directory = directory
+        self.configBytes = configBytes
         let pending = pending
         feed = SidebarRowFeed(schedule: { pending.work.append($0) })
     }
 
     static func make(workspaces: Int) async throws -> SidebarChiefFixture {
-        let h = try await PerChiefPetTests().make(bigConfig())
-        let fixture = SidebarChiefFixture(workspaces: workspaces, harness: h)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "cnc-sidebar-chiefs-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let config = Data(bigConfig().utf8)
+        try config.write(to: directory.appending(path: "cmux.json"))
+        let fixture = SidebarChiefFixture(workspaces: workspaces, directory: directory, configBytes: config.count)
         fixture.build()
         return fixture
     }
 
     func tearDown() {
         feed.reset()
-        harness.tearDown()
+        try? FileManager.default.removeItem(at: directory)
     }
 
-    /// SidebarBridge's `chiefAvatar`: `SidebarChiefAvatar(home: services.home.chiefFace(of: chief))`.
+    /// SidebarBridge's `chiefAvatar`: `SidebarChiefAvatar(home: services.home.chiefFaces[chief])`.
     private func avatar(_ chief: String) -> SidebarChiefAvatar? {
         avatarCalls += 1
-        let settings = harness.settings, picks = picks
-        let faces = HomeChiefAvatars.faces(chiefs: Set(Self.chiefs), own: [:]) {
-            ChiefPetSettingsRows.chosenPicture(of: $0, picks: picks, uploads: nil, in: settings.snapshot, file: settings.fileRoot)
-        }
+        let faces: [String: HomeChiefAvatar] = [:]  // the Chiefs set no avatar of their own
         return SidebarChiefAvatar(home: faces[chief])
     }
 

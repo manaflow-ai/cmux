@@ -65,6 +65,9 @@ struct DecodedAttachLine: Sendable, Equatable {
 ///   offset); pages of a replaced READY would land above the wrong screen.
 /// - An OUTPUT frame (untagged, `attach-frames-v1`) keeps only its bytes at or
 ///   after the last READY's cut offset.
+/// - A screen digest from before the last READY's cut (an older generation,
+///   or the same one at an earlier offset) describes a screen that READY
+///   replaced: dropped, so it can never ask for a repair of a fresh screen.
 /// - Everything else passes unchanged, so a byte-replay attach (no
 ///   snapshot, untagged output) is unaffected.
 struct TerminalSnapshotSequencer: Sendable {
@@ -88,6 +91,9 @@ struct TerminalSnapshotSequencer: Sendable {
                 guard skip < UInt64(truncatingIfNeeded: data.count) else { return nil }
                 return .output(Data(data.dropFirst(Int(truncatingIfNeeded: skip))), colors: colors)
             }
+            return line.event
+        case .digest(let digest):
+            if let cut, (digest.generation, digest.offset) < (cut.generation, cut.offset) { return nil }
             return line.event
         default:
             return line.event

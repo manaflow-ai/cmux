@@ -15,10 +15,24 @@ extension WorkspaceRowView {
         return NSValue(point: NSPoint(x: title.frame.minX, y: title.frame.minY + (title.font.ascender * scale).rounded() / scale))
     }
     override var titleInk: NSColor? { title.textColor }
-    override var titleEditMaxX: CGFloat { title.frame.width > 0 ? min(bounds.width - Metrics.space3, title.frame.maxX) : bounds.width - Metrics.space3 }
+    /// The editor runs to the trailing column's end, where a title with no trailing mark ends: while it is open the
+    /// row clears every trailing mark and control (`clearTrailingForRename`), so nothing draws under the typed name
+    /// (Lucas 2026-12-02: a working row's spinner drew over the end of the name).
+    override var titleEditMaxX: CGFloat { SidebarStyle.columns(rowWidth: layoutBounds.width, depth: treeDepth).trailingEdge }
     override func setTitleHidden(_ hidden: Bool) {
         (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
+    }
+    /// The person typed `name` over the title and pressed Return: the title draws it now, at rest, so the frame that
+    /// closes the editor shows it, and the model's change to it (this turn or later) finds it drawn and moves nothing.
+    /// Only when the row draws the name being edited (`original`), not a tab's title or a breadcrumb.
+    func showTypedTitle(_ name: String, replacing original: String) {
+        guard renaming, !name.isEmpty, title.stringValue == original else { return }
+        title.cancelRoll()
+        title.layer?.removeAnimation(forKey: "workspace-title-motion")
+        title.stringValue = name
+        lastTitle = name
+        needsLayout = true
     }
 
     /// An AppKit label cell draws its text this far inside its frame; the
@@ -54,6 +68,25 @@ extension WorkspaceRowView {
         // before the commit that shows the hover. The hover turn itself lays nothing out (contract item 3 of
         // hover-preload-DESIGN.md; a sweep across rows paid one synchronous layout per row it crossed).
         marqueeOnLayout = true
+    }
+
+    /// An inline rename owns the title line to the trailing column's end (`titleEditMaxX`): every trailing mark and
+    /// control clears while the editor is open, and the next layout after it ends shows them again by their own rules
+    /// (the drive button, which no other rule clears, here). Marks before the title (a leading status, an agent mark
+    /// beside the title) keep their place.
+    private func clearTrailingForRename(markReplacesStatus: Bool) {
+        fadeOpacity(driveIndicator, to: renaming ? 0 : 1, fades: false)
+        guard renaming else { return }
+        // The leading status mark (`statusPlacement` `leading`) stands in the icon's slot, before the title.
+        let leading = leadingStatusMark
+        let marks: [NSView?] = [activity, agentMarkVariant == .replacesStatus ? agentMark : nil, rowBadge, badge, keycap,
+                                pullRequests, rollUp, pinMark, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
+                                timeLabel, agentPillView]
+        for mark in marks.compactMap(\.self) where mark !== leading { fadeOpacity(mark, to: 0, fades: false) }
+        // Controls clear as a hover end clears them, so VoiceOver and clicks drop them too.
+        for control in [treeFoldSlot.made, closeSlot.made, moreSlot.made, pinSlot.made].compactMap(\.self) {
+            setHoverPainted(control, false, fades: false)
+        }
     }
 
     /// The end of `layout()`: the marquee a hover asked for starts on the title just laid out.
@@ -97,7 +130,7 @@ extension WorkspaceRowView {
             // The one border: the focus ring of the group this row stands for, as its header draws it.
             layer?.borderColor = Palette.focusRing.cgColor
             layer?.borderWidth = isKeyboardFocused ? Metrics.dividerThickness * 1.5 : 0
-            (rowBadge.ringColor, rowBadge.chipColor) = (Self.badgeBackdrop(painted), Palette.sidebarStep.cgColor)
+            (rowBadge.ringColor, rowBadge.chipColor) = (badgeBackdropColor(painted), Palette.sidebarStep.cgColor)
             updateNeedsYouGlow()
             // The sidebar's own tonal step, once more: a bar a step apart.
             placeholderBar.layer?.backgroundColor = Palette.sidebarStep.cgColor
@@ -344,17 +377,18 @@ extension WorkspaceRowView {
         giveWayToControls(shownControls, fades: fades)
         // Whatever the rules above left drawn, no two icons share a box: the ✕, the ⋮, the pin, the tree chevron, the
         // speaker and the drive button keep theirs; a dot, spinner, chip or count meeting one of them, or an icon kept
-        // before it, clears (Leo 2026-11-22: "this too. fucking overlapping icons. over 24 hours ago.": the blue dot
+        // before it, clears (Leo 2026-11-22: "this too. overlapping icons. over 24 hours ago.": the blue dot
         // drew on a tree parent's ⋮ beside its chevron).
         clearMarksMeetingIcons(keep: [closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator],
                                marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, pinMark, mutedMark,
                                        presenceDots, tabCount, prBadge, timeLabel],
                                fades: fades)
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them
+        clearTrailingForRename(markReplacesStatus: markReplacesStatus)
         layoutStatus(x: textX, width: max(0, b.width - Metrics.space3 - textX), head: b.maxY, bottom: full.maxY)
         if titleArrivalPending && !titleArrivalScheduled {
             titleArrivalScheduled = true
-            CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }
+            CATransaction.begin(); CATransaction.setCompletionBlock { [weak self] in self?.startTitleArrival() }; CATransaction.commit()
         }
         // No needsDisplay here: `updateLayer` reads no layout value, and configure, hover, selection,
         // drop target and appearance changes mark display themselves. Each display costs AppKit a

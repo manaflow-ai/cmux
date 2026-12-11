@@ -27,7 +27,7 @@ pub const MAX_ENTRIES: usize = 20_000_000;
 /// This is deliberately far below the 512 MiB wire limit: deserializing the bincode value also
 /// allocates its vectors and strings, so allowing multi-gigabyte expansion would let a compressed
 /// manifest exhaust the daemon before the entry limit is checked.
-const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// The longest name the manifest takes (Linux's own limit).
 const MAX_NAME_BYTES: usize = 255;
 /// The longest reason a file kept on the Mac carries.
@@ -315,10 +315,30 @@ impl Manifest {
             .fold((0, 0), |(files, bytes), entry| (files + 1, bytes + entry.size))
     }
 
+    /// Bytes of the manifest before compression: what a machine's decode holds to
+    /// [`MAX_DECODED_BYTES`].
+    pub fn raw_len(&self) -> anyhow::Result<u64> {
+        Ok(bincode::serialized_size(self)?)
+    }
+
     /// The manifest as the wire carries it (bincode, then zstd).
     pub fn encode(&self) -> anyhow::Result<Vec<u8>> {
-        let raw = bincode::serialize(self)?;
-        Ok(zstd::encode_all(raw.as_slice(), 3)?)
+        let mut bytes = Vec::new();
+        self.encode_to(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Writes the compressed wire manifest without allocating its uncompressed representation.
+    pub fn encode_to(&self, output: impl std::io::Write) -> anyhow::Result<()> {
+        let mut compressed = zstd::stream::write::Encoder::new(output, 3)?;
+        {
+            use std::io::Write as _;
+            let mut raw = std::io::BufWriter::with_capacity(64 * 1024, &mut compressed);
+            bincode::serialize_into(&mut raw, self)?;
+            raw.flush()?;
+        }
+        compressed.finish()?;
+        Ok(())
     }
 
     /// A manifest from [`Manifest::encode`]'s bytes, checked: every parent and child range is in
@@ -477,6 +497,115 @@ fn check_name(name: &str) -> anyhow::Result<()> {
     );
     anyhow::ensure!(name.len() <= MAX_NAME_BYTES, "name longer than {MAX_NAME_BYTES} bytes");
     Ok(())
+}
+
+/// Counts bytes written through an inner writer.
+struct CountingWriter<W> {
+    inner: W,
+    bytes: u64,
+}
+
+impl<W: std::io::Write> std::io::Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes = self.bytes.saturating_add(n as u64);
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Streams a wire [`Manifest`] directly to `bincode -> zstd` without materializing `Vec<Entry>`.
+///
+/// Produces bytes wire-compatible with [`Manifest::encode`] and [`Manifest::decode`], tracking the
+/// exact uncompressed bincode byte length so callers can enforce [`MAX_DECODED_BYTES`] before dial.
+pub struct ManifestStreamWriter<W: std::io::Write> {
+    writer: CountingWriter<std::io::BufWriter<zstd::stream::write::Encoder<'static, W>>>,
+    entries_expected: u64,
+    entries_written: u64,
+}
+
+impl<W: std::io::Write> ManifestStreamWriter<W> {
+    /// Starts a streamed manifest holding `entry_count` entries (the root folder included).
+    pub fn new(output: W, entry_count: u64) -> anyhow::Result<Self> {
+        anyhow::ensure!(entry_count > 0, "the manifest has no folder");
+        anyhow::ensure!(entry_count <= MAX_ENTRIES as u64, "more than {MAX_ENTRIES} paths");
+        let encoder = zstd::stream::write::Encoder::new(output, 3)?;
+        let mut writer = CountingWriter {
+            inner: std::io::BufWriter::with_capacity(64 * 1024, encoder),
+            bytes: 0,
+        };
+        bincode::serialize_into(&mut writer, &entry_count)?;
+        Ok(Self { writer, entries_expected: entry_count, entries_written: 0 })
+    }
+
+    /// Appends the next [`Entry`] in breadth-first layout order.
+    pub fn write_entry(&mut self, entry: &Entry) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.entries_written < self.entries_expected,
+            "manifest stream wrote more entries than declared"
+        );
+        if self.entries_written == 0 {
+            anyhow::ensure!(
+                entry.kind == Kind::Dir && entry.name.is_empty(),
+                "entry 0 is not the folder"
+            );
+        } else {
+            check_name(&entry.name)?;
+        }
+        bincode::serialize_into(&mut self.writer, entry)?;
+        self.entries_written = self.entries_written.saturating_add(1);
+        Ok(())
+    }
+
+    /// Finalizes the stream with `kept` (strictly ascending entry indices) and `hashes` (strictly
+    /// ascending entry indices), returning the underlying writer and exact raw bincode byte count.
+    pub fn finish(
+        mut self,
+        kept: &[(u32, &str)],
+        hashes: &[(u32, [u8; 32])],
+    ) -> anyhow::Result<(W, u64)> {
+        use std::io::Write as _;
+        anyhow::ensure!(
+            self.entries_written == self.entries_expected,
+            "manifest stream wrote {} of {} entries",
+            self.entries_written,
+            self.entries_expected
+        );
+        let kept_len = u64::try_from(kept.len())?;
+        bincode::serialize_into(&mut self.writer, &kept_len)?;
+        let mut prev_kept: Option<u32> = None;
+        for &(index, reason) in kept {
+            anyhow::ensure!(
+                prev_kept.is_none_or(|prev| index > prev),
+                "kept entries must be strictly ascending"
+            );
+            anyhow::ensure!(
+                !reason.is_empty() && reason.len() <= MAX_REASON_BYTES,
+                "kept entry {index}'s reason is empty or too long"
+            );
+            bincode::serialize_into(&mut self.writer, &(index, reason))?;
+            prev_kept = Some(index);
+        }
+        let hashes_len = u64::try_from(hashes.len())?;
+        bincode::serialize_into(&mut self.writer, &hashes_len)?;
+        let mut prev_hash: Option<u32> = None;
+        for &(index, hash) in hashes {
+            anyhow::ensure!(
+                prev_hash.is_none_or(|prev| index > prev),
+                "hash entries must be strictly ascending"
+            );
+            bincode::serialize_into(&mut self.writer, &(index, hash))?;
+            prev_hash = Some(index);
+        }
+        self.writer.flush()?;
+        let raw_bytes = self.writer.bytes;
+        let encoder = self.writer.inner.into_inner().map_err(|err| err.into_error())?;
+        let output = encoder.finish()?;
+        Ok((output, raw_bytes))
+    }
 }
 
 #[cfg(test)]

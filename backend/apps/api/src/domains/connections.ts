@@ -108,6 +108,10 @@ const internalByName = new Map(connectionInternalOps.map((d) => [d.name, d]))
 export const providerAllowed = (policy: TeamIntegrationPolicy, provider: Connection["provider"]) =>
   policy.allowed_providers === null || policy.allowed_providers.includes(provider)
 
+/** Whether the team policy allows personal Mac GitHub login proxying (default true when absent). */
+export const personalLoginProxyAllowed = (policy: TeamIntegrationPolicy): boolean =>
+  policy.github.allow_personal_login_proxy !== false
+
 /** Who may see and use a connection: private ones only their creator; team ones every member. */
 export const mayUse = (c: Connection, p: Principal) => c.sharing === "team" || c.created_by === p.user
 

@@ -10,8 +10,8 @@
 // machine's name from machine.get. The index has no change stream yet, so the list re-reads on the
 // host's minute tick, and only while the tile is shown.
 
-import { cmux, effect, HStack, Spacer, Text, VStack, WIDGET_INSET, ZStack, type View, type WidgetContext } from "cmux-extension-sdk"
-import { age, colorOf, COUNT, displayName, letterOf, machineColor, READ, recent, shortPath, type Project, type Size } from "./projects.ts"
+import { cmux, effect, HStack, Icon, Spacer, Text, VStack, WIDGET_INSET, ZStack, type View, type WidgetContext } from "cmux-extension-sdk"
+import { age, colorOf, COUNT, displayName, machineColor, READ, recent, shortPath, symbolOf, type Project, type Size } from "./projects.ts"
 import { SAMPLE_MACHINE, SAMPLE_PROJECTS } from "./sample.ts"
 
 type Load = { state: "loading" } | { state: "ready"; projects: Project[] } | { state: "error"; code: string }
@@ -88,11 +88,11 @@ function header(machine: Machine | null, compact: boolean): View {
   ]).frame({ maxWidth: "infinity" })
 }
 
-/** The project's tile: its letter in white on its own color, a continuous corner like an app icon. */
+/** The project's heuristic system icon in white on its own color, a continuous corner like an app icon. */
 function tile(p: Project, side: number): View {
   return ZStack([
     VStack([]).frame({ width: side, height: side }).background(colorOf(p.path)).cornerRadius(side * 0.225),
-    Text(letterOf(displayName(p))).font(Math.round(side * 0.5)).weight("semibold").color("#ffffff")
+    Icon(symbolOf(p)).size(Math.round(side * 0.5)).font(Math.round(side * 0.5)).color("#ffffff")
   ]).frame({ width: side, height: side })
 }
 
@@ -103,6 +103,8 @@ function grid(projects: Project[], columns: number, open: (p: Project) => void):
     const cells: View[] = projects.slice(i, i + columns).map((p) =>
       VStack({ spacing: 4, alignment: "center" }, [tile(p, TILE.small), Text(displayName(p)).font(TYPE.name).lineLimit(1)])
         .frame({ maxWidth: "infinity" })
+        .cursor("pointer")
+        .help(`${displayName(p)} — ${shortPath(p.path)}`)
         .onTap(() => open(p))
     )
     while (cells.length < columns) cells.push(VStack([]).frame({ maxWidth: "infinity" }))
@@ -123,6 +125,8 @@ function row(p: Project, now: number, open: (p: Project) => void): View {
     Text(age(Number(p.last_used_ms) || 0, now)).font(TYPE.detail).color("secondary").lineLimit(1)
   ])
     .frame({ maxWidth: "infinity" })
+    .cursor("pointer")
+    .help(`${displayName(p)} — ${shortPath(p.path)}`)
     .onTap(() => open(p))
 }
 

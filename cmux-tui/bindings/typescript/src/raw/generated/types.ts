@@ -224,6 +224,13 @@ export type ClientTransport = "local" | "unix" | "ws";
 
 export type CloseReason = "session_end";
 
+export type CloseSizingPolicy = {
+  /** Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal. */
+  "even"?: boolean;
+  /** Rescale surviving scrolling columns equally across the viewport when they fit before the close. */
+  "fit_columns"?: boolean;
+};
+
 export type CloseTerminalResult = {
   "already_closed": boolean;
   "closed": true;
@@ -407,6 +414,8 @@ export type ConversationTabSplit = {
   "direction": string;
   /** Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed. */
   "pane_id"?: (string) | null;
+  /** Atomic split sizing policy applied in the same layout commit (even or halve). */
+  "sizing"?: (SplitSizingPolicy) | null;
   /** Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed. */
   "split_id"?: (string) | null;
 };
@@ -796,6 +805,9 @@ export type ListWorkspacesSince = {
   "seq": bigint;
 };
 
+/** Opaque JSON: true to take a snapshot on the first page, false for none, or the snapshot id string the first page named. */
+export type ListWorkspacesSnapshot = JsonValue;
+
 export type LivePane = {
   "active_tab": bigint;
   "focused_at"?: bigint;
@@ -942,6 +954,21 @@ export type ProcessInfoResult = {
   /** Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null. */
   "foreground_executable"?: (string) | null;
   "pid": (number) | null;
+};
+
+export type ProgramResumeRecord = {
+  "accepted_at_ms": bigint;
+  "argv": Array<string>;
+  "cwd": (string) | null;
+  "cwd_from_key": boolean;
+  "exited_at_ms": (bigint) | null;
+  "owner_pid": number;
+  "state": string;
+  "terminal_id": string;
+};
+
+export type ProgramResumeRecordsResult = {
+  "records": Array<ProgramResumeRecord>;
 };
 
 export type ProgramStatusState = "working" | "blocked" | "error" | "done";
@@ -1183,6 +1210,8 @@ export type Screen = {
   "icon"?: (string) | null;
   "id": Id;
   "layout": Layout;
+  /** Monotonic layout revision incremented on structural or ratio changes to this screen. */
+  "layout_revision"?: bigint;
   "name": (string) | null;
   "panes": Array<Pane>;
   /** The screen is pinned. */
@@ -1630,6 +1659,8 @@ export type SplitRespawn = {
   "url"?: (string) | null;
 };
 
+export type SplitSizingPolicy = "even" | "halve";
+
 export type SurfaceResult = {
   "pane_id"?: (string) | null;
   "screen_id"?: string;
@@ -2046,11 +2077,16 @@ export type Tree = {
   "lines_written_before_read"?: bigint;
   "next"?: bigint;
   "order"?: Array<Id>;
+  "page_tree_revision"?: string;
   "pane_revision"?: bigint;
   "registry_id"?: string;
   "removed"?: Array<Id>;
   "seq"?: bigint;
+  "since_stale"?: boolean;
+  "snapshot"?: string;
+  "snapshot_expired"?: boolean;
   "terminal_revision"?: bigint;
+  "too_large"?: boolean;
   "total"?: bigint;
   "tree_revision"?: string;
   "unchanged"?: boolean;

@@ -14,9 +14,11 @@ import os
 import subprocess
 import tempfile
 import threading
+import re
 import unittest
 from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/pool-token-pick.sh"
@@ -75,6 +77,12 @@ class PoolTokenPickTest(unittest.TestCase):
                 converted += 1
                 with self.subTest(workflow=wf.name, step=sid):
                     step = chunk.split("- name:", 1)[0]
+                    # A step may reuse an earlier step's picker as a YAML alias (`run: *NAME`): check the anchored text.
+                    alias = re.search(r"run: \*([\w-]+)", step)
+                    if alias:
+                        anchored = text.split(f"run: &{alias.group(1)} |", 1)
+                        self.assertEqual(len(anchored), 2, f"no anchor {alias.group(1)}")
+                        step += anchored[1].split("- name:", 1)[0]
                     # a job with no checkout before the step can't run the script, so it carries the picker inline,
                     # masked like the script's output
                     if "run: bash scripts/ci/pool-token-pick.sh" not in step:

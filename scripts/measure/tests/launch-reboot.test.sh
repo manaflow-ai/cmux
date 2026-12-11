@@ -71,42 +71,28 @@ shutdown_called() {
 # Bad arguments: exit 2 with an LB-FAIL row.
 for args in "" "phase=after reboot=1" "phase=after arm=bogus reboot=1" "phase=before reboot=x" "phase=before reboot=1 arm=read" \
   "phase=before reboot=1 foo=1" "phase=sideways reboot=1"; do
-  read -r -a words <<<"$args"
+  read -r -a words < <(printf '%s\n' "$args")
   set +e; out="$(bash "$script" ${words[@]+"${words[@]}"})"; rc=$?; set -e
   [[ $rc == 2 && "$out" == "LB-FAIL bad argument:"* ]] || die "args '$args': want exit 2 and LB-FAIL, got $rc: $out"
 done
 
 # The after phase with no before step's state (a root the before step never wrote, as under a per-step HOME).
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 100)) bash "$script" phase=after arm=noread reboot=1)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=1 no before step: ' <<<"$out"; then die "no before step: want LB-FAIL and exit 3, got $rc: $out"; fi
+if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=1 no before step: ' < <(printf '%s\n' "$out"); then die "no before step: want LB-FAIL and exit 3, got $rc: $out"; fi
 
 # Before on a host whose sudoers refuse the shutdown: the step user and the rules, then LB-FAIL, nothing installed.
 : >"$calls"
 set +e; out="$(FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q "^LB-SUDO user=$(id -un) uid=$(id -u) rules:$" <<<"$out" \
-  || ! grep -q '^LB-SUDO  *(root) NOPASSWD: /usr/sbin/purge$' <<<"$out" \
-  || [[ "$(tail -1 <<<"$out")" != "LB-FAIL reboot=1 no passwordless sudo for /sbin/shutdown -r now" ]]; then
+if [[ $rc != 3 ]] || ! grep -q "^LB-SUDO user=$(id -un) uid=$(id -u) rules:$" < <(printf '%s\n' "$out") \
+  || ! grep -q '^LB-SUDO  *(root) NOPASSWD: /usr/sbin/purge$' < <(printf '%s\n' "$out") \
+  || [[ "$(tail -1 < <(printf '%s\n' "$out"))" != "LB-FAIL reboot=1 no passwordless sudo for /sbin/shutdown -r now" ]]; then
   die "sudo refused: want LB-SUDO rows, LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
 
 # The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
 set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
-grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot$" <<<"$out" || die "default root: $out"
-
-# Before on a host whose sudoers refuse the shutdown: the step user and the rules, then LB-FAIL, nothing installed.
-: >"$calls"
-set +e; out="$(FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q "^LB-SUDO user=$(id -un) uid=$(id -u) rules:$" <<<"$out" \
-  || ! grep -q '^LB-SUDO  *(root) NOPASSWD: /usr/sbin/purge$' <<<"$out" \
-  || [[ "$(tail -1 <<<"$out")" != "LB-FAIL reboot=1 no passwordless sudo for /sbin/shutdown -r now" ]]; then
-  die "sudo refused: want LB-SUDO rows, LB-FAIL and exit 3, got $rc: $out"
-fi
-grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
-
-# The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
-set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
-grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot-$(id -u)$" <<<"$out" || die "default root: $out"
+grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot-$(id -u)$" < <(printf '%s\n' "$out") || die "default root: $out"
 
 # Before: installs the copy (reboot=1), primes it, exits 0, then the detached shutdown.
 : >"$calls"
@@ -115,18 +101,18 @@ shutdown_called || die "before: no shutdown after the step: $(tail -3 "$calls")"
 [[ "$(tail -1 "$calls")" == "sudo -n /sbin/shutdown -r now" ]] || die "before: the last command is not the shutdown: $(tail -3 "$calls")"
 [[ "$(grep -c '^sudo -n /sbin/shutdown' "$calls")" == 1 ]] || die "before: want one shutdown"
 grep -q '^probe open .* prime 6 term$' "$calls" || die "before: no priming launch: $(cat "$calls")"
-grep -q '^LB-COPY reboot=1 installed=new version=0.1-123 cmux_bytes=3000 CmuxNextApp_bytes=5000 Chromium_Embedded_Framework_bytes=7000 path=' <<<"$out" \
+grep -q '^LB-COPY reboot=1 installed=new version=0.1-123 cmux_bytes=3000 CmuxNextApp_bytes=5000 Chromium_Embedded_Framework_bytes=7000 path=' < <(printf '%s\n' "$out") \
   || die "before: LB-COPY: $out"
-[[ "$(tail -1 <<<"$out")" == "LB-REBOOT reboot=1 left=0 in_s=0" ]] || die "before: LB-REBOOT is not the last row: $out"
+[[ "$(tail -1 < <(printf '%s\n' "$out"))" == "LB-REBOOT reboot=1 left=0 in_s=0" ]] || die "before: LB-REBOOT is not the last row: $out"
 : >"$calls"
 out="$(bash "$script" phase=before reboot=2)" || die "before 2 failed"
-grep -q '^LB-COPY reboot=2 installed=kept' <<<"$out" || die "before 2: the copy was not kept: $out"
+grep -q '^LB-COPY reboot=2 installed=kept' < <(printf '%s\n' "$out") || die "before 2: the copy was not kept: $out"
 shutdown_called || die "before 2: no shutdown"
 
 # After, claimed before the reboot reached the host (kern.boottime unchanged): refused, nothing launched.
 : >"$calls"
 set +e; out="$(bash "$script" phase=after arm=noread reboot=2)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=2 not rebooted: kern.boottime is still the before step' <<<"$out"; then
+if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=2 not rebooted: kern.boottime is still the before step' < <(printf '%s\n' "$out"); then
   die "not rebooted: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "not rebooted: launched anyway"
@@ -145,7 +131,7 @@ stub sudo 'exit 0'
 # After, the boot older than 600 s: not a first launch after a reboot any more; refused, nothing launched.
 : >"$calls"
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 700)) bash "$script" phase=after arm=noread reboot=2)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -qE '^LB-FAIL reboot=2 booted too long ago: 70[0-4] s, over 600$' <<<"$out"; then
+if [[ $rc != 3 ]] || ! grep -qE '^LB-FAIL reboot=2 booted too long ago: 70[0-4] s, over 600$' < <(printf '%s\n' "$out"); then
   die "old boot: want LB-FAIL and exit 3, got $rc: $out"
 fi
 grep -q '^probe open' "$calls" && die "old boot: launched anyway"
@@ -153,17 +139,17 @@ grep -q '^probe open' "$calls" && die "old boot: launched anyway"
 # After, arm=read, no loginwindow: s_since_login from kern.boottime (120 s ago).
 : >"$calls"; rm -f "$tmp/ps-n"
 out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=read reboot=3)" || die "after read failed: $out"
-grep -q '^LB-REBOOT-LOG reboot=3 asked=' <<<"$out" || die "read: no LB-REBOOT-LOG: $out"
-s="$(sed -n 's/^LB-LOGIN .*source=boot s_since_login=\([0-9]*\) .*/\1/p' <<<"$out")"
+grep -q '^LB-REBOOT-LOG reboot=3 asked=' < <(printf '%s\n' "$out") || die "read: no LB-REBOOT-LOG: $out"
+s="$(sed -n 's/^LB-LOGIN .*source=boot s_since_login=\([0-9]*\) .*/\1/p' < <(printf '%s\n' "$out"))"
 [[ -n "$s" && "$s" -ge 120 && "$s" -le 125 ]] || die "read: s_since_login from kern.boottime: $out"
-[[ "$(grep -c '^LB-READ reboot=3 arm=read ' <<<"$out")" == 3 ]] || die "read: want 3 LB-READ rows: $out"
-grep -q '^LB-READ .* file=Chromium_Embedded_Framework bytes=7000 wall_ms=120 cpu_ms=60 maxrss=1179648$' <<<"$out" || die "read: CEF row: $out"
-grep -q '^LB-READ .* file=cmux bytes=3000 ' <<<"$out" || die "read: stub row: $out"
-grep -q '^LB-LATE reboot=3 arm=read what=read target_s=5 ' <<<"$out" || die "read: the passed +5 s wait is not LB-LATE: $out"
-grep -qE '^LB-LAUNCH arm=read reboot=3 s_since_login=1[2-9][0-9] request_to_start=45.1 main_start=120.2 first_frame=310.5 window_on_screen=420.7 settle=900.3 settle_by=window_usable pageins=4321 syspolicyd_ms=1000 xprotect_ms=100 amfid_ms=0 trustd_ms=0$' <<<"$out" \
+[[ "$(grep -c '^LB-READ reboot=3 arm=read ' < <(printf '%s\n' "$out"))" == 3 ]] || die "read: want 3 LB-READ rows: $out"
+grep -q '^LB-READ .* file=Chromium_Embedded_Framework bytes=7000 wall_ms=120 cpu_ms=60 maxrss=1179648$' < <(printf '%s\n' "$out") || die "read: CEF row: $out"
+grep -q '^LB-READ .* file=cmux bytes=3000 ' < <(printf '%s\n' "$out") || die "read: stub row: $out"
+grep -q '^LB-LATE reboot=3 arm=read what=read target_s=5 ' < <(printf '%s\n' "$out") || die "read: the passed +5 s wait is not LB-LATE: $out"
+grep -qE '^LB-LAUNCH arm=read reboot=3 s_since_login=1[2-9][0-9] request_to_start=45.1 main_start=120.2 first_frame=310.5 window_on_screen=420.7 settle=900.3 settle_by=window_usable pageins=4321 syspolicyd_ms=1000 xprotect_ms=100 amfid_ms=0 trustd_ms=0$' < <(printf '%s\n' "$out") \
   || die "read: LB-LAUNCH: $out"
 grep -q '^probe open .* B 6 term$' "$calls" || die "read: no measured launch"
-[[ "$(grep -c '^LB-RESIDENT reboot=3 arm=read t=prelaunch .* resident_pct=25.0 resident_pages=10 pages=40$' <<<"$out")" == 3 ]] || die "read: prelaunch residency: $out"
+[[ "$(grep -c '^LB-RESIDENT reboot=3 arm=read t=prelaunch .* resident_pct=25.0 resident_pages=10 pages=40$' < <(printf '%s\n' "$out"))" == 3 ]] || die "read: prelaunch residency: $out"
 
 # Production-reader arm: runs exactly the bundle's helper, retains its report, measures the whole process.
 reader="$LB_ROOT/copy/cmux NEXT.app/Contents/Resources/bin/cmux-launch-preread"
@@ -173,9 +159,9 @@ chmod +x "$reader"
 : >"$calls"
 out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)" || die "preread failed: $out"
 grep -q '^preread $' "$calls" || die "preread: helper did not run with default caps"
-grep -q '^LB-PREREAD .* wall_ms=120 cpu_ms=60 maxrss=1179648$' <<<"$out" || die "preread: cost row: $out"
-grep -q '^LB-PREREAD-REPORT .* {"bytes":15000,"stop":"done"}$' <<<"$out" || die "preread: missing JSON: $out"
-grep -q '^LB-READ ' <<<"$out" && die "preread: also ran uncapped cat"
+grep -q '^LB-PREREAD .* wall_ms=120 cpu_ms=60 maxrss=1179648$' < <(printf '%s\n' "$out") || die "preread: cost row: $out"
+grep -q '^LB-PREREAD-REPORT .* {"bytes":15000,"stop":"done"}$' < <(printf '%s\n' "$out") || die "preread: missing JSON: $out"
+grep -q '^LB-READ ' < <(printf '%s\n' "$out") && die "preread: also ran uncapped cat"
 chmod -x "$reader"
 : >"$calls"
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 120)) bash "$script" phase=after arm=preread reboot=3)"; rc=$?; set -e
@@ -184,23 +170,23 @@ grep -q '^probe open' "$calls" && die "preread: launched after missing reader"
 
 # After, arm=noread: login from loginwindow's age (1 min 30 s), settle falls back to window + 6 s.
 out="$(FAKE_BOOT=$(($(date +%s) - 200)) FAKE_LOGIN_ETIME=01:30 FAKE_NO_USABLE=1 bash "$script" phase=after arm=noread reboot=4)" || die "noread failed: $out"
-grep -qE '^LB-LOGIN reboot=4 arm=noread source=loginwindow s_since_login=9[0-4] s_since_boot=20[0-4] login_after_boot_s=11[0-4] s_since_dock=120$' <<<"$out" \
+grep -qE '^LB-LOGIN reboot=4 arm=noread source=loginwindow s_since_login=9[0-4] s_since_boot=20[0-4] login_after_boot_s=11[0-4] s_since_dock=120$' < <(printf '%s\n' "$out") \
   || die "noread: LB-LOGIN: $out"
-grep -q '^LB-READ' <<<"$out" && die "noread: read the binaries: $out"
-grep -q '^LB-LAUNCH arm=noread reboot=4 .* settle=6420.7 settle_by=window+6s ' <<<"$out" || die "noread: settle fallback: $out"
+grep -q '^LB-READ' < <(printf '%s\n' "$out") && die "noread: read the binaries: $out"
+grep -q '^LB-LAUNCH arm=noread reboot=4 .* settle=6420.7 settle_by=window+6s ' < <(printf '%s\n' "$out") || die "noread: settle fallback: $out"
 
 # After, arm=residency: the read, then residency at +1m, +10m and +60m, then the launch.
 out="$(FAKE_BOOT=$(($(date +%s) - 2)) bash "$script" phase=after arm=residency reboot=11)" || die "residency failed: $out"
 for t in +1m +10m +60m prelaunch; do
-  [[ "$(grep -c "^LB-RESIDENT reboot=11 arm=residency t=$t " <<<"$out")" == 3 ]] || die "residency: want 3 rows at $t: $out"
+  [[ "$(grep -c "^LB-RESIDENT reboot=11 arm=residency t=$t " < <(printf '%s\n' "$out"))" == 3 ]] || die "residency: want 3 rows at $t: $out"
 done
-[[ "$(grep -c '^LB-READ' <<<"$out")" == 3 ]] || die "residency: want the read: $out"
-grep -q '^LB-LAUNCH arm=residency reboot=11 ' <<<"$out" || die "residency: no launch: $out"
-grep -q '^LB-LATE' <<<"$out" && die "residency: waits in the future were LB-LATE: $out"
+[[ "$(grep -c '^LB-READ' < <(printf '%s\n' "$out"))" == 3 ]] || die "residency: want the read: $out"
+grep -q '^LB-LAUNCH arm=residency reboot=11 ' < <(printf '%s\n' "$out") || die "residency: no launch: $out"
+grep -q '^LB-LATE' < <(printf '%s\n' "$out") && die "residency: waits in the future were LB-LATE: $out"
 
 # The probe is there but the copy is gone.
 rm -rf "$LB_ROOT/copy/cmux NEXT.app"
 set +e; out="$(FAKE_BOOT=$(($(date +%s) - 100)) bash "$script" phase=after arm=read reboot=5)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=5 no copy in ' <<<"$out"; then die "no copy: want LB-FAIL and exit 3, got $rc: $out"; fi
-grep -q '^LB-READ' <<<"$out" && die "no copy: read anyway: $out"
+if [[ $rc != 3 ]] || ! grep -q '^LB-FAIL reboot=5 no copy in ' < <(printf '%s\n' "$out"); then die "no copy: want LB-FAIL and exit 3, got $rc: $out"; fi
+grep -q '^LB-READ' < <(printf '%s\n' "$out") && die "no copy: read anyway: $out"
 echo "launch-reboot: ok"

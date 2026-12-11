@@ -44,4 +44,13 @@ nonisolated extension AcpmuxEnvironment {
         attached.isAttached = true
         return attached
     }
+
+    /// This environment in a second copy of `build` (`SingleInstanceGuard`'s `.launchBeside`): on the build's own home it
+    /// is attached, since the copy that runs first owns that daemon, and two copies that each start, hand off and
+    /// enroll a person key in one daemon take it from each other; a home of its own (`ACPMUX_HOME` from a harness) it
+    /// still owns.
+    public func forSecondCopy(build: BuildIdentity?, userHome: URL = FileManager.default.homeDirectoryForCurrentUser) -> AcpmuxEnvironment {
+        guard let build, home.standardizedFileURL == build.acpmuxHome(userHome: userHome).standardizedFileURL else { return self }
+        return attached(to: home)
+    }
 }

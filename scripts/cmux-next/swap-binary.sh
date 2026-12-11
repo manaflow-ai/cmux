@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A commit's Swift in a copy of a signed nightly, kept on disk and launched cold: no dev build. The nightly is the
-# golden copy; only the app's executable (Contents/MacOS/cmux: every CmuxNext module and the Rust it links through the
-# pinned CCmuxAppFFI, statically) and the resource bundles its packages carry are replaced, then the copy is re-sealed
+# golden copy; only the app's executable (Contents/MacOS/cmux), the frameworks built from the commit's own packages
+# (CmuxNextApp.framework: every CmuxNext module and the Rust it links through the pinned CCmuxAppFFI) and the resource
+# bundles its packages carry are replaced, then the copy is re-sealed
 # ad hoc (lib/adhoc-seal.sh). Delete the copy, or take the commit out of it with `side-instance.sh make NAME` again.
 #
 #   swap-binary.sh build REF OUT [--like APP] [--repo DIR]
@@ -111,7 +112,7 @@ fetch_local() {
         ((${#parents[@]})) && GIT_NO_LAZY_FETCH=1 git -C "$repo" rev-list --objects --no-walk --missing=print \
           --filter=blob:none ${parents[@]+"${parents[@]}"} 2>/dev/null; } | sed -n 's/^?//p' | sort -u)"
       [[ -n "$missing" ]] || break
-      fill_blobs "$repo" "$url" <<<"$missing" || return 1
+      fill_blobs "$repo" "$url" < <(printf '%s\n' "$missing") || return 1
     done
     # A thin pack deltas each changed file against the parent's version at that path, which pack-objects reads
     # (never lazily, under upload-pack): those parent-side blobs too, the head's own changes, in one fetch.
@@ -120,6 +121,23 @@ fetch_local() {
     done | sort -u | fill_blobs "$repo" "$url" || return 1
   fi
   git -C "$src" fetch -q --no-tags --no-recurse-submodules --update-shallow ${tips[@]+"${tips[@]}"} "$repo" "$sha"
+}
+
+# prepare_src SRC REPO REF: SRC (the host's warm clone of the step checkout REPO, made here when missing) checked out
+# clean at REF. Plain git, so a Linux test runs it (prepare-src), under this script's own `set -euo pipefail`.
+prepare_src() {
+  local src="$1" repo="$2" ref="$3" sha
+  if [[ ! -d "$src/.git" ]]; then
+    # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
+    rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
+  fi
+  # A clone of a blobless step checkout lacks its blobs and its promisor, and this src is warm: every run (an old src
+  # too) gets the promisor, or checkout dies "unable to read sha1 file" (clone-keeps-promisor.sh).
+  clone_keeps_promisor "$repo" "$src"
+  fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
+  sha="$(git -C "$src" rev-parse "$ref^{commit}")"
+  git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$sha"
+  git -C "$src" clean -qfdx
 }
 
 cmd_check() {
@@ -249,17 +267,8 @@ cmd_build() {
     echo "SB-WARN the host's build root is busy: building cold in $root" >&2
   fi
   src="$root/src"
-  if [[ ! -d "$src/.git" ]]; then
-    # A shallow step checkout may refuse a local clone: then an empty repository that fetches REF from GitHub.
-    rm -rf "$src"; git clone -q --no-checkout "$repo" "$src" 2>/dev/null || { rm -rf "$src"; git init -q "$src"; }
-  fi
-  # A clone of a blobless step checkout lacks its blobs and its promisor, and this src is warm: every run (an old src
-  # too) gets the promisor, or checkout dies "unable to read sha1 file" (clone-keeps-promisor.sh).
-  clone_keeps_promisor "$repo" "$src"
-  fetch_commit "$src" "$ref" || fetch_local "$src" "$repo" "$ref" || die "cannot fetch $ref"
-  ref="$(git -C "$src" rev-parse "$ref^{commit}")"
-  git -C "$src" -c advice.detachedHead=false checkout -q --force --detach "$ref"
-  git -C "$src" clean -qfdx
+  prepare_src "$src" "$repo" "$ref"
+  ref="$(git -C "$src" rev-parse HEAD)"
   select_xcode "$like"
   unset SDKROOT
   wrapper "$src" "$root/app-exe"
@@ -349,13 +358,18 @@ print(next((n for n in ("cmux-next-exe", "CmuxNextAppExecutable-Package", "CmuxN
   for b in "$products"/*.bundle; do [[ -d "$b" ]] && ditto "$b" "$out/app/Contents/Resources/$(basename "$b")"; done
   # A framework the executable loads by @rpath (the app target's Release link merges mergeable ones such as Iroh into
   # the executable; this link may not): from the products, so place can add what the nightly does not ship.
+  # A package product built from REF's source (Products/Release/PackageFrameworks: CmuxNextApp.framework, which holds
+  # every CmuxNext module while cmux-next-exe is a stub that loads it) is REF's code, so place replaces the nightly's
+  # copy of it; OUT/own-frameworks.txt names those. A prebuilt binary framework (Sentry) stays the nightly's.
   local lib fw
+  rm -f "$out/own-frameworks.txt"
   while IFS= read -r lib; do
     fw="${lib#@rpath/}"; fw="${fw%%/*}"
     [[ "$fw" == *.framework ]] || continue
     b="$(find "$products" -maxdepth 2 -name "$fw" -type d | head -1)"
     [[ -n "$b" ]] || continue
     mkdir -p "$out/app/Contents/Frameworks"; ditto "$b" "$out/app/Contents/Frameworks/$fw"
+    [[ "$b" != "$products/PackageFrameworks/"* ]] || echo "$fw" >> "$out/own-frameworks.txt"
     echo "SB-WARN the executable loads $fw dynamically; the overlay carries it" >&2
   done < <(otool -L "$products/cmux-next-exe" | awk 'NR > 1 && $1 ~ /^@rpath\// { print $1 }')
   # As the nightly ships it: the symbol map, the executable stripped, the strings tables binary (REF's own script).
@@ -419,11 +433,19 @@ cmd_place() {
     fi
   done
   # A framework the build's executable loads that the nightly does not ship (the nightly's Release link merges some
-  # into the executable; build collects the ones it did not): added, signed ad hoc by the seal. The nightly's own stay.
+  # into the executable; build collects the ones it did not): added, signed ad hoc by the seal. One built from REF's
+  # source (own-frameworks.txt) replaces the nightly's: CmuxNextApp.framework holds the app's code, and a swap that
+  # kept the nightly's ran the nightly's Swift under the head's name (cmux#78469's look, 2026-12-10: no debug.* method
+  # on a bench build, settings.set and the tab strip as NIGHTLY's). Any other the nightly ships stays the nightly's.
   for item in "$build/app/Contents/Frameworks"/*; do
     [[ -e "$item" ]] || continue
     name="$(basename "$item")"
-    [[ -e "$app/Contents/Frameworks/$name" ]] && continue
+    if [[ -e "$app/Contents/Frameworks/$name" ]]; then
+      [[ -f "$build/own-frameworks.txt" ]] && grep -qxF "$name" "$build/own-frameworks.txt" || continue
+      rm -rf "$app/Contents/Frameworks/$name"; copy_tree "$item" "$app/Contents/Frameworks/$name"
+      replaced+=("Frameworks/$name")
+      continue
+    fi
     mkdir -p "$app/Contents/Frameworks"; copy_tree "$item" "$app/Contents/Frameworks/$name"; added+=("Frameworks/$name")
   done
   [[ -z "$tmp" ]] || rm -rf "$tmp"
@@ -501,6 +523,7 @@ case "$cmd" in
   make) cmd_make "$@" ;;
   check-paths) check_paths ;;  # for tests: the paths on stdin a swap cannot carry
   fetch-local) fetch_local "$@" ;; # for tests: fetch_local SRC REPO SHA
+  prepare-src) prepare_src "$@" ;; # for tests: prepare_src SRC REPO REF
   wrapper) wrapper "$@" ;;     # for tests: the wrapper package of a checkout (wrapper SRC DIR)
   *) usage 1 ;;
 esac
