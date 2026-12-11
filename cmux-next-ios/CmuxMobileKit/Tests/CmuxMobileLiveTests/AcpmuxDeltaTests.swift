@@ -204,11 +204,12 @@ import Testing
         let capabilities: [String]
         let onResync: [(String, JSONValue)]
         let afterResync: [(String, JSONValue)]
-        let resyncSends: Bool
+        /// nil: the Mac refuses the method (one from before the resync).
+        let resyncSends: Bool?
         private var resynced: [String] = []
         init(afterAttach: [(String, JSONValue)] = [], afterWatch: [(String, JSONValue)] = [],
              capabilities: [String] = ["session-changed-delta-v1"], onResync: [(String, JSONValue)] = [],
-             afterResync: [(String, JSONValue)] = [], resyncSends: Bool = true) {
+             afterResync: [(String, JSONValue)] = [], resyncSends: Bool? = true) {
             self.afterAttach = afterAttach
             self.afterWatch = afterWatch
             self.capabilities = capabilities
@@ -236,6 +237,9 @@ import Testing
                     return [reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":\#(caps)}}}"#)]
                 case "_acpmux/session_resync":
                     lock.withLock { resynced.append(object["params"]?["sessionId"]?.stringValue ?? "") }
+                    guard let resyncSends else {
+                        return [Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32601,"message":"Method not found"}}"#.utf8)]
+                    }
                     return notes(onResync) + [reply(#"{"sent":\#(resyncSends)}"#)] + notes(afterResync)
                 case "_acpmux/watch":
                     let first = lock.withLock { () -> Bool in
@@ -341,14 +345,14 @@ import Testing
         _ = store
     }
 
-    /// A patch on a base the phone does not hold recovers the channel once: the next connection
-    /// starts the Mac's side again, whole rows first.
+    /// A patch on a base the phone does not hold, from a Mac that cannot send the row again,
+    /// recovers the channel once: the next connection starts the Mac's side again, whole rows first.
     @Test func aRowGapRecoversTheChannelOnce() async throws {
         let notice = Self.json(#"{"sessionId":"s1","kind":"updated","rowSeq":3,"baseRowSeq":2,"patch":{"preview":"x"}}"#)
         let hub = AcpmuxHub()
         let recoveries = Attaches()
         hub.onStall = { _ = recoveries.add() }
-        await hub.bind(try await Mac(afterWatch: [("_acpmux/session_patch", notice), ("_acpmux/session_patch", notice)])
+        await hub.bind(try await Mac(afterWatch: [("_acpmux/session_patch", notice), ("_acpmux/session_patch", notice)], resyncSends: nil)
             .link().openChannel(service: "acpmux", args: [:]))
         await Self.waitUntil { recoveries.count >= 1 }
         try? await Task.sleep(for: .milliseconds(100)) // test: lets a second recovery show, if any
@@ -403,13 +407,14 @@ import Testing
         #expect(Self.differingFields(hub.sessions["s1"], whole).isEmpty)
     }
 
-    /// A Mac that says it sent nothing (or one from before the resync): the channel is recovered
-    /// once, as before.
-    @Test func aRefusedResyncRecoversTheChannelOnce() async throws {
+    /// A Mac that says it sent nothing, and one from before the resync (it refuses the method):
+    /// the channel is recovered once, as before.
+    @Test(arguments: [false, nil] as [Bool?]) func aRefusedResyncRecoversTheChannelOnce(_ sends: Bool?) async throws {
         let mac = Mac(afterWatch: [("_acpmux/session_changed", Self.changedNotice(1)),
                                    ("_acpmux/session_patch", Self.patchNotice(3, base: 2)),
                                    ("_acpmux/session_patch", Self.patchNotice(4, base: 3))],
-                      capabilities: ["session-changed-delta-v1", "session-changed-delta-v2"], resyncSends: false)
+                      capabilities: sends == nil ? ["session-changed-delta-v1"] : ["session-changed-delta-v1", "session-changed-delta-v2"],
+                      resyncSends: sends)
         let hub = AcpmuxHub()
         let recoveries = Attaches()
         hub.onStall = { _ = recoveries.add() }
@@ -417,6 +422,7 @@ import Testing
         await Self.waitUntil { recoveries.count >= 1 }
         try? await Task.sleep(for: .milliseconds(100)) // test: lets a second recovery show, if any
         #expect(recoveries.count == 1)
+        #expect(mac.resyncs == ["s1"])
         #expect(hub.sessions["s1"]?.preview == "step 1", "the last row applied stays; nothing is guessed")
     }
 

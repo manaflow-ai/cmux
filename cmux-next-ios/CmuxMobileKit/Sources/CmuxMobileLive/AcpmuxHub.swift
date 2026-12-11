@@ -820,15 +820,16 @@ public final class AcpmuxHub {
     /// one row, once per chat until it comes; the patches after it build on it. Nothing else on
     /// the channel is read again.
     ///
-    /// A Mac that cannot send it (no `session-changed-delta-v2`, or the ask fails) leaves only a
-    /// new connection to reset its side, so the channel is recovered once, as for a stalled read.
+    /// A Mac that cannot send it (one from before `session-changed-delta-v2` refuses the method;
+    /// or the ask fails) leaves only a new connection to reset its side, so the channel is
+    /// recovered once, as for a stalled read. The ask is made whatever the Mac said it serves: a
+    /// gap can come before this connection's `initialize` reply is read.
     /// A hub with nothing to recover its channel (``onStall`` nil: Cloud chats, tests) keeps the
     /// row until the chat's next whole one (an attach, a detach).
     private func rowGap(_ sessionID: String) {
         guard let connection, !sessionID.isEmpty else { return }
         guard !rowResyncs.contains(sessionID) else { return }
         ConnectivityTelemetry.shared.record(.hub, "row_patch_gap", outcome: .failure)
-        guard capabilities.contains(Self.rowResyncCapability) else { return recoverRowGap(on: connection) }
         rowResyncs.insert(sessionID)
         Task { [weak self] in
             let reply = try? await connection.request("_acpmux/session_resync", .object(["sessionId": .string(sessionID)]))
@@ -839,8 +840,6 @@ public final class AcpmuxHub {
             self.recoverRowGap(on: connection)
         }
     }
-
-    static let rowResyncCapability = "session-changed-delta-v2"
 
     private func recoverRowGap(on connection: AcpmuxConnection) {
         guard onStall != nil, rowGapRecovered !== connection else { return }
