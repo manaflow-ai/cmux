@@ -97,12 +97,12 @@ import Testing
     /// still fails here, after the full wait (a failed bind does not end `waitUntilReady`).
     static let readyWait: Duration = .seconds(30)
 
-    /// 250 chats: 100 on the watch's page, 100 and 50 after it.
+    /// 250 chats: 12 on the watch's page, then two older pages.
     static func mac() -> HeldPagesChannel {
         HeldPagesChannel(
-            watch: #"{"sessions":[\#(rows(0..<100))],"nextCursor":"c1"}"#,
-            pages: ["c1": #"{"sessions":[\#(rows(100..<200))],"nextCursor":"c2"}"#,
-                    "c2": #"{"sessions":[\#(rows(200..<250))],"nextCursor":null}"#]
+            watch: #"{"sessions":[\#(rows(0..<12))],"nextCursor":"c1"}"#,
+            pages: ["c1": #"{"sessions":[\#(rows(12..<112))],"nextCursor":"c2"}"#,
+                    "c2": #"{"sessions":[\#(rows(112..<250))],"nextCursor":null}"#]
         )
     }
 
@@ -153,10 +153,12 @@ import Testing
         let bound = Task { await hub.bind(mac) }
         // Ready while the later pages are still on their way.
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
-        #expect(mac.params("_acpmux/watch")?["limit"] as? Int == 100)
-        #expect(hub.sessions.count == 100)
+        #expect(mac.params("_acpmux/watch")?["limit"] as? Int == AcpmuxHub.firstPageRows)
+        #expect(hub.sessions.count == AcpmuxHub.firstPageRows)
         #expect(hub.sessions["s0"] != nil && hub.sessions["s120"] == nil)
+        #expect(!mac.methods.contains("_acpmux/sessions"))
 
+        hub.readOlderChats()
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.sessions.count == 250)
@@ -177,6 +179,7 @@ import Testing
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         #expect(hub.sessions["s200"] == nil && !hub.listWhole)
 
+        hub.readOlderChats()
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.listWhole)
@@ -188,12 +191,13 @@ import Testing
     /// A read of older chats that stopped short never marks the list whole: the asked-for chat
     /// may be on a page not read.
     @Test func aStoppedReadNeverMarksTheListWhole() async throws {
-        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
+        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<12))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
         mac.release()
         let hub = AcpmuxHub()
         let bound = Task { await hub.bind(mac) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
         // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
+        hub.readOlderChats()
         await hub.restOfList?.value
         #expect(!hub.listWhole)
         await bound.value
@@ -209,6 +213,7 @@ import Testing
         let events = Events(hub)
         let bound = Task { await hub.bind(mac) }
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        hub.readOlderChats()
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s150", status: "running")),"kind":"updated"}"#)
         mac.notify("_acpmux/session_changed", #"{"session":\#(Self.row("s160")),"kind":"purged"}"#)
         await events.told(2)

@@ -373,7 +373,7 @@ public final class AcpmuxHub {
             openChatsChanged(again: true)
             onWatchEvent?(.sessionsLoaded(Array(next.values)))
             if let cursor = first.cursor {
-                if olderChatsAsked { readOlderChats() }
+                if olderChatsAsked { readOlderChats() } else { resolvePins() }
             } else {
                 // The whole list: a pinned chat it does not hold is missing.
                 resolvePins()

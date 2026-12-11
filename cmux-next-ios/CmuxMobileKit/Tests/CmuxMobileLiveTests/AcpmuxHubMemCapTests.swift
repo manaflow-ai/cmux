@@ -129,9 +129,11 @@ import Testing
         func close(code: String, reason: String) async { continuation.finish() }
     }
 
-    /// Binds `hub` to `mac` and waits for the rest of the list read (``AcpmuxHub/restOfList``).
+    /// Binds `hub` to `mac`, asks for older chats, and waits for the list read
+    /// (``AcpmuxHub/restOfList``).
     static func load(_ hub: AcpmuxHub, _ mac: Mac) async {
         await hub.bind(mac)
+        hub.readOlderChats()
         await hub.restOfList?.value
     }
 
@@ -159,6 +161,7 @@ import Testing
         let mac = Mac(count: 10_000)
         let hub = AcpmuxHub()
         await hub.bind(mac)
+        hub.readOlderChats()
         #expect(hub.isReady)
         #expect(hub.sessions.count <= Self.cap, "after the first page: \(hub.sessions.count) summaries held")
         await hub.restOfList?.value

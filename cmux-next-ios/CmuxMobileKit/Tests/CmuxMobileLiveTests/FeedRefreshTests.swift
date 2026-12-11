@@ -63,8 +63,8 @@ final class WatchReply: @unchecked Sendable {
 
     /// A list past acpmux's reply budget comes in pages: the watch's first rows and a
     /// `nextCursor`, the rest from `_acpmux/sessions {cursor}` (no `enabled`). The hub is
-    /// ready with the first page and reads the rest after it (CMUX-563); then the hub and a
-    /// refresh both see every session.
+    /// ready with the first page and reads the rest after the feed asks for all chats; then the
+    /// hub and a refresh both see every session.
     @Test func bindAndRefreshFollowTheWatchCursor() async throws {
         let mac = MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -83,6 +83,7 @@ final class WatchReply: @unchecked Sendable {
         }
         let hub = AcpmuxHub()
         await hub.bind(try await mac.openChannel(service: "acpmux", args: [:]))
+        hub.readOlderChats()
         await hub.restOfList?.value
         #expect(hub.listWhole)
         #expect(Set(hub.sessions.keys) == ["s1", "s2"])

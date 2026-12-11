@@ -139,7 +139,9 @@ import Testing
         #expect((request.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.chatPageSize)
         #expect(request.1["cursor"] == nil)
         _ = try await backend.agentChats(on: "m", cursor: "k1.2")
-        #expect(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" }?.1["cursor"] as? String == "k1.2")
+        let later = try #require(seen.acpmuxCalls.last { $0.0 == "_acpmux/sessions" })
+        #expect(later.1["cursor"] as? String == "k1.2")
+        #expect((later.1["limit"] as? NSNumber)?.intValue == LiveWorkspaceCreationBackend.laterChatPageSize)
     }
 
     @Test func openInTabShowsTheTabThatHasItOrOpensOneInTheActivePane() async throws {
