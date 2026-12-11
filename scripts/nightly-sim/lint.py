@@ -103,6 +103,12 @@ def _root_checkout(step: dict) -> bool:
             and bool(SELF_HOSTED_ONLY.search(str(step.get("if") or ""))))
 
 
+def _working_directory(job: dict, step: dict) -> str | None:
+    """The static repository-relative directory in which a run step starts."""
+    default = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+    return sim.repo_cwd(step.get("working-directory") or default)
+
+
 def before_self_hosted_checkout(job: dict):
     """(index, step, path) for each workspace-relative script a step starts on a self-hosted runner before any
     root checkout has run there. Only jobs with a root checkout gated off self-hosted runners are read: there the
@@ -118,9 +124,10 @@ def before_self_hosted_checkout(job: dict):
             return  # a root checkout that runs on self-hosted runners too (or only there): the tree is in place
         if not gated:
             continue
+        cwd = _working_directory(job, step)
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
-            bare = path[2:] if path.startswith("./") else path
-            if bare.startswith("scripts/") and not guarded:
+            rel = sim.repo_path(path, cwd)
+            if rel and not guarded:
                 yield i, step, path
 
 
@@ -210,12 +217,13 @@ def not_checked_out(job: dict, root: Path | None = None):
         laid = _laid_paths(step, root)
         if laid:
             alts = [(_widen(cover, laid), who) for cover, who in alts]
+        cwd = _working_directory(job, step)
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
-            bare = path[2:] if path.startswith("./") else path
-            if guarded or not bare.startswith("scripts/"):
+            rel = sim.repo_path(path, cwd)
+            if guarded or not rel:
                 continue
             for cover, who in alts:
-                if not _covered(bare, cover):
+                if not _covered(rel, cover):
                     yield i, step, path, who
                     break
 
@@ -244,10 +252,10 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
     return outputs
 
 
-def missing_scripts(step: dict, i: int, root: Path, missing: set[str] = frozenset()):
+def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
     """Find literal script invocations that fail because the repository file is absent."""
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
-        rel = sim.repo_path(path)
+        rel = sim.repo_path(path, _working_directory(job, step))
         if rel and not guarded and (rel in missing or not (root / rel).exists()):
             yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
 
@@ -297,7 +305,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                         later = m.group(1) in step_ids
                         add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
                                                     f"{'a later step' if later else 'no step id of ' + name}: null here")
-            for msg in missing_scripts(step, i, root, missing):
+            for msg in missing_scripts(job, step, i, root, missing):
                 add("script-missing", name, msg)
             if step.get("id"):
                 seen.append(step["id"])
@@ -357,7 +365,7 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
                 continue
             for i, step in enumerate(job.get("steps") or []):
                 if isinstance(step, dict):
-                    for msg in missing_scripts(step, i, root):
+                    for msg in missing_scripts(job, step, i, root):
                         out.append({"rule": "script-missing", "job": f"{f.name}:{name}", "message": msg})
         for job, msg in action_missing(w, root):
             out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})

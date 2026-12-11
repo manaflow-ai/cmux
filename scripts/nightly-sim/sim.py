@@ -29,6 +29,7 @@ import fnmatch
 import json
 import math
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -860,7 +861,9 @@ class Sim:
                     notes.append({"level": "error", "message": over.get("message",
                                   f"{sname}: Process completed with exit code {code} (scenario)")})
             else:
-                missing = self.missing_script(run_text, run)
+                default_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+                cwd = repo_cwd(step.get("working-directory") or default_cwd)
+                missing = self.missing_script(run_text, run, cwd)
                 if missing:
                     outcome, code = "failure", missing[1]
                     notes.append({"level": "error", "message": f"{sname}: {missing[0]}: No such file or directory; "
@@ -920,12 +923,12 @@ class Sim:
             if bad:
                 js.why = f"step '{bad[0]['name']}' failed (exit {bad[0]['exit']})"
 
-    def missing_script(self, text: str, run: Run | None = None) -> tuple[str, int] | None:
+    def missing_script(self, text: str, run: Run | None = None, cwd: str | None = ".") -> tuple[str, int] | None:
         missing = self.missing | set((run.spec.get("missing_files") or []) if run else [])
         for path, code, guarded in scripts_invoked(text):
             if guarded:
                 continue
-            rel = repo_path(path)
+            rel = repo_path(path, cwd)
             if rel is None:
                 continue
             if rel in missing or not (self.root / rel).exists():
@@ -1349,16 +1352,55 @@ def scripts_invoked(text: str):
         yield path, code, guarded
 
 
-def repo_path(path: str) -> str | None:
+_WORKSPACE_CWD = re.compile(
+    r"^\$\{\{\s*(?:env\.)?(?:WEB_SOURCE_ROOT|github\.workspace)\s*\}\}(?:/|$)"
+)
+
+
+def repo_cwd(value: str | None) -> str | None:
+    """Resolve a static workflow working-directory to a repository-relative directory."""
+    text = str(value or ".").strip()
+    match = _WORKSPACE_CWD.match(text)
+    if match:
+        text = text[match.end():]
+    else:
+        for prefix in ("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/"):
+            if text.startswith(prefix):
+                text = text[len(prefix):]
+                break
+            if text == prefix.rstrip("/"):
+                text = "."
+                break
+    if text in ("", "."):
+        return "."
+    if text.startswith("/") or "$" in text or "${{" in text:
+        return None
+    out = posixpath.normpath(text.removeprefix("./"))
+    return None if out == ".." or out.startswith("../") else out
+
+
+def repo_path(path: str, cwd: str | None = ".") -> str | None:
     p = path
-    for prefix, repl in (("$PUBLISH_TOOLING/", "scripts/"), ("${PUBLISH_TOOLING}/", "scripts/"),
-                         ("$GITHUB_WORKSPACE/", ""), ("${GITHUB_WORKSPACE}/", ""),
-                         (".publish-tooling/", ""), (".nightly-signing-control/", ""), ("./", "")):
+    anchored = False
+    for prefix, repl, is_anchored in (("$PUBLISH_TOOLING/", "scripts/", True),
+                                      ("${PUBLISH_TOOLING}/", "scripts/", True),
+                                      ("$GITHUB_WORKSPACE/", "", True),
+                                      ("${GITHUB_WORKSPACE}/", "", True),
+                                      (".publish-tooling/", "", True),
+                                      (".nightly-signing-control/", "", True),
+                                      ("./", "", False)):
         if p.startswith(prefix):
             p = repl + p[len(prefix):]
+            anchored = is_anchored
+            break
     if "$" in p or not p.startswith("scripts/"):
         return None
-    return p
+    if anchored:
+        return p
+    base = repo_cwd(cwd)
+    if base is None:
+        return None
+    return posixpath.normpath(posixpath.join(base, p))
 
 
 def invariants(result: dict, sim: Sim) -> list[dict]:
