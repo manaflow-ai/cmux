@@ -18,11 +18,14 @@ function trustAskOpen(ask: FolderTrustAsk | undefined): boolean {
 /// switches chats), it was another chat's and goes in that render, with no fold. Before, a spare
 /// New Tab page that asked about the folder of the chat then on screen, adopted by the next chat,
 /// drew that question once more above the adopted chat's composer for the length of the fade.
+///
+/// `open` is whether the page draws the question now (App.tsx: `trustQuestionDrawn`, which also waits
+/// for a prompt sent under an open question); by default, whether the question stands.
 export function useTrustFold(
   ask: FolderTrustAsk | undefined,
   chat: string,
+  open: boolean = trustAskOpen(ask),
 ): { open: boolean; shown: FolderTrustAsk | undefined; fold: Fold } {
-  const open = trustAskOpen(ask);
   // The last open question and the chat it stood on. State, set while a question is open, so a
   // page with none never renders again for it; a ref would be read during render.
   const [last, setLast] = useState({ ask: open ? ask : undefined, chat });
