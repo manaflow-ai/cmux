@@ -189,6 +189,7 @@ final class AgentTabStore {
     var notices: AgentTabMap<AgentTabElsewhereView> = .init()
     /// A provisional tab's id -> the store's id once the creation answered (``AgentTabStore/rekey(_:to:)``): one page.
     var aliases: AgentTabMap<String> = .init()
+    let frontedChats = CloudFrontedChats()
     /// Cloud v2 terminals beside their chat, and New Tab pages opened from a Cloud v2 chat.
     let cloudTerminals = CloudTerminalMarks()
     let cloudToolPlaces = CloudToolPlaces<PaneController>()

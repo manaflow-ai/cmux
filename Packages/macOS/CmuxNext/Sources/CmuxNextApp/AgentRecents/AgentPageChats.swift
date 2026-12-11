@@ -36,6 +36,7 @@ final class AgentPageChats {
     var environments: (any AgentPaneEnvironmentStoring)?
     /// The signed-in person's platform environment API, through the existing install mint and Rust transport.
     var cloudEnvironment: (@MainActor (AgentPaneCloudEnvironmentRequest) async -> [String: Any])?
+    var cloudStarted: AgentTabMap<AgentPaneCloudStarted> = .init()
     var cloudSignIn: (@MainActor () async -> Bool)?
     var cloudSignedIn: (@MainActor () -> Bool)?
     var cloudSetup: CloudSetup?

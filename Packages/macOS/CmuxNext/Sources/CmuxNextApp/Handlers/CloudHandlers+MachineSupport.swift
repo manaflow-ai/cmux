@@ -98,7 +98,7 @@ extension CloudHandlers {
         }
     }
 
-    private static var operationUnavailable: ActionFailure {
+    static var operationUnavailable: ActionFailure {
         ActionFailure(message: String(localized: "cloud.operationUnavailable",
             defaultValue: "This action is unavailable for this Cloud machine.", bundle: .module.inAppLanguage))
     }

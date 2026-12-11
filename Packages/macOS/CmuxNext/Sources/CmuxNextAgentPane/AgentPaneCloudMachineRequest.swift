@@ -111,6 +111,13 @@ public final class AgentPaneCloudMachines {
     public var defaultMachineSize: (@MainActor () -> String?)?
     public var freshList: (@MainActor () async -> Inventory)?
     public var mcpServers: (@MainActor () async -> AgentPaneCloudMcpServers)?
+    /// Forwards a wake-on-intent hint (machine, raw signal, sender version) to the rules.
+    public var wakeHint: (@MainActor (String, String, Int) async -> Bool)?
+
+    public func intent(_ id: String, signal: String) {
+        guard let wakeHint else { return }
+        Task { _ = await wakeHint(id, signal, AgentPaneCloudWakeOnIntent.version) }
+    }
 
     /// What follows the account's active team for ``publishTeamChange()``; a new one replaces it.
     public var teamWatch: Task<Void, Never>? { didSet { oldValue?.cancel() } }

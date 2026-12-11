@@ -30,6 +30,8 @@ final class CloudService {
     @ObservationIgnored var deliveringSecrets: Set<String> = []
     @ObservationIgnored let paths: CloudPaths
     @ObservationIgnored let work: BackgroundWork
+    /// Scheduler shared by Cloud machine daemon sessions.
+    @ObservationIgnored let mainWork: MainWorkScheduler
     /// Sign-out's peer tail erase (an acpmux child, no deadline): it runs after the revokes.
     @ObservationIgnored var clearPeerTails: @MainActor (BuildIdentity?, BackgroundWork) async throws -> Void = AcpmuxEnvironment.clearPeerTails(build:work:)
     /// Reports each `cloud.plan.get` plan id so the paid-plan welcome step observes upgrades.
@@ -63,6 +65,26 @@ final class CloudService {
     /// Staged uploads into ssh-peer chats (`AgentPeerUploads`).
     @ObservationIgnored let peerUploads = AgentPaneStagedUploads<AgentPeerUploads.Target>(owner: "AgentPeerUploads.stageExpiry")
     @ObservationIgnored let installIDs: CloudInstallIDs
+    /// Machine mutation overlays and agent/script change runs.
+    @ObservationIgnored let changes = CloudMachineChanges()
+    @ObservationIgnored let machineChanges = CloudChangeRuns()
+    /// The small move ledger surface still used by Cloud fronted chats and environment provenance.
+    @ObservationIgnored let move = CloudServiceMove()
+    /// Confirms machine ids omitted from the app's cached list by reading their own records.
+    @ObservationIgnored lazy var confirm = CloudMachineConfirm(self)
+    @ObservationIgnored private(set) var lastError: String?
+    @ObservationIgnored private(set) var hasLoadedMachines = false
+    @ObservationIgnored private(set) var loadedAccount: [String?]?
+    @ObservationIgnored var listedMachineIDs: Set<String> = []
+    @ObservationIgnored private(set) var listLoadedAt: ContinuousClock.Instant?
+    @ObservationIgnored private(set) var lastRefresh: ContinuousClock.Instant?
+    @ObservationIgnored lazy var refreshGate = CloudRefreshGate()
+    @ObservationIgnored private var listGeneration = 0
+    @ObservationIgnored private var recordReads = 0
+    @ObservationIgnored var recordReadApplied: [String: Int] = [:]
+    @ObservationIgnored private(set) var recordReadsOutstanding: [Int: String] = [:]
+    @ObservationIgnored private var deferredRecordRemovals: [String: Int] = [:]
+    @ObservationIgnored private(set) var lastListFailure: CloudAppOpFailure?
     @ObservationIgnored private var planGeneration = 0
     #if DEBUG
     @ObservationIgnored var debugBackendFixture = false
@@ -71,6 +93,7 @@ final class CloudService {
     init(machines: MachineRegistry, isDebugBuild: Bool, mainWork: MainWorkScheduler, work: BackgroundWork,
          loginKeychain: LoginKeychain, authCaptureFixture: Bool = false, configuration selectedConfiguration: CloudConfiguration? = nil) {
         self.machines = machines
+        self.mainWork = mainWork
         self.work = work
         configuration = selectedConfiguration ?? .unavailable
         auth = CloudAuth(configuration: configuration, captureFixture: authCaptureFixture,
