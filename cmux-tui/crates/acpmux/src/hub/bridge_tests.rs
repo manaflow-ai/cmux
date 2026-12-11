@@ -508,6 +508,21 @@ async fn a_registered_chat_whose_app_is_not_running_waits_instead_of_failing() {
         .await
         .unwrap_err();
     assert!(err.message.contains("bridge.not_running"), "tag removed: {}", err.message);
+    // Archived by the lifecycle: nothing runs it again on its own, so the send fails now and
+    // says so, instead of waiting out the outbox's day.
+    session.meta.lock().unwrap().tags.insert(
+        crate::hub::plan_build::ARCHIVED_TAG.into(),
+        crate::store::Tag { value: "1796890332336".into(), expires_at: None },
+    );
+    let blocks = vec![json!({"type": "text", "text": "hi"})];
+    let err = hub
+        .prompt_with(&session, blocks, "acpmux-outbox#4", false, PromptOptions::default())
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("bridge.archived"), "archived: {}", err.message);
+    let data = err.data.unwrap();
+    assert_eq!(data["reason"], "bridge.archived");
+    assert_eq!(data["retryable"], false, "the outbox fails it rather than holding it a day");
 }
 
 /// A registered chat whose live process handed over no token (a restarted session that has not
