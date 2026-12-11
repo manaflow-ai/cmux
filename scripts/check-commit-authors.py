@@ -88,10 +88,16 @@ def merge_base(p1: str, p2: str) -> str | None:
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not repo:
         return None
-    res = subprocess.run(["gh", "api", f"repos/{repo}/compare/{p1}...{p2}", "--jq", ".merge_base_commit.sha"],
-                         capture_output=True, text=True)
-    out = res.stdout.strip()
-    return out if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", out) else None
+    # GH_TOKEN runs out under load (cmux#79369); GH_TOKEN_FALLBACK has its own rate pool.
+    tokens = [t for t in (os.environ.get("GH_TOKEN"), os.environ.get("GH_TOKEN_FALLBACK")) if t] or [None]
+    for token in tokens:
+        env = dict(os.environ, GH_TOKEN=token) if token else None
+        res = subprocess.run(["gh", "api", f"repos/{repo}/compare/{p1}...{p2}", "--jq", ".merge_base_commit.sha"],
+                             capture_output=True, text=True, env=env)
+        out = res.stdout.strip()
+        if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{40}", out):
+            return out
+    return None
 
 
 def unclean_merge(sha: str, parents: list[str]) -> str | None:

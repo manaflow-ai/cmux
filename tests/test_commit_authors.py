@@ -168,6 +168,16 @@ class Merges(unittest.TestCase):
         res = self.check(clone, "--api", api)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
+    def test_a_clean_merge_alone_in_a_depth_1_clone_passes(self):
+        # The base's cmux#80011 case: the shallow graft hides the merge's parents, so they come from the commit
+        # object and are fetched; the lander's clean merge passes.
+        clone = os.path.join(self.d, "clone1")
+        subprocess.run(["git", "clone", "-q", "--depth=1", "--no-local", "-b", "lane", self.src, clone],
+                       check=True, env=ENV)
+        res = self.check(clone, "--commits", "HEAD")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("1 commits, 0 refused", res.stdout)
+
     def test_a_merge_at_the_shallow_boundary_is_checked(self):
         # The depth-2 checkout's HEAD^2 is the PR head; when it is the lander's merge of the base, its parents are
         # past the shallow boundary and %P reads none (cmux#79529, run 48643143791).
