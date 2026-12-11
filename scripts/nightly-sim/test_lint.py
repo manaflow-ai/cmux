@@ -109,6 +109,29 @@ def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
     assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
 
 
+def test_sibling_yaml_checks_paths_without_running_full_graph_lint():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        workflows = root / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "nightly-main.yml").write_text("jobs: {}\n")
+        (workflows / "nightly-sign.yaml").write_text(
+            "jobs:\n  sign:\n    runs-on: mac\n    steps:\n"
+            "      - run: bash scripts/ci/gone.sh\n"
+            "      - uses: ./.github/actions/gone\n"
+        )
+        (workflows / "nightly-not-a-workflow.txt").write_text("[")
+        with patch.object(lint, "lint", side_effect=AssertionError("full lint is unnecessary here")):
+            findings = lint.sibling_findings(root, workflows / "nightly-main.yml")
+        assert [(item["rule"], item["job"]) for item in findings] == [
+            ("script-missing", "nightly-sign.yaml:sign"),
+            ("action-missing", "nightly-sign.yaml:sign"),
+        ], findings
+
+
 def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
     bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
     assert not bad, bad
