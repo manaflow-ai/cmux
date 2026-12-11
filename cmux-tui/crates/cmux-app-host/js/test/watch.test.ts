@@ -389,7 +389,7 @@ describe("cmux.watch: usage.meter reader", () => {
     let rows: unknown[] = [
       chat("a", "claude", "claude", { state: "working", usage: { tokens_24h: 1000, cost_usd_24h: 1.5, calls_24h: 4 },
         limits: { plan: null, windows: [{ id: "session", used_percent: 40, resets_at: 1_790_000_000 }] } }),
-      chat("b", "claude", "claude-sr2", { updated_ms: "2000", usage: { tokens_24h: 500, cost_usd_24h: null, calls_24h: null },
+      chat("b", "claude", "claude", { updated_ms: "2000", usage: { tokens_24h: 500, cost_usd_24h: null, calls_24h: null },
         limits: { plan: null, windows: [{ id: "session", used_percent: 90, resets_at: null }, { id: "weekly", used_percent: 12, resets_at: 1_790_500_000 }] } }),
       chat("c", "codex", "codex", { usage: { tokens_24h: 3000, cost_usd_24h: 2, calls_24h: 9 } }),
       chat("d", null, "gemini")
