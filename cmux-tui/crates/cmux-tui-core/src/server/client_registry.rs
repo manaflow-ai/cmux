@@ -450,6 +450,7 @@ impl ClientRegistry {
                 kind: None,
                 identity: ClientIdentityWire::default(),
                 remote_device: false,
+                phone_lane: None,
                 capabilities: HashSet::new(),
                 browser_pointer_owner: None,
                 attached: BTreeMap::new(),
@@ -962,8 +963,7 @@ impl ClientRegistry {
         }
     }
 
-    /// Releases `requesting_client`'s pending reservation. True when it
-    /// held one.
+    /// Releases `requesting_client`'s pending reservation. True when it held one.
     pub(crate) fn cancel_daemon_handoff(&self, requesting_client: u64) -> bool {
         let mut state = self.state.lock().recover_poison();
         if state.daemon_handoff == Some(DaemonHandoffReservation::Pending(requesting_client)) {
