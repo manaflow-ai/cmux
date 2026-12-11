@@ -4,7 +4,7 @@ import CmuxNextIcons
 
 /// Borderless-at-rest pop-up picker matching the Chief Settings V3 minimal control card
 /// (`chief-settings-lab.html` V3 `.sel`): transparent at rest with right-aligned secondary ink and
-/// a single cmux downward chevron, lifting on hover into a tactile 26px control pill with hairline
+/// Apple's up and down pop-up chevrons, lifting on hover into a tactile 26px control pill with hairline
 /// border, top inner specular highlight, and subtle drop shadow. Keeps real `NSPopUpButton` menus,
 /// targets, actions, and accessibility without letting AppKit draw a stock `.inline` bezel or
 /// double-chevron indicator.
@@ -178,8 +178,12 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
             width: Self.chevronSide,
             height: Self.chevronSide
         )
-        let chevron = Self.tinted(NSImage.icon(.disclosureExpanded, size: Self.chevronSide), color: chevronInk)
-        chevron.draw(in: chevronRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        // Apple's pop-up mark, an up and a down chevron (Messages' info panel, System Settings' forms).
+        let mark = Self.mark ?? NSImage.icon(.disclosureExpanded, size: Self.chevronSide)
+        let markSize = Self.mark?.size ?? chevronRect.size
+        let markRect = NSRect(x: (chevronRect.midX - markSize.width / 2).rounded(), y: (chevronRect.midY - markSize.height / 2).rounded(),
+                              width: markSize.width, height: markSize.height)
+        Self.tinted(mark, color: chevronInk).draw(in: markRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
 
         let text = shownTitle
         guard !text.isEmpty else { return }
@@ -208,6 +212,11 @@ final class HomeChiefQuietPopUpButton: NSPopUpButton {
         )
         (text as NSString).draw(in: drawRect, withAttributes: attributes)
     }
+
+    /// `chevron.up.chevron.down` at the mark's size; nil where the symbol is missing (the cmux chevron then).
+    private static let mark: NSImage? = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: markPointSize, weight: .semibold))
+    static let markPointSize: CGFloat = 9
 
     private static func tinted(_ image: NSImage, color: NSColor) -> NSImage {
         let tinted = NSImage(size: image.size, flipped: false) { rect in

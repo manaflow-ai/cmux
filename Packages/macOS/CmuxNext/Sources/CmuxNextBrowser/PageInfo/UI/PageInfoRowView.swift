@@ -31,6 +31,7 @@ final class PageInfoRowView: PopupRowView {
         layout.gap = PageInfoStyle.iconGap
         layout.trailing = PageInfoStyle.trailingInset
         layout.trailingGap = MenuMetrics.trailing
+        layout.fillRadius = PageInfoStyle.rowCornerRadius
         let hasSubtitle = !(subtitle?.isEmpty ?? true)
         layout.minHeight = hasSubtitle ? PageInfoStyle.rowHeightWithSubtitle : PageInfoStyle.rowHeight
         super.init(leading: icon, title: title, subtitle: subtitle, trailing: trailing, layout: layout, interactive: interactive)
