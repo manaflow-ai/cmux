@@ -54,11 +54,13 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-      # main does not carry the NEXT signed-artifact and launch helpers.
-      - name: Checkout pinned NEXT runtime
+      # main does not carry the NEXT signed-artifact and launch helpers. Keep
+      # the runtime on the current NEXT line so its Xcode pool pin follows the
+      # fleet image; the published app under test remains pinned by `build`.
+      - name: Checkout current NEXT runtime
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: 407f098797fdb7d98b61dd6f00970fa126b53983
+          ref: feat-cmux-next
           path: runtime
           persist-credentials: false
       - name: Select Xcode

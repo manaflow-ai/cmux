@@ -170,8 +170,11 @@ cat > "$PINNED_BIN/shasum" <<'SHA'
 #!/usr/bin/env bash
 set -euo pipefail
 [ "$1" = -a ] && [ "$2" = 256 ]
-[ "$(cat "$3")" = fixture-tarball ]
 echo checksum >> "$CMUX_TEST_PINNED_CALLS"
+if [ "$(cat "$3")" != fixture-tarball ]; then
+  printf 'bad  %s\n' "$3"
+  exit
+fi
 printf '%s  %s\n' "${CMUX_TEST_PINNED_SHA:-5cddb7695674ef7704268f38eccaee80e3accbf19e61c1689efff5b6116d85be}" "$3"
 SHA
 cat > "$PINNED_BIN/tar" <<'TAR'
@@ -291,10 +294,16 @@ for bash_bin in "${candidates[@]}"; do
   [ "$(paste -sd, "$pinned_calls")" = download,checksum,extract ] || fail "pinned tools did not download, verify, then extract: $(paste -sd, "$pinned_calls")"
   grep -q 'sparkle:edSignature' "$out_dir/appcast-pinned.xml" || fail "pinned download path produced no signed appcast"
   [ "$(cat "$cached_tarball" 2>/dev/null)" = fixture-tarball ] || fail "the verified pinned tarball was not cached"
-  # A cache that verifies: no download, and the copy is verified again before it is extracted.
+  # A valid private copy is verified exactly once before it is extracted.
   pinned "$out_dir/appcast-cached.xml" "$out_dir/run-cached.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
     || fail "bash $version: cached pinned path failed: $(tail -n 5 "$out_dir/run-cached.log")"
-  [ "$(paste -sd, "$pinned_calls")" = checksum,checksum,extract ] || fail "a verified cache was not used without a download: $(paste -sd, "$pinned_calls")"
+  [ "$(paste -sd, "$pinned_calls")" = checksum,extract ] || fail "a valid cache copy was not verified once before extraction: $(paste -sd, "$pinned_calls")"
+  # A corrupt cache copy is discarded and replaced only by a verified download.
+  printf damaged-cache > "$cached_tarball"
+  pinned "$out_dir/appcast-restored-cache.xml" "$out_dir/run-restored-cache.log" SPARKLE_TOOLS_CACHE_DIR="$cache" \
+    || fail "bash $version: restoring from a corrupt cache failed: $(tail -n 5 "$out_dir/run-restored-cache.log")"
+  [ "$(paste -sd, "$pinned_calls")" = checksum,download,checksum,extract ] || fail "a corrupt cache was extracted or left unrepaired: $(paste -sd, "$pinned_calls")"
+  [ "$(cat "$cached_tarball")" = fixture-tarball ] || fail "the damaged cache was not replaced"
   # A mismatched download (empty cache) is never extracted, signed or cached.
   if pinned "$out_dir/appcast-bad-checksum.xml" "$out_dir/run-bad-checksum.log" SPARKLE_TOOLS_CACHE_DIR="$out_dir/empty-cache" CMUX_TEST_PINNED_SHA=bad; then
     fail "bash $version: mismatched pinned tarball checksum was accepted"
