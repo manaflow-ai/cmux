@@ -1407,6 +1407,11 @@ def test_custom_node_launcher_bare_claude_fallback_past_snippet_keeps_shim_guard
 
         # Same launcher as the fallback test above, with inert code pushing the
         # fallback more than 160 lines down while the spawn stays near the top.
+        # The hop line logs `process.platform` like a real platform launcher, so
+        # a classifier that regressed to snippet-only scanning would take this
+        # fixture for the platform boundary (no bare `claude` in the first 160
+        # lines) and this test would fail; only the whole-file bare-claude scan
+        # keeps it shim.
         padding = "\n".join(f"const pad{index} = {index};" for index in range(200))
         launcher_path = custom_dir / "claude-long-node-launcher"
         write_executable(
@@ -1414,7 +1419,7 @@ def test_custom_node_launcher_bare_claude_fallback_past_snippet_keeps_shim_guard
             """#!/usr/bin/env node
 const { spawnSync } = require("node:child_process");
 const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
-process.stdout.write(`launcher hop ${hops}\\n`);
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
 if (hops >= 3) process.exit(99);
 __PADDING__
 const command = process.env.AGENT || "claude";
@@ -1859,6 +1864,345 @@ process.exit(child.status ?? 1);
             )
 
 
+def test_custom_node_launcher_destructured_env_spawn_target_keeps_shim_guard(failures: list[str]) -> None:
+    """A destructured `const { AGENT } = process.env` spawn target still re-enters through PATH.
+
+    PR #79748 review: the env-assignment rule required `NAME=process.env.X`
+    on the right side, so a destructured lookup (`const { AGENT } =
+    process.env; spawnSync(AGENT, ...)`) left the launcher classified as the
+    launch boundary. With a `process.platform` log line its loop history was
+    cleared before every exec and the re-entry loop ran unguarded instead of
+    stopping at the 126 guard.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("destructured env spawn target repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-env-destr-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-env-destructured"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # The launcher source names no `claude`: the spawn target is read from
+        # the environment with a destructuring assignment. It self-limits to
+        # three launches so a cleared history shows as a repeated launcher.
+        launcher_path = custom_dir / "agent-env-destructured-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
+if (hops >= 3) process.exit(99);
+const { AGENT } = process.env;
+const child = spawnSync(AGENT, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""",
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-env-destructured",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            "AGENT": "claude",
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "destructured env spawn target launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "destructured env spawn target launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
+def test_custom_node_launcher_nested_call_env_spawn_target_keeps_shim_guard(failures: list[str]) -> None:
+    """A nested call before the env lookup must not hide the re-entry target.
+
+    PR #79748 review: the env-lookup check required `process.env` directly
+    after the spawn's opening parenthesis, so `spawnSync(resolveTarget() ||
+    process.env.AGENT, ...)` missed it. With a `process.platform` log line
+    such a launcher was classified as the platform-binary boundary and its
+    loop history was cleared before every exec, restarting the re-entry loop
+    without the 126 guard.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("nested-call env spawn target repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-env-nested-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-env-nested-call"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # The spawn's first argument resolves through a call before falling
+        # back to the environment lookup. It self-limits to three launches so
+        # a cleared history shows as a repeated launcher.
+        launcher_path = custom_dir / "agent-env-nested-call-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
+if (hops >= 3) process.exit(99);
+function resolveTarget() {
+  return process.env.CMUX_NO_TARGET ?? "";
+}
+const child = spawnSync(resolveTarget() || process.env.AGENT, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""",
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-env-nested-call",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            "CMUX_NO_TARGET": "",
+            "AGENT": "claude",
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "nested-call env spawn target launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "nested-call env spawn target launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
+def test_custom_node_launcher_bare_claude_past_snippet_clean_snippet_keeps_shim_guard(failures: list[str]) -> None:
+    """A bare `claude` past the snippet in a spawn-free snippet still keeps the guard.
+
+    PR #79748 review: the whole-file scan found the bare `claude` token but
+    the classification fell through to the snippet-only launcher-line checks,
+    which cannot see a token below line 160; with no launcher syntax in the
+    snippet the trailing `|| return 1` won and the launcher was classified as
+    the launch boundary, clearing the loop history before every exec. The
+    snippet here holds no spawn/exec token at all, so only the whole-file
+    bare-claude scan can classify this launcher as a shim.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("clean-snippet bare-claude repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-clean-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-bare-claude-clean"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # The first 160 lines hold only the hop log and inert padding: the
+        # require, the bare `claude` and the spawn all sit below the snippet,
+        # and the `process.platform` log makes the platform-binary branch the
+        # only snippet-level classification. It self-limits to three launches
+        # so a cleared history shows as a repeated launcher.
+        padding = "\n".join(f"const pad{index} = {index};" for index in range(200))
+        launcher_path = custom_dir / "claude-clean-snippet-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
+if (hops >= 3) process.exit(99);
+__PADDING__
+const { spawnSync } = require("node:child_process");
+const command = "claude";
+const child = spawnSync(command, process.argv.slice(2), {
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""".replace("__PADDING__", padding),
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-bare-claude-clean",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            # The launcher restores a managed PATH that still holds the cmux shim.
+            "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+            failures.append(
+                "clean-snippet bare-claude launcher re-entered the shim without the loop guard: "
+                f"expected exit 126, got {result.returncode}: {combined_output!r}"
+            )
+        elif combined_output.count("launcher hop ") != 1:
+            failures.append(
+                "clean-snippet bare-claude launcher was launched more than once before the guard: "
+                f"{combined_output!r}"
+            )
+
+
+def test_custom_node_launcher_unrelated_env_read_platform_spawn_clears_guard(failures: list[str]) -> None:
+    """A platform launcher reading an unrelated env var is not a re-entry shim.
+
+    PR #79748 review: the env-assignment rule fired on any `NAME=process.env.X`
+    plus any spawn/exec token anywhere in the file, so a legitimate platform
+    launcher reading one unrelated environment variable (`const verbose =
+    process.env.CMUX_LAUNCHER_VERBOSE` with `spawnSync(bin, ...)`) kept the
+    shim classification: the guard env was exported into the launched
+    process and a nested `claude` inherited the target history and exited 126
+    — the #79357 bug again for this subclass. The spawned name must be an
+    env-assigned name for the launcher to stay a shim.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("unrelated env read platform launcher repro requires a Node runtime")
+        return
+    with tempfile.TemporaryDirectory(prefix="cmux-79748-unrelated-") as td:
+        root = Path(td)
+        cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-unrelated-env"
+        custom_dir = root / "custom-bin"
+        for directory in (cmux_shim_dir, custom_dir, custom_dir / "bin"):
+            directory.mkdir(parents=True, exist_ok=True)
+
+        cmux_shim = cmux_shim_dir / "claude"
+        install_wrapper_copy(cmux_shim)
+
+        # A `#!/usr/bin/env node` launcher that resolves a platform binary
+        # itself and also reads an unrelated env var for its own logging.
+        launcher_path = custom_dir / "claude-unrelated-env-launcher"
+        write_executable(
+            launcher_path,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const verbose = process.env.CMUX_LAUNCHER_VERBOSE;
+if (verbose) process.stdout.write("verbose launcher\\n");
+const bin = path.join(__dirname, "bin", process.platform + "-" + process.arch);
+const child = spawnSync(bin, process.argv.slice(2), { env: process.env, stdio: "inherit" });
+process.exit(child.status ?? 1);
+""",
+        )
+
+        node_arch = {"x86_64": "x64", "amd64": "x64"}.get(os.uname().machine, os.uname().machine)
+        platform_binary = custom_dir / "bin" / f"{os.uname().sysname.lower()}-{node_arch}"
+        write_executable(
+            platform_binary,
+            """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const upperGuard = process.env.CMUX_CLAUDE_WRAPPER_REEXEC_GUARD ?? "__unset__";
+const lowerGuard = process.env.cmux_claude_wrapper_reexec_guard ?? "__unset__";
+const lowerTargets = process.env.cmux_claude_wrapper_reexec_targets ?? "__unset__";
+process.stdout.write(`platform-run lowerGuard=${lowerGuard} lowerTargets=${lowerTargets} upperGuard=${upperGuard}\\n`);
+process.exit(0);
+""",
+        )
+
+        inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+        env = {
+            "HOME": str(root / "home"),
+            "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+            "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+            "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+            "CMUX_SURFACE_ID": "surface-unrelated-env",
+            "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+            "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+            "CMUX_LAUNCHER_VERBOSE": "1",
+            "TMPDIR": str(root / "tmp"),
+        }
+        result = subprocess.run(
+            [str(cmux_shim), "hello"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+
+        combined_output = result.stdout + result.stderr
+        clean_launch = "platform-run lowerGuard=__unset__ lowerTargets=__unset__ upperGuard=__unset__"
+        if result.returncode != 0:
+            failures.append(
+                f"unrelated-env-read platform launcher launch failed with {result.returncode}: "
+                f"{combined_output!r}"
+            )
+        elif combined_output.count(clean_launch) != 1:
+            failures.append(
+                "unrelated-env-read platform launcher kept the re-entry guard env: "
+                f"expected one clean launch, got: {combined_output!r}"
+            )
+        elif "possible infinite claude shim loop" in combined_output:
+            failures.append(f"guard env leaked into the platform launch: {combined_output!r}")
+
 
 def main() -> int:
     if ensure_node_on_path() is None:
@@ -1883,6 +2227,10 @@ def main() -> int:
     test_custom_node_launcher_env_spawn_target_with_whitespace_keeps_shim_guard(failures)
     test_custom_node_launcher_env_assigned_spawn_target_keeps_shim_guard(failures)
     test_custom_node_launcher_env_spawn_target_past_snippet_keeps_shim_guard(failures)
+    test_custom_node_launcher_destructured_env_spawn_target_keeps_shim_guard(failures)
+    test_custom_node_launcher_nested_call_env_spawn_target_keeps_shim_guard(failures)
+    test_custom_node_launcher_bare_claude_past_snippet_clean_snippet_keeps_shim_guard(failures)
+    test_custom_node_launcher_unrelated_env_read_platform_spawn_clears_guard(failures)
     test_interactive_finite_shim_chain_does_not_duplicate_hooks(failures)
     test_interactive_spawning_shim_chain_refreshes_claude_pid(failures)
     test_custom_path_reentry_converges_to_one_settings_block(failures)
