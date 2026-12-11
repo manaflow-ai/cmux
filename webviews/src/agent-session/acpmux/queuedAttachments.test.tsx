@@ -437,3 +437,34 @@ test("pull-all leaves unrecoverable document and audio rows queued while restori
   expect(container.querySelector('[data-prompt-id="q-pdf"]')).not.toBeNull();
   expect(container.querySelector('[data-prompt-id="q-audio"]')).not.toBeNull();
 });
+
+test("a pane-held document restores from its original draft instead of its byte-free summary", async () => {
+  const attachment: ComposerAttachment = {
+    id: "doc",
+    kind: "document",
+    name: "report.pdf",
+    mimeType: "application/pdf",
+    size: 4,
+    data: "JVBERg==",
+  };
+  const entry: QueuedPrompt = {
+    id: "q-local",
+    prompt: "Read this",
+    inlineParts: queuedInlineParts([attachment]),
+  };
+  const handle = createRef<ComposerQueueHandle>();
+  const pulled: ComposerAttachment[][] = [];
+  await renderQueue([entry], {
+    handle,
+    readLocalDraft: (id) => (id === entry.id ? { text: entry.prompt, attachments: [attachment] } : undefined),
+    onPullAll: async (items) => {
+      pulled.push(...items.map((item) => item.attachments));
+      return items.map(() => true);
+    },
+  });
+  await act(async () => {
+    expect(handle.current?.pullAllToComposer()).toBe(true);
+    await actTurn();
+  });
+  expect(pulled).toEqual([[attachment]]);
+});
