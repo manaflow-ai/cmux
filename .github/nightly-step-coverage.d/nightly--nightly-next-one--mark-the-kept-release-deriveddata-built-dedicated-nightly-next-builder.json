@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Mark the kept Release DerivedData built (dedicated nightly-next builder)",
+  "plumbing": true
+}

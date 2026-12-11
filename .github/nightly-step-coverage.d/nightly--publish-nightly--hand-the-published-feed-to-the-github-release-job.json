@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Hand the published feed to the GitHub release job",
+  "plumbing": true
+}

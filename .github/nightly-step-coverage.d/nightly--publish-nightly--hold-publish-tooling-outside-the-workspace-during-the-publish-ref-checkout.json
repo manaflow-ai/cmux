@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Hold .publish-tooling outside the workspace during the publish-ref checkout",
+  "plumbing": true
+}

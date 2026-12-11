@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-inputs",
+  "step": "Set up Rust for the third-party notices",
+  "plumbing": true,
+  "note": "Installs Cargo for exact notice dependency trees on clean fleet Linux runners"
+}

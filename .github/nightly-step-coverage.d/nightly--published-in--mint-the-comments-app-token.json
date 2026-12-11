@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-in",
+  "step": "Mint the comments' App token",
+  "nightly_only": "mints the cmux-bot App token the PR comments write with, so they never wait on github.token's shared hourly budget"
+}

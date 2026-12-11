@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Read the Dev ring switch live",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the Dev ring switch is read live when publishing"
+}

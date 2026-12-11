@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Publish nightly-next release assets",
+  "nightly_only": "uploads assets to GitHub release (publish-release-assets.py tested by tests/test_github_release_publication.py)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Start Release DerivedData empty",
+  "plumbing": true
+}

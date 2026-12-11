@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Install gh if this runner lacks it",
+  "plumbing": true
+}

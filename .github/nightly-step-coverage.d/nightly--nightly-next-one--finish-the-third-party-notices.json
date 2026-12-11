@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Finish the third-party notices",
+  "plumbing": true,
+  "note": "joins the background notices run (continue-on-error: a failed one packs no hand-off and the next step generates them); tests/test_nightly_background_steps.py runs both outcomes on fixtures"
+}

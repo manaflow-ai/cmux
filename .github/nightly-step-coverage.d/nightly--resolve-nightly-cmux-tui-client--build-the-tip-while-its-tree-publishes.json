@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Build the tip while its tree publishes",
+  "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
+}

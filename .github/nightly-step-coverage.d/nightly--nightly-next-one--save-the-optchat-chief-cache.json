@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Save the OptChat Chief cache",
+  "plumbing": true,
+  "note": "publishes a rebuilt Chief artifact as a new generation of the exact source and environment key"
+}

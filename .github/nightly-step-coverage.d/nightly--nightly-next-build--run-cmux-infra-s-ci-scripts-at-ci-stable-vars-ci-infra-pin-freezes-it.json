@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)",
+  "plumbing": true,
+  "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"
+}

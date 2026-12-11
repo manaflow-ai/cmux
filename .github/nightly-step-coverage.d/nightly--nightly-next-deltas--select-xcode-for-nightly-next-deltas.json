@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Select Xcode for nightly-next deltas",
+  "plumbing": true
+}

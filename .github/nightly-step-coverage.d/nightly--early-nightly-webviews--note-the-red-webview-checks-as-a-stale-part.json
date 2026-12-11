@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "early-nightly-webviews",
+  "step": "Note the red webview checks as a stale part",
+  "nightly_only": "runs only when the nightly's own webview checks fail and writes the run's stale-part note (scripts/ci/nightly-steps/stale-part.sh); tests/test_nightly_component_fallbacks.py runs the script on fixtures"
+}

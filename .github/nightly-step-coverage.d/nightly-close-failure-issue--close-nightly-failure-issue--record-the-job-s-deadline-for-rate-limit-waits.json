@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly-close-failure-issue.yml",
+  "job": "close-nightly-failure-issue",
+  "step": "Record the job's deadline for rate-limit waits",
+  "plumbing": true
+}

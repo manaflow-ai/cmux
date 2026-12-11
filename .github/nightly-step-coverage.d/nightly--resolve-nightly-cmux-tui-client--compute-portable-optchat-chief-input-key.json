@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Compute portable OptChat Chief input key",
+  "plumbing": true,
+  "note": "computes the source key before the Mac build so the Chief cache is portable across nightly runs; no product check"
+}

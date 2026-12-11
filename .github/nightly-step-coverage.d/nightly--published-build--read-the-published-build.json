@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-build",
+  "step": "Read the published build",
+  "nightly_only": "reads a published build's record, which only a publication or its dispatched post-publish run has (tests/test_nightly_next_tail_off_push_group.py round-trips the script)"
+}

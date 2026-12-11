@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "keep-published-dsyms",
+  "step": "Find the attempt that compiled the published build",
+  "nightly_only": "looks up the published binary's producing run and artifact; a pull request has no published nightly build"
+}

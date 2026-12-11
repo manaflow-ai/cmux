@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Finish building in-tree acpmux for the compilation cache",
+  "pr": "cmux-next.yml:cmux-scheme-compile:Build in-tree acpmux for the app bundle",
+  "note": "split into a start and a finish step around the other build steps (#56668)"
+}

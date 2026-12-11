@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Restore the OptChat Chief cache",
+  "plumbing": true,
+  "note": "restores an exact source and environment keyed Chief artifact; no product check"
+}

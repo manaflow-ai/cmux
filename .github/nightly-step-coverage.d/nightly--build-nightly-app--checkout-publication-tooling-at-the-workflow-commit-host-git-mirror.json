@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Checkout publication tooling at the workflow commit (host git mirror)",
+  "plumbing": true,
+  "note": "checks out the workflow commit's scripts from the host's git mirror (continue-on-error; the actions/checkout step after it is the fallback); no product check"
+}

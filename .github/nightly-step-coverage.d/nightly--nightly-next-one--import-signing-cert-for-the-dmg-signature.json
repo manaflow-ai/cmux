@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Import signing cert for the DMG signature",
+  "nightly_only": "imports Developer ID signing certificate"
+}

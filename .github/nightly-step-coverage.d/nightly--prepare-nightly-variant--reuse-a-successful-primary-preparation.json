@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant",
+  "step": "Reuse a successful primary preparation",
+  "plumbing": true,
+  "note": "fallback leg only: skips a preparation the primary leg already uploaded (the primary's result or this run's artifacts)"
+}

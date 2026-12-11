@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "find-nightly-next-recovery",
+  "step": "Mint the owned-pool routing token",
+  "nightly_only": "mints a glaeda-route GitHub App token from GLAEDA_ROUTE_APP_KEY, only on nightly-next push and dispatch runs; its guard is checked by tests/test_nightly_next_recovery.py"
+}

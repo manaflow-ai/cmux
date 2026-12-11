@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Start building fast arm64 cmux-tui client",
+  "plumbing": true,
+  "note": "starts the arm64 cmux-tui and acpmux cargo build beside Swift, package setup and web bundles; tests/test_nightly_helpers_beside_release_build.py pins the overlap"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Checkout build ref (warm nightly-next builder)",
+  "plumbing": true
+}

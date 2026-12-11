@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Mint the private-names read token",
+  "nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"
+}

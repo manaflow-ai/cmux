@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Wait through GitHub API rate limits in this job's gh calls",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly publish-path gh calls wait through a rate limit"
+}

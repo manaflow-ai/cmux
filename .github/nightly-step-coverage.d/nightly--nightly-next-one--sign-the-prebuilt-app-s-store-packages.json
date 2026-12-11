@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Sign the prebuilt app's store packages",
+  "plumbing": true,
+  "note": "prebuild-sign-store.sh: the compile guest holds no store key, so the signer signs the prebuilt app's AppPlatform/store packages in place with store-package-sign.py before codesign"
+}

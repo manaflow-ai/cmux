@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Generate Sparkle appcasts (nightly)",
+  "nightly_only": "signs appcast with Sparkle key"
+}

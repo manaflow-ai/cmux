@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "admit-nightly-next-source",
+  "step": "Reserve this Nightly build source and check its appcasts",
+  "nightly_only": "reserves the nightly build source against the live appcasts so one run builds it; a pull request publishes nothing"
+}

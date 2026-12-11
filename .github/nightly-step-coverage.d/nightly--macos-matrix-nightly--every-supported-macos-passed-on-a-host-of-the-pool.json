@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-nightly",
+  "step": "Every supported macOS passed on a host of the pool",
+  "nightly_only": "aggregates the macOS matrix legs' verdicts on this run's signed DMG; a pull request has no signed DMG or matrix legs"
+}

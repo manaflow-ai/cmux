@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-recovered-nightly-next",
+  "step": "Verify recovered DMG artifact",
+  "nightly_only": "statically verifies the notarized stapled recovered DMG and records its exact digest without launching app code"
+}

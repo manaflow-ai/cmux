@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Generate third-party notices (cmux-next)",
+  "table": "rust-notices",
+  "note": "the same generation runs on a landing head (cmux#59540's IJG license stopped this step); cmux-next-guards.yml:rust-notices-tree runs it with full-ci and on the feat-cmux-next push"
+}

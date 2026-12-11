@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Restore pinned Node 22 from the CI cache bucket",
+  "plumbing": true,
+  "note": "restores the signer's pinned Node toolchain; setup-node still installs on a cache miss"
+}

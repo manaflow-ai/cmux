@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sentry-dsyms-nightly",
+  "step": "Find the attempt that compiled the published build",
+  "nightly_only": "looks up the published binary's producing run and its dSYM artifacts; a pull request has no published nightly build"
+}

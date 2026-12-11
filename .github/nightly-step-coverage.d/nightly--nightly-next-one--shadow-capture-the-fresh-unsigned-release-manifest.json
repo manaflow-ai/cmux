@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Shadow: capture the fresh unsigned Release manifest",
+  "nightly_only": "shadow-captures the nightly's unsigned Release manifest for the golden compare; continue-on-error, gates nothing, and pull requests publish no nightly"
+}

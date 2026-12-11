@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "keep-published-dsyms",
+  "step": "Keep the published build's dSYMs on R2",
+  "nightly_only": "archives the published build's symbols to R2 with release credentials after publication"
+}

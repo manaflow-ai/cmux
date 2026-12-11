@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Require every DMG to match a tested digest",
+  "nightly_only": "inline shell over the verify jobs' tested/*.sha256 and the signed DMGs; no pull-request dry run yet. Follow-up: tests/test_nightly_tested_dmg_gate.py runs this run block on fixture DMGs"
+}

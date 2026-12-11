@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sentry-dsyms-nightly",
+  "step": "Wait through GitHub API rate limits in this job's gh calls",
+  "plumbing": true
+}

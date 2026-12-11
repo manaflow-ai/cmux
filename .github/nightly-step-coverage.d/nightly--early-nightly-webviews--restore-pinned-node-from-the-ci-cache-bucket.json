@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "early-nightly-webviews",
+  "step": "Restore pinned Node from the CI cache bucket",
+  "plumbing": true,
+  "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"
+}

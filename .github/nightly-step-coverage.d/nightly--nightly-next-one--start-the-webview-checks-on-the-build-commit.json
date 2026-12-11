@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Start the webview checks on the build commit",
+  "plumbing": true
+}

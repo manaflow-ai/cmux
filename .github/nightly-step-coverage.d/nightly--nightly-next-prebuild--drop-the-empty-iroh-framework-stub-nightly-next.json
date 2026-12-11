@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Drop the empty Iroh.framework stub (nightly-next)",
+  "nightly_only": "nm and otool on Iroh.framework inside the Release app; needs the Release cmux.app that only the nightly builds (xcodebuild Release on a Mac)"
+}

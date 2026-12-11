@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Cache Zig packages",
+  "plumbing": true,
+  "note": "restore only: the guest reads nightly-next-one's cache and saves none"
+}

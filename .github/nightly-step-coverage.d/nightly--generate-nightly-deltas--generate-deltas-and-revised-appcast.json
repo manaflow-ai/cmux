@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "generate-nightly-deltas",
+  "step": "Generate deltas and revised appcast",
+  "nightly_only": "Sparkle key signs deltas (step env, after the claim; generate-nightly-deltas.sh tested by tests/test_generate_nightly_deltas.sh)"
+}

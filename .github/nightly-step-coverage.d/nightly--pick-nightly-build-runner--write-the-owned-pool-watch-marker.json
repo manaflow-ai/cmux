@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Write the owned-pool watch marker",
+  "nightly_only": "writes the owned-pool rescue's watch marker only when a nightly-next dispatch or re-run picked an owned Mac; its guard is checked by tests/test_nightly_build_runner.py"
+}

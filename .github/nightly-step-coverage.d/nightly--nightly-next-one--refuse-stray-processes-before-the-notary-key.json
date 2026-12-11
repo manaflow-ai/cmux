@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Refuse stray processes before the notary key",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain",
+  "note": "refuse_stray_processes.py before the .pkg's notary key (tests/test_nightly_next_one_job.py, tests/test_nightly_next_pkg_in_one.py)"
+}

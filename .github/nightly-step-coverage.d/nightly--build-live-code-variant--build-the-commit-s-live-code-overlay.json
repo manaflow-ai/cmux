@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-live-code-variant",
+  "step": "Build the commit's live code overlay",
+  "nightly_only": "builds the published commit -interposable after the feed is written, continue-on-error (scripts/ci/nightly-steps/live-code-variant.sh; tests/test_swap_binary.py)"
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "resolve-nightly-cmux-tui-client",
+  "step": "Drop the reused git store after a failed checkout",
+  "plumbing": true,
+  "note": "removes a reused runner's broken .git so the fresh-store checkout after it can run; no product check"
+}

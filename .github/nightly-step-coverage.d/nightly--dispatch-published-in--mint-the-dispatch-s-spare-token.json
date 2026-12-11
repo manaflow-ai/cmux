@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "dispatch-published-in",
+  "step": "Mint the dispatch's spare token",
+  "nightly_only": "mints a spare App token for the published-in dispatch"
+}

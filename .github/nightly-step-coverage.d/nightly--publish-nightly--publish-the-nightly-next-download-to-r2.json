@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Publish the nightly-next download to R2",
+  "nightly_only": "uploads the DMG to the nightly-next R2 bucket with release-next secrets (publish-nightly-next-r2.py tested by tests/test_publish_nightly_next_r2.py)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "retry-nightly-next",
+  "step": "Ask the push group for the newest head",
+  "nightly_only": "dispatches nightly.yml with nightly_next_loop_retry after a failed nightly-next run whose commit is still the head (tests/test_nightly_next_single_loop.py)"
+}

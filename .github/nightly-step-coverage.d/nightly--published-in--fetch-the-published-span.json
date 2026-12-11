@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-in",
+  "step": "Fetch the published span",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly-next release notes fetch (published span only)"
+}

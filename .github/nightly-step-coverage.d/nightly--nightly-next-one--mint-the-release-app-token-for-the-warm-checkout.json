@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Mint the release App token for the warm checkout",
+  "nightly_only": "mints the release App token from CMUX_RELEASE_APP_KEY for the self-hosted warm checkout; a pull request holds no release App secret"
+}

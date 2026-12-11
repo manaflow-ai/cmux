@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Finish the dSYM upload to Sentry",
+  "nightly_only": "finishes Sentry dSYM upload (token)"
+}

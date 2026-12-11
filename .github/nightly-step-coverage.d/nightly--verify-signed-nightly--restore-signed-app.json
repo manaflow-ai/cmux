@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "verify-signed-nightly",
+  "step": "Restore signed app",
+  "plumbing": true
+}

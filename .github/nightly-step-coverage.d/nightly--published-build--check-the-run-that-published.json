@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-build",
+  "step": "Check the run that published",
+  "nightly_only": "reads the run that published through the API (tests/test_nightly_next_tail_off_push_group.py runs check-source on real and forged runs)"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-reel",
+  "step": "Build and publish the reel",
+  "nightly_only": "publishes reel with media secrets (reel.py tested by tests/test_cmux_next_reel.py)"
+}

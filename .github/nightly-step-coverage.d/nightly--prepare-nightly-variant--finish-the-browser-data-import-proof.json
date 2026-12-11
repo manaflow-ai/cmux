@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "prepare-nightly-variant",
+  "step": "Finish the browser-data import proof",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate nightly API tag finalization"
+}

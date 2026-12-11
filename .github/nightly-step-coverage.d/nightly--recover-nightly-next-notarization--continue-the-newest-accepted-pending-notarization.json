@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "recover-nightly-next-notarization",
+  "step": "Continue the newest accepted pending notarization",
+  "nightly_only": "continues Apple notarization, signs DMG (logic run with fakes by tests/test_nightly_next_recovery.py)"
+}

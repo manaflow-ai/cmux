@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "sign-live-code-variant",
+  "step": "Download the live code overlay (parallel ranges)",
+  "nightly_only": "reads the overlay artifact ZIP over parallel range requests, pinned to the build job's artifact id and digest; any miss leaves actions/download-artifact to run (tests/test_ci_parallel_artifact_transport.py)"
+}

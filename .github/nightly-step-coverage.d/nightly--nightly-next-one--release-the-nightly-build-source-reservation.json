@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Release the Nightly build source reservation",
+  "nightly_only": "releases the build source reservation the signer adopted; continue-on-error, and pull requests reserve no nightly source"
+}

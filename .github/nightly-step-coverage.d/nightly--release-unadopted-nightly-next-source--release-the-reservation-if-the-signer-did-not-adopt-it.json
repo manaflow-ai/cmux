@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "release-unadopted-nightly-next-source",
+  "step": "Release the reservation if the signer did not adopt it",
+  "nightly_only": "releases a build source reservation no signer adopted; pull requests reserve no nightly source"
+}

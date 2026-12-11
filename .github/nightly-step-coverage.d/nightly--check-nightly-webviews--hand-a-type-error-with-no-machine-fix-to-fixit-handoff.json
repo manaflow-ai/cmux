@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "check-nightly-webviews",
+  "step": "Hand a type error with no machine fix to fixit-handoff",
+  "nightly_only": "writes fixit-compile's no-fix record to this job's outputs for the fixit-handoff job (scripts/ci/oops/fixit_handoff.py signal; tests/test_ci_fixit_handoff.py)"
+}

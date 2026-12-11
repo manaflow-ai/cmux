@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "recover-nightly-next-notarization",
+  "step": "Delete the stapled-app DMG signing keychain",
+  "nightly_only": "deletes the signing keychain"
+}

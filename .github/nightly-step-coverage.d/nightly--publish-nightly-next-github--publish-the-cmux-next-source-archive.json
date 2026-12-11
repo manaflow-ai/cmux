@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Publish the cmux-next source archive",
+  "nightly_only": "uploads source archive to release"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-deltas",
+  "step": "Select the SDK of the selected Xcode",
+  "plumbing": true
+}

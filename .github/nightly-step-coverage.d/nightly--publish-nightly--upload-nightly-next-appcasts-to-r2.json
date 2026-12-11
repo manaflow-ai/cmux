@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Upload nightly-next appcasts to R2",
+  "nightly_only": "writes the nightly-next feed to R2 (compare-and-swap tested by tests/test_publish_nightly_next_r2.py)"
+}

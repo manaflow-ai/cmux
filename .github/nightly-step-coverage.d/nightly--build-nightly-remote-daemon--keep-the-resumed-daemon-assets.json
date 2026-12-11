@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-remote-daemon",
+  "step": "Keep the resumed daemon assets",
+  "plumbing": true
+}

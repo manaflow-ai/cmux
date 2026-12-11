@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Build the nightly-next deltas after the feed",
+  "nightly_only": "BinaryDelta from the nearest earlier DMGs and signing with the nightly-next Sparkle key after the feed write (docs/ci/nightly-workflow-notes.md#note-31; tests/test_nightly_next_delta_check.py, tests/test_nightly_next_one_job.py)"
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-build",
+  "step": "Prepare the OptChat Chief cache key",
+  "plumbing": true,
+  "note": "combines the portable source key with the Mac SDK, compiler and environment identity"
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "dispatch-published-in",
+  "step": "Checkout the CI scripts (host git mirror)",
+  "plumbing": true
+}

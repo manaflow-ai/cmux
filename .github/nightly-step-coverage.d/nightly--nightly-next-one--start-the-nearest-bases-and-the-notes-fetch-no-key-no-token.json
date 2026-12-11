@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Start the nearest bases and the notes fetch (no key, no token)",
+  "plumbing": true,
+  "note": "starts background fetches of the delta bases and release notes; no check of its own"
+}

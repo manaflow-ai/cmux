@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-build",
+  "step": "Name the run that published",
+  "nightly_only": "reads the post-publication dispatch input (tests/test_nightly_next_tail_off_push_group.py)"
+}

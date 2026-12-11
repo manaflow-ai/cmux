@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Finish building fast arm64 cmux-tui client",
+  "plumbing": true,
+  "note": "joins the fast cmux-tui build before its local client is bundled; a failed cargo build still fails the nightly"
+}

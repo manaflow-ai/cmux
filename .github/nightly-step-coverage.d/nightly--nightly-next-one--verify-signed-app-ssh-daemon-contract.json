@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Verify signed app SSH daemon contract",
+  "pr": "pr-pipeline.yml:linux:Run the routed linux steps (ci/steps.toml)",
+  "note": "ci/steps.toml step remote-daemon-packaging, the commands of cmux-next-remote-daemon.yml step 'Reject broken app bundles and daemon artifacts'"
+}

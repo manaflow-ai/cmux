@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-sign-notarize-nightly",
+  "step": "Package signed fast dogfood DMG",
+  "nightly_only": "signs the fast dogfood DMG"
+}

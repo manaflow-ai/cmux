@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Build, sign, notarize and upload the pre-warming .pkg",
+  "pr": "cmux-next-guards.yml:tooling-tests:cmux NEXT installer package and its pre-warm postinstall",
+  "note": "the tail job's next-pkg.sh run on the local DMG (docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md); signing, notarization and the upload need release-next secrets only the nightly holds"
+}

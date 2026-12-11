@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-prebuild",
+  "step": "Build the web bundles (cmux-next)",
+  "pr": "cmux-next-compile-preflight.yml:web:Build the web bundles (the build NIGHTLY runs)",
+  "note": "the same build-web-bundles.sh on the head merged onto the live base, on every tier, landing heads included (cmux#51044's duplicate import stopped this step; the preflight then built on a stale merge base, fixed by merging onto the live base). Not the webviews type check: a type error never stops this build"
+}

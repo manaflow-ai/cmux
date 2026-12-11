@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-release-notes",
+  "step": "Upload the signed release notes to R2",
+  "nightly_only": "uploads signed notes to R2"
+}

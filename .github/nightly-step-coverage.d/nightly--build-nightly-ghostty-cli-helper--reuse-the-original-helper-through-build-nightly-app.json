@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-ghostty-cli-helper",
+  "step": "Reuse the original helper through build-nightly-app",
+  "plumbing": true
+}

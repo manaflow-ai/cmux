@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "published-build",
+  "step": "Read the published build back from the live feed",
+  "nightly_only": "reads the live nightly-next feed and fails when the build this run says it published is not on it (tests/test_nightly_next_delta_check.py)"
+}

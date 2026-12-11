@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Build fast arm64 cmux-tui client",
+  "nightly_only": "cargo build --release of cmux-tui and acpmux for aarch64-apple-darwin needs the macOS SDK; cmux-tui-build-package.yml, which builds it natively, runs only from release, nightly and dispatch workflows, never a pull request"
+}

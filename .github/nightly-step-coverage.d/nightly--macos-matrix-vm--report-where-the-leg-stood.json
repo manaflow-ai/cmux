@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "macos-matrix-vm",
+  "step": "Report where the leg stood",
+  "plumbing": true,
+  "note": "writes a hung leg's cannot-run verdict for the aggregate; continue-on-error"
+}

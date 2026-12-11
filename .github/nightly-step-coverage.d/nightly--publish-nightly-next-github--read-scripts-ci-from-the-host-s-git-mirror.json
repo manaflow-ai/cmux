@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Read scripts/ci from the host's git mirror",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-next-signer",
+  "step": "Take a CI pool token over the routing App (pick-spare-token)",
+  "plumbing": true
+}

@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "build-nightly-app",
+  "step": "Pack the nightly app for reuse",
+  "nightly_only": "records the nightly-next products for a later nightly-next build; a pull request never records one"
+}

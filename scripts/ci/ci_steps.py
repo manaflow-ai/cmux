@@ -70,7 +70,7 @@ step at the merged tip (cmux-next-pr-pipeline-linux-batch.yml) and bisects a new
 the nightly's publish or reds its run, found hours after the merge (Leo, 2026-11-27: "shouldn't a build check fail
 beforehand fast like fast-fail is useful ci all stuff"). Such a step keeps its whole route under `--pr-scope`, and
 pr_router.py starts it on a landing head of the affected tier (nightly_gate_steps), so the landing fails, not the
-nightly. .github/nightly-step-coverage.json maps the nightly step back to it ({"table": NAME};
+nightly. Its .github/nightly-step-coverage.d/ entry maps the nightly step back to it ({"table": NAME};
 tests/test_nightly_step_coverage.py checks both directions).
 
 `land_gate = true` starts a step the same way on a landing head of the affected tier, with no nightly counterpart: a

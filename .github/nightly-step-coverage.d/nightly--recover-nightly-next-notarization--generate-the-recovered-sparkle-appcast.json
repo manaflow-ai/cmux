@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "recover-nightly-next-notarization",
+  "step": "Generate the recovered Sparkle appcast",
+  "nightly_only": "signs appcast with Sparkle key"
+}

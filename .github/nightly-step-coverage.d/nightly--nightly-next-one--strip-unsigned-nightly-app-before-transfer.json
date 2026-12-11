@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-one",
+  "step": "Strip unsigned nightly app before transfer",
+  "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
+}

@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "nightly-next-deltas",
+  "step": "Stage only the expected DMG",
+  "plumbing": true,
+  "note": "copies only the expected regular non-symlink DMG into the delta workspace; tests/test_nightly_next_one_job.py exercises hostile artifact contents"
+}

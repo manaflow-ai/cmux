@@ -1,0 +1,7 @@
+{
+  "workflow": "nightly.yml",
+  "job": "keep-published-dsyms",
+  "step": "Download the published build's dSYMs from the run that compiled it (parallel)",
+  "plumbing": true,
+  "note": "a ranged, digest-checked download (download-run-artifact.py, tests/test_download_run_artifact_modes.py); download-artifact stays the fallback"
+}

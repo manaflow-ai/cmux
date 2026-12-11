@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly-next-github",
+  "step": "Check this build is still the feed's newest",
+  "nightly_only": "reads the live nightly-next feed; a pull request has no published build"
+}

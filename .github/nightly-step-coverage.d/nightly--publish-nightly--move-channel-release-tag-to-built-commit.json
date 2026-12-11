@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "publish-nightly",
+  "step": "Move channel release tag to built commit",
+  "nightly_only": "moves channel release tag (publication; update-release-tag.py tested by tests/test_update_release_tag.py)"
+}
