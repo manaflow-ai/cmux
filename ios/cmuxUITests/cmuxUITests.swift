@@ -12769,6 +12769,40 @@ private func mockHostInstanceTag(
     )?.value ?? "dev"
 }
 
+extension cmuxUITests {
+    /// Hiding the phone split sidebar before any workspace is open leaves the
+    /// empty detail; it must still offer the sidebar toggle, or the list and
+    /// every way back to it are gone.
+    @MainActor
+    func testPhoneSplitEmptyDetailKeepsTheSidebarReachable() throws {
+        let app = launchApp(mockData: false, environment: [
+            "CMUX_UITEST_WORKSPACE_DETAIL_DELAYED_TERMINAL": "1",
+            "CMUX_MOBILE_SOAK_OPEN_SELECTED_WORKSPACE": "0",
+            "CMUX_UITEST_SUPPRESS_WHATS_NEW": "1",
+        ])
+        defer { app.terminate() }
+        let row = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'MobileWorkspaceRow-'"))
+            .firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let toggle = app.buttons["MobileSplitSidebarToggle"].firstMatch
+        try XCTSkipUnless(toggle.waitForExistence(timeout: 4), "Needs the regular-width phone split layout.")
+        XCTAssertFalse(workspaceTitleElement(in: app).exists, "No workspace may be open yet")
+
+        toggle.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8), "The toggle hides the sidebar")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "phone-split-empty-detail-sidebar-hidden"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        let showSidebar = app.buttons["MobileSplitSidebarToggle"].firstMatch
+        XCTAssertTrue(waitForHittable(showSidebar, timeout: 8), "The empty detail must offer the sidebar toggle")
+        showSidebar.tap()
+        XCTAssertTrue(waitForHittable(row, timeout: 8), "The toggle brings the workspace list back")
+    }
+}
+
 private extension XCUIApplication {
     var isLandscape: Bool {
         let frame = windows.firstMatch.exists ? windows.firstMatch.frame : self.frame
