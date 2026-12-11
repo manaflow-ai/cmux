@@ -156,6 +156,15 @@ class StableKeyHolder {
   }
 }
 
+export function readOffsetIn(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  report: ((offset: number) => void) | null,
+): void {
+  const el = instance.scrollElement;
+  const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
+  if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
+}
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -181,7 +190,14 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getScrollElement: options.getScrollElement,
     estimateSize: options.estimateSize,
     getItemKey,
-    measureElement: options.measureElement,
+    measureElement: (element, _entry, instance) => {
+      if (!offsetReadRef.current) {
+        offsetReadRef.current = true;
+        queueMicrotask(() => (offsetReadRef.current = false));
+        readOffsetIn(instance, readOffsetRef.current);
+      }
+      return options.measureElement(element);
+    },
     // A streamed tool row can grow while a wheel gesture is still in flight. Applying the
     // measured delta to scrollTop competes with the gesture and produces the small up/down hitch
     // seen when a transcript has many tool calls. Keep the measurement, then let the next settled
@@ -207,9 +223,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }),
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
+      readOffsetRef.current = (offset: number) => cb(offset, true);
       const cleanup = observeElementOffset(instance, cb);
       return () => {
         syncOffsetRef.current = null;
+        readOffsetRef.current = null;
         cleanup?.();
       };
     },
@@ -270,7 +288,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
-    refreshItemSizes: (changes) => refreshItemSizesInInstance(latestRef.current, changes),
+    refreshItemSizes: (changes) => {
+      const instance = latestRef.current;
+      readOffsetIn(instance, readOffsetRef.current);
+      refreshItemSizesInInstance(instance, changes);
+    },
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));
