@@ -1,0 +1,23 @@
+{
+  "id": "chief-field-steady-height",
+  "title": "Chief's and New Message's message box looks the same at every line count from one to sixteen (every line read, scrolled inside, keyboard down, dark, light and the largest text size): iOS 26's glass no longer changes its rim and fill with the field's height",
+  "source": [
+    "regression:chief-field-steady-height"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests",
+    "CmuxMobileTerminalTests/ComposerFieldLookTests"
+  ],
+  "ui": [
+    "ComposerTallRimUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldLook.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/ComposerFieldSurfaceView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationTheme.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefComposerFieldSurfaceTests.swift",
+    "cmux-next-ios/UITests/ComposerTallRimUITests.swift"
+  ]
+}

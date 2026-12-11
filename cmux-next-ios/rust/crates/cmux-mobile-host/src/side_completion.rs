@@ -33,6 +33,11 @@ struct Pending {
     original_id: Option<Value>,
     invalidates: Option<crate::workspace_cache::WorkspaceCache>,
     done: Option<oneshot::Sender<()>>,
+    /// The request's command, for the log of a creation that failed or went unanswered
+    /// (creation_log.rs).
+    cmd: Option<String>,
+    /// Answered by the daemon: its drop logs nothing.
+    answered: bool,
 }
 
 impl Drop for Pending {
@@ -42,6 +47,14 @@ impl Drop for Pending {
         // its old snapshot available to another channel.
         if let Some(cache) = self.invalidates.take() {
             cache.invalidate();
+        }
+        // An unanswered creation dropped with its channel: the daemon may still make it.
+        if !self.answered
+            && let Some(record) = self.cmd.as_deref().and_then(|cmd| {
+                crate::creation_log::unanswered(cmd, crate::creation_log::Outcome::ChannelEnded)
+            })
+        {
+            crate::creation_log::log(&record);
         }
     }
 }
@@ -61,6 +74,7 @@ impl SideCompletion {
             return None;
         }
         let mut request: Value = serde_json::from_slice(&line).expect("policy checked request JSON");
+        let cmd = request.get("cmd").and_then(Value::as_str).map(str::to_owned);
         let original_id = request.get("id").cloned();
         // The daemon treats an explicit null exactly like an omitted id. Both
         // need a concrete correlation id so the ordered worker can complete.
@@ -69,20 +83,48 @@ impl SideCompletion {
             request["id"] = Value::String(format!("mobile-side-{}", uuid::Uuid::new_v4()));
         }
         let (done, wait) = oneshot::channel();
-        state.pending =
-            Some(Pending { id: request["id"].clone(), added_id, original_id, invalidates, done: Some(done) });
+        state.pending = Some(Pending {
+            id: request["id"].clone(),
+            added_id,
+            original_id,
+            invalidates,
+            done: Some(done),
+            cmd,
+            answered: false,
+        });
         let line = if added_id { serde_json::to_vec(&request).unwrap() } else { line };
         Some((line, wait))
     }
 
+    /// The in-flight request's wait ran out (the splice then ends): a creation is logged as
+    /// unanswered, and its drop with the channel logs nothing more.
+    pub(crate) fn expired(&self) {
+        let mut state = self.0.lock().unwrap();
+        let Some(pending) = state.pending.as_mut() else { return };
+        pending.answered = true;
+        if let Some(record) = pending
+            .cmd
+            .as_deref()
+            .and_then(|cmd| crate::creation_log::unanswered(cmd, crate::creation_log::Outcome::NoAnswer))
+        {
+            crate::creation_log::log(&record);
+        }
+    }
+
     pub(crate) fn answer(&self, line: Vec<u8>) -> Vec<u8> {
-        let Ok(mut reply) = serde_json::from_slice::<Value>(&line) else { return line };
-        if reply.get("event").is_some() || reply.get("ok").is_none() {
+        // Every daemon line passes here (a 5,000-workspace tree is ~1 MB). With no ordered
+        // request in flight there is nothing to match: no parse at all.
+        if self.0.lock().unwrap().pending.is_none() {
+            return line;
+        }
+        // Only the head fields, never a tree of the reply's rows (`ReplyHead` skips them).
+        let Ok(head) = serde_json::from_slice::<ReplyHead>(&line) else { return line };
+        if head.event || !head.ok {
             return line;
         }
         let mut pending = {
             let mut state = self.0.lock().unwrap();
-            if state.pending.as_ref().is_none_or(|pending| reply.get("id") != Some(&pending.id)) {
+            if state.pending.as_ref().is_none_or(|pending| head.id.as_ref() != Some(&pending.id)) {
                 return line;
             }
             // Serialize invalidation with scope teardown. Once pending is
@@ -93,6 +135,17 @@ impl SideCompletion {
             }
             state.pending.take().unwrap()
         };
+        pending.answered = true;
+        // A creation the daemon refused: its reason in hostd's log. A creation's reply is small, so
+        // only it is parsed whole; a list's tree never is.
+        if let Some(record) =
+            pending.cmd.as_deref().filter(|cmd| crate::creation_log::is_creation(cmd)).and_then(|cmd| {
+                let reply = serde_json::from_slice::<Value>(&line).ok()?;
+                crate::creation_log::daemon_refusal(cmd, &reply)
+            })
+        {
+            crate::creation_log::log(&record);
+        }
         // Invalidate synchronously before waking the worker or exposing this
         // reply to the phone. A request on any other channel after this ack
         // must wait for a snapshot newer than this completed mutation.
@@ -102,6 +155,8 @@ impl SideCompletion {
         if !pending.added_id {
             return line;
         }
+        // Only a reply to an id hostd added is rewritten: the whole of it, once.
+        let Ok(mut reply) = serde_json::from_slice::<Value>(&line) else { return line };
         match pending.original_id.take() {
             Some(id) => {
                 reply["id"] = id;
@@ -114,6 +169,23 @@ impl SideCompletion {
         line.push(b'\n');
         line
     }
+}
+
+/// The fields of a daemon line `answer` reads. Every other field (a tree's rows) is skipped
+/// as it is scanned, not built into a `Value`.
+#[derive(serde::Deserialize)]
+struct ReplyHead {
+    #[serde(default)]
+    id: Option<Value>,
+    /// Present at all, as `Value::get(..).is_some()` read it (`null` counts).
+    #[serde(default, deserialize_with = "present")]
+    ok: bool,
+    #[serde(default, deserialize_with = "present")]
+    event: bool,
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    <serde::de::IgnoredAny as serde::Deserialize>::deserialize(deserializer).map(|_| true)
 }
 
 #[cfg(test)]

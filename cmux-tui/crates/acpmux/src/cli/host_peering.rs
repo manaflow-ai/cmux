@@ -6,8 +6,8 @@
 //! [`Io`], so the tests need no host.
 
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::{checked_host, ssh_argv};
 use crate::client::Client;
+use crate::hosts::{checked_host, ssh_argv};
 use crate::tailnet::{self, Tailnet};
 use anyhow::{Result, anyhow};
 use cmux_json::JsonSet as _;
@@ -191,7 +191,7 @@ pub(crate) async fn peer_step(
     if let Err(e) = checked_host(t.host) {
         return fail(e.to_string()).with_fix("Give the host as [user@]name, without a port.");
     }
-    let (name, url) = (t.name, crate::cli::hosts::ssh_peer_url(t.host, t.port));
+    let (name, url) = (t.name, crate::hosts::ssh_peer_url(t.host, t.port));
     let peers = match io.rpc("_acpmux/peers", json!({})).await {
         Ok(reply) => list(&reply),
         Err(e) => {
@@ -542,6 +542,6 @@ pub(crate) async fn peer_back_with(io: &impl Io, t: &PeerTarget<'_>, fix: bool) 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_peering_tests.rs"]
 mod tests;

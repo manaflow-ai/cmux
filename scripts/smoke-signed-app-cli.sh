@@ -254,8 +254,14 @@ echo "ok: cmux app ping"
 
 # 3. Control socket protocol check.
 STEP="cmux app identify --json"
-IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"
-python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict) and d, d' <<<"$IDENTIFY_JSON" \
+if ! IDENTIFY_JSON="$(cli --app-socket "$SOCKET_PATH" --json app identify)"; then
+  # The app answered ping, so a silent identify is the app waiting on something:
+  # sample it, so the log shows what (2026-12-10: the daemon read barrier).
+  echo "--- sample of app pid $APP_PID (3 s) ---" >&2
+  /usr/bin/sample "$APP_PID" 3 -mayDie 2>/dev/null | head -n 160 >&2 || true
+  fail "cmux app identify --json did not answer"
+fi
+python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict) and d, d' < <(printf '%s\n' "$IDENTIFY_JSON") \
   || fail "cmux app identify --json returned no JSON object: $IDENTIFY_JSON"
 echo "ok: cmux app identify --json"
 
@@ -277,7 +283,7 @@ if [[ "$CANARY" == 1 ]]; then
   crashes="$(find "$HOME/Library/Logs/DiagnosticReports" -newer "$CRASH_MARKER" \
     \( -name "${EXECUTABLE_NAME}*.ips" -o -name "${EXECUTABLE_NAME}*.crash" -o -name 'cmux*.ips' -o -name 'acpmux*.ips' \) 2>/dev/null || true)"
   if [[ -n "$crashes" ]]; then
-    while IFS= read -r c; do echo "== $c" >&2; head -c 4000 "$c" >&2; echo >&2; done <<<"$crashes"
+    while IFS= read -r c; do echo "== $c" >&2; head -c 4000 "$c" >&2; echo >&2; done < <(printf '%s\n' "$crashes")
     fail "a crash report was written in the first ${CANARY_SECONDS}s"
   fi
   echo "ok: up ${CANARY_SECONDS}s after launch with no crash report"

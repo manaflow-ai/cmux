@@ -5,6 +5,7 @@ use crate::text::{
     CharClass, FoldedText, Query, char_class, has_prefix, is_lu, js_trim, mask_of, title_is_query,
     whole_key,
 };
+use smallvec::SmallVec;
 
 pub(crate) const TITLE_WEIGHT: i64 = 100;
 const KEYWORD_WEIGHT: i64 = 80;
@@ -295,11 +296,11 @@ fn is_transposition(a: &[char], b: &[char]) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    let diff: Vec<usize> = (0..a.len()).filter(|&i| a[i] != b[i]).collect();
-    diff.len() == 2
-        && diff[1] == diff[0] + 1
-        && a[diff[0]] == b[diff[1]]
-        && a[diff[1]] == b[diff[0]]
+    // At most three differing positions matter, so they stay inline: no heap Vec per candidate.
+    let diff: SmallVec<[usize; 3]> =
+        (0..a.len()).filter(|&i| a.get(i) != b.get(i)).take(3).collect();
+    let [x, y] = diff.as_slice() else { return false };
+    y.checked_sub(*x) == Some(1) && a.get(*x) == b.get(*y) && a.get(*y) == b.get(*x)
 }
 
 /// The query with each mistyped token replaced by the title word it is one edit from.
@@ -397,6 +398,63 @@ fn stem_word<'t>(token: &[char], title: &'t FoldedText) -> Option<&'t [char]> {
     None
 }
 
+/// Whether the token's first [`MINIMUM_STEM`] letters (all of a shorter token) start a title
+/// word. Either way a stem match needs it: a token that starts a word does, and a shared stem
+/// keeps at least MINIMUM_STEM letters. Most rows fail here, before any substring search.
+///
+/// A start of the token passes whenever the token does, which [`may_stem_match`] relies on.
+fn head_starts_a_word(token: &[char], title: &FoldedText) -> bool {
+    let head = token.get(..MINIMUM_STEM).unwrap_or(token);
+    let head_mask = mask_of(head);
+    title.mask & head_mask == head_mask
+        && token.first().is_some_and(|first| title.initials.contains(first))
+        && starts_a_word(head, title)
+}
+
+/// The most letters [`stem`] cuts from a word: a plural `es` and then `ing`.
+const LONGEST_INFLECTION: usize = 5;
+
+/// Whether a stem match of `query` is possible for this row: every token's head starts a title
+/// word ([`head_starts_a_word`], the first test [`stem_correction`] makes), and the token
+/// without its last [`LONGEST_INFLECTION`] letters is in the title. A token that starts a title
+/// word is in it whole, and a stemmed one shares its stem, at least all but those letters, with
+/// a title word. A start of a token passes both tests whenever the token does, so a query that
+/// extends this one (its tokens the same but the last, which may grow, and more after) can
+/// stem-match only rows that pass here.
+pub(crate) fn may_stem_match(query: &Query, fields: &[Field]) -> bool {
+    let Some(title) = fields.first().map(|field| &field.text) else { return false };
+    query.tokens.iter().all(|token| {
+        let stem = token.get(..token.len().saturating_sub(LONGEST_INFLECTION)).unwrap_or_default();
+        let stem_mask = mask_of(stem);
+        head_starts_a_word(token, title)
+            && (stem.is_empty()
+                || (title.mask & stem_mask == stem_mask
+                    && substring_start(stem, &title.folded, &title.bonus, false).is_some()))
+    })
+}
+
+/// Whether `token` is at most one edit ([`within_one_edit`]) from a start of `word` one letter
+/// shorter than the token, as long, or one longer. Every word [`typo_correction`] accepts for a
+/// mistyped token passes. A start of the token passes whenever the token does: cut both at the
+/// same point of their alignment and at most the one edit is left (a swap cut in half is one
+/// substitution).
+fn near_a_word_start(token: &[char], word: &[char]) -> bool {
+    (token.len().saturating_sub(1)..=token.len() + 1)
+        .any(|length| word.get(..length).is_some_and(|start| within_one_edit(token, start)))
+}
+
+/// Whether a typo match of `query` is possible for this row: every token is a title substring
+/// or [`near_a_word_start`] of a title word, the tokens [`typo_correction`] keeps or corrects.
+/// Both tests pass for a start of a token that passes, so a query that extends this one can
+/// typo-match only rows that pass here.
+pub(crate) fn may_typo_match(query: &Query, fields: &[Field]) -> bool {
+    let Some(title) = fields.first().map(|field| &field.text) else { return false };
+    query.tokens.iter().zip(&query.token_masks).all(|(token, &mask)| {
+        token_level(token, mask, title) >= 2
+            || title.words().iter().any(|word| near_a_word_start(token, word))
+    })
+}
+
 /// The query with each token that starts no title word replaced by the title word it shares a
 /// stem with ("screen share" reads "screen sharing" for the title "Screen Sharing"). None when a
 /// token matches neither way, or no token needed a stem.
@@ -404,15 +462,7 @@ fn stem_correction(query: &Query, title: &FoldedText) -> Option<Query> {
     let tokens = || query.tokens.iter().zip(&query.token_masks);
     let mut stemmed = false;
     for (token, &mask) in tokens() {
-        // Either way the token's first letters start a title word: a token that starts a word
-        // does, and a shared stem keeps at least MINIMUM_STEM letters. Most rows fail here, before
-        // any substring search.
-        let head = token.get(..MINIMUM_STEM).unwrap_or(token);
-        let head_mask = mask_of(head);
-        if title.mask & head_mask != head_mask
-            || !token.first().is_some_and(|first| title.initials.contains(first))
-            || !starts_a_word(head, title)
-        {
+        if !head_starts_a_word(token, title) {
             return None;
         }
         if token_level(token, mask, title) == 3 {
@@ -592,20 +642,24 @@ pub(crate) fn highlights_for(query: &Query, title: &FoldedText) -> Vec<usize> {
             .filter(|&index| title.folded[index] != ' ')
             .collect();
     }
-    let mut positions = std::collections::BTreeSet::new();
+    // A title's highlighted positions are few: collect them inline, then sort and dedup once,
+    // instead of a BTreeSet that allocates tree nodes for every row on every keystroke.
+    let mut positions: SmallVec<[usize; 32]> = SmallVec::new();
     for token in &query.tokens {
         let Some(found) = token_score(token, title) else { continue };
         let mut matched = 0;
         let mut index = found.start;
         while index <= found.end && matched < token.len() {
             if title.folded[index] == token[matched] {
-                positions.insert(index);
+                positions.push(index);
                 matched += 1;
             }
             index += 1;
         }
     }
-    positions.into_iter().collect()
+    positions.sort_unstable();
+    positions.dedup();
+    positions.into_vec()
 }
 
 /// The match quality inside a tier.

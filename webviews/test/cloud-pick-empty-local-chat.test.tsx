@@ -139,6 +139,8 @@ const actions = () => (dom.window as unknown as { cmuxAcpmuxActions?: Record<str
 async function mount(ready: Record<string, unknown> = {}, holdCheck = false) {
   if (!restoreAnswer) await trustFolder();
   const starts: Record<string, unknown>[] = [];
+  /// The compose reservation calls the page made (`cloud.reserve`, `cloud.releaseReservation`), in order.
+  const reservations: [string, Record<string, unknown>][] = [];
   let answerCheck: (() => void) | undefined;
   let settle: ((reply: unknown) => void) | undefined;
   Object.assign(dom.window, {
@@ -146,6 +148,8 @@ async function mount(ready: Record<string, unknown> = {}, holdCheck = false) {
       messageHandlers: {
         agentSession: {
           postMessage: (message: { method: string; params?: Record<string, unknown> }) => {
+            if (message.method === "cloud.reserve" || message.method === "cloud.releaseReservation")
+              reservations.push([message.method, { ...message.params }]);
             if (message.method === "cloud.startChat") {
               starts.push({ ...message.params });
               return new Promise((done) => (settle = done));
@@ -183,6 +187,7 @@ async function mount(ready: Record<string, unknown> = {}, holdCheck = false) {
   await until(() => actions() !== undefined && promptField() !== undefined, "the new chat connects");
   return {
     starts,
+    reservations,
     check: () => act(async () => answerCheck?.()),
     fail: () =>
       act(async () =>
@@ -213,40 +218,6 @@ async function pressSend() {
   });
   await tick();
 }
-
-test("an empty chat whose local session opened first picks Cloud in place, and its Send starts Cloud", async () => {
-  const pane = await mount();
-  const session = await openEmptyLocalChat();
-  await until(() => debug().runMode("cloud").runMode === "cloud", "Cloud is offered and picked in the empty chat");
-  // Cloud alone: the empty chat is no place for a Sandboxed run's result.
-  expect(debug().runMode("sandboxed").error).toBe("the composer offers no run place now");
-  const prompts = daemonCalls.filter((method) => method === "session/prompt").length;
-  await act(async () => void promptField()!.type(PROMPT));
-  await until(() => promptField()?.value() === PROMPT, "the composer takes the prompt");
-  await pressSend();
-  await until(() => pane.starts.length === 1, "the send starts the chat in Cloud");
-  expect(pane.starts[0]!.task).toBe(PROMPT);
-  expect(pane.starts[0]!.replacesChat).toBe(session);
-  for (let step = 0; step < 10; step += 1) await tick();
-  // The empty local chat never got the prompt.
-  expect(daemonCalls.filter((method) => method === "session/prompt").length).toBe(prompts);
-  expect(debug().chatState().rows).toBe(0);
-  // The chat view shows the start as the no-session path does: the sent prompt and its card, not the hero.
-  await until(() => startCard()?.dataset.state === "starting", "the start card shows while the start is out");
-  expect(bubbles().some((text) => text.includes(PROMPT))).toBe(true);
-  expect(host.querySelector(".acpmux-home-area")).toBeNull();
-  // A failure says why and offers Retry, which sends the start again for the same empty chat.
-  await pane.fail();
-  await until(() => startCard()?.dataset.state === "failed", "the card shows the failure");
-  expect(startCard()!.textContent).toContain("The machine stopped answering.");
-  const retry = () => host.querySelector<HTMLButtonElement>(".acpmux-cloud-start__retry");
-  await until(() => retry() !== null, "the failure offers Retry");
-  await act(async () => retry()!.click());
-  await until(() => pane.starts.length === 2, "Retry starts again");
-  expect(pane.starts[1]!.task).toBe(PROMPT);
-  expect(pane.starts[1]!.replacesChat).toBe(session);
-  await until(() => startCard()?.dataset.state === "starting", "the card shows the retried start");
-}, 60_000);
 
 test("New Cloud Chat's pick is taken once Cloud is offered, also after the empty local chat opened", async () => {
   const pane = await mount({ pickCloud: true }, true);

@@ -54,6 +54,11 @@ posts real events at screen points (desktop scope: the WindowServer routes them,
 (get_desktop_state). The run records the daemon's `permissions status` in its facts; a host without the daemon or
 its grants fails the input rows with the daemon's answer.
 
+--mode intree runs the build with in-tree pages (fork API 39; `CMUX_IN_TREE_PAGES=1` and `browser.inTreePages` in the
+tunables file): `valid` needs debug.cef in_tree == "on", `hosted` stays 0, and `hosted.fork` becomes `in_tree` (every
+shown page presentation in_tree, rwhv_in_window, widget_drawing 0, listed in page_views, no page child window, no
+child-window violation). Every other mode turns the switch off explicitly.
+
 --checks hosted runs only `valid`, `hosted`, `hosted.fork` and `show.again` (cef-layer-ab.py's check of each mode). --tunables build sets the
 tunable in the build's own debug-tunables.json (the path `debug.tunables` reports, which the benches read) instead
 of a scratch file, and records that path.
@@ -73,7 +78,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
 parser.add_argument("--tag", required=True)
 parser.add_argument("--out", default="/tmp")
-parser.add_argument("--mode", default="on", choices=["on", "off"])
+parser.add_argument("--mode", default="on", choices=["on", "off", "intree"],
+                    help="off = page child windows, on = layer hosting, intree = in-tree pages (fork API 39)")
 parser.add_argument("--keep", action="store_true", help="leave the app running")
 parser.add_argument("--input", default="hid", choices=["hid", "debug", "cua"],
                     help="hid: real CGEvents (nx-remote --needs input); debug: debug.mouse/debug.key into the app's queue "
@@ -86,6 +92,7 @@ parser.add_argument("--tunables", default="scratch", choices=["scratch", "build"
 opts = parser.parse_args()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import require_no_person_mac  # noqa: E402
+from state_wait import wait_until, wait_stable  # noqa: E402
 require_no_person_mac("cef-layer-verify")  # it posts real input (CGEventPost): never on a person's Mac
 
 TAG, APP = opts.tag, os.path.abspath(opts.app.rstrip("/"))
@@ -97,11 +104,15 @@ open(os.path.join(SCRATCH, "ghostty"), "w").close()
 CONFIG = os.path.join(SCRATCH, "cmux.json")
 open(CONFIG, "w").write("{}\n")
 TUNABLES = os.path.join(SCRATCH, "debug-tunables.json")
-json.dump({"version": 1, "values": {"browserResize.layerHosting": opts.mode == "on"}}, open(TUNABLES, "w"))
+json.dump({"version": 1, "values": {"browserResize.layerHosting": opts.mode == "on", "browser.inTreePages": opts.mode == "intree"}},
+          open(TUNABLES, "w"))
 # Left of the top-right corner, where macOS shows notification banners: one there took the
 # clicks meant for the page (step dc19047674621e1ae9bb11aa).
 WINDOW = (40, 40, 1300, 900)
 KEY = "browserResize.layerHosting"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import in_tree_mode  # noqa: E402
+IN_TREE = opts.mode == "intree"
 LAYER_HOSTING_FORK_API = 26
 ROWS, TAB, FACTS = [], {}, {}
 
@@ -203,7 +214,7 @@ KEYCODES = {"a": 0, "b": 11, "c": 8, "escape": 53}
 def post(event):
     CG.CGEventPost(0, event)  # kCGHIDEventTap
     CF.CFRelease(event)
-    time.sleep(0.02)  # test harness: the WindowServer delivers in order
+    time.sleep(0.02)  # sleep-ok: input pacing between posted HID events (the event tap gives no delivery ack)
 
 
 DEBUG_MOUSE = {5: "move", 1: "down", 2: "up", 6: "drag", 3: "down", 4: "up"}
@@ -304,7 +315,7 @@ def hid_click(point, right=False):
 def hid_key(name):
     if opts.input == "cua":
         cua("press_key", {"scope": "desktop", "key": name})  # the frontmost app: the click before activated it
-        time.sleep(0.02)  # test harness: keys in order
+        time.sleep(0.02)  # sleep-ok: input pacing between keys (press_key gives no delivery ack)
         return
     if opts.input == "debug":
         rpc("debug.key", {"key": name})
@@ -446,6 +457,8 @@ def write_build_tunable(path, value):
     except (OSError, ValueError):
         data = {"version": 1, "values": {}}
     data.setdefault("values", {})[KEY] = value
+    # Every mode names the in-tree switch: it is on by default.
+    data["values"][in_tree_mode.KEY] = IN_TREE
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as out:
         json.dump(data, out, indent=2, sort_keys=True)
@@ -459,14 +472,54 @@ def check_valid_and_hosted():
     hosted = tracker.get("hosted_pages", 0)
     FACTS.update({"fork_api": fork_api, "unavailable": unavailable, "fallback": fallback,
                   "hosted_pages": hosted, "hosting_refused": tracker.get("hosting_refused")})
-    row("valid", unavailable is None and fallback is None and (opts.mode == "off" or fork_api >= LAYER_HOSTING_FORK_API),
-        {"fork_api": fork_api, "unavailable": unavailable, "fallback": fallback})
+    in_tree = cef.get("in_tree")
+    FACTS.update(in_tree_mode.record("on" if IN_TREE else "off", in_tree))
+    if IN_TREE:
+        row("valid", unavailable is None and fallback is None and in_tree == "on",
+            {"fork_api": fork_api, "unavailable": unavailable, "fallback": fallback, "in_tree": in_tree})
+    else:
+        row("valid", unavailable is None and fallback is None and in_tree in (None, "off")
+            and (opts.mode == "off" or fork_api >= LAYER_HOSTING_FORK_API),
+            {"fork_api": fork_api, "unavailable": unavailable, "fallback": fallback, "in_tree": in_tree})
     row("hosted", hosted >= 1 if opts.mode == "on" else hosted == 0,
         {"hosted_pages": hosted, "hosting_refused": tracker.get("hosting_refused"), "fork_api": fork_api})
 
 
+def check_in_tree():
+    """in_tree: every shown Chromium page is in the window's tree: its presentation is in_tree, its current
+    RenderWidgetHostViewCocoa is in the cmux window, its headless widget stopped drawing (0), page_views lists it, no
+    page child window and no child-window violation exists, and no catcher or panel reorder ran."""
+    def pages():
+        windows = (rpc("debug.layers") or {}).get("windows") or []
+        rows = [b for w in windows for b in w.get("browsers") or [] if b.get("engine") is not None]
+        if not rows:
+            return None
+        good = all(b.get("presentation") == "in_tree" and b.get("rwhv_in_window") is True and b.get("widget_drawing") == 0
+                   and b.get("headless_window_visible") is not True and b.get("headless_in_sync") is not False
+                   for b in rows)
+        views = sum(len(w.get("page_views") or []) for w in windows)
+        pages_as_windows = sum(1 for w in windows for c in w.get("child_windows") or [] if c.get("role") == "content" and c.get("visible"))
+        violations = [v for w in windows for v in w.get("child_window_violations") or []]
+        good = good and views >= len(rows) and pages_as_windows == 0 and not violations
+        return (good, rows, windows) if good else None
+    found = wait(pages, 5)
+    windows = found[2] if found else (rpc("debug.layers") or {}).get("windows") or []
+    # headless_in_sync: the headless page window still tracks the pane (the fork anchors extension popups to it).
+    FACTS["in_tree_pages"] = [{k: b.get(k) for k in ("pane", "presentation", "rwhv_in_window", "widget_drawing",
+                                                    "headless_in_sync", "headless_window_frame", "headless_window_visible")}
+                              for w in windows for b in w.get("browsers") or []]
+    FACTS["page_views"] = [v for w in windows for v in w.get("page_views") or []]
+    FACTS["reorders"] = [w.get("reorders") for w in windows]
+    FACTS["divider_catcher_updates"] = [w.get("divider_catcher_updates") for w in windows]
+    FACTS["in_tree_guards"] = ((rpc("debug.focus") or {}).get("in_tree") or {}).get("in_tree_guards")
+    row("in_tree", bool(found), {"pages": FACTS["in_tree_pages"], "page_views": len(FACTS["page_views"]),
+                                 "guards": FACTS["in_tree_guards"]})
+
+
 def check_fork_hosted():
     """hosted.fork: the CALayerHost layers of each shown Chromium page are where the mode puts them."""
+    if IN_TREE:
+        return check_in_tree()
     def pages():
         rows = [b for w in (rpc("debug.layers") or {}).get("windows") or [] for b in w.get("browsers") or []
                 if "page_window_layer_hosts" in b]
@@ -491,6 +544,16 @@ def bars_ok(red, blue):
     return bool(red) and bool(blue) and max(red) < min(blue)
 
 
+def new_menu_windows(pid, before):
+    """The app's on-screen windows above layer 0 that were not there before (a popup or context menu)."""
+    return [w for w in app_windows(pid) if w["layer"] > 0 and w["window"] not in before]
+
+
+def all_pages_hidden():
+    pages = (rpc("debug.cef_pages") or {}).get("pages")
+    return bool(pages) and all(p.get("hidden") for p in pages)
+
+
 def check_show_again():
     """show.again: hide the page (a new workspace) and show it again; its last frame must show at once."""
     probe_ws = ((rpc("snapshot.get") or {}).get("topology") or {}).get("focus", {}).get("workspace")
@@ -498,7 +561,9 @@ def check_show_again():
     if not wait(lambda: page_rect() is None, 5, 0.05):
         row("show.again", False, {"note": "the page still shows after workspace.newAtBottom", "reply": json.dumps(created)[:200]})
         return
-    time.sleep(0.5)  # test harness: the hidden page window's deferred hide and Widget::Hide run
+    # The hidden page window's deferred hide and Widget::Hide ran: the app reports every Chromium page hidden.
+    if not wait_until(all_pages_hidden, "the probe page reported hidden", timeout=5, raise_on_timeout=False):
+        FACTS["show_again_hidden_unconfirmed"] = (rpc("debug.cef_pages") or {}).get("pages")
     # Back to the probe's own workspace (openBrowser.chromium may open the probe in a workspace of its own, so
     # selectFirst showed the launch's terminal workspace and every later row read no page).
     back = action("goToWorkspace", {"workspace": probe_ws}) if probe_ws else action("workspace.selectFirst")
@@ -631,8 +696,9 @@ def check_select(pid):
         return
     before = {w["window"] for w in app_windows(pid) if w["layer"] > 0}
     hid_click(point)
-    time.sleep(1)  # test harness: the popup opens (its tracking holds the app's main thread: no socket call until it closes)
-    menus = [w for w in app_windows(pid) if w["layer"] > 0 and w["window"] not in before]
+    # The popup's window is on screen (CGWindowList, not the socket: its tracking holds the app's main thread).
+    menus = wait_until(lambda: new_menu_windows(pid, before), "the select popup window", timeout=5,
+                       raise_on_timeout=False) or []
     detail = None
     if menus and opts.input == "cua":
         main = CG.CGDisplayBounds(CG.CGMainDisplayID())
@@ -649,7 +715,9 @@ def check_select(pid):
     b, pad = menus[0]["bounds"], 6
     item = (b["height"] - 2 * pad) / 3
     hid_click((b["x"] + b["width"] / 2, b["y"] + b["height"] - pad - item / 2))
-    time.sleep(0.5)  # test harness: the menu closes
+    # The menu's window left the screen (else it is closed with escape below).
+    wait_until(lambda: not any(w["window"] == menus[0]["window"] for w in app_windows(pid)), "the select popup to close",
+               timeout=3, raise_on_timeout=False)
     still = [w for w in app_windows(pid) if w["window"] == menus[0]["window"]]
     if still:
         hid_key("escape")
@@ -676,8 +744,14 @@ def check_popup():
         return
     ok, now = hosted_grew(before)
     row("popup.hosted", ok, {"hosted_pages_before": before, "hosted_pages": now, "engine": panel.get("engine")})
-    time.sleep(1.5)  # test harness: the popup's first frames
     snapshots = os.path.join(opts.out, f"verify-{opts.mode}-popup")
+
+    def popup_drawn():
+        # The popup's first frames: its own window image shows the page's bars.
+        got = next((p for p in (rpc("debug.popups", {"snapshot_dir": snapshots}) or {}).get("panels") or []
+                    if str(p.get("url") or "").endswith("popup.html")), None)
+        return bool(got and got.get("snapshot")) and bars_ok(*snapshot_bars(got["snapshot"]))
+    wait_until(popup_drawn, "the popup's first frames", timeout=10, interval=0.25, raise_on_timeout=False)
     panel = next((p for p in (rpc("debug.popups", {"snapshot_dir": snapshots}) or {}).get("panels") or []
                   if str(p.get("url") or "").endswith("popup.html")), panel)
     seen = {}
@@ -721,7 +795,12 @@ def check_devtools():
         return
     ok, now = hosted_grew(before)
     row("devtools.hosted", ok, {"hosted_pages_before": before, "hosted_pages": now, "dock": entry.get("dock")})
-    time.sleep(2.5)  # test harness: the DevTools front end loads and draws
+    # The DevTools front end loaded and drew: its rect on the display holds more than a flat fill.
+    def drawn():
+        now = devtools_entry() or entry
+        shot = screen_image(appkit_rect(now["devtools_frame"]), "devtools-screen")
+        return shot and image_detail(shot) > 8
+    wait_until(drawn, "the DevTools front end to draw", timeout=15, interval=0.25, raise_on_timeout=False)
     entry = devtools_entry() or entry
     image = screen_image(appkit_rect(entry["devtools_frame"]), "devtools-screen")
     detail = image_detail(image) if image else 0
@@ -759,6 +838,8 @@ def main():
            "CMUX_NEXT_TEST_WINDOW_FRAME": ",".join(str(v) for v in WINDOW)}
     if opts.tunables == "scratch":
         env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = TUNABLES
+    # The launch decides the in-tree switch, whichever file the build reads: the environment names it for every mode.
+    env[in_tree_mode.ENV] = "1" if IN_TREE else "0"
     os.makedirs(opts.out, exist_ok=True)
     # An empty saved session, as every bench launch (bench_launch.py start_fresh): a session an earlier bench left
     # (the STRESS layout) put the probe in a small pane of one of 60 workspaces, and workspace.selectFirst went elsewhere.
@@ -789,7 +870,9 @@ def main():
         if not wait(up, 120):
             row("launch", False, "the app did not come up")
             return
-        time.sleep(4)  # test harness: launch work settles
+        # Launch work settled: the app's window list reads the same several times in a row.
+        wait_stable(lambda: rpc("debug.windows"), "the launched app's windows", timeout=20, interval=0.1, reads=5,
+                    raise_on_timeout=False)
         if opts.tunables == "build":
             # The benches launch with no override: they read this file. Set the value live for this launch too.
             state = rpc("debug.tunables", {"action": "set", "key": KEY, "value": opts.mode == "on"}) or {}
@@ -818,7 +901,9 @@ def main():
         check_show_again()
         if opts.checks == "hosted":
             return
-        time.sleep(1.5)  # test harness: first frames settle
+        # First frames settled: the page's layers and its rect on screen hold still.
+        wait_stable(lambda: rpc("debug.layers"), "the page's layers", timeout=10, interval=0.1, reads=5,
+                    raise_on_timeout=False)
 
         # Two images: the app's own composited window (no page images painted in, `webviews: false`; without
         # Screen Recording the window server may leave out the GPU process's layers) and screencapture of the
@@ -845,7 +930,9 @@ def main():
             row("click", False, "no page rect in debug.layers")
             return
         hid_click(point)  # the first click may only activate the app
-        time.sleep(0.3)  # test harness: activation settles
+        if not wait_until(lambda: (rpc("debug.focus") or {}).get("app_active"), "the app to activate", timeout=5,
+                          raise_on_timeout=False):
+            FACTS["click_app_not_active"] = True
         page("window.__clicks = 0")
         hid_click(point)
         clicks = wait(lambda: page("window.__clicks || 0"), 3)
@@ -853,7 +940,8 @@ def main():
                                    "note": None if clicks else "no click reached the page (or this process may not post events)"})
 
         hid_click(screen_point(0.7, 0.5))
-        time.sleep(0.3)  # test harness: focus lands in the input
+        wait_until(lambda: page("document.activeElement && document.activeElement.id") == "t", "focus in the input",
+                   timeout=5, raise_on_timeout=False)
         for key in "abc":
             hid_key(key)
         value = wait(lambda: page("document.getElementById('t').value"), 3)
@@ -885,10 +973,14 @@ def main():
         row("drag", "mousedown" in events and "mousemove" in events and "mouseup" in events, {"events": events[:120]})
 
         page("window.__events = []")
+        menu_before = {w["window"] for w in app_windows(app.pid) if w["layer"] > 0}
         hid_click(dp, right=True)
         if opts.input != "debug":
             # An open context menu's tracking holds the app's main thread, so the socket answers only once it closes.
-            time.sleep(1)  # test harness: the menu opens
+            # The menu's window is on screen (CGWindowList: the socket is held while it tracks).
+            if not wait_until(lambda: new_menu_windows(app.pid, menu_before), "the context menu window", timeout=5,
+                              raise_on_timeout=False):
+                FACTS["context_menu_window_unseen"] = True
             hid_key("escape")
         events = wait(lambda: page("window.__events.join(',')"), 3) or ""
         row("context", "contextmenu" in events, {"events": events[:120]})
@@ -902,7 +994,9 @@ def main():
         # The page gets shorter: its red bar must stay at the top edge while Chromium catches up and after.
         action("splitDown")
         moving = capture_bars("resize-moving")
-        time.sleep(1.2)  # test harness: the split's spring lands
+        # The split's spring landed: the page's rect on screen holds still.
+        wait_stable(page_rect, "the page rect after the split", timeout=10, interval=0.05, reads=5,
+                    raise_on_timeout=False)
         settled = capture_bars("resize-settled")
 
         def at_top(bars):

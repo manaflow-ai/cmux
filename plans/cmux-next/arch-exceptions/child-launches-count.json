@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-01",
+  "row": "stateful_singletons",
+  "allow": 1,
+  "why": "ChildLaunches.shared counts child process launches by kind (children.launches, perf-gate.py idle: 0 `cmux cloud api` children at rest). A launch count is process-wide by nature, and its ~13 launch sites across ~10 modules share no injection seam; each already calls the static OpenDescriptors.noteBudgetSoon, which now takes the Process. package init() keeps tests on their own instance.",
+  "author": "cloud-api-spawn-churn-p3 (claude opus)",
+  "owner": "cloud-api-spawn-churn-p3",
+  "receipt": "Review (subagent claude opus 5.5, correctness first): SHIP at 6615537e1ce28ee39c44cb47515e959a3ff98623",
+  "expiry": "2027-01-01",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

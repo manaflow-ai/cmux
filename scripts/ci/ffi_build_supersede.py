@@ -27,6 +27,9 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Iterable, Mapping
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deadline_http  # noqa: E402
+
 WORKFLOW_FILE = "app-ffi-release.yml"
 BUILD_JOB_NAME = "build xcframework"
 # Job states before a runner takes the job: queued for a runner, or pending in the concurrency group.
@@ -77,13 +80,23 @@ def supersede(request: Request, repo: str, own_id: int, branch: str, log: Callab
     return cancelled
 
 
+def _refused(error: BaseException) -> str:
+    """ERROR with GitHub's reason when it is an HTTP refusal (scripts/ci/github_refusal.py)."""
+    try:
+        from github_refusal import describe  # noqa: PLC0415 - a log line only; a checkout without it says less
+    except ImportError:
+        return str(error)
+    return describe(error)
+
+
 def github_request(token: str, api: str) -> Request:
     def request(method: str, path: str) -> Any:
         req = urllib.request.Request(api.rstrip("/") + path, method=method, headers={
             "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28"})
-        with urllib.request.urlopen(req, timeout=30) as response:
-            body = response.read()
+        # deadline_http bounds the whole call (tests/test_ci_no_bare_urlopen.py); an HTTP error status still
+        # raises urllib's HTTPError, as urlopen did.
+        _status, body, _headers = deadline_http.request(req, 30, raise_errors=True)
         return json.loads(body) if body.strip() else {}
     return request
 
@@ -102,7 +115,7 @@ def main(env: Mapping[str, str] = os.environ) -> int:
     try:
         supersede(github_request(token, env.get("GITHUB_API_URL", "https://api.github.com")), repo, own_id, branch)
     except (urllib.error.URLError, OSError, ValueError) as error:
-        print(f"::warning::ffi_build_supersede: {error}; an older waiting build may still hold the group")
+        print(f"::warning::ffi_build_supersede: {_refused(error)}; an older waiting build may still hold the group")
     return 0
 
 

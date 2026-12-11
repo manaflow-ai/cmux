@@ -18,6 +18,30 @@ public enum ConversationHeaderGeometry {
         max(16, layoutMargin)
     }
 
+    /// The avatar and name pill's centre x: the middle of the header's safe
+    /// band, so they centre on what is visible beside an iPhone Duo's
+    /// vertical system bar (on one side only). The header's middle on an
+    /// iPhone in portrait.
+    public static func centerX(midX: CGFloat, safe: ConversationSideInsets) -> CGFloat {
+        midX + (safe.left - safe.right) / 2
+    }
+
+    /// The widest the name pill may grow, centred on `centerX`: it keeps 60 pt
+    /// clear of each side's button margin (`leftMargin`, `rightMargin`), as
+    /// far as the nearer side allows. `width - 2 * (margin + 60)` with equal
+    /// margins and the pill in the middle.
+    public static func namePillCap(width: CGFloat, centerX: CGFloat, leftMargin: CGFloat, rightMargin: CGFloat) -> CGFloat {
+        centeredCap(width: width, centerX: centerX, leftMargin: leftMargin, rightMargin: rightMargin, clearance: 60)
+    }
+
+    /// The widest a run centred on `centerX` may be while it stays
+    /// `clearance` clear of each side's margin: `width - 2 * (margin +
+    /// clearance)` with equal margins and the run in the middle.
+    public static func centeredCap(width: CGFloat, centerX: CGFloat, leftMargin: CGFloat, rightMargin: CGFloat, clearance: CGFloat) -> CGFloat {
+        if leftMargin == rightMargin, centerX == width / 2 { return width - 2 * (leftMargin + clearance) }
+        return 2 * min(centerX - (leftMargin + clearance), width - (rightMargin + clearance) - centerX)
+    }
+
     // MARK: Group cluster
 
     /// A group's first three other members on the header's 60 pt disc,
@@ -105,43 +129,6 @@ public enum ConversationHeaderGeometry {
     public static let avatarShadow = AvatarShadow(opacity: 0.3, radius: 3, offset: CGSize(width: 5, height: 10), pathDiameter: 50)
 }
 
-/// Messages' top scroll edge on iOS 26 (UIKit's pocket with a color): the
-/// transcript washes toward the background, flat at the top, then an
-/// S-shaped ramp that clears 46 pt below the header. The wash is 85.5%
-/// opaque in light mode and 60% in dark mode (UIKit's pocket backdrop alpha
-/// 0.85 / 0.6, confirmed by sampling MobileSMS bubbles under the header);
-/// the ramp keeps the same shape.
-// lint:allow namespace-type -- vendored CmuxConversation snapshot
-public enum ConversationTopEdgeGeometry {
-    /// (offset from the header's bottom, wash opacity) in light mode.
-    public static let lightStops: [(CGFloat, CGFloat)] = [
-        (-74, 0.855), (-49, 0.78), (-34, 0.66), (-19, 0.47), (-4, 0.26),
-        (6, 0.17), (16, 0.08), (26, 0.04), (41, 0.01), (46, 0),
-    ]
-    public static let extent: CGFloat = 46
-    public static let lightPeak: CGFloat = 0.855
-    public static let darkPeak: CGFloat = 0.60
-
-    public static func stops(dark: Bool) -> [(CGFloat, CGFloat)] {
-        let scale = dark ? darkPeak / lightPeak : 1
-        return lightStops.map { ($0.0, $0.1 * scale) }
-    }
-
-    /// The wash as gradient stops over a span of `height` points whose
-    /// header bottom sits at `headerBottom`: unit locations and wash opacity,
-    /// flat at the top and clear from `extent` below the header down.
-    public static func ramp(height: CGFloat, headerBottom: CGFloat, dark: Bool) -> [(location: CGFloat, wash: CGFloat)] {
-        guard height > 0 else { return [] }
-        let stops = stops(dark: dark)
-        var ramp = [(location: CGFloat(0), wash: stops[0].1)]
-        for (offset, alpha) in stops {
-            ramp.append((min(1, max(0, headerBottom + offset) / height), alpha))
-        }
-        if ramp[ramp.count - 1].location < 1 { ramp.append((1, 0)) }
-        return ramp
-    }
-}
-
 extension ConversationHeaderGeometry {
     /// Landscape iPhone (compact height). Messages (iOS 27.0, iPhone 17 Pro
     /// Max) shrinks its bar to 54 pt starting 24 pt down (the window's safe
@@ -164,10 +151,12 @@ extension ConversationHeaderGeometry {
     public static let compactChevronGap: CGFloat = 4
     public static let compactTrailingPadding: CGFloat = 8
 
-    public static func compactLayout(width: CGFloat, safeTop: CGFloat, nameSize: CGSize, chevronSize: CGSize) -> CompactLayout {
+    /// `centerX`: where the avatar and name centre (the safe band's middle,
+    /// `centerX(midX:safe:)`); the bar's middle when nil.
+    public static func compactLayout(width: CGFloat, safeTop: CGFloat, nameSize: CGSize, chevronSize: CGSize, centerX: CGFloat? = nil) -> CompactLayout {
         let top = max(safeTop, compactBarTop)
         let groupWidth = compactAvatarSize + compactNameGap + nameSize.width + compactChevronGap + chevronSize.width + compactTrailingPadding
-        let avatar = CGRect(x: width / 2 - groupWidth / 2, y: top, width: compactAvatarSize, height: compactAvatarSize)
+        let avatar = CGRect(x: (centerX ?? width / 2) - groupWidth / 2, y: top, width: compactAvatarSize, height: compactAvatarSize)
         let name = CGRect(x: avatar.maxX + compactNameGap, y: avatar.midY - nameSize.height / 2, width: nameSize.width, height: nameSize.height)
         let chevron = CGRect(x: name.maxX + compactChevronGap, y: avatar.midY - chevronSize.height / 2, width: chevronSize.width, height: chevronSize.height)
         return CompactLayout(barTop: top, barHeight: compactBarHeight, avatar: avatar, name: name, chevron: chevron)

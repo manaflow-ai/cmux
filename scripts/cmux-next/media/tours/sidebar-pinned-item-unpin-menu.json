@@ -1,0 +1,173 @@
+{
+ "title": "Every item in Pinned has Unpin in its right-click (Leo 2026-11-29: \"there also needs to be the option to unpin\"): a link pinned in the sidebar's Pinned leads its menu with Unpin, and choosing it takes the link out of Pinned. Record it with: cmux-ci capture SHA --state tour:sidebar-pinned-item-unpin-menu --video",
+ "settings": {
+  "sidebar": {
+   "hoverCards": {
+    "enabled": false
+   }
+  }
+ },
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 12,
+   "shot": false
+  },
+  {
+   "title": "New workspace Notes",
+   "cmux": [
+    "workspace",
+    "new",
+    "--name",
+    "Notes"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Show Notes",
+   "cmux": [
+    "workspace",
+    "name:Notes",
+    "focus"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Pin Notes (Pinned appears)",
+   "cmux": [
+    "action",
+    "run",
+    "palette.toggleWorkspacePin"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Pin a link in Pinned",
+   "cmux": [
+    "action",
+    "run",
+    "sidebar.item.add",
+    "--arg",
+    "item=https://cmux.com/",
+    "--arg",
+    "section=sec_pinned"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Unpin Notes: the link is Pinned's first row",
+   "cmux": [
+    "action",
+    "run",
+    "palette.toggleWorkspacePin"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "New workspace Build",
+   "cmux": [
+    "workspace",
+    "new",
+    "--name",
+    "Build"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Dark",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "dark"
+    }
+   },
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "At rest: the link cmux.com is pinned",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 160,
+     "y": 300,
+     "action": "move"
+    }
+   },
+   "wait": 1
+  },
+  {
+   "title": "Right-click the pinned link: its menu leads with Unpin",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 120,
+     "y": 99,
+     "action": "click",
+     "button": "right"
+    }
+   },
+   "wait": 2
+  },
+  {
+   "title": "Down: the menu's first row, Unpin, is highlighted",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "sequence": [
+      {
+       "key_code": 125,
+       "down": true,
+       "after_ms": 0
+      },
+      {
+       "key_code": 125,
+       "down": false,
+       "after_ms": 40
+      }
+     ]
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Return: choose Unpin",
+   "rpc": {
+    "method": "debug.key",
+    "params": {
+     "sequence": [
+      {
+       "key_code": 36,
+       "down": true,
+       "after_ms": 0
+      },
+      {
+       "key_code": 36,
+       "down": false,
+       "after_ms": 40
+      }
+     ]
+    }
+   },
+   "wait": 2.5
+  },
+  {
+   "title": "After: the link left Pinned",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 160,
+     "y": 300,
+     "action": "move"
+    }
+   },
+   "wait": 1
+  }
+ ]
+}

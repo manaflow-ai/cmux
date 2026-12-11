@@ -30,19 +30,21 @@ struct AgentPaneAgentPairResumeRelayTests {
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 1, params: #"{"sessionId":"other","peerSessionId":"s"}"#)]) == .sessionNotInPane,
                 "a chat outside the pane's scope, even naming one inside it as the peer")
         transport.gestures.record()
-        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, params: #"{"sessionId":"s","promptId":"p"}"#)]) != nil,
-                "a param the pane never sends")
+        #expect(await transport.send(connection: id, frames: [Self.frame(id: 2, params: #"{"sessionId":"s","promptId":"p"}"#)]) == nil,
+                "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":2"#)
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 3, params: #"{"peerSessionId":"other"}"#)]) != nil,
                 "no chat named")
-        #expect(sent().isEmpty, "a refused frame reached acpmux: \(sent())")
+        #expect(sent().count == 1 && sent().allSatisfy { !$0.contains("promptId") },
+                "a refused frame or a dropped param reached acpmux: \(sent())")
 
         transport.gestures.record()
         #expect(await transport.send(connection: id, frames: [Self.frame(id: 4, params: #"{"sessionId":"s","peerSessionId":"other"}"#)]) == nil)
         _ = await inbox.frame(containing: #""id":4"#)
         let frames = sent()
-        #expect(frames.count == 1, "\(frames)")
-        let object = try JSONSerialization.jsonObject(with: Data(try #require(frames.first).utf8)) as? [String: Any]
+        #expect(frames.count == 2, "\(frames)")
+        let object = try JSONSerialization.jsonObject(with: Data(try #require(frames.last).utf8)) as? [String: Any]
         let params = try #require(object?["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "s")
         #expect(params["peerSessionId"] as? String == "other")
