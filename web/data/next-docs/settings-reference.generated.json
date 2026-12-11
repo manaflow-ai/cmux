@@ -9371,7 +9371,7 @@
           "title": "Hosts Sidebar",
           "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Labs"
         },
         {

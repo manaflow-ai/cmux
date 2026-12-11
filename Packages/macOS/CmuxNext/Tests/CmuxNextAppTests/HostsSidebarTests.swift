@@ -52,6 +52,9 @@ struct HostsSidebarTests {
         let hosts = HostsSidebar()
         hosts.bind(host: .init(rows: { machines }, add: {}, openConnected: { _ in }, openJoined: { _ in }))
 
+        // Lawrence 2026-12-11: folded by default, one Hosts row, never a list of every machine.
+        #expect(hosts.rows().map { $0.item.id.rawValue } == ["client.hosts:header"])
+        #expect(hosts.activate(LayoutItemID("client.hosts:header")))
         let expanded = hosts.rows()
         #expect(expanded.map { $0.item.id.rawValue } == ["client.hosts:header", "client.hosts:add", "client.hosts:row:local", "client.hosts:row:cloud"])
         #expect(expanded[0].info.title == "Hosts" && expanded[0].info.badge == 2)
@@ -84,6 +87,7 @@ struct HostsSidebarTests {
                         Self.machine("resuming", "Waking", connected: false, connecting: true, state: .resuming, kind: .cloud)]
         let hosts = HostsSidebar(host: .init(rows: { machines }, add: {}, openConnected: { _ in }, openJoined: { _ in }))
         defer { hosts.stop() }
+        #expect(hosts.activate(LayoutItemID("client.hosts:header")))
         for _ in 0..<3 {
             let rows = hosts.rows()
             let joining = try #require(rows.first { $0.item.id.rawValue.hasSuffix("connecting") })
@@ -100,6 +104,7 @@ struct HostsSidebarTests {
         var opened: String?
         let hosts = HostsSidebar()
         hosts.bind(host: .init(rows: { [machine] }, add: { added = true }, openConnected: { opened = $0 }, openJoined: { _ in }))
+        #expect(hosts.activate(LayoutItemID("client.hosts:header")))
         let expanded = hosts.rows()
         _ = try #require(expanded.first)
         #expect(hosts.activate(expanded[1].item.id) && added)
@@ -123,6 +128,7 @@ struct HostsSidebarTests {
         let hosts = HostsSidebar()
         hosts.bind(host: .init(rows: { machines }, add: {}, openConnected: { _ in }, openJoined: { _ in },
                                openOffline: { opened.append($0.id) }))
+        #expect(hosts.activate(LayoutItemID("client.hosts:header")))
         let items = hosts.rows()
         let offline = try #require(items.first { $0.item.id.rawValue.hasSuffix("offline") })
         let connecting = try #require(items.first { $0.item.id.rawValue.hasSuffix("connecting") })

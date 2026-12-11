@@ -15,7 +15,8 @@ public import Observation
 /// a header row with the cloud icon, the machine's name and its live chats' count, folded by
 /// default; unfolded, its live chats newest first, a page at a time. A click on a chat opens its
 /// chat in a tab (the Priority view's path), never a terminal and never a new workspace. A peer
-/// the daemon cannot reach shows as offline, with no rows.
+/// the daemon cannot reach shows no row, and internal machines (fleet leases, CI test VMs) never
+/// do (Lawrence 2026-12-11: the sidebar is for workspaces, not every machine).
 ///
 /// Peers hold hundreds of chats and their agents change lanes many times a second, so the rows
 /// never follow an event: a lane change marks the groups stale, and they are rebuilt at most once
@@ -371,7 +372,7 @@ public final class RemoteMachinesSidebar {
         let online = Dictionary((peers ?? []).map { ($0.name, $0.connected) }, uniquingKeysWith: { first, _ in first })
         let room = Dictionary((peers ?? []).map { ($0.name, $0.resources) }, uniquingKeysWith: { first, _ in first })
         let symbols = Dictionary((peers ?? []).map { ($0.name, $0.symbol) }, uniquingKeysWith: { first, _ in first })
-        let names = peers.map { $0.map(\.name) } ?? Array(byPeer.keys)
+        let names = (peers.map { $0.map(\.name) } ?? Array(byPeer.keys)).filter { !isInternal($0) }
         return Set(names).map { peer in
             let isOnline = online[peer] ?? true
             let chats = isOnline ? (byPeer[peer] ?? []).sorted(by: newer).map(chat) : []
@@ -380,6 +381,13 @@ public final class RemoteMachinesSidebar {
         }
         // Reachable machines first, each part by name.
         .sorted { ($0.online ? 0 : 1, $0.peer) < ($1.online ? 0 : 1, $1.peer) }
+    }
+
+    /// A machine only the fleet uses: a build or test lease (`lease-lease_…`) or a CI test VM
+    /// (`pytests-76434`). Its chats are automation, never something to open from the sidebar.
+    nonisolated static func isInternal(_ peer: String) -> Bool {
+        let name = peer.lowercased()
+        return ["lease-", "lease_", "pytests-", "pytest-"].contains { name.hasPrefix($0) }
     }
 
     /// Newest first by when it last changed state (a step leaves the order alone), then by name.
@@ -414,7 +422,8 @@ public final class RemoteMachinesSidebar {
             previous = [item.item.ref]
             items.append(item)
         }
-        for machine in machines {
+        // An offline machine has nothing to open: no row (Lawrence 2026-12-11).
+        for machine in machines where machine.online && !isInternal(machine.peer) {
             let name = displayName(machine.peer) ?? machine.peer
             let room = machine.online ? machine.resources : nil
             let title = if let room, style == .header { RemoteMachinesStrings.named(name, RemoteMachinesStrings.ramFree(room.ramFreeGB)) }

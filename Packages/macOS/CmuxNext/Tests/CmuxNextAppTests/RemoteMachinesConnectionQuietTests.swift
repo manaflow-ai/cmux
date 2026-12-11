@@ -26,7 +26,7 @@ struct RemoteMachinesConnectionQuietTests {
         #expect(await PeerStatePushTests.settle { changes == 1 })
         let shown = presentation.update(offline, onChange: { changes += 1 })
         #expect(shown == offline)
-        #expect(RemoteMachinesSidebarTests.rows(shown)[0].info.title == RemoteMachinesStrings.offline("studio"))
+        #expect(RemoteMachinesSidebarTests.rows(shown).isEmpty, "a lasting drop removes the row")
         #expect(changes == 1, "repeat observations do not restart or repeat the notice")
         #expect(presentation.update(online, onChange: {}) == online)
         #expect(presentation.update(offline, onChange: {}) == online, "a new drop gets a new quiet period")

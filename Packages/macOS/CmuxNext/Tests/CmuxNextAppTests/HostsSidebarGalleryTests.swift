@@ -84,6 +84,7 @@ import Testing
         let hosts = HostsSidebar(host: .init(rows: { fixture.rows }, add: {}, openConnected: { _ in }, openJoined: { _ in },
                                               enabled: { fixture.labsEnabled }))
         defer { hosts.stop() }
+        _ = hosts.activate(LayoutItemID("client.hosts:header")) // folded by default; the gallery shows the rows
         model.transientTopItems = hosts.rows()
         let sidebar = SidebarView(model: model)
         sidebar.frame = root.bounds

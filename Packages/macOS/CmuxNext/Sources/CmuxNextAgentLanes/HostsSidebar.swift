@@ -99,7 +99,8 @@ public final class HostsSidebar {
     @ObservationIgnored private var enabledWatch: Task<Void, Never>?
     @ObservationIgnored private var visible: @MainActor () -> Bool = { true }
     @ObservationIgnored private var running = false
-    public private(set) var expanded = true
+    /// Folded by default: one Hosts row, never a list of every machine (Lawrence 2026-12-11).
+    public private(set) var expanded = false
     public init(host: Host? = nil, visible: @escaping @MainActor () -> Bool = { true }) {
         self.host = host
         self.visible = visible
