@@ -718,3 +718,23 @@ class OntoBaseFromAnotherLane(OntoBaseLanePushes):
         fork = self.git("merge-base", other, "refs/remotes/origin/feat-cmux-next")
         self.assertEqual(self.git("rev-parse", f"{merged}^1"), fork)
         self.assertEqual(sorted(self.git("diff", "--name-only", other, merged).split()), ["lane.txt", "other.txt"])
+
+
+class PatchName(unittest.TestCase):
+    def test_a_path_with_a_space_names_the_patch(self):
+        line = ("patch.py: /Users/cmux/Library/Application Support/cmux-side/warm-b/live-code/"
+                "patch-1796977689460217000-74565.dylib lookup_s=0.1 compile_s=20 link_s=1 place_s=0 total_s=31.03")
+        self.assertEqual(loop.patch_name(line), "patch-1796977689460217000-74565")
+
+    def test_a_plain_path(self):
+        self.assertEqual(loop.patch_name("patch.py: /tmp/live/patch-1-2.dylib lookup_s=0 total_s=1"), "patch-1-2")
+
+
+class TreeStore(unittest.TestCase):
+    def test_build_env_names_the_host_tree_store(self):
+        p = {"bin": Path(tempfile.mkdtemp()), "cargo": Path("/tmp/c"), "dd": Path("/tmp/dd"), "cache": Path("/tmp/x")}
+        with mock.patch.object(loop, "ensure_shim"), mock.patch.object(loop, "slot_rustup_home", return_value=None), \
+                mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("CMUX_TUI_TREE_STORE", None)
+            env = loop.build_env(p, {"slot": "a", "cores": 4})
+        self.assertEqual(env["CMUX_TUI_TREE_STORE"], str(loop.TREE_STORE))
