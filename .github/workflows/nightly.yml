@@ -6884,10 +6884,7 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clear-stale-git-locks-self-hos-2
-      # A reused workspace whose .git lost its tree or index fails here, by name, before any scripts/ci step: on
-      # one signer Mac (2026-12-10 01:58Z-05:04Z) ten runs went on past such a workspace and failed at every scripts/ci step
-      # with "No such file or directory". cmux-infra's nightly_next_signer_pick.py reads this step's failure by its
-      # name and keeps the next nightly off that host for an hour (CORRUPT_WORKSPACE_STEP; keep the name in step).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-11-refuse-a-corrupt-runner-workspace.md (keep the step's name)
       # Why: cmuxterm-hq docs/handbook/a-runner-hook-reset-that-leaves-only-git.md
       - name: Refuse a corrupt runner workspace
         if: inputs.nightly_next_unsigned_run == '' && runner.environment == 'self-hosted'
@@ -6899,7 +6896,8 @@ jobs:
           fi
           why=""
           if ! git -C "$ws" cat-file -e 'HEAD^{tree}' 2>/dev/null; then why="HEAD's tree is not readable (objects missing)"
-          elif [ ! -f "$ws/.git/index" ]; then why="no .git/index"
+          elif [ ! -f "$ws/.git/index" ] && ! { git -C "$ws" read-tree HEAD && git -C "$ws" checkout-index -a -f; }; then
+            why="no .git/index, and HEAD's tree could not be written back"
           elif git -C "$ws" cat-file -e HEAD:scripts/ci 2>/dev/null && [ ! -d "$ws/scripts/ci" ]; then
             why="HEAD has scripts/ci and the working tree does not"
           fi
