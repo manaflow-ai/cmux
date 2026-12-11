@@ -4,7 +4,7 @@ use crate::hub::person::{ANSWERED_BY_SLOT, Answerer, REASON};
 
 /// A hub with one stand-in session, and the connection that made it.
 async fn hub_with_session() -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",

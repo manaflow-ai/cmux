@@ -74,7 +74,7 @@ fn a_restored_running_task_is_removed_from_the_live_set_when_completed() {
 #[tokio::test]
 async fn a_new_host_ends_the_old_hosts_running_shells_live_as_the_log_reads_it() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
