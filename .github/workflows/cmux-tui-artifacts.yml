@@ -71,7 +71,7 @@ on:
 
 concurrency:
   # Why: docs/ci/cmux-tui-artifacts-workflow-notes/2026-12-10-one-group-per-featcmuxnext-or-nightlynext.md
-  group: cmux-tui-artifacts-${{ github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
+  group: cmux-tui-artifacts-${{ github.event_name == 'workflow_dispatch' && (inputs.rc_dry == 'intel' || startsWith(github.ref, 'refs/heads/rc-dry/')) && format('rc-dry-dispatch-{0}', github.sha) || github.ref == 'refs/heads/main' && 'main' || github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' && format('push-{0}', github.sha) || github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && format('nightly-push-{0}', github.sha) || (startsWith(github.ref, 'refs/heads/rc/') || startsWith(github.ref, 'refs/heads/rc-dry/')) && github.event_name == 'push' && format('rc-push-{0}', github.sha) || github.event_name == 'push' && format('ref-{0}', github.ref) || format('sha-{0}', github.sha) }}
   cancel-in-progress: false
 
 permissions: {}
