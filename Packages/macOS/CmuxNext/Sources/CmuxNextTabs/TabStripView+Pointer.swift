@@ -271,8 +271,8 @@ extension TabStripView {
 
     public override func otherMouseUp(with event: NSEvent) {
         guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
-        let id = tabID(at: convert(event.locationInWindow, from: nil))
-        if let id, id == middlePressID { close(id, source: .middleClick) }
+        let point = convert(event.locationInWindow, from: nil), id = tabID(at: point)
+        if let id, id == middlePressID { close(id, source: .middleClick) } else if id == nil, middlePressID == nil, isInNewTabButton(point) { model.send(.newTab(after: nil, sameKind: false)) }
         middlePressID = nil
     }
 
