@@ -22,7 +22,7 @@
 //! The target receives the index snapshot and final working tree snapshot separately;
 //! the source keeps its own copy: the chat never runs here again, so nothing writes it.
 
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -189,15 +189,11 @@ fn failed(out: &RemoteOut, what: &str) -> anyhow::Error {
     anyhow!("{what} failed: {last}")
 }
 
-/// The uncommitted work of the checkout at `top`, read where it is through `exec`. `local`: the
-/// checkout is on this machine, so a registry file is read for a token; on another machine it
-/// stays behind unread. The repository gains only unreferenced objects, as `git stash create`
-/// leaves; nothing the person sees changes.
-pub(crate) fn snapshot(exec: Exec<'_>, top: &Path, local: bool) -> Result<Carry> {
-    snapshot_excluding(exec, top, local, &[])
-}
-
-/// Read a carry without the registered data roots moved by the lane-data transfer.
+/// The uncommitted work of the checkout at `top`, read where it is through `exec`, without the
+/// registered data roots the lane-data transfer moves. `local`: the checkout is on this machine,
+/// so a registry file is read for a token; on another machine it stays behind unread. The
+/// repository gains only unreferenced objects, as `git stash create` leaves; nothing the person
+/// sees changes.
 /// Roots and descendants must contain no HEAD or index entries, even unchanged ones.
 /// Untracked data is omitted from this payload without being reported as left behind.
 pub(crate) fn snapshot_excluding(

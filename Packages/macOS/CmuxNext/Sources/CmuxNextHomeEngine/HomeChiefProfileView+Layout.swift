@@ -3,8 +3,8 @@ import CmuxNextDesign
 import CmuxNextHome
 
 /// The profile's column:
-/// - In the V3 popover (`settings != nil`): pinned centered header, 2-segment `Controls | Computer`
-///   switcher, scrollable body (`settings` / `computerPane`), and pinned hairlined `More settings ↗` footer.
+/// - In the popover (`settings != nil`): pinned centered header, scrollable body of cards
+///   (`settings` / `computerPane`), and the pinned `More settings…` card.
 /// - On the expanded computer page (`settings == nil`): large avatar, name, `Details | Computer` tabs,
 ///   16:10 computer screen, and top-right close button.
 extension HomeChiefProfileView {
@@ -33,11 +33,9 @@ extension HomeChiefProfileView {
         header.translatesAutoresizingMaskIntoConstraints = false
         footer.translatesAutoresizingMaskIntoConstraints = false
 
-        let headerDivider = HomeChiefHairlineView(horizontalInset: 0, verticalMargin: 0)
-        headerDivider.translatesAutoresizingMaskIntoConstraints = false
-
+        // No hairline under the header: Messages' info panel runs from the name straight into its cards.
         popoverHeader = header
-        popoverHeaderDivider = headerDivider
+        popoverHeaderDivider = nil
         popoverTabsWrap = nil
         popoverFooter = footer
 
@@ -57,7 +55,6 @@ extension HomeChiefProfileView {
         scroll.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(header)
-        addSubview(headerDivider)
         addSubview(scroll)
         addSubview(footer)
         addSubview(closeButton)
@@ -68,10 +65,7 @@ extension HomeChiefProfileView {
             header.topAnchor.constraint(equalTo: topAnchor),
             header.leadingAnchor.constraint(equalTo: leadingAnchor),
             header.trailingAnchor.constraint(equalTo: trailingAnchor),
-            headerDivider.topAnchor.constraint(equalTo: header.bottomAnchor),
-            headerDivider.leadingAnchor.constraint(equalTo: leadingAnchor),
-            headerDivider.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: headerDivider.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: footer.topAnchor),

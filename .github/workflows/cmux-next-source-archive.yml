@@ -254,7 +254,16 @@ jobs:
 
       # Ubuntu's LLVM 18, the dwarfdump the committed graph names.
       - name: Install llvm-dwarfdump and llvm-readobj
-        run: bash scripts/ci/apt-retry.sh -y -q llvm
+        run: |
+          need=(llvm)
+          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
+            echo "${need[*]}: already installed"
+          elif sudo -n true 2>/dev/null; then
+            bash scripts/ci/apt-retry.sh -y -qq "${need[@]}"
+          else
+            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
+            exit 1
+          fi
 
       - name: Generate vt-link-graph.json
         run: |

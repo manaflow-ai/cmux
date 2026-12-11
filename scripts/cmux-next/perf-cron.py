@@ -2700,12 +2700,23 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
     # idle (hq#47805).
     bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    # When the hosts feed reads the best bench host as refusing the step now (HOST_REFUSING_WHYS: drained, claim
+    # paused, no room, offline...), "only on the bench host" runs no part anywhere, and no_host_for_tip ends the tip's
+    # Mac parts HOST_WAIT_HOURS later, tip after tip. On the controller route the part goes unpinned instead: the
+    # controller queues it only on a measure worker that is idle, not lent to runners and wanted by no queued
+    # foreground job (perf_cron.go), so it still takes no Mac from the waiting build. 2026-12-07 to 12-09:
+    # the one bench worker read "claim paused" (drained) while a nightly waited for a Mac at every tick; no Mac part
+    # ran, and the memory-agents rows went stale.
+    bench_refusing = bool(bench) and controller_route and host_whys is not None and \
+        host_whys.get(bench) in HOST_REFUSING_WHYS
+    if bench_refusing:
+        bench = None
     bench_only = bool(bench)
     if bench and not cur.get("host"):
         cur["bench_asked"] = bench  # note_host_refusal reads the host asked
     else:
         cur.pop("bench_asked", None)
-    if github_busy and fleet and not bench_only:
+    if github_busy and fleet and not bench_only and not bench_refusing:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
         cur.setdefault("host_asked_since", iso(t))  # ...but it counts for give_up_host (the bench host) and no_host_for_tip
@@ -2720,10 +2731,12 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     waits = f"; {tree_wait}" if tree_wait else ""
     if github_busy and bench_only:
         waits = f"; only on {bench}, which runs no CI job: {github_busy}"
+    elif github_busy and bench_refusing:
+        waits = f"; on any idle measure host, the bench host refusing: {github_busy}"
     elif github_busy and linux:
         waits = f"; the Mac parts wait: {github_busy}"
     return {"action": "part", "sha": cur["sha"], "kind": cur["kind"], "part": fleet, "linux_parts": linux,
-            "worker": (bench if bench_only else cur.get("host") or "") if fleet else "",
+            "worker": (bench if bench_only else "" if bench_refusing else cur.get("host") or "") if fleet else "",
             "reason": f"{cur['kind']} measurement of {cur['sha'][:12]}: part {what} ({done})" + waits}
 
 
@@ -3843,6 +3856,48 @@ def unfinished_parts(entry, limit=8):
     return "; ".join(shown) + (f"; and {len(parts) - limit} more" if len(parts) > limit else "")
 
 
+# The stage a finished measurement died in (death_stage), in pipeline order: a tie between two stages names the earlier
+# one. Each is matched against a part's failed_why; a reason none matches is the part's own failure ("part").
+DEATH_STAGES = (
+    ("tree", re.compile(r"no published cmux-tui tree")),
+    ("build", re.compile(r"build_failed|its app build failed|" + BUILD_NEVER_RAN_RE.pattern)),
+    ("launch", re.compile(re.escape(LAUNCH_DEAD_MARK))),
+    ("host", re.compile(r"no measure host took")),
+    ("gave-way", re.compile("|".join(re.escape(m) for m in GOAL_GIVE_WAY_MARKS))),
+    ("bound", re.compile(r"reached its bound")),
+    ("runner", re.compile(r"runner left no result")),
+)
+
+
+def death_stage(entry):
+    """The one stage a finished measurement's unfinished parts died in (pure): each failed part's reason (failed_why) is
+    classed by DEATH_STAGES, else "part" (its own run failed), and the stage holding the most parts is named, with its
+    most common reason. {"stage", "parts", "of", "why"}, or None when every part finished.
+
+    2026-11-29: perf-cron red 38 h with 17 tip measurements ended incomplete; each listed 2 to 47 unfinished parts and
+    their reasons, none said why the measurement died: 8 of them lost every Mac part to one upstream cause (no
+    published cmux-tui tree, a build failure, a goal give-way), read only by counting reasons by hand (idea w49-08)."""
+    parts = [p for p in entry.get("failed_parts") or [] if isinstance(p, str)]
+    if not parts:
+        return None
+    why = entry.get("failed_why") if isinstance(entry.get("failed_why"), dict) else {}
+    build_why = str(why.get("build") or "")
+    order = [name for name, _ in DEATH_STAGES] + ["part"]
+    by_stage = {}
+    for p in parts:
+        reason = own = str(why.get(p) or p)
+        if own == "build_failed" and build_why and build_why != "build_failed":
+            reason = build_why  # a part skipped for the build died where the build did
+        stage = next((name for name, rx in DEATH_STAGES if rx.search(reason)), "part")
+        if stage == "part" and (p == "build" or own == "build_failed"):
+            stage = "build"  # the build's own failure (a compiler error, a step exit), and the parts it took along
+        by_stage.setdefault(stage, []).append(reason)
+    stage = max(by_stage, key=lambda s: (len(by_stage[s]), -order.index(s)))
+    reasons = by_stage[stage]
+    common = max(set(reasons), key=lambda r: (reasons.count(r), -reasons.index(r)))
+    return {"stage": stage, "parts": len(reasons), "of": len(parts), "why": common[:200]}
+
+
 def incomplete_streak(state):
     """The newest tip measurements in a row that ran and ended incomplete, oldest first (bisect steps and abandoned
     ones between them are left out; a good, regressed or first one ends the streak). From 2026-11-11 to 11-13 every
@@ -3855,6 +3910,20 @@ def incomplete_streak(state):
             break
         streak.append(entry)
     return streak[::-1]
+
+
+def streak_deaths(streak):
+    """The stages the streak's measurements died in (died_at, else death_stage for an entry stored before it), most
+    common first, as "build 3, tree 2 (newest: no published cmux-tui tree of ... for 2 h)"; '' for none (pure)."""
+    deaths = [e.get("died_at") if isinstance(e.get("died_at"), dict) else death_stage(e) for e in streak]
+    deaths = [d for d in deaths if d]
+    if not deaths:
+        return ""
+    counts = {}
+    for d in deaths:
+        counts[d["stage"]] = counts.get(d["stage"], 0) + 1
+    ranked = sorted(counts, key=lambda s: -counts[s])
+    return ", ".join(f"{s} {counts[s]}" for s in ranked) + f" (newest: {deaths[-1]['stage']}: {deaths[-1]['why'][:120]})"
 
 
 def streak_parts(streak):
@@ -4011,6 +4080,7 @@ def issue_body(state, repo, now):
                       + (f"the last {len(streak)} tip measurement(s) each ran and ended incomplete"
                          + (f", every one without {', '.join(streak_parts(streak))}" if streak_parts(streak) else "")
                          + " (a part that does not finish keeps a measurement from counting)."
+                         + (f" Died at: {streak_deaths(streak)}." if streak_deaths(streak) else "")
                          if streak else
                          "no measure host had idle time, a nightly or dev build kept waiting for a Mac, the commits did not "
                          "build, the regressed rows' parts kept failing, or the tick failed.")]
@@ -4499,6 +4569,9 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
                   for n in failed}
     if failed_why:
         entry["failed_why"] = failed_why
+    died = death_stage(entry)
+    if died:
+        entry["died_at"] = died  # the one stage it died in, for the issue and NOW's perf-cron red (death_stage)
     # The parts that ran and failed (not those never run): part_order puts them after the stale parts next time.
     entry["ran_failed"] = [n for n in failed if cur["parts"][n].get("state") == "failed"]
     if any(cur["parts"][n].get("state") == "build_failed" for n in failed):
@@ -5926,6 +5999,11 @@ def part_rows_named(cur, name, p, report, mod, budgets, worker):
     return host_rows(part_rows, worker), r
 
 
+def step_receipt(step_id):
+    """A fleet step id fit to stand as a row's receipt (the controller's 24 hex), else None."""
+    return step_id if isinstance(step_id, str) and re.fullmatch(r"[0-9a-f]{16,40}", step_id) else None
+
+
 def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     """Store a finished tip part's rows now, tagged with the tip's SHA (state['part_rows'], state['part_stored']),
     instead of only when the whole measurement ends: a part that finishes keeps its rows when another part fails, the
@@ -5943,11 +6021,16 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     named, _ = part_rows_named(cur, name, p, report, mod, budgets, p.get("worker"))
     store = state.setdefault("part_rows", {})
     keep = ("p50", "p95", "unit", "refresh_ms", "macos", "measure_version", "part_config")
+    # The fleet step that measured the part is the rows' receipt: a reader's copy (replay-results) has no run URL, and
+    # paired rows (idle GPU and disk) count only a capture whose rows name one run (a step or a run URL); without it a
+    # complete replayed capture read as none.
+    step = step_receipt(p.get("step_id"))
     for row_name, row in named.items():
         if isinstance(row, dict) and isinstance(row.get("p95"), (int, float)):
             store[row_name] = {**{k: v for k, v in row.items() if k in keep},
-                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name}
-    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named)}
+                               "sha": cur["sha"], "at": iso(t), "run_url": run_url, "part": name,
+                               **({"step": step} if step else {})}
+    stored = {"sha": cur["sha"], "at": iso(t), "run_url": run_url, "rows": len(named), **({"step": step} if step else {})}
     if report_is_incomplete(PART_BY_NAME[name], report):
         stored["incomplete"] = incomplete_why(report)
     state.setdefault("part_stored", {})[name] = stored
@@ -5994,7 +6077,7 @@ def store_side(state, part, part_dir, run_url, t):
         outcome("failed", "no report artifact")
         print(f"perf-cron report: side part {part} at {ask['sha'][:12]}: no report artifact")
         return True
-    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS}
+    p = {**PART_BY_NAME[part], "worker": LINUX_FLEET_CLASS, "step_id": result.get("step_id")}
     try:
         mod, budgets = load_budgets()
         n = store_part_rows(state, shim, part, p, report_value, mod, budgets, run_url, t)

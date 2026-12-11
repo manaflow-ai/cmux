@@ -50,17 +50,25 @@ import Testing
         #expect(reader.color(for: url, profile: incognito, dark: true) == nil)
     }
 
-    /// Disabled, not changed: #76900 added this test and, in the same change, the chrome's always-nil
-    /// `activeSiteChromeARGB` it reads. It comes back when adaptive site coloring is turned on.
-    @Test(.disabled("adaptive site coloring is off since #76900: BrowserChromeView.activeSiteChromeARGB is always nil"))
-    func chromeRetainsSiteColorAcrossHibernationWakeAndDeferredStandIn() throws {
+    @Test func shellOmnibarFollowsLiveSampledColorWithoutStaleCachePreload() throws {
+        let design = DesignSettings.shared
+        let savedStyle = design.chromeStyle
+        let savedPlacement = design.browserAddressBarLayout
+        defer {
+            design.chromeStyle = savedStyle
+            design.browserAddressBarLayout = savedPlacement
+        }
+        design.chromeStyle = .shell
+        design.browserAddressBarLayout = .separate
+
         let url = try #require(URL(string: "https://news.ycombinator.com/"))
         let stores = BrowserSharedStores.inMemory()
         let profile = BrowserProfileID.default
         let isDark = ThemeScope.app.tokens.isDark
+        // Even with a previously recorded color in the shared store, unloaded tabs must stay neutral.
         stores.siteChrome.record(0xFFFF_FFFF, for: url, profile: profile, dark: isDark)
 
-        // 1. Deferred stand-in (cold relaunch before Chromium boots) resolves persisted color on frame 0.
+        // 1. Deferred stand-in (cold relaunch before page renders) stays neutral instead of flashing stale cache.
         let deferred = DeferredBrowserTab(id: .random(), engine: .cef, profile: profile, url: url, title: "Hacker News",
                                           restoresPage: true, siteChrome: stores.siteChrome)
         let chrome = BrowserChromeView(tab: deferred)
@@ -72,23 +80,43 @@ import Testing
         let state = BrowserChromeTabState()
         chrome.bind(deferred, state: state)
         chrome.layoutSubtreeIfNeeded()
-        #expect(chrome.activeSiteChromeARGB == 0xFFFF_FFFF)
+        #expect(chrome.activeSiteChromeARGB == nil)
 
-        // 2. Hibernated tab preserves its exact color even if distinct from the store.
+        // 2. Hibernated tab without a visible snapshot stays neutral; with a snapshot, matches its saved color.
         let asleepState = BrowserTabState(url: url, title: "Hacker News")
-        let hibernated = HibernatedBrowserTab(id: .random(), engine: .cef, profile: profile, state: asleepState,
-                                              favicon: nil, restoreState: .chromium(""),
-                                              pageChromeARGB: 0xFF11_2233, siteChrome: stores.siteChrome,
-                                              snapshot: { nil })
-        chrome.bind(hibernated, state: state)
+        let hibernatedNoSnapshot = HibernatedBrowserTab(id: .random(), engine: .cef, profile: profile, state: asleepState,
+                                                        favicon: nil, restoreState: .chromium(""),
+                                                        pageChromeARGB: 0xFF11_2233, siteChrome: stores.siteChrome,
+                                                        snapshot: { nil })
+        chrome.bind(hibernatedNoSnapshot, state: state)
+        #expect(chrome.activeSiteChromeARGB == nil)
+
+        let bitmap = try #require(CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                            space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+        let hibernatedWithSnapshot = HibernatedBrowserTab(id: .random(), engine: .cef, profile: profile, state: asleepState,
+                                                          favicon: nil, restoreState: .chromium(""),
+                                                          pageChromeARGB: 0xFF11_2233, siteChrome: stores.siteChrome,
+                                                          snapshot: { bitmap })
+        chrome.bind(hibernatedWithSnapshot, state: state)
         #expect(chrome.activeSiteChromeARGB == 0xFF11_2233)
 
-        // 3. Waking engine tab starts on nil / about:blank while holding wakingAddress: color must not drop.
-        let waking = MockBrowserEngine(kind: .cef).makeMockTab(BrowserTabConfiguration(profile: profile, initialURL: nil))
-        state.rememberSiteChrome(0xFF11_2233, for: url)
-        chrome.bind(waking, state: state)
-        chrome.holdAddress(whileWaking: asleepState)
-        #expect(chrome.activeSiteChromeARGB == 0xFF11_2233)
-        BrowserPageRetirement(tab: waking, chrome: chrome).retire()
+        // 3. Switching to Flat or Compact clears the Shell website chrome override.
+        design.chromeStyle = .flat
+        chrome.syncToolbarChromeTheme(animated: false)
+        #expect(chrome.activeSiteChromeARGB == nil)
+    }
+
+    @Test func originKeyMatchesSameOriginAndRejectsCrossOriginOrBlank() throws {
+        let a = try #require(URL(string: "https://github.com/manaflow-ai/cmux"))
+        let b = try #require(URL(string: "https://GITHUB.COM/manaflow-ai/cmux/pulls"))
+        let c = try #require(URL(string: "https://stripe.com/"))
+        let localA = try #require(URL(string: "http://localhost:3000/home"))
+        let localB = try #require(URL(string: "http://localhost:5173/home"))
+        #expect(PageBackground.originKey(for: a) == PageBackground.originKey(for: b))
+        #expect(PageBackground.originKey(for: a) != PageBackground.originKey(for: c))
+        #expect(PageBackground.originKey(for: localA) != PageBackground.originKey(for: localB))
+        #expect(PageBackground.originKey(for: URL(string: "about:blank")) == nil)
+        #expect(PageBackground.originKey(for: URL(string: BrowserNewTabPage.chromiumURL)) == nil)
     }
 }
