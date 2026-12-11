@@ -34,6 +34,8 @@ on:
       - scripts/cmux-next/ensure-cef.sh
       - scripts/cmux-next/cef-manifest.json
       - scripts/cmux-next/cef-shim-compile-step.sh
+      - scripts/cmux-next/cef-cache-root.sh
+      - scripts/cmux-next/cef_build_flags.py
       - .github/workflows/cmux-next-cef-shim-compile.yml
 
 permissions:
@@ -80,6 +82,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0

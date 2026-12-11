@@ -180,6 +180,12 @@ Builds run under `nice -n 10` (`LOOP_BACKGROUND=1` adds `taskpolicy -b`), xcodeb
 cargo with `-j` set to the slot's `--cores` (default 6). The side instance opens `--parked` on the
 slot user's own GUI session, never the person's screens.
 
+A Mac under glaeda's host reservation marker (`/Users/Shared/cmux-build-fleet/reservation.json`,
+`glaeda-reservation/v1`, written by `glaeda-mini-fleet reserve` or a fleet lease) starts no build no one waits on:
+keep-warm and the after-release move to the base skip it, and `prebuild` (or `push --owner prebuild`) exits 7. A
+lease and a person's push still build. A marker that cannot be read counts as held, as in the build fleet's reader.
+Keep-warm still frees idle or lapsed leases and quits unused apps there.
+
 ## Measured
 
 On the first slot's Mac, a 15-core fleet Mac (24 GB) that also runs CI, on 2026-12-08. Its 1-minute load ran
