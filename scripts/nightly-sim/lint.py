@@ -14,6 +14,9 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
   the self-hosted root checkout puts the tree there. The file is in the tree, but not yet in that runner's workspace:
   exit 127, as "Adopt the Nightly build source reservation" did. Start it from
   .publish-tooling/ or $PUBLISH_TOOLING/ instead, or guard it with `[ -f ]`.
+- script-not-checked-out: a step starts a workspace-relative script (scripts/X) that is in the tree, but a root
+  checkout the step can follow is sparse and its list leaves X out: exit 127, as decide's "Read the Node pins"
+  (inline-01) did on nightly-next on 2026-12-11 (run 48679416459). Add X to that checkout's sparse-checkout list.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
   --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
@@ -118,6 +121,63 @@ def before_self_hosted_checkout(job: dict):
                 yield i, step, path
 
 
+
+def _sparse_cover(step: dict):
+    """What a root checkout step puts in the workspace: None for the whole tree, else (patterns, cone)."""
+    w = step.get("with") or {}
+    raw = w.get("sparse-checkout")
+    if not raw:
+        return None
+    pats = [p.strip() for p in str(raw).splitlines() if p.strip() and not p.strip().startswith("#")]
+    cone = str(w.get("sparse-checkout-cone-mode", "true")).strip().lower() != "false"
+    return (tuple(pats), cone)
+
+
+def _covered(rel: str, cover) -> bool:
+    if cover is None:
+        return True
+    pats, cone = cover
+    if cone:
+        if "/" not in rel:
+            return True  # cone mode always has the root's files
+        return any(rel.startswith(p.strip("/") + "/") for p in pats)
+    hit = False
+    for p in pats:
+        neg = p.startswith("!")
+        q = p[1:] if neg else p
+        q = q.lstrip("/")
+        if q.endswith("/"):
+            m = rel.startswith(q) or (q.endswith("*/") and False)
+        else:
+            m = fnmatch.fnmatch(rel, q) or rel.startswith(q + "/") or ("/" not in q and fnmatch.fnmatch(rel.rsplit("/", 1)[-1], q))
+        if m:
+            hit = not neg
+    return hit
+
+
+def not_checked_out(job: dict):
+    """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
+    step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
+    unconditional one replaces every alternative. Before any root checkout nothing is judged here
+    (script-before-checkout reads that)."""
+    alts: list = []  # each: (cover, checkout step name)
+    for i, step in enumerate(s for s in job.get("steps") or [] if isinstance(s, dict)):
+        if _root_checkout(step):
+            new = (_sparse_cover(step) if step.get("uses") else None, step.get("name") or f"step {i}")
+            alts = [new] if not step.get("if") else alts + [new]
+            continue
+        if not alts:
+            continue
+        for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
+            bare = path[2:] if path.startswith("./") else path
+            if guarded or not bare.startswith("scripts/"):
+                continue
+            for cover, who in alts:
+                if not _covered(bare, cover):
+                    yield i, step, path, who
+                    break
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
@@ -169,6 +229,10 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                                                 f"exit {code} at run time")
             if step.get("id"):
                 seen.append(step["id"])
+        for i, step, path, who in not_checked_out(job):
+            add("script-not-checked-out", name, f"step {step.get('name') or i!r} runs {path}, which the sparse "
+                                                f"checkout {who!r} leaves out: exit 127 at run time; add "
+                                                f"/{path.removeprefix('./')} to its sparse-checkout list")
         for i, step, path in before_self_hosted_checkout(job):
             add("script-before-checkout", name, f"step {step.get('name') or i!r} runs {path} before the self-hosted "
                                                 "root checkout: a self-hosted runner's workspace has no such file yet "
