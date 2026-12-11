@@ -54,36 +54,17 @@ struct ShellTabs: View {
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
             }
-            .badge(shell.store.attentionCount)
+            .badge(shell.tabBadges.workspaces)
             if shell.feedEnabled {
                 Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                     FeedTabContent(shell: shell)
                         .modifier(TabBarVisibility(shell: shell, tab: .feed))
                         .modifier(TabBarProbeHost())
                 }
-                .badge(FeedStore.shared.needsYouCount)
+                .badge(shell.tabBadges.feed)
             }
             Tab("Settings", systemImage: "gearshape", value: RootTab.settings) {
-                SettingsScreen(
-                    auth: shell.auth,
-                    store: shell.store,
-                    settings: shell.settings,
-                    path: $shell.settingsPath,
-                    scrollRequest: shell.settingsScrollTarget,
-                    directory: shell.deviceDirectory,
-                    sizing: shell.sizingService,
-                    callChief: { shell.callChief() },
-                    screenSharing: shell.screenSharing,
-                    cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
-                        machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })) },
-                        automations: { AnyView(CloudAutomationsScreen()) },
-                        connectGitHub: { AnyView(GitHubConnectRow()) }
-                    ),
-                    inviteToTeam: { shell.invite(to: $0) },
-                    saveAppearance: { shell.saveAppearance($0, for: $1) }
-                ) {
-                    SidebarToolbarItem(sidebar: shell.sidebar)
-                }
+                SettingsTabContent(shell: shell)
                 .modifier(TabBarVisibility(shell: shell, tab: .settings))
                 .modifier(TabBarProbeHost())
             }
@@ -112,9 +93,41 @@ private struct TabBarProbeHost: ViewModifier {
     }
 }
 
-/// The Feed tab's content. `ShellTabs` re-renders on every Mac tree update
-/// (its badges read the workspaces); this view's only input is the shell
-/// model, so the Feed screen is not rebuilt with it.
+/// The Settings tab's content, for the same reason as ``FeedTabContent``: `ShellTabs` re-renders
+/// with each badge change (``TabBadges``), and a Settings screen built there takes closures, which
+/// SwiftUI cannot compare, so the whole Settings list would be evaluated again each time. Built
+/// here, from the shell model alone, it runs only when what it reads changes.
+private struct SettingsTabContent: View {
+    let shell: ShellModel
+
+    var body: some View {
+        @Bindable var shell = shell
+        SettingsScreen(
+            auth: shell.auth,
+            store: shell.store,
+            settings: shell.settings,
+            path: $shell.settingsPath,
+            scrollRequest: shell.settingsScrollTarget,
+            directory: shell.deviceDirectory,
+            sizing: shell.sizingService,
+            callChief: { shell.callChief() },
+            screenSharing: shell.screenSharing,
+            cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
+                machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })) },
+                automations: { AnyView(CloudAutomationsScreen()) },
+                connectGitHub: { AnyView(GitHubConnectRow()) }
+            ),
+            inviteToTeam: { shell.invite(to: $0) },
+            saveAppearance: { shell.saveAppearance($0, for: $1) }
+        ) {
+            SidebarToolbarItem(sidebar: shell.sidebar)
+        }
+    }
+}
+
+/// The Feed tab's content. `ShellTabs` re-renders with each badge change
+/// (``TabBadges``); this view's only input is the shell model, so the Feed
+/// screen is not rebuilt with it.
 private struct FeedTabContent: View {
     let shell: ShellModel
 

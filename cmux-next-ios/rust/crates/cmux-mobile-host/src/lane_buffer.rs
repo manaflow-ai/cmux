@@ -120,4 +120,134 @@ mod tests {
         assert!(rx.recv().await.is_some());
         assert!(rx.recv().await.is_none());
     }
+
+    /// A 50 MB burst into a 64 KiB budget, taken slowly: the lane never holds more than its
+    /// budget, and the sender is the one that waits.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_huge_burst_never_holds_more_than_the_budget() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const BUDGET: usize = 64 * 1024;
+        const LINE: usize = 1024;
+        const LINES: usize = 50 * 1024;
+        let (tx, mut rx) = buffer(BUDGET);
+        let held = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let (sent_held, sent_most) = (Arc::clone(&held), Arc::clone(&most));
+        let producer = tokio::spawn(async move {
+            for _ in 0..LINES {
+                tx.send(vec![0; LINE]).await.unwrap();
+                let now = sent_held.fetch_add(LINE, Ordering::SeqCst) + LINE;
+                sent_most.fetch_max(now, Ordering::SeqCst);
+            }
+        });
+        let mut taken = 0usize;
+        while let Some(line) = rx.recv().await {
+            taken += line.line.len();
+            if taken % (256 * LINE) == 0 {
+                tokio::task::yield_now().await;
+            }
+            // Counted as gone before its room is: the high mark can only read too high.
+            held.fetch_sub(LINE, Ordering::SeqCst);
+            drop(line);
+        }
+        producer.await.unwrap();
+        assert_eq!(taken, LINES * LINE);
+        // `held` is raised after a send returns and lowered before the room is freed, so at
+        // any instant it is at most the budget, plus the lines in those two windows.
+        let most = most.load(Ordering::SeqCst);
+        assert!(most <= BUDGET + 2 * LINE, "held {most} bytes of a {BUDGET} byte budget");
+    }
+
+    /// Lines of every size, some past the whole budget, through a budget that makes the sender
+    /// wait again and again: each arrives once, in the order it was sent.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lines_keep_their_order_while_the_sender_waits() {
+        const LINES: u32 = 20_000;
+        let size = |index: u32| -> usize {
+            match index % 97 {
+                0 => 40 * 1024,
+                1..=9 => 3000 + index as usize % 2000,
+                _ => 1 + index as usize % 700,
+            }
+        };
+        let (tx, mut rx) = buffer(16 * 1024);
+        let producer = tokio::spawn(async move {
+            for index in 0..LINES {
+                let mut line = vec![0u8; size(index).max(4)];
+                if let Some(head) = line.get_mut(..4) {
+                    head.copy_from_slice(&index.to_be_bytes());
+                }
+                tx.send(line).await.unwrap();
+            }
+        });
+        let mut next = 0u32;
+        while let Some(held) = rx.recv().await {
+            let head: [u8; 4] = held.line.get(..4).and_then(|head| head.try_into().ok()).unwrap();
+            assert_eq!(u32::from_be_bytes(head), next, "a line out of order, lost or repeated");
+            assert_eq!(held.line.len(), size(next).max(4));
+            next += 1;
+        }
+        producer.await.unwrap();
+        assert_eq!(next, LINES);
+    }
+
+    /// A sender waiting for room ends when the receiver leaves (a phone that went away while
+    /// its lane was full), and the lines it held are freed with it.
+    #[tokio::test]
+    async fn a_waiting_sender_ends_when_the_receiver_leaves() {
+        let (tx, rx) = buffer(8 * 1024);
+        for _ in 0..8 {
+            tx.send(vec![0; 1024]).await.unwrap();
+        }
+        let room = Arc::clone(&tx.room);
+        assert_eq!(room.available_permits(), 0);
+        let waiting = tokio::spawn(async move { tx.send(vec![0; 1024]).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "the ninth KiB did not wait");
+        drop(rx);
+        let sent = tokio::time::timeout(Duration::from_secs(5), waiting).await.expect("the sender kept waiting");
+        assert!(sent.unwrap().is_err());
+        // The queued lines went with the receiver: all the room is back, and only this test
+        // still holds the budget.
+        assert_eq!(room.available_permits(), 8);
+        assert_eq!(Arc::strong_count(&room), 1);
+    }
+
+    /// 1,000 lanes filled and left, from either end: nothing of one outlives it.
+    #[tokio::test]
+    async fn a_thousand_lanes_leave_nothing_behind() {
+        for round in 0..1000u32 {
+            let (tx, mut rx) = buffer(16 * 1024);
+            let room = Arc::downgrade(&tx.room);
+            for _ in 0..16 {
+                tx.send(vec![0; 1024]).await.unwrap();
+            }
+            if round % 2 == 0 {
+                // The phone left first, with lines still held.
+                drop(rx);
+                assert!(tx.send(vec![0; 16]).await.is_err());
+                drop(tx);
+            } else {
+                // The daemon closed first; the link takes a few lines, then the lane ends.
+                drop(tx);
+                for _ in 0..4 {
+                    assert!(rx.recv().await.is_some());
+                }
+                drop(rx);
+            }
+            assert!(room.upgrade().is_none(), "round {round}: a lane's budget outlived it");
+        }
+    }
+
+    /// A line is charged whole KiB, at least one: a lane of small events holds at most
+    /// `budget / 1 KiB` of them, never more bytes than its budget.
+    #[tokio::test]
+    async fn small_lines_are_charged_a_kib_each() {
+        let (tx, _rx) = buffer(4 * 1024);
+        for _ in 0..4 {
+            tx.send(vec![0; 10]).await.unwrap();
+        }
+        let fifth = tokio::time::timeout(Duration::from_millis(100), tx.send(vec![0; 10])).await;
+        assert!(fifth.is_err(), "a fifth small line went into a 4 KiB budget");
+    }
 }
