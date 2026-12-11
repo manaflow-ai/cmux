@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48738051906",
+  "recorded_at": "2026-12-11T08:02:48Z",
+  "reason": "cmux-tui 3e62ec4d56d8 changes the image's cmux-tui (pinned 95d82ef92c07)",
+  "dry_run": false,
+  "cmux_tui": "3e62ec4d56d825e0baa90314cbfc467c02893b09",
+  "fixes": [
+    {
+      "sha": "3e62ec4d56d825e0baa90314cbfc467c02893b09",
+      "mergedAt": "2026-12-10T22:33:01-08:00",
+      "subject": "cmux-wg: media's loss report turns on at 0.25 % after two losses (RFD 0164 B6) (#71508)"
+    },
+    {
+      "sha": "1fc5fa711a659fe5f0a1a094bf751ae6b5e32cbf",
+      "mergedAt": "2026-12-10T22:19:10-08:00",
+      "subject": "list bench: a measured-bad link profile and a heavy list for the real-daemon matrix (#79644)"
+    },
+    {
+      "sha": "5bf7a23055b384ab52be16b1845fb591a97bc90f",
+      "mergedAt": "2026-12-10T22:18:27-08:00",
+      "subject": "acpmux: harness examples, artifacts settings and the consent read sink to base; upward refs 111 -> 108 (#80165)"
+    },
+    {
+      "sha": "4aac0180217de899ea20e6831c5a274f73fb7b18",
+      "mergedAt": "2026-12-11T06:15:36Z",
+      "subject": "cmux-design-core: wallpaper.desktopShuffle maps a macOS desktop folder shuffle to a rotation (#80113)"
+    },
+    {
+      "sha": "81e8efd59229539dafaf6e5191fd49d602b49965",
+      "mergedAt": "2026-12-11T05:43:58Z",
+      "subject": "base red: measure trap/onboarding tests and app perf action ids in the guards (#80166)"
+    },
+    {
+      "sha": "86cbb63a3d53a62e1e138468a3c5148c6ba84825",
+      "mergedAt": "2026-12-10T21:43:19-08:00",
+      "subject": "fix(daemon): a list snapshot stays until its idle age, and the delta ring reaches back to it (#79678)"
+    },
+    {
+      "sha": "399981fdf04d3f86814dc61bf41f00da2daf8332",
+      "mergedAt": "2026-12-10T21:40:45-08:00",
+      "subject": "acpmux: gh runs through an installed gh-quota shim in everything the daemon starts (#80137)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T08:02:48Z",
+    "snapshot_id": "sh-b5e928c8a23244098abac1f57aa05b35",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48738051906): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "2cdc83dd952cb13e6bdbeccbca756f8d9776b6f0",
+    "image": "cloud-native-auto-3e62ec4d-48738051906-1",
+    "revision": "ci-48738051906-1",
+    "at": "2026-12-11T08:02:48Z"
+  },
+  "rolled_back": false
+}
