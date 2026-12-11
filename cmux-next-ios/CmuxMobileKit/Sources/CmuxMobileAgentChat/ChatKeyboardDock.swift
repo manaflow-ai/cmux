@@ -596,6 +596,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The open bench's composer steps drive this chat's composer.
         ChatOpenTrace.surface = surface
         if shiftRecorder == nil { shiftRecorder = ChatShiftRecorder.startIfWanted(shiftPort()) }
+        // `CMUX_MOBILE_CHAT_SHIFT_PLANT=PT`: a shift nobody asked for, every second (`plant()`).
+        if Self.plantPt != 0, plantTimer == nil {
+            plantTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.plant() }
+            }
+        }
         // A chat that stays empty says what its composer did too.
         if shiftRecorder != nil {
             Task { @MainActor [weak self] in
@@ -1447,6 +1453,21 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     #if DEBUG
     private var lastLaidOutSize = CGSize.zero
+
+    /// `CMUX_MOBILE_CHAT_SHIFT_PLANT=PT` (DEBUG launch environment): the proof that a measuring pass can
+    /// see a shift. The transcript moves by PT in one frame once a second, as this controller's own
+    /// write, with no finger, keyboard or row asking for it (ChatInsetShiftUITests.testPlant).
+    private static let plantPt = CGFloat(Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SHIFT_PLANT"] ?? "") ?? 0)
+    private var plantTimer: Timer?
+
+    private func plant() {
+        guard positionedInitially, view.window != nil, !surface.pageOffScreen, !scrollView.isTracking, !scrollView.isDecelerating else { return }
+        placing = true
+        scrollView.contentOffset.y -= Self.plantPt
+        placing = false
+        placedY = nil
+        ChatPerfSignal.count("chat.place.plant")
+    }
 
     /// A5 (lane S1): this controller moved the transcript in one step that no finger, keyboard or
     /// composer asked for: a following chat landed at once (`land`, `landHidden` off screen,

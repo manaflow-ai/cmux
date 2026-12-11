@@ -150,7 +150,7 @@ final class KeyboardPinTrace: NSObject {
                                    n("chat.place.landRoom"), n("chat.place.landRoomPt"))
         let clamps: String = String(format: ",%.0f,%.0f,%.0f,%.0f,%.0f", n("chat.place.clamp"), n("chat.place.clampPt"),
                                     n("chat.place.rest"), n("chat.place.restPt"), n("chat.place.landHidden"))
-        let writes: String = String(format: "plw=%.0f fit=%.0f", n("chat.place.writes"), n("chat.fitMiss"))
+        let writes: String = String(format: "plw=%.0f fit=%.0f plant=%.0f", n("chat.place.writes"), n("chat.fitMiss"), n("chat.place.plant"))
         let log: String = shiftLog.isEmpty ? "-" : shiftLog.joined(separator: "|")
         return [shifts, lands + clamps, writes, "shlog=" + log].joined(separator: " ")
     }
@@ -214,6 +214,8 @@ final class KeyboardPinTrace: NSObject {
         parts.append(String(format: "win=%.0fx%.0f", window.bounds.width, window.bounds.height))
         parts.append("orient=\(window.windowScene?.effectiveGeometry.interfaceOrientation.rawValue ?? 0)")
         parts.append("hw=\(GCKeyboard.coalesced == nil ? 0 : 1)")
+        // The system's Reduce Motion as the app reads it (a run states its motion setting).
+        parts.append("rm=\(UIAccessibility.isReduceMotionEnabled ? 1 : 0)")
         if let keyboard = Self.keyboardRect(in: window) {
             parts.append(String(format: "kb=%.2f kbx=%.1f kbw=%.1f kbh=%.1f", keyboard.minY, keyboard.minX, keyboard.width, keyboard.height))
         } else {
