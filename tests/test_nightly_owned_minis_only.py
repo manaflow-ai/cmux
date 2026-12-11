@@ -145,14 +145,24 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
-CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews",
-                   # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
-                   "nightly-next-hedge-verdict",
-                   # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
-                   "place-nightly-next-hedge")
+CMUX_LINUX_JOBS = (
+    "runner-preflight", "decide", "pick-nightly-next-signer", "await-release-surface-ack",
+    "retry-nightly-next", "close-nightly-failure-issue", "pick-nightly-build-runner",
+    "build-nightly-inputs", "find-nightly-next-recovery", "route-visual-gate-nightly",
+    "attest-nightly-remote-daemon", "fixit-handoff", "visual-gate-nightly-verdict",
+    "report-visual-gate-nightly", "report-nightly-failure", "report-nightly-fix-forward",
+    "report-nightly-shelf-red", "republish-nightly-next",
+    "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client",
+    "published-build",
+    "prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
+    "check-nightly-webviews", "early-nightly-webviews",
+    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
+    "nightly-next-hedge-verdict",
+    # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
+    "place-nightly-next-hedge",
+)
 # A read-only lookup token a control may hold (#60803: quota-goblin's one-repo read token), job -> secrets.
-# None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes decide's nightly-only route
+# None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes the owned Linux control route
 # (test_nightly_trusted_routing.py: no credential on cmux-linux, which pull request jobs share).
 CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
@@ -180,16 +190,16 @@ RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubun
 NIGHTLY_PINNED_CREDENTIALED_JOBS = ("resolve-nightly-cmux-tui-client", "published-build")
 PARALLEL_DECIDE_ROUTE = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                          "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || 'glaeda-nightly-only-m4pro' }}")
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
-# label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
+# label on the first run, then the owned Linux control pool. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
 MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
-# The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
+# The light verdict trio (10 min or less, no secret) left the saturated reserved label for the owned Linux control pool
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
 NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+                           "'cmux-need-secret-nightly' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -294,7 +304,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                     failures[name] = "a matrix cell runs only on the preflight's picked VM host and holds no secret"
                 continue
             if name in NIGHTLY_PINNED_CREDENTIALED_JOBS or name in MATRIX_CONTROL_JOBS:
-                # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
+                # Attempt 1 the reserved nightly label no PR job can name; else the owned Linux control route.
                 if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
                 continue

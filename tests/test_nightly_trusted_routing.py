@@ -71,9 +71,19 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
 # NIGHTLY job on plain cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 CMUX_LINUX = 'cmux-need-secret-nightly'
-CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
-                   'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+CMUX_LINUX_JOBS = (
+    'runner-preflight', 'decide', 'pick-nightly-next-signer', 'await-release-surface-ack',
+    'retry-nightly-next', 'close-nightly-failure-issue', 'pick-nightly-build-runner',
+    'build-nightly-inputs', 'find-nightly-next-recovery', 'route-visual-gate-nightly',
+    'attest-nightly-remote-daemon', 'fixit-handoff', 'visual-gate-nightly-verdict',
+    'report-visual-gate-nightly', 'report-nightly-failure', 'report-nightly-fix-forward',
+    'report-nightly-shelf-red', 'republish-nightly-next',
+    'resolve-nightly-ghostty-cli-helper', 'resolve-nightly-cmux-tui-client',
+    'published-build',
+    'prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
+    'check-nightly-webviews', 'early-nightly-webviews', 'nightly-next-hedge-verdict',
+    'place-nightly-next-hedge',
+)
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
@@ -352,9 +362,9 @@ class NightlyTrustedRouting(unittest.TestCase):
                             prefix + 'owned': helper, prefix + 'dedicated': 'glaeda-trusted-next-nightly',
                             'vars.LINUX_RUNNER': overflow,
                         }
-                        # Every attempt takes the nightly-only pool, never hosted Ubuntu or Blacksmith, whatever
-                        # LINUX_RUNNER holds: nightlies run only on our own minis (Lawrence, 2026-10-30).
-                        expected = NIGHTLY_ONLY
+                        # Every attempt takes the isolated Linux control pool, never hosted Ubuntu or Blacksmith,
+                        # whatever LINUX_RUNNER holds.
+                        expected = CMUX_LINUX
                         with self.subTest(job=name, helper=helper, attempt=attempt, overflow=overflow):
                             self.assertEqual(evaluate(expr, context), expected)
                             self.assertEqual(evaluate(expr, {**context, 'github.repository_owner': 'fork'}),
@@ -383,10 +393,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                 # A re-run takes the nightly-only pool variable, else its literal, never
                                 # Blacksmith; runner_label_policy.py keeps the variable at '' or the label
                                 # (test_nightly_dedicated_mini.py test_reservation_variable_rejects_unknown_or_hosted_labels).
-                                expected = ('ubuntu-24.04' if owner != 'manaflow-ai'
-                                            else activation or NIGHTLY_ONLY)
-                                if repository == 'manaflow-ai/cmux' and track == 'nightly-next' and attempt == 1 and activation == dedicated:
-                                    expected = dedicated
+                                expected = 'ubuntu-24.04' if owner != 'manaflow-ai' else CMUX_LINUX
                                 with self.subTest(job=name, **context):
                                     self.assertEqual(evaluate(expr, context), expected)
 
@@ -452,7 +459,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                            'vars.CI_CONTROL_RUNNER': 'unregistered-fleet',
                            'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'unregistered-mini',
                            'vars.LINUX_RUNNER': configured}
-                self.assertEqual(evaluate(parse_expression(route), context), NIGHTLY_ONLY)
+                self.assertEqual(evaluate(parse_expression(route), context), CMUX_LINUX)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.repository_owner': 'fork'}),
                                  'ubuntu-24.04')
         self.assertEqual(workflow_jobs.resolve(DOC['jobs']['decide']).environment,
@@ -1349,7 +1356,7 @@ def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
     for job in sorted(credentialed_control_jobs(doc) - set(CONTROL_ROUTE_EXEMPT)):
-        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
+        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else CMUX_LINUX
         cells = workflow_jobs.runs_on_cells(doc['jobs'][job])
         if not cells:
             failures[job] = 'runs-on has a matrix value nothing resolves' if cells is None else 'no runs-on'
@@ -1360,7 +1367,7 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            # Every attempt takes the nightly-only pool: its minis run only nightly.yml from nightly-next or main
+            # Every attempt takes the owned Linux control pool: it is isolated from pull-request jobs
             # (glaeda-nightly-only-admit), so a credentialed control never shares a mini with PR code.
             for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                 for attempt in (1, 2, 3):
@@ -1377,7 +1384,7 @@ def control_route_failures(doc):
 class CredentialedControls(unittest.TestCase):
     """Every credentialed Linux control (credentialed_control_jobs: a secret, an environment or a write token, outside
     the hosted secret jobs and the signer route) never reads RUNNER_POOLS or another Blacksmith route (nightlies never
-    use Blacksmith): every attempt takes the nightly-only pool, and a fork takes hosted Ubuntu."""
+    use Blacksmith): every attempt takes the owned Linux control pool, and a fork takes hosted Ubuntu."""
 
     def test_the_derived_set_holds_its_anchors(self):
         self.assertLessEqual(CONTROL_ANCHORS, set(CREDENTIALED_CONTROL_JOBS))
