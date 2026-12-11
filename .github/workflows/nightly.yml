@@ -3732,7 +3732,7 @@ jobs:
           (steps.notarize-nightly.outputs.submission_pending == 'true' || steps.notarize-nightly.outcome == 'failure') &&
           steps.signed-app-checks.outcome == 'success'
         env:
-          SIGN_CHANNEL: *sign-channel
+          SIGN_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
           BUILD_SHA: *build-sha
           BUILD_SHORT_SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           TIP_SHA: &same-tip-sha-12 ${{ needs.resolve-nightly-cmux-tui-client.outputs.tip_sha }}
@@ -4062,7 +4062,11 @@ jobs:
       - &checkout-publication-tooling-a
         name: Checkout publication tooling at the workflow commit
         uses: *a-checkout
-        with: *publish-tooling-scripts
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .publish-tooling
+          sparse-checkout: scripts
       - *ci-infra-scripts
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-2.md
