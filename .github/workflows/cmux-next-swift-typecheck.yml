@@ -59,7 +59,7 @@ jobs:
           "$client" run --help 2>/dev/null | grep -q -- --detach || { echo "::error title=swift typecheck::this runner's cmux-ci cannot detach; no typecheck verdict can come"; exit 1; }
           log="$RUNNER_TEMP/swift-typecheck.log"
           status=0
-          "$client" run --step swift-isolation-typecheck \
+          "$client" run --step swift-isolation-typecheck --pool swift-typecheck --priority pr \
             --ref "$SHA" --repo "$GITHUB_REPOSITORY" --timeout 900 --queue-timeout 600 \
             --reason "swift typecheck ${PR:+#$PR }${SHA:0:12}" \
             --report-check "$REPORT_CHECK" --detach 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
