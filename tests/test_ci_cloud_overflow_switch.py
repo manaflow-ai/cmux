@@ -307,7 +307,8 @@ class FailoverTests(unittest.TestCase):
         values, problems = switch.failover_values("", "")
         # Linux variables alone never turn on paid macOS overflow.
         self.assertEqual(values, {"LINUX_RUNNER": "blacksmith-16vcpu-ubuntu-2404",
-                                  "CI_TRUSTED_RUNNER": "blacksmith-2vcpu-ubuntu-2404"})
+                                  "CI_TRUSTED_RUNNER": "blacksmith-2vcpu-ubuntu-2404",
+                                  **{name: chain[0] for name, chain in switch.OVERFLOW_FAILOVER_CHAIN.items()}})
         self.assertEqual(len(problems), 1)
 
 
@@ -1734,3 +1735,46 @@ class SpentPoolWatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NamespaceFailoverTests(unittest.TestCase):
+    """Blacksmith down: Linux overflow falls back to Namespace (Leo, 2026-12-11: "let's fall back to them")."""
+
+    BLACKSMITH = ("blacksmith-4vcpu-ubuntu-2404", "blacksmith-16vcpu-ubuntu-2404", "blacksmith-2vcpu-ubuntu-2404",
+                  "blacksmith-8vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404")
+
+    def test_every_blacksmith_size_stalled_moves_linux_overflow_to_namespace(self) -> None:
+        values, _ = switch.failover_values(PIN, "")
+        started = [label for label in switch.HEALTH_LABELS if label.startswith("nscloud-")]
+        moved = switch.toward_started(values, started)
+        self.assertEqual(moved["LINUX_RUNNER"], "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX"], "nscloud-ubuntu-24.04-amd64-4x16")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_L"], "nscloud-ubuntu-24.04-amd64-16x32")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_XL"], "nscloud-ubuntu-24.04-amd64-32x64")
+        current = {"CI_OVERFLOW_LINUX": "blacksmith-4vcpu-ubuntu-2404",
+                   "CI_OVERFLOW_LINUX_L": "blacksmith-16vcpu-ubuntu-2404",
+                   "CI_OVERFLOW_LINUX_XL": "blacksmith-32vcpu-ubuntu-2404", "LINUX_RUNNER": "cmux-fleet-linux-x64"}
+        changed = switch.plan_off(current, moved)
+        # the owned LINUX_RUNNER is left alone; the hand-set Blacksmith overflow moves
+        self.assertNotIn("LINUX_RUNNER", changed)
+        self.assertEqual({name: change["after"] for name, change in changed.items() if name.startswith("CI_OVERFLOW")},
+                         {"CI_OVERFLOW_LINUX": "nscloud-ubuntu-24.04-amd64-4x16",
+                          "CI_OVERFLOW_LINUX_L": "nscloud-ubuntu-24.04-amd64-16x32",
+                          "CI_OVERFLOW_LINUX_XL": "nscloud-ubuntu-24.04-amd64-32x64"})
+        # Blacksmith back: each goes back to its Blacksmith size
+        record = {"changed": changed}
+        restores = {r.name: r.value for r in switch.plan_on(record, {n: c["after"] for n, c in changed.items()},
+                                                           self.BLACKSMITH) if not r.skipped}
+        self.assertEqual(restores["CI_OVERFLOW_LINUX_XL"], "blacksmith-32vcpu-ubuntu-2404")
+
+    def test_a_stalled_namespace_size_is_skipped(self) -> None:
+        values, _ = switch.failover_values(PIN, "")
+        moved = switch.toward_started(values, ["nscloud-ubuntu-24.04-amd64-16x64", "nscloud-ubuntu-24.04-amd64-8x32"])
+        self.assertEqual(moved["CI_OVERFLOW_LINUX_L"], "nscloud-ubuntu-24.04-amd64-16x64")
+        self.assertEqual(moved["CI_OVERFLOW_LINUX"], "nscloud-ubuntu-24.04-amd64-8x32")
+        self.assertNotIn("CI_OVERFLOW_LINUX_XL", {k for k, v in moved.items() if v.startswith("nscloud-ubuntu-24.04-amd64-32")})
+
+    def test_the_workflow_passes_every_overflow_variable(self) -> None:
+        text = (ROOT / ".github/workflows/ci-cloud-overflow-probe.yml").read_text()
+        for name in switch.OVERFLOW_VARIABLES:
+            self.assertIn(f"{name}=${{{{ vars.{name} }}}}", text)
