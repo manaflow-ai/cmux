@@ -2180,6 +2180,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_key.py
 
+      - name: Validate DEV vs NIGHTLY parity (every divergence recorded with its reason)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_dev_nightly_parity.py
+
       - name: Validate registered dev release product reuse
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_dev_release_product_reuse.py

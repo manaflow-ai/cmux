@@ -286,8 +286,24 @@ FLAKY_TEXT = re.compile(
     r"runner has received a shutdown signal|The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
 
 
+RATE_LIMIT_TEXT = re.compile(r"rate limit exceeded|secondary rate limit|too many requests", re.IGNORECASE)
+OTHER_FLAKY_TEXT = re.compile(
+    r"\bHTTP 5\d\d\b|\b50[234] (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|GitHub server error|"
+    r"server error \(5\d\d\)|lost communication with the server|runner has received a shutdown signal|"
+    r"The hosted runner .* lost|runner .* did not connect", re.IGNORECASE)
+RATE_LIMIT_RESET_S = 3600
+
+
+def _epoch(stamp: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[str, Any]]],
-                 log_of: Callable[[Mapping[str, Any]], str | None]) -> str | None:
+                 log_of: Callable[[Mapping[str, Any]], str | None],
+                 now: Callable[[], float] = time.time) -> str | None:
     """Why a re-run of RUN would fail the same way (None: re-run it). A run that did not fail, or whose failed jobs'
     logs name a 5xx, a rate limit or a lost runner, may be re-run. Any other failure is the commit's own (a preflight
     refusal, a compile error, a test): the same commit fails the same way. A failed job whose log cannot be read
@@ -299,11 +315,23 @@ def same_failure(run: Mapping[str, Any], jobs_of: Callable[[int], list[Mapping[s
     failed = [job for job in jobs_of(int(run["id"])) if job.get("conclusion") in ("failure", "timed_out")]
     if not failed:
         return None
+    rate_limited = []
     for job in failed:
         text = log_of(job)
         if text and FLAKY_TEXT.search(text):
-            return None
+            if not (RATE_LIMIT_TEXT.search(text) and not OTHER_FLAKY_TEXT.search(text)):
+                return None
+            rate_limited.append(job)
     names = ", ".join(sorted({str(job.get("name")) for job in failed}))
+    if rate_limited:
+        # RATE_LIMIT_NOT_RESET: nightly-next run 48726927703's adopt job failed persisting its attestation on the
+        # installation's spent hour; the re-run 13 min later hit the same limit in the same two jobs. A rate-limit
+        # failure is re-run only once its hour can have reset.
+        ended = [_epoch(job.get("completed_at")) for job in rate_limited]
+        if all(t is not None and now() - t < RATE_LIMIT_RESET_S for t in ended):
+            return (f"its attempt {run.get('run_attempt') or 1} failed in {names} on a GitHub rate limit under "
+                    f"{RATE_LIMIT_RESET_S // 60} min ago: a re-run now hits the same spent hour (RATE_LIMIT_NOT_RESET)")
+        return None
     return (f"its attempt {run.get('run_attempt') or 1} failed in {names} with no 5xx, rate limit or lost runner in "
             "the log: the same commit fails the same way (SAME_FAILURE_SKIP)")
 
