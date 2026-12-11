@@ -1,7 +1,7 @@
 use std::fmt;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -19,7 +19,7 @@ use crate::provider::{
 };
 use crate::ssh_args::{background_ssh_arguments, caller_connect_timeout};
 use crate::ssh_bootstrap::{BootstrapError, RemoteProbe, posix_shell_command};
-use crate::ssh_control::{SshConnectionShare, SshTarget, own_connection_arguments};
+use crate::ssh_control::{MasterProof, SshConnectionShare, SshTarget, own_connection_arguments};
 
 const SSH_GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// ssh's ConnectTimeout for a redial (any open after the first). Short, so a
@@ -172,7 +172,6 @@ impl TransportProvider for SshProvider {
             closed: AtomicBool::new(false),
             slow_banner: AtomicBool::new(false),
             last_stderr: StdMutex::new(None),
-            first_generation: OnceLock::new(),
             probe_in_link: request
                 .routing
                 .get(ROUTING_SSH_PROBE_LINK)
@@ -224,27 +223,25 @@ struct SshLinkGroup {
     /// The newest run's generation and stderr, read by the next open for a
     /// banner timeout.
     last_stderr: StdMutex<Option<(u64, Arc<StderrTail>)>>,
-    /// The generation of this group's first open: past 0, a redial made this group.
-    first_generation: OnceLock<u64>,
     /// The connect asked for the probe folded into the link ([`ROUTING_SSH_PROBE_LINK`]): the
     /// first open runs `remote-probe --json` and then `remote-link` in one remote exec.
     probe_in_link: bool,
 }
 
 impl SshLinkGroup {
-    /// Whether this open dials the host on its own instead of through the shared master: the
-    /// group was made for a redial (its first open is past the first connect's generation 0),
-    /// and no ssh of this process can prompt ([`SshConnectionShare::fresh_dials`]).
+    /// Whether this open is a redial that must reach the host on a connection known to work now
+    /// (`SshConnectionShare::shared_run`): any open after the first connect's generation 0,
+    /// when no ssh of this process can prompt ([`SshConnectionShare::fresh_dials`]).
     ///
-    /// A redial round dials such groups beside one another and beside the link's own group
+    /// A redial round dials groups beside one another and beside the link's own group
     /// (`ClientConnection::race_redial`), and the first whose handshake ends wins. Through the
-    /// master they would all wait on one TCP connection: one the network dropped still looks
-    /// alive until its keepalive gives up, and a new master is opened by one run at a time, so
-    /// a redial sent into a dead network held every later one behind its SYN backoff. Each on
-    /// its own connection, the first dial sent after the network is back carries the link.
-    fn dials_on_its_own(&self, generation: u64, target: &SshTarget) -> bool {
-        *self.first_generation.get_or_init(|| generation) > 0
-            && self.config.connection_share.fresh_dials(target)
+    /// master they found they would all wait on one TCP connection: one the network dropped
+    /// still looks alive until its keepalive gives up. So a redial opens a new master (hedged:
+    /// a fresh SYN every stagger, the first that authenticates wins) unless the master it finds
+    /// is known to reach the host now, and a relink after it rides that master: one ssh login
+    /// for each recovery, not one for the redial and one for the relink.
+    fn redials_through_a_new_master(&self, generation: u64, target: &SshTarget) -> bool {
+        generation > 0 && self.config.connection_share.fresh_dials(target)
     }
 
     /// The ssh options this open adds before the caller's: a short
@@ -315,6 +312,7 @@ impl LinkGroup for SshLinkGroup {
         // shared master that interactive sessions reuse.
         // A redial's short ConnectTimeout goes to the shared master too when
         // this open has to start one: that master is the run that dials.
+        let began = std::time::Instant::now();
         let connect_timeout = self.connect_timeout_args(request.generation).await;
         let target = SshTarget {
             ssh_binary: self.config.ssh_binary.clone(),
@@ -322,14 +320,18 @@ impl LinkGroup for SshLinkGroup {
             port: self.port,
             extra_args: self.config.extra_args.clone(),
         };
-        let mut extra_args = if self.dials_on_its_own(request.generation, &target) {
-            own_connection_arguments()
-        } else {
-            self.config
-                .connection_share
-                .client_arguments_opening_with(&target, &connect_timeout)
-                .await
-                .map_err(|error| master_open_error(&error, request.generation))?
+        let redial = self.redials_through_a_new_master(request.generation, &target);
+        let run = self
+            .config
+            .connection_share
+            .shared_run(&target, &connect_timeout, redial.then_some(began))
+            .await
+            .map_err(|error| master_open_error(&error, request.generation))?;
+        let (mut extra_args, proof) = match run {
+            Some(run) => (run.arguments, Some(run.proof)),
+            // ssh could not listen on a control socket: a redial still dials on its own.
+            None if redial => (own_connection_arguments(), None),
+            None => (Vec::new(), None),
         };
         extra_args.extend(connect_timeout);
         extra_args.extend(self.config.extra_args.iter().cloned());
@@ -390,7 +392,13 @@ impl LinkGroup for SshLinkGroup {
             stdout,
             stdin,
         );
-        Ok(Box::new(SshProcessLink { inner, child: Mutex::new(Some(child)), stderr, forwarding }))
+        Ok(Box::new(SshProcessLink {
+            inner,
+            child: Mutex::new(Some(child)),
+            stderr,
+            forwarding,
+            proof,
+        }))
     }
 
     async fn close(&self) -> Result<(), ProviderError> {
@@ -408,6 +416,9 @@ struct SshProcessLink {
     /// ended link waits for it to settle, so ssh's last words are written
     /// before the caller reports the end.
     forwarding: Option<Arc<StderrTail>>,
+    /// The shared master this run went through: a run that ends with the remote command's own
+    /// exit status proves the master reaches the host, so the redial that follows keeps it.
+    proof: Option<MasterProof>,
 }
 
 /// The last [`STDERR_TAIL_BYTES`] an `ssh` run wrote to its stderr, read
@@ -558,6 +569,9 @@ impl SshProcessLink {
             Ok(None) => tokio::time::timeout(STDERR_SETTLE, child.wait()).await.ok()?.ok()?,
             Err(_) => return None,
         };
+        if let (Some(proof), Some(code)) = (&self.proof, status.code()) {
+            proof.run_exited(code);
+        }
         exit_words(status)
     }
 }

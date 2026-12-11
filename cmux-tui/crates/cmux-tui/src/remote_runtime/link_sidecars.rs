@@ -93,6 +93,7 @@ impl PendingSidecars {
         LinkSidecars {
             watch: self.watch.clone(),
             forward,
+            ports_relink: None,
             cell: self.cell.clone(),
             ports: self.ports.clone(),
             #[cfg(unix)]
@@ -119,6 +120,9 @@ impl Drop for PendingSidecars {
 pub(super) struct LinkSidecars {
     watch: NetworkWatch,
     forward: tokio::task::JoinHandle<()>,
+    /// The port forwards' move to the newest session (`LinkPorts::relink`), beside the session's
+    /// serving: a terminal does not wait for the forwards' routes.
+    ports_relink: Option<tokio::task::JoinHandle<()>>,
     cell: Arc<LinkCell>,
     ports: Arc<LinkPorts>,
     #[cfg(unix)]
@@ -137,15 +141,26 @@ impl LinkSidecars {
     }
 
     /// A relink connected a new session: the link's socket answers for `connection`, its port
-    /// forwards go through `multiplexer` (the lost session's forwards are closed: their routes
-    /// were the lost session's), and network changes go to the new connection.
+    /// forwards move to `multiplexer` (each opened again on the new session, on the same local
+    /// port, beside the session's serving), and network changes go to the new connection.
     pub(super) async fn relink(
         &mut self,
         connection: &Arc<ClientConnection>,
         multiplexer: &Arc<ServiceMultiplexer>,
     ) {
         self.cell.attach(connection);
-        self.ports.relink(multiplexer).await;
+        if let Some(previous) = self.ports_relink.take() {
+            previous.abort();
+        }
+        let ports = self.ports.clone();
+        let multiplexer = multiplexer.clone();
+        self.ports_relink = Some(tokio::spawn(async move {
+            for (host, port) in ports.relink(&multiplexer).await {
+                eprintln!(
+                    "remote connect: the forward of {host}:{port} did not open on the new session; forward it again"
+                );
+            }
+        }));
         self.forward.abort();
         self.forward = tokio::spawn(network_watch::forward(
             self.watch.subscribe(),
@@ -157,6 +172,9 @@ impl LinkSidecars {
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
+        if let Some(ports_relink) = self.ports_relink.take() {
+            ports_relink.abort();
+        }
         self.cell.close();
     }
 }

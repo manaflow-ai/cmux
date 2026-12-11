@@ -364,41 +364,8 @@ impl SshConnectionShare {
         target: &SshTarget,
         open_args: &[String],
     ) -> Result<Vec<String>, SshConnectionError> {
-        let Some(inner) = &self.inner else { return Ok(Vec::new()) };
-        if caller_manages_connection_sharing(&target.extra_args) {
-            return Ok(Vec::new());
-        }
-        // Only runs for the same target wait for its authentication. Never
-        // hold the map lock while a person is typing a password.
-        let entry = {
-            let mut masters = inner.masters.lock().await;
-            Arc::clone(masters.entry(target.clone()).or_default())
-        };
-        let mut shared = entry.lock().await;
-        let generation = inner.reconnect_generation.load(Ordering::Acquire);
-        let live = match shared.as_mut() {
-            Some(Shared::Master(master)) => master.is_alive().then(|| master.client_arguments()),
-            Some(Shared::Unavailable(failed_generation)) if *failed_generation == generation => {
-                return Ok(Vec::new());
-            }
-            _ => None,
-        };
-        if let Some(arguments) = live {
-            return Ok(arguments);
-        }
-        *shared = None;
-        let _clock = inner.clock.begin();
-        match open_master(target, open_args, inner.unattended, &inner.slow_banner).await? {
-            Some(master) => {
-                let arguments = master.client_arguments();
-                *shared = Some(Shared::Master(Box::new(master)));
-                Ok(arguments)
-            }
-            None => {
-                *shared = Some(Shared::Unavailable(generation));
-                Ok(Vec::new())
-            }
-        }
+        let run = self.shared_run(target, open_args, None).await?;
+        Ok(run.map(|run| run.arguments).unwrap_or_default())
     }
 }
 
@@ -503,6 +470,10 @@ struct ControlMaster {
     /// `None` only inside `Drop`, which hands it to the thread that ends it.
     process: Option<MasterProcess>,
     socket: PathBuf,
+    /// When it became ready, and when a run through it last proved its connection
+    /// ([`redial`]).
+    opened_at: Instant,
+    proof: MasterProof,
     /// Held so the socket's private directory is removed with the master.
     _directory: PrivateDirectory,
 }
@@ -602,7 +573,13 @@ impl ControlMaster {
         let Some(process) = pending.0.take() else {
             return Err(SshConnectionError::Exited { status: None, stderr: String::new() });
         };
-        let master = Self { process: Some(process), socket, _directory: directory };
+        let master = Self {
+            process: Some(process),
+            socket,
+            opened_at: Instant::now(),
+            proof: MasterProof::default(),
+            _directory: directory,
+        };
         if !socket_exists(&master.socket) {
             return Ok(None);
         }
@@ -897,3 +874,6 @@ impl Drop for PrivateDirectory {
 
 #[cfg(all(test, unix))]
 pub(crate) mod tests;
+
+mod redial;
+pub use redial::{MasterProof, SharedRun};

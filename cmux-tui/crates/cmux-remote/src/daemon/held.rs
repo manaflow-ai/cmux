@@ -1,0 +1,83 @@
+//! Held sessions: a session whose client went away (a network cut, a sleep) is held for the
+//! resume lease, so the client resumes it with nothing lost: its replay, its streams and its
+//! forwards. The lease is long ([`super::DEFAULT_RESUME_LEASE`]): a cut of hours still resumes,
+//! and a client that relinks after a longer one costs one ssh login (`ssh_control::redial`).
+//!
+//! What a held session keeps is bounded twice over, not by a short clock:
+//! - each session's replay is bounded by its lanes' replay budget (`SessionLimits`); a lane that
+//!   overflows it resynchronizes from a snapshot, as before;
+//! - at most [`MAX_HELD_SESSIONS`] are held at once, and a new session that finds every client
+//!   slot taken frees the oldest held one. The oldest held session goes first: its client is the
+//!   least likely to come back.
+//!
+//! A client that closes its session (`close`, a goodbye) ends it at once, held or not.
+
+use std::sync::Arc;
+
+use tokio::time::Instant;
+
+use super::{RemoteDaemon, ServerConnection};
+
+/// The most sessions the daemon holds for clients that went away. With the replay budget of each
+/// session's lanes, this bounds the bytes held for absent clients.
+pub const MAX_HELD_SESSIONS: usize = 8;
+
+impl ServerConnection {
+    /// When this session's lease ends and the generation it lost, while it is held.
+    async fn held(&self) -> Option<(Instant, u64)> {
+        let lifecycle = self.lifecycle.lock().await;
+        Some((lifecycle.resume_deadline?, lifecycle.disconnected_generation?))
+    }
+}
+
+impl RemoteDaemon {
+    /// Ends the oldest held sessions until at most `keep` are held. Each ends only if it is
+    /// still held at the generation it lost (a client that resumed it meanwhile keeps it).
+    /// Returns how many ended.
+    pub(super) async fn release_held_beyond(&self, keep: usize) -> usize {
+        let connections = self.connections().await;
+        let mut held = Vec::new();
+        for connection in connections {
+            if let Some((deadline, generation)) = connection.held().await {
+                held.push((deadline, generation, connection));
+            }
+        }
+        if held.len() <= keep {
+            return 0;
+        }
+        // Every lease is as long, so the earliest deadline is the session held longest.
+        held.sort_by_key(|(deadline, _, _)| *deadline);
+        let over = held.len() - keep;
+        let mut ended = 0;
+        for (_, generation, connection) in held.into_iter().take(over) {
+            if matches!(
+                connection.close_if_disconnected_generation(Some(generation)).await,
+                Ok(true)
+            ) {
+                ended += 1;
+            }
+        }
+        ended
+    }
+
+    /// A new session found every client slot taken: frees the oldest held session's slot.
+    /// Returns whether one ended.
+    pub(super) async fn release_oldest_held(&self) -> bool {
+        let held = self.held_count().await;
+        held > 0 && self.release_held_beyond(held - 1).await > 0
+    }
+
+    async fn held_count(&self) -> usize {
+        let mut count = 0;
+        for connection in self.connections().await {
+            count += usize::from(connection.held().await.is_some());
+        }
+        count
+    }
+}
+
+/// The session `connection` was just found held: keep the held sessions within
+/// [`MAX_HELD_SESSIONS`].
+pub(super) async fn bound_held(owner: &Arc<RemoteDaemon>) {
+    owner.release_held_beyond(MAX_HELD_SESSIONS).await;
+}

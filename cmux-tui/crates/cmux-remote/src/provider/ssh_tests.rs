@@ -26,6 +26,7 @@ async fn close_lets_the_remote_command_observe_eof_before_reaping_ssh() {
         child: Mutex::new(Some(child)),
         stderr: None,
         forwarding: None,
+        proof: None,
     };
 
     link.close().await.unwrap();

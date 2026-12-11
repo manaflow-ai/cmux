@@ -6,9 +6,10 @@
 //!
 //! One forward per remote (host, port): a second `port-forward` answers the same local port. A
 //! forward lives as long as the link process (the app's link for the machine) or until
-//! `port-close`; the link's own redials carry it across short drops. A new session (the daemon
-//! lost the last one, [`LinkPorts::relink`]) closes them: their routes were the old session's.
-//! Nothing is persisted.
+//! `port-close`; the link's own redials carry it across drops. A new session (the daemon lost the
+//! last one: a daemon restart, an update, [`LinkPorts::relink`]) opens each forward again on the
+//! new session, on the same local port, so its URL keeps working; only the TCP connections that
+//! were open through it end, as the old session's routes did. Nothing is persisted.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -65,6 +66,8 @@ struct Held {
     forward: LocalPortForward,
     client: Arc<WorkspaceClient>,
     route: RouteId,
+    /// The remote directory the route is scoped to, to open it again after a relink.
+    root: String,
 }
 
 impl Held {
@@ -108,17 +111,29 @@ impl LinkPorts {
     }
 
     /// The link opened a new session (the daemon lost the last one): forwards go through
-    /// `multiplexer` from now on, and every forward of the lost session is closed, so the next
-    /// `port-forward` for its port opens one that works instead of answering a dead one.
-    pub async fn relink(&self, multiplexer: &Arc<ServiceMultiplexer>) {
-        let stale = {
-            let mut forwards = self.forwards.lock().await;
-            self.attach(multiplexer);
-            std::mem::take(&mut *forwards)
-        };
-        for held in stale.into_values() {
+    /// `multiplexer` from now on. Each forward of the lost session is opened again on the new one,
+    /// on the same local port, so a URL a person copied keeps working. A forward the new session
+    /// refuses (the port's host is gone, the local port was taken meanwhile) is dropped; the next
+    /// `port-forward` for it opens a new one. Returns the forwards that did not come back.
+    pub async fn relink(&self, multiplexer: &Arc<ServiceMultiplexer>) -> Vec<(String, u16)> {
+        let mut forwards = self.forwards.lock().await;
+        self.attach(multiplexer);
+        let stale = std::mem::take(&mut *forwards);
+        let mut lost = Vec::new();
+        for ((host, port), held) in stale {
+            let local = held.forward.local_addr();
+            let root = held.root.clone();
+            // The old route was the lost session's: only its listener needs to end, and it must
+            // end first, so the new one can take its port.
             held.forward.shutdown().await;
+            match open_forward(multiplexer.clone(), root, &host, port, local).await {
+                Ok(again) => {
+                    forwards.insert((host, port), again);
+                }
+                Err(_) => lost.push((host, port)),
+            }
         }
+        lost
     }
 
     /// Forward the machine's `host:port` (host default [`DEFAULT_FORWARD_HOST`], a loopback
@@ -152,28 +167,8 @@ impl LinkPorts {
         let root = workspace_root
             .filter(|r| !r.is_empty())
             .unwrap_or_else(|| DEFAULT_FORWARD_WORKSPACE_ROOT.into());
-        let (client, route) =
-            tokio::time::timeout(ROUTE_TIMEOUT, open_route(multiplexer.clone(), root, &host, port))
-                .await
-                .map_err(|_| {
-                    format!(
-                        "the machine did not open a route to {host}:{port} within {}s",
-                        ROUTE_TIMEOUT.as_secs()
-                    )
-                })??;
         let listen = SocketAddr::from(([127, 0, 0, 1], 0));
-        let forward = match LocalPortForward::bind(multiplexer, route, listen).await {
-            Ok(forward) => forward,
-            Err(error) => {
-                let _ = tokio::time::timeout(
-                    CLOSE_ROUTE_TIMEOUT,
-                    client.request(WorkspaceRequest::CloseRoute { route }),
-                )
-                .await;
-                return Err(format!("could not listen on 127.0.0.1: {error}"));
-            }
-        };
-        let held = Held { forward, client, route };
+        let held = open_forward(multiplexer, root, &host, port, listen).await?;
         let record = held.record(&host, port);
         forwards.insert((host, port), held);
         Ok(record)
@@ -199,6 +194,38 @@ impl LinkPorts {
             held.close().await;
         }
         LinkForwardClosed { port, host, closed }
+    }
+}
+
+/// Opens a route to the machine's `host:port` in `root` and listens for it on `listen`.
+async fn open_forward(
+    multiplexer: Arc<ServiceMultiplexer>,
+    root: String,
+    host: &str,
+    port: u16,
+    listen: SocketAddr,
+) -> Result<Held, String> {
+    let (client, route) = tokio::time::timeout(
+        ROUTE_TIMEOUT,
+        open_route(multiplexer.clone(), root.clone(), host, port),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "the machine did not open a route to {host}:{port} within {}s",
+            ROUTE_TIMEOUT.as_secs()
+        )
+    })??;
+    match LocalPortForward::bind(multiplexer, route, listen).await {
+        Ok(forward) => Ok(Held { forward, client, route, root }),
+        Err(error) => {
+            let _ = tokio::time::timeout(
+                CLOSE_ROUTE_TIMEOUT,
+                client.request(WorkspaceRequest::CloseRoute { route }),
+            )
+            .await;
+            Err(format!("could not listen on {listen}: {error}"))
+        }
     }
 }
 

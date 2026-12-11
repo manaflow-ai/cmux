@@ -63,7 +63,10 @@ const MAX_DIRECT_HTTP_CONNECTIONS: usize = 512;
 const MAX_UNIX_CONNECTIONS: usize = 64;
 const DIRECT_HTTP_UPGRADE_TIMEOUT: Duration = Duration::from_secs(10);
 const TERMINAL_CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
-pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(2 * 60);
+/// How long a session whose client went away is held for it: hours, so a long cut (a laptop
+/// closed overnight) resumes with nothing lost. What held sessions keep is bounded by the replay
+/// budget and the held-session count ([`held`]), not by this clock.
+pub const DEFAULT_RESUME_LEASE: Duration = Duration::from_secs(8 * 60 * 60);
 pub const MAX_RESUME_LEASE: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// A raw inbound transport link paired with server-established auth evidence.
@@ -117,11 +120,15 @@ impl fmt::Debug for InboundLink {
     }
 }
 
+mod held;
+pub use held::MAX_HELD_SESSIONS;
+
 #[derive(Debug, Clone, Copy)]
 pub struct DaemonSessionPolicy {
     /// How long a disconnected logical session retains replay state while it
     /// waits for an authenticated reconnect. This is always finite so crashed
-    /// clients cannot accumulate for the daemon's entire lifetime.
+    /// clients cannot accumulate for the daemon's entire lifetime; the count of
+    /// held sessions is bounded too ([`MAX_HELD_SESSIONS`]).
     pub resume_lease: Duration,
 }
 
@@ -626,10 +633,14 @@ impl ServerConnection {
                 .resume_expiry_task
                 .replace(owner.schedule_resume_expiry(connection, generation, deadline)),
         );
-        let mut diagnostics =
-            self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        diagnostics.state = ConnectionState::Reconnecting;
-        diagnostics.resume_deadline = Some(deadline);
+        {
+            let mut diagnostics =
+                self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            diagnostics.state = ConnectionState::Reconnecting;
+            diagnostics.resume_deadline = Some(deadline);
+        }
+        drop(lifecycle);
+        held::bound_held(&owner).await;
     }
 
     async fn claim_resume_expiry(&self, generation: u64, deadline: Instant) -> bool {
@@ -1031,7 +1042,13 @@ impl RemoteDaemon {
                 // instead of closing it after it looked connected. The other
                 // links of the same group share the first link's slot.
                 if !joins_pending_group {
-                    let Ok(permit) = self.client_slots.clone().try_acquire_owned() else {
+                    let mut permit = self.client_slots.clone().try_acquire_owned();
+                    // Every slot taken: a held session of a client that went away gives its
+                    // slot to the client that is here.
+                    if permit.is_err() && self.release_oldest_held().await {
+                        permit = self.client_slots.clone().try_acquire_owned();
+                    }
+                    let Ok(permit) = permit else {
                         send_link_rejection(
                             &accepted.link,
                             LinkRejected::too_many_clients(self.client_limit),

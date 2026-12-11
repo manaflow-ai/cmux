@@ -15,6 +15,7 @@
 //! - a heartbeat probe reads its own answer when the reader it waited on is cancelled;
 //! - a network change interrupts a write stuck on the old route;
 //! - a network change made before the watch is forwarded still reaches the link;
+//! - a wake from sleep, seen by the watch's sleep clocks, redials a parked link at once;
 //! - the link's own socket answers its state, and a wait by the caller's deadline;
 //! - a network change while a heartbeat probe is already blocked shortens that probe;
 //! - every failed redial, a gone session too, is the reason the link reports.
@@ -832,6 +833,35 @@ async fn a_network_change_before_forwarding_still_reaches_the_link() {
     assert!(wait_state(&h.client, ConnectionState::Connected, Duration::from_secs(5)).await);
     let took = changed.elapsed();
     assert!(took < Duration::from_millis(100), "reconnected {took:?} after the network change");
+}
+
+/// A wake from sleep reaches a parked link and it redials at once, not at the end of its 5 s
+/// park: the watch reads the time asleep each time its thread wakes, and a jump in it is a
+/// change whatever the addresses are. macOS has no kernel wake event; this is how it sees one.
+/// A thread wake with no sleep before it leaves the link parked.
+#[tokio::test(start_paused = true)]
+async fn a_wake_from_sleep_redials_a_parked_link_at_once() {
+    let h = harness(policy()).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = Instant::now();
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(*h.client.subscribe_state().borrow(), ConnectionState::Disconnected);
+    let watch = NetworkWatch::manual();
+    tokio::spawn(network_watch::forward(watch.subscribe(), Arc::downgrade(&h.client)));
+    h.group.down.store(false, Ordering::Release);
+    // Two thread wakes with no sleep: no change, the link stays parked.
+    watch.replay_time_asleep([Duration::from_secs(4); 3]);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*h.client.subscribe_state().borrow(), ConnectionState::Disconnected);
+    assert_eq!(h.group.dials_since(start), 3, "a wake with no sleep dialed");
+    // Then the computer sleeps two hours; the thread's next wake sees it.
+    let woke = Instant::now();
+    watch.replay_time_asleep([Duration::from_secs(4), Duration::from_secs(2 * 3600 + 4)]);
+    assert!(wait_state(&h.client, ConnectionState::Connected, Duration::from_secs(5)).await);
+    let took = woke.elapsed();
+    assert!(took < Duration::from_millis(100), "reconnected {took:?} after the wake");
 }
 
 async fn link_call(path: &std::path::Path, request: AdminRequest) -> LinkStatus {
