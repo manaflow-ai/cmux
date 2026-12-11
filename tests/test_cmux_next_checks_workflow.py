@@ -1805,6 +1805,13 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
     """
 
     CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
+    # RFD 0284: the reset script is scripts/ci, so cmux-infra's ci-stable copy is laid over the checkout first
+    # (tests/test_ci_infra_overlay_steps.py). The lay only downloads into scripts/ci and touches no submodule.
+    LAY = "Lay ci-stable scripts/ci (RFD 0284)"
+
+    def is_lay(self, step: dict) -> bool:
+        return (step.get("name") == self.LAY and str(step.get("uses", "")).startswith("actions/download-artifact@")
+                and (step.get("with") or {}).get("path") == "scripts/ci")
 
     def on_failed_checkout(self, step: dict) -> bool:
         """A step of the failed checkout's retry: its condition is the failure, or the failure and more
@@ -1832,6 +1839,8 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                 with self.subTest(job=job_id):
                     after = index + 1
                     while after < len(job_steps) and self.on_failed_checkout(job_steps[after]):
+                        after += 1
+                    if after < len(job_steps) and self.is_lay(job_steps[after]):
                         after += 1
                     following = job_steps[after] if after < len(job_steps) else {}
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
@@ -2760,6 +2769,12 @@ class FastTierStartsWarm(unittest.TestCase):
         self.assertNotIn("ci-cache-writer", text.replace("next-cache-writer", ""))
         for name, job in seed["jobs"].items():
             with self.subTest(job=name):
+                if name == "ci-infra-overlay":
+                    # RFD 0284's overlay caller fetches cmux-infra's scripts/ci and writes no bucket; its shape (a bare
+                    # call of ci-infra-overlay.yml, only CI_INFRA_DEPLOY_KEY) is tests/test_ci_infra_overlay_steps.py's.
+                    self.assertEqual(job.get("uses"), "./.github/workflows/ci-infra-overlay.yml")
+                    self.assertEqual(set(job.get("secrets") or {}), {"CI_INFRA_DEPLOY_KEY"})
+                    continue
                 self.assertIn("github.repository == 'manaflow-ai/cmux'", job.get("if", ""))
                 self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", job.get("if", ""))
                 if "uses" in job:
@@ -4647,8 +4662,11 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                       " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
                       " || 'mac-gateway' }}")
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
-    # action, the stale-submodule reset and the action itself (it exports CMUX_CI_CLIENT).
-    SETUP_USES = ("actions/checkout", "./.github/actions/fleet-client")
+    # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
+    # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
+    # itself (it exports CMUX_CI_CLIENT).
+    SETUP_USES = ("actions/checkout", "actions/download-artifact", "./.github/actions/fleet-client")
+    LAY_WITH = {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}
     SETUP_RUNS = ("scripts/ci/reset-stale-submodules.sh",)
 
     def jobs(self) -> dict:
@@ -4693,6 +4711,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                         self.assertIn(step["uses"].split("@")[0], self.SETUP_USES)
                         if step["uses"].startswith("actions/checkout"):
                             self.assertIs(step["with"]["persist-credentials"], False)
+                        if step["uses"].startswith("actions/download-artifact"):
+                            self.assertEqual(step.get("name"), "Lay ci-stable scripts/ci (RFD 0284)")
+                            self.assertEqual(step.get("with"), self.LAY_WITH, "only this run's overlay, no token")
                         continue
                     if step.get("run") in self.SETUP_RUNS:
                         continue

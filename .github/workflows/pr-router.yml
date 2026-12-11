@@ -66,7 +66,7 @@ jobs:
       # and no ios-fast was posted, so it takes the route's own gate label.
       gate: true
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   route:
     name: pr router
@@ -190,8 +190,17 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             .github/workflows/
             .github/actions/
             .github/actionlint.yaml
@@ -206,6 +215,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
       # (cmux-tui-artifacts.yml coalesce-failed, cmux-next.yml pure-checks-coalesce), and from 19:08Z 2026-11-25 every
@@ -1220,8 +1235,17 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -1245,6 +1269,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Post the verdict
         working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
@@ -1388,6 +1418,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}

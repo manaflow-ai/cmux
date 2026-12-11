@@ -61,7 +61,7 @@ jobs:
     with:
       name: cmux-next-ios-kit
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Pick an idle owned Mac with an iOS simulator, then fall back to Blacksmith
   # on retries. Keeping this picker ahead of the test job lets the rescue
