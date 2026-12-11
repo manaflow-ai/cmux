@@ -66,24 +66,25 @@ pub fn owns_entry(patterns: &[String], entry: &Value) -> bool {
 pub fn glob(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
-    let (mut pi, mut ti) = (0, 0);
+    let (mut pi, mut ti) = (0usize, 0usize);
     let mut star: Option<(usize, usize)> = None;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || (p[pi] != '*' && p[pi] == t[ti])) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
+    while let Some(&tc) = t.get(ti) {
+        let pc = p.get(pi).copied();
+        if pc == Some('?') || (pc != Some('*') && pc == Some(tc)) {
+            pi = pi.saturating_add(1);
+            ti = ti.saturating_add(1);
+        } else if pc == Some('*') {
             star = Some((pi, ti));
-            pi += 1;
+            pi = pi.saturating_add(1);
         } else if let Some((sp, st)) = star {
-            pi = sp + 1;
-            ti = st + 1;
-            star = Some((sp, st + 1));
+            pi = sp.saturating_add(1);
+            ti = st.saturating_add(1);
+            star = Some((sp, ti));
         } else {
             return false;
         }
     }
-    p[pi..].iter().all(|c| *c == '*')
+    p.get(pi..).unwrap_or_default().iter().all(|c| *c == '*')
 }
 
 /// Removes the hook entries `patterns` own from `settings` (Claude Code settings): a matcher
