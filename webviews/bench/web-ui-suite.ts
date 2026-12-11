@@ -603,7 +603,8 @@ async function main() {
   }
   const rows: PerfRow[] = [];
   const failed: Failure[] = [];
-  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number; speed: number }> = {};
+  const benches: Record<string, { exit: number | null; seconds: number; rows: number; load: number; speed: number }> =
+    {};
   const selected = BENCHES.filter((each) => (only ? only.includes(each.name) : !each.ownPart));
   const shared = await sharedBuilds(selected);
   for (const bench of selected) {
