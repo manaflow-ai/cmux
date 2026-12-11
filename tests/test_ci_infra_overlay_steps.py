@@ -126,7 +126,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
                            f"but lays it at {sorted(destinations)!r}")
                 break
-            if tree and not laid and any(r in str(step) for r in reads):
+            overlay_only = (str(step.get("uses", "")).startswith("actions/download-artifact@") and
+                            (step.get("with") or {}).get("pattern") == "ci-infra-overlay-*")
+            if tree and not laid and not overlay_only and any(r in str(step) for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
                 break
