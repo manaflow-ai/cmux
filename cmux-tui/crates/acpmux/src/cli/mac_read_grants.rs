@@ -42,7 +42,7 @@ pub(crate) fn run(cmd: MacCmd, json_out: bool) -> Result<()> {
     }
     .map_err(|e| anyhow::anyhow!(e))?;
     if json_out {
-        crate::cli::output::print_json(&value);
+        crate::output::print_json(&value);
         return Ok(());
     }
     print!("{}", text(&value));

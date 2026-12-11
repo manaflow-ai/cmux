@@ -33,10 +33,10 @@ actor SidebarSnapshotStore {
 
     /// Saves window `windowID`'s sidebar. `sequence` orders the records of
     /// one window; an older one than the last is ignored.
-    func record(_ snapshot: SidebarSnapshot, window windowID: String, sequence: UInt64) {
+    func record(_ source: SidebarSnapshot.Source, window windowID: String, sequence: UInt64) {
         if let last = sequences[windowID], last >= sequence { return }
         sequences[windowID] = sequence
-        if document.record(snapshot, window: windowID) { scheduleWrite() }
+        if document.record(source.snapshot, window: windowID) { scheduleWrite() } // a handed-over list is converted here, off the main thread
     }
 
     /// The user used window `windowID`: it is the one a launch draws first.
