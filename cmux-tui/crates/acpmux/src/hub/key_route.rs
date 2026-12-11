@@ -40,26 +40,18 @@ pub(crate) struct Candidate {
 }
 
 impl Hub {
-    /// The live session here standing in for `key` (a bare name, or `HOST/NAME` with this
-    /// machine's host) as its answering session, as `locate.rs` (`standing_in`) reads it: when no
-    /// live session here has the name (or the name the reply-to table keeps it for) as its name
-    /// or alias, the newest live one tagged `session.reply_to` with it. A Chief's seat is tagged
-    /// `chief`; its turns' names are kept for it. So `send chief` reaches the session
-    /// `resolve chief` names instead of refusing peers' Chiefs as a tie (Leo: "chiefs need to be
-    /// aliased/aliasable and messageable and visible to all other agent sessions").
-    fn answering_route(&self, key: &str) -> Option<String> {
-        let name = match key.split_once('/') {
-            None => key,
-            Some((host, name))
-                if !name.is_empty()
-                    && !name.contains('/')
-                    && (host == crate::session_identity::LOCAL_HOST_ID
-                        || super::own_host::is_own_machine_name(host)) =>
-            {
-                name
-            }
-            Some(_) => return None,
-        };
+    /// The live session here standing in for `name` (a bare name; `key_route` passes the name of
+    /// a `HOST/NAME` whose host is this machine) as its answering session, as `locate.rs`
+    /// (`standing_in`) reads it: when no live session here has the name (or the name the
+    /// reply-to table keeps it for) as its name or alias, the newest live one tagged
+    /// `session.reply_to` with it. A Chief's seat is tagged `chief`; its turns' names are kept
+    /// for it. So `send chief` reaches the session `resolve chief` names instead of refusing
+    /// peers' Chiefs as a tie (Leo: "chiefs need to be aliased/aliasable and messageable and
+    /// visible to all other agent sessions").
+    fn answering_route(&self, name: &str) -> Option<String> {
+        if name.is_empty() || name.contains('/') {
+            return None;
+        }
         let wanted = self.reply_to_name(name).unwrap_or_else(|| name.to_owned());
         let sessions: Vec<Arc<Session>> = self
             .sessions
@@ -127,6 +119,9 @@ impl Hub {
             if host == crate::session_identity::LOCAL_HOST_ID
                 || super::own_host::is_own_machine_name(host)
             {
+                if let Some(route) = self.answering_route(rest) {
+                    return Ok(Some(route));
+                }
                 return self.name_on(&Machine::Here(own), key, rest, true);
             }
         }
