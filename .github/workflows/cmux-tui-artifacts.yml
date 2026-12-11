@@ -1503,9 +1503,18 @@ jobs:
                   builder_state="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status") or "unknown")' "$builder_json" 2>/dev/null || echo unknown)"
                   if [[ "$builder_state" == completed ]]; then
                     continue
+                  # A nightly-next run defers to a feat-cmux-next builder of its key that is already running (not
+                  # queued) inside its lease: that run builds the same write-once tree, and its notify-unpublished-tree
+                  # job re-runs this deferred run if it ends unpublished. Only one started at most
+                  # NIGHTLY_DEFER_MAX_MINUTES (20) ago: a running tree build publishes in about 25 min, inside the
+                  # nightly's 45 min tree wait; the 55 min owner lease is too long for it. 2026-12-11: nightly-next run 48679416441
+                  # rebuilt tree 620dda1d beside feat-cmux-next run 48678030684 (in progress 11 min), whose tree
+                  # published first (00:29Z). Leo, 2026-12-10: "it should always be building and always be
+                  # incremetnal and always cached." A queued builder is still not deferred to (2026-11-20: owner
+                  # preflight queued 140 min, nightly 44818589315 failed behind it).
                   elif [[ "$nightly_next_run" == true ]] &&
-                      ! python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1]).get("head_branch") == "nightly-next" else 1)' "$builder_json" 2>/dev/null; then
-                    echo "builder run $builder of tree $KEY is not a nightly-next run; this nightly-next run does not defer to it."
+                      ! python3 -c 'import json,sys; d=json.loads(sys.argv[1]); from datetime import datetime, timezone; s = d.get("run_started_at") or ""; age = (datetime.now(timezone.utc) - datetime.fromisoformat(s.replace("Z", "+00:00"))).total_seconds() / 60 if s else 1e9; sys.exit(0 if d.get("head_branch") == "nightly-next" or (d.get("head_branch") == "feat-cmux-next" and d.get("status") == "in_progress" and age <= int(sys.argv[2])) else 1)' "$builder_json" "${NIGHTLY_DEFER_MAX_MINUTES:-20}" 2>/dev/null; then
+                    echo "builder run $builder of tree $KEY is neither a nightly-next run nor a feat-cmux-next run running for at most ${NIGHTLY_DEFER_MAX_MINUTES:-20} min; this nightly-next run does not defer to it."
                   elif past_lease "$builder_json"; then
                     echo "feat-cmux-next builder run $builder of tree $KEY is past its ${OWNER_LEASE_MINUTES:-25}-minute lease; not deferring to it."
                   else
