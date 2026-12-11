@@ -512,6 +512,8 @@ class UniversalPublisherWaitTests(unittest.TestCase):
         planner_red = {"name": "plan the macOS fallback build", "conclusion": "failure", "status": "completed"}
         planner_wait = {"name": "plan the macOS fallback build", "status": "queued", "created_at": old_stamp}
         intel_wait = {"name": intel_red["name"], "status": "queued", "created_at": old_stamp}
+        intel_planner_red = {**planner_red, "name": "plan the Intel macOS fallback build"}
+        intel_planner_wait = {**planner_wait, "name": "plan the Intel macOS fallback build"}
         def run(id, attempt):
             return {"id": id, "run_attempt": attempt, "status": "in_progress", "created_at": old_stamp}
 
@@ -521,6 +523,13 @@ class UniversalPublisherWaitTests(unittest.TestCase):
             ([(run(1, 2), [intel_red, planner_red])], "rebuilding"),
             ([(run(1, 3), [intel_red, planner_wait])], "stalled plan the macOS fallback build"),
             ([(run(1, 3), [intel_red, planner_red]), (run(2, 1), [intel_wait])],
+             "stalled build / build x86_64-apple-darwin"),
+            # Independent Intel fallback (#80405) must have the same terminal and queued semantics.
+            ([(run(1, 3), [intel_red, intel_planner_red])],
+             "failed plan the Intel macOS fallback build (the last attempt):"),
+            ([(run(1, 2), [intel_red, intel_planner_red])], "rebuilding"),
+            ([(run(1, 3), [intel_red, intel_planner_wait])], "stalled plan the Intel macOS fallback build"),
+            ([(run(1, 3), [intel_red, intel_planner_red]), (run(2, 1), [intel_wait])],
              "stalled build / build x86_64-apple-darwin"),
         ]
         for runs, expected in fixtures:
