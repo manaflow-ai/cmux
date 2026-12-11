@@ -775,5 +775,23 @@ class RateLimitNotReset(unittest.TestCase):
     def test_a_5xx_is_rerun_at_once(self):
         self.assertIsNone(self.check(handoff._epoch("2026-12-11T06:54:00Z"), "HTTP 502 from the API"))
 
+
+class JobLogOnOldGh(unittest.TestCase):
+    def test_an_old_gh_without_the_escape_flag_still_reads_the_log(self):
+        calls = []
+
+        def fake(*args, **_kw):
+            calls.append(args)
+            if "--allow-escape-sequences" in args:
+                return subprocess.CompletedProcess(args, 1, "", "unknown flag: --allow-escape-sequences")
+            return subprocess.CompletedProcess(args, 0, "the log", "")
+        original = handoff._gh
+        handoff._gh = fake
+        try:
+            self.assertEqual(handoff._job_log("o/r", 7).stdout, "the log")
+        finally:
+            handoff._gh = original
+        self.assertEqual(len(calls), 2)
+
 if __name__ == "__main__":
     unittest.main()
