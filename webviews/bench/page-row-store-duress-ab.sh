@@ -21,7 +21,14 @@ for sha in "$base" "$head"; do
 done
 
 patch="$out/row-store-side.diff"
-git -C "$root" diff "$base" "$head" -- webviews/src >"$patch"
+files=(
+  webviews/src/agent-session/acpmux/direct.ts
+  webviews/src/agent-session/acpmux/rows/chatSource.ts
+  webviews/src/agent-session/acpmux/rows/host.ts
+  webviews/src/agent-session/acpmux/rows/store.test.ts
+  webviews/src/agent-session/acpmux/rows/store.ts
+)
+git -C "$root" diff "$base" "$head" -- "${files[@]}" >"$patch"
 git -C "$root" apply --check "$patch"
 restore() { git -C "$root" apply -R "$patch" 2>/dev/null || true; }
 trap restore EXIT
