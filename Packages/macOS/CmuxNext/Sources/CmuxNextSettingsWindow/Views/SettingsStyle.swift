@@ -12,8 +12,14 @@ enum SettingsStyle {
     static var text: Color { color(tokens.textPrimary) }
     static var secondary: Color { color(tokens.textSecondary) }
     static var tertiary: Color { color(tokens.textTertiary) }
-    /// A tint, never an opaque fill (`ThemeTokens.cardFill`).
-    static var card: Color { color(tokens.cardFill) }
+    /// A tint, never an opaque fill (`ThemeTokens.cardFill`); over a picture in a light theme the
+    /// lifted card the window's backdrop names (`WindowBackdrop.cardFill(_:)`).
+    static var card: Color {
+        let scope = SettingsTheme.shared.scope
+        let backdrop = WindowBackdrop(tokens, art: scope.backdropArt, selection: scope.backdropSelection,
+                                      tintOpacity: scope.backdropTintOpacity)
+        return color(backdrop.cardFill(tokens))
+    }
     static var selection: Color { color(tokens.selectionFill) }
     static var hover: Color { color(tokens.hoverFill) }
     /// Clear under `appearance.borders` none (`Borders`).

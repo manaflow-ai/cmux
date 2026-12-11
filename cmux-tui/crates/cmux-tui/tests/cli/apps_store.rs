@@ -110,9 +110,8 @@ impl Apps {
     /// A connection with no hello: the daemon derives origin agent.
     pub(crate) fn agent(&self) -> Client {
         let stream = UnixStream::connect(&self.socket).unwrap();
-        // A hang bound, not a speed check: on a loaded nightly runner one
-        // reply here took past 12 s and the App Store shelf went red
-        // (WouldBlock in `rpc`, run 48296630961, 2026-12-09).
+        // A bound on a hung daemon, not a speed check: nightly 48296630961's loaded shelf runner took past 12 s
+        // for one install reply (read_line: WouldBlock at rpc) while the daemon was still working.
         stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         Client { reader: BufReader::new(stream), next: 100 }
     }
