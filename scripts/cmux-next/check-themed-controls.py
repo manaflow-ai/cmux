@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""THEMED-CONTROLS: cmux-next's chrome draws the theme's press and its own controls, never AppKit's system chrome.
+
+Leo (2026-12-10): "one little bug with teh swift icons on the top right. the ellipsis is not themed. this seems like a
+common occurnece, so let's see where other oddieis occur". The chat's "..." (a borderless `TitlebarBandButton`) kept
+AppKit's default `momentaryPushIn` cell, which paints a system gray square while the button is highlighted (a press,
+or the menu it holds open), in every theme. The class: a native control that draws system chrome over the theme.
+
+Findings, in tracked Swift sources (not tests) under Packages/macOS:
+  1. A system-chrome control made directly instead of the theme's: `NSPopUpButton(` (ThemedPopUpButton),
+     `NSSegmentedControl(`, `NSSearchField(` (ThemedFieldBox), `NSSlider(`, `NSStepper(`, a SwiftUI `Picker(`
+     (ThemedPicker) or `.menuStyle(` (ThemedMenu), outside CmuxNextDesign's own themed controls.
+  2. The system accent: SwiftUI `.borderedProminent` (use `.cmuxPrimary`) or `controlAccentColor` (a Palette role).
+     Leo (2026-12-10) on the Add a Device sheet: "this one is a bit unthemed".
+  3. An allowlist entry whose file no longer has the finding, or no longer exists: delete the line, so the list
+     only shrinks.
+
+Each finding can also be accepted where it stands with a `// themed-control-allow: <reason>` comment on its line . The allowlist is scripts/cmux-next/themed-controls-allowlist.txt: `path rule  # reason`
+per line, rule `system` or `prominent`.
+
+Usage: check-themed-controls.py [repo-root]
+Exit 0 clean, 1 with findings (each names the file and line), 2 on a usage error.
+"""
+from __future__ import annotations
+
+import pathlib
+import re
+import subprocess
+import sys
+
+ALLOWLIST = "scripts/cmux-next/themed-controls-allowlist.txt"
+SCOPE = "Packages/macOS"
+ALLOW_MARK = "themed-control-allow:"
+
+SYSTEM_CONTROL = re.compile(
+    r"(?<![\w.])(?:NSPopUpButton|NSSegmentedControl|NSSearchField|NSSlider|NSStepper)\s*\("
+    r"|(?<![\w.])Picker\s*\(|\.menuStyle\s*\("
+)
+# The system accent (blue on most Macs, whatever the theme) as a fill or a prominent SwiftUI button.
+PROMINENT = re.compile(r"\.borderedProminent\b|\bcontrolAccentColor\b")
+# The themed controls themselves make the system control they wrap.
+THEMED_HOME = re.compile(r"^Packages/macOS/CmuxNext/Sources/CmuxNextDesign/(?:Themed[^/]*|.*Picker[^/]*)\.swift$")
+
+
+def tracked(root: pathlib.Path) -> list[str]:
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "--", SCOPE],
+                             check=True, capture_output=True, text=True).stdout
+    except (subprocess.CalledProcessError, FileNotFoundError) as error:
+        print(f"check-themed-controls: cannot list files: {error}", file=sys.stderr)
+        sys.exit(2)
+    return [line for line in out.splitlines() if line.endswith(".swift") and "/Tests/" not in line]
+
+
+def code_lines(text: str) -> list[str]:
+    """The file's lines with comments blanked (a doc comment that names a control is not one), one per source line."""
+    text = re.sub(r"/\*[\s\S]*?\*/", lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    return [re.sub(r"//.*$", "", line) for line in text.split("\n")]
+
+
+def hits(root: pathlib.Path) -> dict[tuple[str, str], list[int]]:
+    found: dict[tuple[str, str], list[int]] = {}
+    for path in tracked(root):
+        file = root / path
+        if not file.is_file():
+            continue
+        raw = file.read_text(encoding="utf-8", errors="replace")
+        raw_lines = raw.split("\n")
+        lines = code_lines(raw)
+        if THEMED_HOME.match(path):
+            continue
+        system = [n for n, line in enumerate(lines, 1)
+                  if SYSTEM_CONTROL.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
+        if system:
+            found[(path, "system")] = system
+        prominent = [n for n, line in enumerate(lines, 1)
+                     if PROMINENT.search(line) and ALLOW_MARK not in raw_lines[n - 1]]
+        if prominent:
+            found[(path, "prominent")] = prominent
+    return found
+
+
+def allowlist(root: pathlib.Path) -> list[tuple[str, str]]:
+    path = root / ALLOWLIST
+    if not path.is_file():
+        return []
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        fields = line.split("#", 1)[0].split()
+        if len(fields) == 2:
+            entries.append((fields[0], fields[1]))
+        elif fields:
+            print(f"{ALLOWLIST}: malformed line (want `path rule  # reason`): {line}", file=sys.stderr)
+            sys.exit(2)
+    return entries
+
+
+HOW = {
+    "prominent": "the system accent (`.borderedProminent`, `controlAccentColor`); use `.buttonStyle(.cmuxPrimary)` or a "
+                 "Palette role (the theme's ink)",
+    "system": "a system-chrome control; use the theme's (ThemedPopUpButton, ThemedFieldBox, ThemedPicker, ThemedMenu) "
+              "or mark the line `// themed-control-allow: <reason>`",
+}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) > 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    root = pathlib.Path(argv[1] if len(argv) == 2 else ".").resolve()
+    found = hits(root)
+    allowed = allowlist(root)
+    findings: list[str] = []
+    for (path, rule), lines in sorted(found.items()):
+        if (path, rule) in allowed:
+            continue
+        for line in lines:
+            findings.append(f"{path}:{line}: {HOW[rule]}")
+    for entry in allowed:
+        if entry not in found:
+            findings.append(f"{ALLOWLIST}: {entry[0]} {entry[1]} has no such finding (or is gone); delete the line")
+    for finding in findings:
+        print(finding, file=sys.stderr)
+    if findings:
+        print(f"check-themed-controls: {len(findings)} finding(s)", file=sys.stderr)
+        return 1
+    print(f"check-themed-controls: ok ({len(allowed)} allowlisted, shrinking)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

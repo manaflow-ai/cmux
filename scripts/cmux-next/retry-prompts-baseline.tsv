@@ -251,7 +251,6 @@ ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInErrorPresentation.swift	8
 ios/CmuxiOS/Sources/CmuxiOSAuth/SignIn/SignInView.swift	3
 ios/CmuxiOS/Sources/CmuxiOSPush/FeedApproveSheet.swift	1
 ios/CmuxiOS/Sources/CmuxiOSTextConfirm/TextConfirmSettingsModel.swift	1
-webviews/src/agent-session/acpmux/AddAccountDialog.tsx	1
 webviews/src/agent-session/acpmux/SavedEnvironmentPanel.tsx	1
 webviews/src/agent-session/acpmux/StartRecovery.galleryScene.tsx	3
 webviews/src/agent-session/acpmux/cloudErgonomics/states.tsx	1

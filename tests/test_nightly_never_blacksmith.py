@@ -47,7 +47,8 @@ BLACKSMITH_ONLY_OUTPUTS = re.compile(
 # Outputs whose producer names only our own runners (glaeda picks, the nightly-only variable), so a sample
 # sets them to an owned label or leaves them empty.
 OWNED_OUTPUTS = {
-    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.trusted",
+    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.prebuild",
+    "needs.pick-nightly-build-runner.outputs.trusted",
     "needs.pick-nightly-build-runner.outputs.helper", "needs.pick-nightly-build-runner.outputs.dedicated",
     "needs.pick-nightly-sign-runner.outputs.owned", "needs.pick-nightly-sign-runner.outputs.sign_owned",
     "needs.pick-nightly-sign-runner.outputs.sign_owned_pool",
