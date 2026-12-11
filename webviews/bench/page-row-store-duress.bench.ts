@@ -91,7 +91,9 @@ host.store.applyBatch([
 const pageBefore = host.pageBefore;
 const started = performance.now();
 if (pageBefore) {
-  await pageBefore.call(host, SID);
+  // The caller owns the loop. Each promise resolves after one page publishes, so the next call
+  // observes the newly published edge and cannot race the prior StorePart commit.
+  while (host.store.snapshot(SID)?.hasBefore) await pageBefore.call(host, SID);
 } else {
   check(host.page(SID, "before"), "baseline did not issue its first page");
   check(!host.page(SID, "before"), "baseline accepted two concurrent pages");
