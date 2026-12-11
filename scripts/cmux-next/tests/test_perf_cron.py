@@ -7606,7 +7606,7 @@ class SpeedTests(OneRunRule):
         self.assertEqual(state["regressions"][0]["range"]["skip"], [], "the next step measures the commit again")
         self.assertEqual(self.bisected(state, "c" * 40, {"t.e2e": timed(5.0, 9.0)}, 3), "skipped", "fast, not good")
         self.assertEqual(state["regressions"][0]["range"]["skip"], ["c" * 40], "the second time it is skipped")
-        self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": timed(9.2, 20.5)}, 4), "narrowed")
+        self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": timed(9.2, 20.5)}, 4), "narrowed", state["history"][-1])
         self.assertEqual(self.rng(state, "t.e2e"), ("a" * 40, "d" * 40))
 
     def test_a_fleet_that_changed_speed_rebases_the_row(self):
