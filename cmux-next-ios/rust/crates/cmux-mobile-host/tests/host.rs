@@ -15,7 +15,8 @@ use cmux_mobile_host::pairing::{
 };
 use cmux_mobile_link::testing::{FakeOptions, FakeSignaling};
 use cmux_mobile_link::{
-    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, SignalingClient, TransportKind,
+    Channel, ChannelEvent, Connected, DialError, DialOptions, LinkConfig, LinkError, SignalingClient,
+    TransportKind,
 };
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -1256,7 +1257,7 @@ async fn a_token_alone_never_reaches_a_service_and_the_mac_approves_each_phone()
 
 /// Another of the person's Macs pairs through the same `auth`, is asked about as a Mac (never
 /// pre-approved by a pairing code, never matched by a phone's record), and then opens only what
-/// the app granted it; a removed machine loses its link's services at the next open.
+/// the app granted it; a removed machine's link is closed and the revocation recorded.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mac_opens_only_what_this_mac_granted_it() {
     use cmux_mobile_host::peer::{Grant, PeerKind};
@@ -1339,15 +1340,16 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     echo.send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(echo.recv().await, Some(ChannelEvent::Data(Bytes::from_static(b"hi"))));
 
-    // Removed: the host ends the live link itself (a trust change closes it), so nothing
-    // opens any more. An open racing the close is refused per open (`revoked`) or lands on
-    // the closing link (`link_closed`); either way the link ends.
+    // Removed: the host ends the live link itself (#78035: a trust change closes it), so a
+    // removed Mac opens nothing on it.
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust::default()));
-    if let Ok(mut gone) = link.open("machine", serde_json::json!({})).await {
-        let code = drain(&mut gone).await.1;
-        assert!(code == "revoked" || code == "link_closed", "{code}");
-    }
-    tokio::time::timeout(Duration::from_secs(10), link.closed()).await.expect("the removed Mac's link closes");
+    tokio::time::timeout(Duration::from_secs(10), link.closed())
+        .await
+        .expect("the removed Mac's link closes");
+    assert!(
+        matches!(link.open("machine", serde_json::json!({})).await, Err(LinkError::Closed(_))),
+        "a removed Mac opens nothing on its closed link"
+    );
 
     // Activity has every pairing attempt and every request, allowed or refused.
     let logged: Vec<(String, String)> = fixture
@@ -1362,6 +1364,7 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     assert!(has("auth", "allowed"), "{logged:?}");
     assert!(has("file-preview", "not_granted"), "{logged:?}");
     assert!(has("machine", "allowed"), "{logged:?}");
+    assert!(has("link", "revoked"), "the revocation that closed the link is recorded: {logged:?}");
 }
 
 fn keys_like(keys: &PhoneKeys) -> PhoneKeys {
