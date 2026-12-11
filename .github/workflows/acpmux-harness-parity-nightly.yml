@@ -163,7 +163,12 @@ jobs:
                else
                  echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
                fi ;;
-            75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
+            75)
+              echo "::warning::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this parity pass has no result"
+              # A queue timeout leaves the measurement step queued or cancelled without running any harness. Keep
+              # this infrastructure no-verdict from becoming a base red. A measured budget miss still exits 1.
+              status=0
+              ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
