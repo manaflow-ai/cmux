@@ -416,6 +416,17 @@ def output_key(job_id: str) -> str:
     return job_id.replace("-", "_")
 
 
+# A step's `name:` is prose and an action's `path:` is where it writes (RFD 0284's `Lay ci-stable scripts/ci` step
+# downloads cmux-infra's scripts/ci into `path: scripts/ci`): neither is a file the job runs, so neither may make a
+# tree path an input. Reading them as references made every job that lays the overlay red at once (#78543).
+NOT_A_RUN_LINE = re.compile(r"^\s*(?:-\s+)?(?:name|path):")
+
+
+def command_lines(block: str) -> str:
+    """BLOCK without its step `name:` and action `path:` lines: the text whose paths are files the job runs."""
+    return "\n".join(line for line in block.splitlines() if not NOT_A_RUN_LINE.match(line))
+
+
 def job_block(text: str, job_id: str) -> str | None:
     """The lines of JOB_ID's block under `jobs:` in a workflow, without its comment lines; None when it has none."""
     match = re.search(rf"(?m)^jobs:\n(?:.*\n)*?  {re.escape(job_id)}:\n((?:(?:    .*|\s*)\n)*)", text + "\n")
@@ -698,7 +709,7 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(set(JOB_REFERENCE.findall(block))):
+        for named in sorted(set(JOB_REFERENCE.findall(command_lines(block)))):
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
             if any(under(named, step) for step in job.routed_elsewhere):

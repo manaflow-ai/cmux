@@ -1497,7 +1497,8 @@ public struct WorkspacesList: View {
             newGroup: { if let id = target?.id { startNewEmptyGroup(on: id) } },
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
-            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false
+            browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
+            unavailable: { newWorkspaceUnavailable() }
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }

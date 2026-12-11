@@ -2942,6 +2942,56 @@ class SetThemeTest(unittest.TestCase):
                 hv.set_theme("/tmp/s.sock", "dark")
 
 
+class ShooterFallbackTest(unittest.TestCase):
+    """cmux#78469's look (2026-12-10): `screencapture -l` failed on a Mac without the Screen Recording grant, so the
+    look took no still; a bench copy's own `debug.window_snapshot` takes it instead."""
+
+    def failing_screencapture(self, *args, **kwargs):
+        return subprocess.CompletedProcess(args[0], 1, "", "could not create image from window")
+
+    def test_a_failed_screencapture_takes_the_copys_own_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "after/light.png"
+            path.parent.mkdir()
+            path.write_bytes(b"stale")  # a scratch shot left from before must not pass for this one
+            calls = []
+
+            def rpc(sock, method, params=None, timeout=0):
+                calls.append((sock, method, params))
+                self.assertFalse(path.exists())
+                Path(params["path"]).write_bytes(b"\x89PNG fresh")
+                return {"path": params["path"]}
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", side_effect=rpc):
+                self.assertEqual(shoot(42, path), "debug.window_snapshot")
+            self.assertEqual(path.read_bytes(), b"\x89PNG fresh")
+            self.assertEqual(calls, [("/tmp/copy.sock", "debug.window_snapshot", {"path": str(path)})])
+
+    def test_a_release_copy_fails_with_both_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shoot = hv.Shooter()
+            shoot.sockets[42] = "/tmp/copy.sock"
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc", return_value={"error": {"code": "method_not_found"}}):
+                with self.assertRaises(hv.LookError) as raised:
+                    shoot(42, Path(tmp) / "light.png")
+            self.assertIn("could not create image from window", str(raised.exception))
+            self.assertIn("debug.window_snapshot", str(raised.exception))
+
+    def test_without_a_known_socket_the_screencapture_error_stands(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with unittest.mock.patch.object(hv, "window_id", return_value=605), \
+                    unittest.mock.patch.object(hv.subprocess, "run", side_effect=self.failing_screencapture), \
+                    unittest.mock.patch.object(hv, "rpc") as rpc:
+                with self.assertRaises(hv.LookError):
+                    hv.Shooter()(42, Path(tmp) / "light.png")
+            rpc.assert_not_called()
+
+
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
         from types import SimpleNamespace
@@ -2994,6 +3044,40 @@ class IsolatedHarnessTest(unittest.TestCase):
                              env=env, prepared=prepared)
             self.assertEqual(seen["env"], env)
             self.assertIs(seen["prepared"], prepared)
+
+    def test_kit_ocr_compiles_the_kits_reader_once_and_hands_it_to_the_runner(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ocr.swift").write_text("print(1)\n")
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            calls = []
+
+            def run(argv, **_):
+                calls.append(argv)
+                Path(argv[-1]).write_text("#!/bin/sh\n")
+                Path(argv[-1]).chmod(0o755)
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                first = hv.kit_ocr(kit, run=run)
+                second = hv.kit_ocr(kit, run=run)
+            self.assertNotEqual(first, hv.NO_OCR)
+            self.assertTrue(first.startswith(str(root / "cache" / "ocr-")))
+            self.assertEqual(first, second)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["swiftc", "-O"])
+
+    def test_kit_ocr_without_a_source_or_a_compile_is_the_missing_reader(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                self.assertEqual(hv.kit_ocr(kit), hv.NO_OCR)
+                (root / "ocr.swift").write_text("x\n")
+                failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
+            self.assertEqual(failed, hv.NO_OCR)
 
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:

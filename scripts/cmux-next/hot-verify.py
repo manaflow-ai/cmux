@@ -124,6 +124,7 @@ import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -1236,23 +1237,8 @@ def process_runs(pid: int, name: str) -> bool:
 
 
 def control_socket(pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one side-instance.sh named (NAMED) when it answers system.identify with
-    PID; else, for a copy made before it named one, each cmux socket is asked and the one that answers with PID
-    is it (scripts/measure/hot-apply-nightly.py)."""
-    if named and os.path.exists(named):
-        return named if rpc(named, "system.identify", timeout=5).get("pid") == pid else None
-    # No socket at the named path: an app older than CMUX_NEXT_SOCKET_PATH puts it by its key hash, so scan.
-    import glob
-    import pwd
-    homes = dict.fromkeys([os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir])
-    found = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        found.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for path in sorted(found):
-        reply = rpc(path, "system.identify", timeout=5)
-        if reply.get("pid") == pid:
-            return path
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return control_socket_for_pid(pid, named, named_authoritative=True)
 
 
 def rpc(path: str, method: str, params: dict | None = None, timeout: float = STEP_SECONDS) -> dict:
@@ -1390,10 +1376,17 @@ def window_id(pid: int) -> int | None:
 
 class Shooter:
     """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    kit, else screencapture of the window by its id. Never the display.
+
+    A fleet Mac whose step user has no Screen Recording grant fails every `screencapture -l` ("could not create
+    image from window"): cmux#78469's look (2026-12-10) recorded its drag frames in-app but took no still, so its
+    proof had no after/light.png. A copy whose socket is known (`sockets`, filled by the look's copy_of) is then
+    asked for its own window image, `debug.window_snapshot`, which a bench or DEV build serves without the grant; a
+    release build has no such method and the shot fails with both reasons."""
 
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
+        self.sockets: dict[int, str] = {}
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,9 +1397,18 @@ class Shooter:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+            return "screencapture"
+        why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        sock = self.sockets.get(pid)
+        if sock:
+            # A stale file (the repaint watch's scratch shot) must never pass for this shot.
+            path.unlink(missing_ok=True)
+            answer = rpc(sock, "debug.window_snapshot", {"path": str(path)}, timeout=40)
+            if "error" not in answer and path.is_file() and path.stat().st_size > 0:
+                return "debug.window_snapshot"
+            why += f"; debug.window_snapshot: {str(answer.get('error') or 'wrote no file')[:200]}"
+        raise LookError(why)
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -1826,6 +1828,37 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
     return results
 
 
+# A kit with no text reader: a shot's "with"/"without" check then fails on its own, naming this path.
+NO_OCR = "/nonexistent/ocr"
+
+
+def kit_ocr(kit, run=subprocess.run) -> str:
+    """The kit's text reader (KIT/ocr.swift) compiled once per source version into the cache, as pr-capture's
+    ocr_tool does on a mini. A look passed NO_OCR here, so every shot with a "with"/"without" check failed "the
+    shot's text was not read: /nonexistent/ocr" (cmux#79121's look, 2026-12-10). NO_OCR when there is no source
+    or it does not compile."""
+    source = Path(kit.__file__).with_name("ocr.swift")
+    if not source.is_file():
+        return NO_OCR
+    reader = cache_dir() / f"ocr-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+    if os.access(reader, os.X_OK):
+        return str(reader)
+    reader.parent.mkdir(parents=True, exist_ok=True)
+    # Compiled to a private name, then moved: two looks on one worker never run a half-written binary.
+    partial = reader.with_name(f"{reader.name}.{os.getpid()}")
+    try:
+        done = run(["swiftc", "-O", str(source), "-o", str(partial)], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"hot-verify: the kit's text reader did not compile: {str(error)[:200]}", file=sys.stderr)
+        return NO_OCR
+    if done.returncode != 0 or not partial.is_file():
+        print(f"hot-verify: the kit's text reader did not compile: exit {done.returncode}: "
+              f"{(done.stderr or '').strip()[-300:]}", file=sys.stderr)
+        return NO_OCR
+    os.replace(partial, reader)
+    return str(reader)
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -1838,7 +1871,7 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
-    runner = kit.Steps(steps, out, "/nonexistent/ocr", str(Path(kit.__file__).with_name("private-terms.json")))
+    runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
@@ -3122,6 +3155,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
+        if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
+            shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
