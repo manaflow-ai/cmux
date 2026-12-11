@@ -126,7 +126,13 @@ public final class LinkController {
         /// The link kept beside a redial answered first and is the link again, with its channels
         /// as they were (make before break): nothing was handed over (`onLink` is not called).
         case kept
+        /// The link kept as standby is gone and no link is up: it closed, or stayed silent past
+        /// ``LinkController/standbyLimit``. No phase change says it (the phase was already
+        /// offline, connecting or waiting).
+        case standbyEnded
     }
+    /// Whether a link is kept as standby (``LinkMachine/standby``): not connected, not yet given up.
+    public var holdsStandby: Bool { machine.standby != nil }
     /// Runs right after a dial, in the same detached step (no main actor):
     /// the coordinator opens the channels it needs first (`auth`, `daemon`)
     /// and sends its setup batch, so the live list needs no main-actor turn
@@ -253,6 +259,7 @@ public final class LinkController {
     public func send(_ event: LinkMachine.Event) {
         let wasBackgrounded = machine.isBackgrounded
         let wasConnected = machine.phase.isConnected
+        let heldStandby = machine.standby != nil
         let effects = machine.handle(event)
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
@@ -276,6 +283,8 @@ public final class LinkController {
             noteLatency(from: previous, to: phase)
             onSignal?(.phase(phase))
         }
+        // After the phase, so a listener reads the link as it now is.
+        if heldStandby, machine.standby == nil, !machine.phase.isConnected { onSignal?(.standbyEnded) }
         if media != machine.media {
             log.info("link media \(String(describing: self.machine.media), privacy: .public)")
             ConnectTimeline.shared.mark("media", detail: String(describing: machine.media))
