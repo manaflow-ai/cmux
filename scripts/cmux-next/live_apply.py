@@ -35,6 +35,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 # The path rules live in docs/benches/relevance-map.toml's [[live_rule]] table, the same map `cmux-bench for-paths`
 # reads (one table, two consumers); the block below is generated from it and a test fails when they differ.
@@ -420,11 +421,21 @@ def classify_paths(files):
     return result
 
 
+def _file_input(text):
+    """`text` as a child's stdin from an unlinked temp file, not a pipe. With `input=`, Python feeds a pipe while it
+    drains the child's stdout; under load on macOS (2026-12-08: load 35, review.sh's build_select.py) its stdin write
+    blocked while `git cat-file --batch` blocked writing a blob it was not reading yet, and both waited 70 min."""
+    f = tempfile.TemporaryFile()
+    f.write(text.encode())
+    f.seek(0)
+    return f
+
+
 def blobs(repo, specs):
     """`REV:PATH` -> its text (None when missing), read with one `git cat-file --batch`."""
     if not specs:
         return {}
-    out = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], input="\n".join(specs).encode() + b"\n",
+    out = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], stdin=_file_input("\n".join(specs) + "\n"),
                          check=True, capture_output=True).stdout
     texts, at = {}, 0
     for spec in specs:
@@ -473,7 +484,8 @@ def classify_range(repo, base, head):
     users = {name: set() for name in names}
     if users:
         out = subprocess.run(["git", "-C", repo, "grep", "-z", "-o", "-w", "-F", "-f", "-", head, "--", "*.swift"],
-                             input="\n".join(users), capture_output=True, text=True, errors="replace").stdout
+                             stdin=_file_input("\n".join(users)), capture_output=True, text=True,
+                             errors="replace").stdout
         for hit in out.splitlines():
             where, _, word = hit.partition("\0")
             if word in users:
