@@ -119,10 +119,6 @@ class SupersedeTests(unittest.TestCase):
         self.assertIn("dry: would cancel run 1", log)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class GhRetry(unittest.TestCase):
     """A budget refusal or 5xx on the first read keeps gh's words and is tried again; it no longer ends the pass."""
 
@@ -156,3 +152,7 @@ class GhRetry(unittest.TestCase):
         with self.assertRaises(mod.GhError) as caught:
             mod.gh(["x"], run=always, sleep=lambda s: None)
         self.assertIn("HTTP 502 bad gateway", str(caught.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

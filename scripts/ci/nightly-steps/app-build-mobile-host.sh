@@ -11,6 +11,27 @@
 # It builds in the background too, and is bundled with the Chief after
 # xcodebuild. An unsigned resume restores the app and builds neither.
 set -euo pipefail
+# Both helpers are keyed by their inputs (build-mobile-host.sh, build-screen-sharing-helper.sh), but their default
+# cache is the checkout's target/, which the job's checkout clean empties: in 13 replayed nightly-next prebuilds
+# (2026-12-10/11) both rebuilt every time, cmux-mobile-host 149-219 s on an unchanged key,
+# the Screen Sharing helper 65-106 s. An owned runner keeps them per host, outside any checkout and shared by
+# every runner slot on the Mac, so a push that changes neither key reuses them. Writes stage and mv, so two
+# slots building at once never see a half-written binary; each root keeps its 8 newest keys.
+case "${RUNNER_NAME:-}" in
+  *-glaeda|*-glaeda-*)
+    helper_cache="$HOME/Library/Caches/cmux-nightly-next/host-caches"
+    : "${CMUX_NEXT_MOBILE_HOST_CACHE:=$helper_cache/cmux-mobile-host}"
+    : "${CMUX_NEXT_SCREEN_HELPER_CACHE:=$helper_cache/screen-sharing-helper}"
+    export CMUX_NEXT_MOBILE_HOST_CACHE CMUX_NEXT_SCREEN_HELPER_CACHE
+    for root in "$CMUX_NEXT_MOBILE_HOST_CACHE" "$CMUX_NEXT_SCREEN_HELPER_CACHE"; do
+      mkdir -p "$root"
+      { ls -1dt "$root"/*/ 2>/dev/null || true; } | tail -n +9 | while IFS= read -r old; do rm -rf "$old"; done
+    done
+    # last-good-mobile-host.sh, in a later step, reads the same root.
+    echo "CMUX_NEXT_MOBILE_HOST_CACHE=$CMUX_NEXT_MOBILE_HOST_CACHE" >> "$GITHUB_ENV"
+    echo "CMUX_NEXT_SCREEN_HELPER_CACHE=$CMUX_NEXT_SCREEN_HELPER_CACHE" >> "$GITHUB_ENV"
+    ;;
+esac
 hostd_bin="$RUNNER_TEMP/cmux-next-mobile-host/cmux-mobile-host"
 # With a builder key (the "Resolve the iPhone host build identity" step), the reuse wrapper copies a
 # digest-verified host published under that exact key, or builds from source and stores it.

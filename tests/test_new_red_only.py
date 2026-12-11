@@ -173,7 +173,7 @@ class WrapperTest(unittest.TestCase):
 
 class PythonComparisonRetry(unittest.TestCase):
     def run_retry(self, *, added_failure=False, incomplete=False, moved_head=False, changed_args=False,
-                  changed_paths=False):
+                  changed_paths=False, resume=None):
         with tempfile.TemporaryDirectory(prefix="nro-retry.") as temp:
             root = Path(temp)
             repo = root / "repo"
@@ -221,7 +221,8 @@ class PythonComparisonRetry(unittest.TestCase):
                 paths.write_text("b.yml\n")
             if changed_args:
                 argv.append("different")
-            retry_env = {**env, "CMUX_NEW_RED_ONLY_RESUME": "1"}
+            # Resume is on by default: the retry sets nothing unless the test passes the kill switch.
+            retry_env = dict(env) if resume is None else {**env, "CMUX_NEW_RED_ONLY_RESUME": resume}
             second = subprocess.run(argv, cwd=repo, env=retry_env, capture_output=True, text=True,
                                     start_new_session=True, timeout=15)
             self.assertFalse(checkpoint.exists())
@@ -238,6 +239,12 @@ class PythonComparisonRetry(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(calls, ["head", "base", "base"])
         self.assertIn("FAIL: added", result.stdout)
+
+    def test_resume_kill_switch_reruns_the_head(self):
+        result, calls = self.run_retry(resume="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["head", "base", "head", "base"])
+        self.assertNotIn("Resuming", result.stdout)
 
     def test_retry_rechecks_an_incomplete_or_stale_head(self):
         for kwargs in ({"incomplete": True}, {"moved_head": True}, {"changed_args": True}, {"changed_paths": True}):

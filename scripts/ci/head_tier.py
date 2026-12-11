@@ -433,7 +433,7 @@ def local_compare(base: str, sha: str) -> dict | None:
         if (rev, depth) in FETCHED:
             return
         FETCHED.add((rev, depth))
-        _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
+        _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
              "origin", rev)
 
     if not have(sha):
@@ -452,7 +452,7 @@ def local_compare(base: str, sha: str) -> dict | None:
         if deepen and not shallow:
             break
         if deepen:
-            _git("fetch", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
         found = subprocess.run(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
         if found.returncode == 0 and found.stdout.strip():
             merge_base = found.stdout.strip()
@@ -1050,7 +1050,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def fetch(rev: str, depth_wanted: int) -> None:
-            _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
                  "--filter=tree:0", "origin", rev)
 
         if not have(sha):
@@ -1134,7 +1134,7 @@ def pushed_on_top(before: str, sha: str, depth: int = 30) -> bool:
         def commit(rev: str) -> tuple[str, list[str]]:
             if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode != 0:
-                _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
+                _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
                      "--filter=tree:0", "origin", sha)
             header = _git("cat-file", "commit", rev).partition("\n\n")[0].splitlines()
             tree = next(line.split()[1] for line in header if line.startswith("tree "))

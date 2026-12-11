@@ -325,6 +325,10 @@ def read_error(error: Exception) -> str:
 # refused, so cmux/ui-proof stayed at the cancelled look's failure and glaeda land stopped red_not_excused. GitHub's
 # own gh has no --force, so it is asked only after the broker named it.
 BROKER_FORCE = "--force"
+# GitHub's gh refuses a run id with --job ("specify only one of `<run-id>` or `--job`"), so on a host with that gh
+# every gate rerun failed: cmux#79028 (2026-12-11) passed its record at 10:14Z and cmux/ui-proof sat pending 70+ min
+# ("gate not rerun: ... specify only one of"). The lane-gh broker takes the run id; GitHub's gh takes --job alone.
+GH_ONE_OF = "specify only one of"
 
 
 def rerun_gate_job(repo: str, run_id: int | str, job_id: int | str, run=subprocess.run) -> str:
@@ -332,6 +336,9 @@ def rerun_gate_job(repo: str, run_id: int | str, job_id: int | str, run=subproce
     passed job's rerun. Raises subprocess.CalledProcessError (its stderr kept) when neither took."""
     cmd = ["gh", "run", "rerun", str(run_id), "--job", str(job_id), "--repo", repo]
     done = run(cmd, capture_output=True, text=True)
+    if done.returncode and GH_ONE_OF in (done.stderr or ""):
+        cmd = ["gh", "run", "rerun", "--job", str(job_id), "--repo", repo]
+        done = run(cmd, capture_output=True, text=True)
     if done.returncode and BROKER_FORCE in (done.stderr or ""):
         done = run([*cmd, BROKER_FORCE], capture_output=True, text=True)
         if done.returncode == 0:

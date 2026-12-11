@@ -112,7 +112,8 @@ complete_red_head() {
 }
 trap clean_output EXIT
 save_head=false
-if [[ "${CMUX_NEW_RED_ONLY_RESUME:-}" == 1 && -n "$receipt_key" && -f "$checkpoint" ]] &&
+# Resume is on by default (Leo's asks ship on); CMUX_NEW_RED_ONLY_RESUME=0 turns it off.
+if [[ "${CMUX_NEW_RED_ONLY_RESUME:-1}" != 0 && -n "$receipt_key" && -f "$checkpoint" ]] &&
     { IFS= read -r saved && [[ "$saved" == "$receipt_key" ]] && cat > "$out"; } < "$checkpoint" && complete_red_head; then
   rc=1
   echo "Resuming $name base comparison with the completed head results for ${head:0:12}."

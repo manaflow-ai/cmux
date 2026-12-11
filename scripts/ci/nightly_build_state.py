@@ -240,6 +240,11 @@ LEASE_BOUND_MINUTES = {'nightly-next-prebuild': 45, 'nightly-next-one': 360}
 LEASE_BOUND_DEFAULT_MINUTES = 360
 # The waiter keeps this much of its own bound for its build.
 LEASE_WAIT_HEADROOM_SECONDS = 15 * 60
+# The longest a job waits for the kept tree, whatever the holder's bound: past it a cold build in its own workspace
+# is faster than more waiting. Run 48757528629's nightly-next-build (2026-12-11) waited 2138 s at "Start
+# Release DerivedData empty" behind earlier runs' holders (its bound was the 6 h default), then built from empty
+# DerivedData in 394 s; the run showed no step moving for 35 min.
+LEASE_WAIT_MAX_SECONDS = 10 * 60
 LEASE_POLL_SECONDS = 10
 
 
@@ -270,7 +275,7 @@ def take_lease(state: Path) -> bool:
     started = time.time()
     me = {'tracking': os.environ.get('RUNNER_TRACKING_ID', ''), 'run': os.environ.get('GITHUB_RUN_ID', ''),
           'worker': worker_pid(), 'job': job, 'deadline': int(started + lease_bound_seconds(job))}
-    own_end = started + max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS)
+    own_end = started + min(LEASE_WAIT_MAX_SECONDS, max(0, lease_bound_seconds(job) - LEASE_WAIT_HEADROOM_SECONDS))
     announced = False
     while True:
         holder: dict = {}

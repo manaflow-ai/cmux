@@ -172,6 +172,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
         concurrency = dict(self.job.get("concurrency") or {})
         # A manual dispatch decide sends down the one-Mac path is a loop run too (one_job).
         concurrency["group"] = str(concurrency.get("group", "")).replace(" || needs.decide.outputs.one_job == 'true')", ")")
+        # Either side of cmux#79289: before it the push slot reads the event itself; after, decide's push_like.
+        concurrency["group"] = concurrency["group"].replace(
+            "(github.event_name == 'push' || inputs.nightly_next_loop_retry != '')",
+            "needs.decide.outputs.push_like == 'true'")
         self.assertEqual(concurrency, {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'a fleet host' one, so no run queues behind one Mac.
@@ -260,6 +264,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
             condition = one_line(self.jobs[name].get("if"))
             if condition.startswith("${{") and condition.endswith("}}"):
                 condition = condition[3:-2].strip()
+            # The prebuild runs the runner pick in one-job mode too (vars.NIGHTLY_NEXT_PREBUILD == 'on'): the gate
+            # with that one exception is still the gate.
+            condition = condition.replace(f" && ({GATE_OFF} || vars.NIGHTLY_NEXT_PREBUILD == 'on')", f" && {GATE_OFF}")
             self.assertEqual(condition.count(f" && {GATE_OFF}"), 1, f"{name} if has no && {GATE_OFF}")
             # Unchanged with the variable unset: the gate is the only mention, one top-level conjunct.
             before = condition.replace(f" && {GATE_OFF}", "")
