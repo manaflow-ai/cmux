@@ -1,6 +1,7 @@
 // The model button's menu as columns (QuickModelColumns.tsx): the rail, the models and the shown
 // model's settings, with the account avatar in the search row's corner.
 import { afterEach, expect, test } from "bun:test";
+import { AcpmuxRpcError } from "./handoff/protocol";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -189,11 +190,11 @@ function Harness({
     },
     set: async (_sessionId, routeId) => {
       calls.routes.push(routeId);
-      if (session.failSwitch) throw new Error("route.unavailable");
+      if (session.failSwitch) throw session.failSwitch === true ? new Error("route.unavailable") : session.failSwitch;
     },
     setDefault: async (family, routeId) => {
       calls.defaults.push(`${family}:${routeId}`);
-      if (session.failSwitch) throw new Error("route.unavailable");
+      if (session.failSwitch) throw session.failSwitch === true ? new Error("route.unavailable") : session.failSwitch;
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
     ...(session.terminalLogIn
@@ -312,7 +313,7 @@ type Session = {
   accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
   noSessionId?: boolean;
-  failSwitch?: boolean;
+  failSwitch?: boolean | Error;
   signInCtx?: Partial<SignIn>;
   signIn?: string;
   landsPicks?: boolean;
@@ -2583,6 +2584,34 @@ test("failed account switch stays in the accounts view showing the error message
   await click(work);
   expect(accountsPanel()).not.toBeNull();
   expect(accountsPanel()!.textContent).toContain("Couldn’t switch account");
+});
+
+// A refused switch names its cause under the note (2026-12-11: a Codex switch read only "Couldn't
+// switch account"): acpmux's own words, never the note alone.
+test("failed account switch shows why acpmux refused it", async () => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await openMenu([claude, codex], "medium", undefined, {
+      failSwitch: new AcpmuxRpcError({
+        code: -32602,
+        message: "ChatGPT connections require a codex app-server harness.",
+        data: { reason: "chatgpt.app_server_required" },
+      }),
+    });
+    await openCard();
+    const work = [...accountsPanel()!.querySelectorAll<HTMLElement>("[role=button]")].find((node) =>
+      node.textContent?.includes("Work key"),
+    )!;
+    await click(work);
+    const note = accountsPanel()!.querySelector<HTMLElement>(".acpmux-cols-note[role=alert]");
+    expect(note?.textContent).toContain("Couldn’t switch account");
+    expect(note?.querySelector(".acpmux-switch-reason")?.textContent).toBe(
+      "ChatGPT connections require a codex app-server harness.",
+    );
+  } finally {
+    console.warn = warn;
+  }
 });
 
 test("onAdded auto-binds the newly added route when unsigned and triggers recheckAuth", async () => {

@@ -642,6 +642,7 @@ export function QuickModelMenu({
       defaultName={defaultSignIn}
       failed={accounts.failed}
       switchFailed={accounts.switchFailed}
+      {...(accounts.switchReason ? { switchReason: accounts.switchReason } : {})}
       grouped={menu.routeLayout !== "inline"}
       // Add account opens Settings > Models, as the columns' account card does (openModelSettings).
       onAdd={
@@ -1402,6 +1403,7 @@ function AccountRows({
   labelOf,
   failed,
   switchFailed,
+  switchReason,
   onPick,
   grouped = false,
   onAdd,
@@ -1413,6 +1415,8 @@ function AccountRows({
   defaultName?: string;
   failed: boolean;
   switchFailed: boolean;
+  /// Why the switch was refused (acpmux's or the host's words), under the note.
+  switchReason?: string;
   onPick(routeId: string | null): void;
   grouped?: boolean;
   onAdd?(): void;
@@ -1421,6 +1425,7 @@ function AccountRows({
   const refused = switchFailed && (
     <MenuItem disabled className="acpmux-quick-item acpmux-quick-note">
       {t("picker.accountSwitchFailed")}
+      {switchReason && <span className="acpmux-switch-reason">{switchReason}</span>}
     </MenuItem>
   );
   if (!list)
