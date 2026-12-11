@@ -216,7 +216,8 @@ extension SidebarViewComponents {
         return []
     }
 
-    public func debugRows() -> (rows: [SidebarDebugRow], selection: [String], dragging: [String]) {
+    /// `realizedOnly`: only the rows that have a view now (``SidebarListView/rowViews``), in list order.
+    public func debugRows(realizedOnly: Bool = false) -> (rows: [SidebarDebugRow], selection: [String], dragging: [String]) {
         // One lookup table: a per-row `model.workspace` scan is O(rows²) (seconds at 1,000 rows, a watchdog trip).
         var byID: [WorkspaceID: SidebarWorkspace] = [:]
         for ws in model.sections.flatMap(\.workspaces) where byID[ws.id] == nil { byID[ws.id] = ws }
