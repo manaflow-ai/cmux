@@ -4255,7 +4255,7 @@ function steeredLiveTurn(
   // therefore sit before the steer in `rows` even though their own timestamps are later. The
   // send is the fixed point. Shape the earlier stretch from rows that began no later than the
   // send, then continue with the later rows below the steer in their existing order.
-  const before = rows.slice(0, at).filter((row) => row.at <= sentAt);
+  const before = rows.slice(0, at);
   const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
   console.log("DEBUG steered", user.id, at, sentAt, rows.map((row) => [row.id, row.kind, row.at]), before.map((row) => row.id), afterSend.map((row) => row.id));
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
