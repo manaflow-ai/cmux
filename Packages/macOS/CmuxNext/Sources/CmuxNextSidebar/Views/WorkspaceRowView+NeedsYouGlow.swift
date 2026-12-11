@@ -16,8 +16,8 @@ extension WorkspaceRowView {
 
     /// The state the glow stands in for, from the row's badges: the one the badge would show when it asks for
     /// the person; nil for work in progress or nothing.
-    static func needsYouTone(_ badges: WorkspaceRowBadges) -> StatusIndicatorState? {
-        switch WorkspaceRowBadges.simple(badges.pending) {
+    static func needsYouTone(_ badges: WorkspaceRowBadges, rules: WorkspaceRowBadgeRules? = nil) -> StatusIndicatorState? {
+        switch WorkspaceRowBadges.simple(badges.pending, rules: rules) {
         case .error?: .error
         case .waiting?: .waiting(kind: nil)
         case .success?: .success

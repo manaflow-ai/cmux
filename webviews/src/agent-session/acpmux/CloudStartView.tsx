@@ -3,6 +3,7 @@ import { experimentArm } from "../../experiments/experiment";
 import { Button } from "../../ui/Button";
 import { usePageNow } from "../../ui/pageClock";
 import { cloudStartLook, cloudStartQuietLook } from "./cloudStart.experiment";
+import { CloudPricingView } from "./CloudPricingView";
 import {
   CLOUD_START_STALL_MS,
   CLOUD_START_STEPS,
@@ -52,6 +53,7 @@ import "./cloudStart.css";
 import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
 import { WithFacts } from "./chips/FactsHoverCard";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 type QuietLook = "inline" | "stacked" | "hint" | "thinking";
 
@@ -290,7 +292,9 @@ function PlanCard({
   const team = refusal && (
     <span className="acpmux-cloud-plan-team__team">{t("cloudStart.planTeam.selected", { team: refusal.team })}</span>
   );
-  const plans = (
+  // No plans to subscribe to while pricing is off by release flag: the card says a plan is needed, nothing more.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const plans = pricingOn && (
     <ul className="acpmux-cloud-plans">
       {offered.map((plan, index) => (
         <PlanOffer
@@ -366,7 +370,9 @@ function SizeLockedActions({
 }) {
   const t = useT();
   const subscriber = useCloudPlanSubscribe(planStore);
-  const upgrade = locked.upgradePlan;
+  // No upgrade to offer while pricing is off by release flag: the size stays locked, Run here still runs.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const upgrade = pricingOn ? locked.upgradePlan : undefined;
   return (
     <>
       <span className="acpmux-cloud-ask__actions" data-size-locked={locked.needed}>
@@ -736,6 +742,7 @@ export function CloudStartView({
   setupStepsLook?: CloudSetupStepsLook;
 }) {
   const t = useT();
+  const pricingOn = useReleaseFlag("pricingRelease");
   const arm = experimentArm(cloudStartLook);
   const failed = start.state === "failed";
   /// No word from the host for minutes (cloudStartProgress.ts `stalled`): the card opens on where it
@@ -796,7 +803,30 @@ export function CloudStartView({
   );
   const needsGitHub = failed && start.code === "seed.needs_github";
   const sizeLocked = failed && start.code === "cloud_size_locked" ? start.sizeLocked : undefined;
-  const planTeamRefusal = failed && start.code === "cloud_plan_required" && (
+  const planRequired = failed && start.code === "cloud_plan_required";
+  // No plan, and no team in the way: the pricing dialog over the chat (CloudPricingView), keyed by the start so a
+  // new send opens it again. The message stays in the chat behind it.
+  // Pricing off by release flag: no plans dialog; the refusal below says a plan is needed, with nothing to buy.
+  if (planRequired && !start.planTeam && pricingOn) {
+    return (
+      <section className="acpmux-cloud-start" data-state="failed" data-pricing="true">
+        {bubble && (
+          <div className="cv-user">
+            <div className="ui-glass cv-user__bubble selectable">{start.task}</div>
+          </div>
+        )}
+        <CloudPricingView
+          key={start.key}
+          runHereLabel={planLabels.runHere}
+          {...(onRunHere ? { onRunHere } : {})}
+          {...(start.plans ? { plans: start.plans } : {})}
+          {...(planStore ? { planStore } : {})}
+          onDismiss={() => onDismiss?.()}
+        />
+      </section>
+    );
+  }
+  const planTeamRefusal = planRequired && (
     <PlanCard
       look={planTeamLook}
       steps={setupStepsLook}

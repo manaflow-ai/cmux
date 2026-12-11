@@ -2093,6 +2093,13 @@ job that asks for it out of Freestyle demand, so it is neither queue nor overflo
 asks for the same pair for the same reason. The "Stop on a Freestyle runner whose link cannot finish this job" step
 stays as a backstop. The timeout stays 30 min: Leo, "fix that today, not in a writeup".
 
+2026-12-08: few runners carry `cmux-has-netem` now, and a pull request's fast tier queued for hours waiting on
+them (cmux#76218). The job uses no tc netem, so it asks for `cmux-owned-build-x64`: a label only our own hosts
+serve, one runner per job, never an overflow runner. Leo, 2026-12-07: "or just use ANY OF THE
+M6 OR M4 BASE MAC MINIS?????" (ask-e403e68776: use the capacity we own).
+
+2026-12-09: backend.yml deploy-staging landed on the offline cmux-has-netem pool and failed before its first step (run 48259939249, The self-hosted runner lost communication with the server). It uses Docker Buildx but no traffic shaping, so it now takes the live ephemeral Namespace Docker label nscloud-ubuntu-24.04-amd64-8x32.
+
 ## note-207
 
 Above `fast-tier-cargo: env` in `.github/workflows/cmux-next.yml`.
@@ -4003,11 +4010,12 @@ its range.
 
 ## note-412
 
-Above `types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]` in `.github/workflows/cmux-next.yml`.
+Above `types: [opened, synchronize, reopened, ready_for_review, labeled]` in `.github/workflows/cmux-next.yml`.
 
-labeled/unlabeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
+labeled: adding full-ci re-runs the tiers a feat-cmux-next pull request skips without it
 (scripts/ci/affected_jobs.py PR_SKIP_IF); any other label event skips every job in a group of its own
 (tests/test_ci_label_events_skip_full_ci.py).
+No unlabeled (RFD 0272 phase 0): every job skipped on it, so each label removal was a run with zero jobs.
 ready_for_review: a draft head runs only the Linux tiers (scripts/ci/head_tier.py); marking it ready
 runs the rest on the same head.
 

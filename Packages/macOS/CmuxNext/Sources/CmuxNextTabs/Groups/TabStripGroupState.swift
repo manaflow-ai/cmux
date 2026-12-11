@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import CoreGraphics
 
 /// Group-related state of a `TabStripView`, kept in one struct so the view
