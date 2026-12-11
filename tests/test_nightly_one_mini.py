@@ -66,7 +66,7 @@ NATIVE_MAC_JOBS = {
 MACOS_MATRIX_VM_JOBS = {"macos-matrix-vm", "macos-matrix-vm-fallback"}
 # Secret-free Linux controls use the NIGHTLY's isolated Linux label in this mode too. Keep this inventory shared with
 # test_nightly_owned_minis_only so a newly moved control cannot silently fall back to a Mac mini here.
-LINUX_POOL_JOBS = set(CMUX_LINUX_JOBS)
+LINUX_POOL_JOBS = set(CMUX_LINUX_JOBS) | {"shadow-release-publisher"}
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.

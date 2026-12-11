@@ -504,7 +504,7 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
         # minis' admission (glaeda-nightly-only-admit) refuses every signing-class job, so no publisher may land there.
         for name in PROMOTE_ROUTE:
             self.assertEqual(manaflow_route(name),
-                             "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || "
+                             "${{ startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' ||  "
                              "github.event_name == 'push' && github.ref == 'refs/heads/nightly-next' && "
                              "vars.CI_NIGHTLY_SIGN_RUNNER || 'mac-nightly' }}")
         for name in EXCLUSIVE_PUBLISHERS:
