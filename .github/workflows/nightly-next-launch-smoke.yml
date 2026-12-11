@@ -233,6 +233,7 @@ jobs:
           ref: ${{ env.TOOLING_REF }}
           sparse: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -244,6 +245,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
+            scripts/ci/apfs_clone.py
             scripts/ci/nightly_next_launch_smoke.py
             scripts/ci/frame-pacing/console-session.sh
             scripts/ci/lib/signing-runtime-guard.sh
