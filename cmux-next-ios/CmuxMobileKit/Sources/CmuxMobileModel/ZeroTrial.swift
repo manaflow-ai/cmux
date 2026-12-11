@@ -22,6 +22,8 @@ public enum ZeroTrial {
         ("workspaces.scopeRead", "once"),
         ("resources.diskRead", "away"),
         ("chat.openLand", "resting"),
+        // Read once a launch.
+        ("chat.nativeKinds", "sized"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
