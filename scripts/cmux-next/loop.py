@@ -152,6 +152,11 @@ WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
+# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
+# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
+# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
+# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
 
 
 def log(msg: str) -> None:
@@ -949,10 +954,15 @@ esac
 extra=(-jobs "${{LOOP_JOBS:-{cores}}}")
 cas={shlex.quote(cas)}
 script={shlex.quote(str(p['checkout']))}/scripts/ci/fleet-compilation-cache.sh
+# The DerivedData this build uses is the one mapped to /^dd: the debug seat (reload.sh -derivedDataPath dd-debug)
+# was keyed by its absolute path while the map named the live seat, so a moved seat missed its own entries.
+dd={shlex.quote(str(p['dd']))}
+prev=
+for a in "$@"; do [[ "$prev" == -derivedDataPath ]] && dd="$a"; prev="$a"; done
 if [[ -n "$cas" && -x "$script" ]]; then
   extra+=(COMPILATION_CACHE_ENABLE_CACHING=YES "COMPILATION_CACHE_CAS_PATH=$cas")
   while IFS= read -r s; do [[ -n "$s" ]] && extra+=("$s"); done < <(
-    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA={shlex.quote(str(p['dd']))} "$script" 2>/dev/null)
+    CMUX_CI_FLEET_CACHE_OFF=1 CMUX_FLEET_CAS_DERIVED_DATA="$dd" "$script" 2>/dev/null)
   # One Swift file per job wherever the cache is on: Xcode 27.2 crashes replaying a cached batch job's diagnostics
   # (cmux#77461). Here, not only from the checkout's fleet-compilation-cache.sh, which may predate the macros.
   extra+=('SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
@@ -2575,7 +2585,8 @@ def windowserver_unmet(state_path: Path | None = None, probe=None) -> str | None
 def remote_keep_warm(args) -> int:
     """Keep every idle slot built at the feat-cmux-next tip, so a try compiles only its own diff (a slot left on an
     old base rebuilds every crate and target a base change reached). A slot pushed to in the last --idle-after
-    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority."""
+    seconds keeps its branch; one whose last push is older moves to the tip and builds it at low priority, only while
+    the Mac is otherwise idle (1-minute load under START_BELOW_RATIO per core) and at most once per --gap seconds."""
     try:
         os.setpgid(0, 0)  # its own process group, so a lease can stop this build and every compiler under it
     except OSError:
@@ -2584,6 +2595,7 @@ def remote_keep_warm(args) -> int:
     report = []
     disk = trim_disk([slot_paths(d.name[len("slot-"):]) for d in sorted(root.glob("slot-*"))])
     ws = windowserver_check()
+    cpu = host_capacity()["cpu"]
     for d in sorted(root.glob("slot-*")):
         slot = d.name[len("slot-"):]
         p = slot_paths(slot)
@@ -2616,6 +2628,16 @@ def remote_keep_warm(args) -> int:
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
+        if not cpu["startable"]:
+            report.append({"slot": slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on {cpu['cores']} cores, "
+                                                    f"keep-warm starts under {START_BELOW_RATIO:g} per core"})
+            continue
+        kept = ((state.get("last") or {}).get("ts") or 0) if own else 0
+        if not forced and time.time() - kept < args.gap:
+            report.append({"slot": slot, "skipped": f"kept warm {int((time.time() - kept) / 60)} min ago "
+                                                    f"(every {args.gap // 60} min at most)"})
             continue
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
@@ -3222,6 +3244,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=remote_setup)
     s = rsub.add_parser("keep-warm")
     s.add_argument("--idle-after", type=int, default=600)
+    s.add_argument("--gap", type=int, default=KEEP_WARM_GAP_S)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_keep_warm)
     s = rsub.add_parser("apply")
