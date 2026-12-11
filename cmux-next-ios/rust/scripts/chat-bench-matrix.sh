@@ -22,6 +22,8 @@ cargo build --release -p cmux-mobile-link --features testing --example link_chat
 bench=(cargo run -q --release -p cmux-mobile-link --features testing --example link_chat_bench --)
 link=(--row turn-tls --relay-rtt 300 --mbit 1.5)
 policies=(before after after-main)
+# POLICIES="after after-main": only those builds (a job that must stay short).
+if [[ -n "${POLICIES:-}" ]]; then read -r -a policies <<<"$POLICIES"; fi
 ranks=on
 trap 'echo "EXIT $? group=$group"' EXIT
 run() {
@@ -62,8 +64,9 @@ case "$group" in
     ;;
   sched)
     policies=(after)
+    runs_only="${RANKS:-on off}"
     run list600_alone --words 0 --list-kb 600 --media-at-ms 500 --limit 60
-    for ranks in on off; do
+    for ranks in $runs_only; do
       suffix=""
       if [[ "$ranks" == off ]]; then suffix="_noranks"; fi
       run "list600_video50$suffix" --words 0 --list-kb 600 --list-delay-ms 8000 --video-mb 50 --media-at-ms 500 --limit 60
