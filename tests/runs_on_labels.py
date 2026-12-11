@@ -458,6 +458,11 @@ def _default_one_linux_label_forms() -> tuple[str, ...]:
 OWNED_ONE_LINUX_LABEL_FORMS = (ONE_LINUX_LABEL, "${{ " + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL)
 
 
+# A base push or a dispatch reads the idle-core base label first while it is set (RFD 0208, cmux#79855); unset, the
+# job keeps its one label, so a pin on "the one Linux label" reads through it.
+BASE_PUSH_RUNG = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || "
+
+
 def runs_on_value(runs_on: str) -> str:
     """A runs-on value from a parsed job or a raw `runs-on:` line: the key and a trailing `# comment` dropped."""
     value = str(runs_on).strip().removeprefix("runs-on:").strip()
@@ -472,6 +477,7 @@ def is_one_linux_label(runs_on, canonical: str | None = None, owner_only: bool =
     switch read: what every test that pins "the one Linux label" means, whatever the switch sweep wrote."""
     value = runs_on_value(runs_on)
     forms = _default_one_linux_label_forms() if canonical is None else one_linux_label_forms(canonical)
+    value = value.replace(BASE_PUSH_RUNG, "")
     return value in forms or (owner_only and value in OWNED_ONE_LINUX_LABEL_FORMS)
 
 
