@@ -426,6 +426,9 @@ KNOWN_MISSING = {
     "scripts/ci/billing_nightly.py", "scripts/ci/delivery_workflows.py", "scripts/ci/display-suites.txt",
     "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
     "scripts/ci/receipt-inputs/static-checks-STEP.txt",
+    # ci-stable 15b4b8c8a41 (cmux-infra ac2639b4) deleted it; ci.yml's delta step copies it under `if ! cp` and
+    # routes the pull request diff when it is gone.
+    "scripts/ci/delta_since_green.py",
 }
 
 
