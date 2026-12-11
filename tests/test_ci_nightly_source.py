@@ -39,7 +39,7 @@ SCRIPT = ROOT / "scripts/ci/nightly-source.sh"
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 BUILD_SHA = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
 SOURCE_ARTIFACT = "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact"
-INFRA_STEP = "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)"
+INFRA_STEP = "Run cmux-infra's CI scripts from the checked-in pin"
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -163,6 +163,7 @@ class Wiring(unittest.TestCase):
         consumers = 0
         for job_id, job in jobs.items():
             steps = job.get("steps") or []
+            guarded: set[str] = set()  # ids of build-ref checkouts that follow the unpack
             for i, step in enumerate(steps):
                 uses = str(step.get("uses") or "")
                 ref = str((step.get("with") or {}).get("ref") or "")
@@ -170,6 +171,12 @@ class Wiring(unittest.TestCase):
                     continue
                 if str((step.get("with") or {}).get("submodules")) == "recursive":
                     continue  # the app builds also need every submodule; the fleet shim serves those
+                # A retry of a guarded checkout runs only when that one failed, so only when the unpack did not.
+                retry_of = next((g for g in guarded if str(step.get("if")) == f"steps.{g}.outcome == 'failure'"), None)
+                if retry_of:
+                    continue
+                if step.get("id"):
+                    guarded.add(step["id"])
                 consumers += 1
                 # cmux-infra's script overlay (#78289) follows every tree-placing step; skip it.
                 before = [s for s in steps[:i] if s.get("name") != INFRA_STEP]

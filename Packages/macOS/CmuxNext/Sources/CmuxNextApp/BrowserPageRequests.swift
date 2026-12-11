@@ -211,12 +211,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
                                                          entries: services.registry.browserPageAfterEngineMenu,
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
-                                                     services: services) + host.items + PageShareMenu.items(for: page.state.url)
+                                                     services: services) + ActionRegistry.foldersLast(host.items + PageShareMenu.items(for: page.state.url))
             host.removeAllItems()
             // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
             // The engine's menu puts a separator before the extra rows; one more only after rows of ours.
             let customize = services.registry.customizeMenuItem(for: .browserPage).map { extra.isEmpty ? [$0] : [NSMenuItem.separator(), $0] } ?? []
-            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize)
+            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize, leavingOut: BrowserContextMenuItem.leftOutChromiumRows)
         case .notice(let text):
             services.cache.existingBrowser(key)?.state.showNotice(text)
         case .download(let item):
