@@ -63,7 +63,20 @@ function ValidChangePullRequest({
   return (
     <>
       {/* The title is a link too (Leo 2026-10-21: "more colored links? not just the #"). */}
-      <a className="cl-change-link" href={href} rel="noreferrer" {...hover.trigger}>
+      <a
+        className="cl-change-link"
+        href={href}
+        rel="noreferrer"
+        {...hover.trigger}
+        onPointerEnter={(event) => {
+          setAnchor(event.currentTarget);
+          hover.trigger.onPointerEnter(event);
+        }}
+        onFocus={(event) => {
+          setAnchor(event.currentTarget);
+          hover.trigger.onFocus(event);
+        }}
+      >
         <span>{title}</span>
       </a>
       {/* The title already links the same pull request: one tab stop per change. */}
@@ -74,6 +87,14 @@ function ValidChangePullRequest({
         rel="noreferrer"
         tabIndex={-1}
         {...hover.trigger}
+        onPointerEnter={(event) => {
+          setAnchor(event.currentTarget);
+          hover.trigger.onPointerEnter(event);
+        }}
+        onFocus={(event) => {
+          setAnchor(event.currentTarget);
+          hover.trigger.onFocus(event);
+        }}
       >
         {mark}
         <span className="cv-chip__label">#{ref.number}</span>
