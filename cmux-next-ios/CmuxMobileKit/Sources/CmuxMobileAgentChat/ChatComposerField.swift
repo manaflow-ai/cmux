@@ -19,6 +19,9 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
+    /// The field's own height changed with its text (a line typed, deleted or cleared), before
+    /// SwiftUI lays the composer out on it (`chat.composerRide`).
+    var onHeightChange: (() -> Void)?
 
     static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
@@ -65,6 +68,7 @@ struct ChatComposerField: UIViewRepresentable {
         if view.text != text {
             view.text = text
             view.invalidateIntrinsicContentSize()
+            context.coordinator.noteHeight(of: view)
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
         // Focus follows the binding both ways; the change waits for the
@@ -112,8 +116,17 @@ struct ChatComposerField: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ChatComposerField
         var lastTypeSize: DynamicTypeSize?
+        private var lastFitHeight: CGFloat?
 
         init(parent: ChatComposerField) { self.parent = parent }
+
+        /// Says a change of the height the field asks for (`onHeightChange`); the first measure says nothing.
+        func noteHeight(of view: ComposerReturnTextView) {
+            guard view.bounds.width > 0 else { return }
+            let height = view.fittingSize(proposedWidth: view.bounds.width).height
+            defer { lastFitHeight = height }
+            if let last = lastFitHeight, abs(last - height) > 0.5 { parent.onHeightChange?() }
+        }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             guard text == "\n", let view = textView as? ComposerReturnTextView else { return true }
@@ -124,6 +137,7 @@ struct ChatComposerField: UIViewRepresentable {
             parent.text = textView.text
             (textView as? ComposerReturnTextView)?.updatePlaceholder()
             textView.invalidateIntrinsicContentSize()
+            if let view = textView as? ComposerReturnTextView { noteHeight(of: view) }
             (textView as? ComposerReturnTextView)?.followCaret()
         }
 

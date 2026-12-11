@@ -74,11 +74,10 @@ final class ChatInsetShiftUITests: XCTestCase {
     /// (Send found, the other tab and the grid's card found, the image pasted) before the counted rounds.
     @MainActor func testSmoke() {
         round = 0
-        let arm = Arm(name: "on", switches: Self.trial)
-        send(arm)
-        compose(arm)
-        away(arm, name: "tabback") { app in self.tabAway(app) }
-        away(arm, name: "gridback", stream: false) { app in self.gridAway(app) }
+        away(Arm(name: "on", switches: Self.trial), name: "tabback") { app in self.tabAway(app) }
+        let fix = Arm(name: "fix", switches: Self.trial.merging(Self.fix["send"] ?? [:]) { _, new in new })
+        send(fix)
+        compose(fix)
     }
 
     struct Arm {
@@ -98,20 +97,21 @@ final class ChatInsetShiftUITests: XCTestCase {
         "chat.editedCard": "reserved", "chat.openArrival": "rise", "chat.openEmpty": "known", "chat.discloseRows": "spring",
         "chat.relayoutHold": "reader", "chat.readerClamp": "live",
     ]
-    /// A scenario's own fix; one without an entry runs the trial's two arms only.
-    static let fix: [String: [String: String]] = ["bgback": ["chat.foregroundLand": "atOnce"]]
+    /// A scenario's own fix, run on the trial's fixes; one without an entry runs the trial's two arms only.
+    static let fix: [String: [String: String]] = [
+        "bgback": ["chat.foregroundLand": "atOnce"],
+        "send": ["chat.composerRide": "together"],
+        "compose": ["chat.composerRide": "together"],
+    ]
 
     private var round = 1
 
-    /// `off`: today's code. `on`: every trial fix. `fix-off`, `fix-on`: the scenario's own fix on each.
+    /// `off`: today's code. `on`: every trial fix (the control of `fix`). `fix`: the scenario's own fix on those.
     @MainActor
     private func each(_ name: String, _ run: (Arm) -> Void) {
         var arms = [Arm(name: "off", switches: [:]), Arm(name: "on", switches: Self.trial)]
-        if let fix = Self.fix[name] {
-            arms.append(Arm(name: "fix-off", switches: fix))
-            arms.append(Arm(name: "fix-on", switches: Self.trial.merging(fix) { _, new in new }))
-        }
-        for round in 1...max(1, Self.rounds) {
+        if let fix = Self.fix[name] { arms.append(Arm(name: "fix", switches: Self.trial.merging(fix) { _, new in new })) }
+        for round in 1...Self.rounds {
             self.round = round
             for arm in arms { run(arm) }
         }
@@ -261,33 +261,27 @@ final class ChatInsetShiftUITests: XCTestCase {
 
     @MainActor
     private func tabAway(_ app: XCUIApplication, seconds: TimeInterval = 6) {
-        guard let chat = chatTab, let other = otherTab else {
-            note(.bottom, "tab away: no second tab (not reached)")
-            return
-        }
-        // The strip shows the chips that fit: the other tab's when it does, else through the grid.
-        var route = "strip"
-        let otherChip = app.buttons[other.id].firstMatch
-        if otherChip.exists, otherChip.isHittable {
-            otherChip.tap()
-        } else {
-            route = "grid"
-            guard throughGrid(app, to: other) else {
-                note(.bottom, "tab away: the other tab's chip is not hittable and its card was not found (not reached)")
-                return
-            }
-        }
+        // A sideways fling on the page (`tabs.contentPaging`), as a thumb turns it: the chat is the first
+        // tab, so the next is to the left. Not through the grid: a streaming chat's card there keeps the
+        // app from idling and each tap waits its timeout out (one step took six minutes).
+        fling(app, left: true)
         pause(seconds)
-        let chatChip = app.buttons[chat.id].firstMatch
-        if route == "strip", chatChip.exists, chatChip.isHittable {
-            chatChip.tap()
-        } else if !throughGrid(app, to: chat) {
-            note(.bottom, "tab back: the chat's card was not found (not reached)")
+        fling(app, left: false)
+        if tabRoute != "fling" {
+            tabRoute = "fling"
+            note(.bottom, "tab away and back by a fling on the page (the trace's tid says whether it turned)")
         }
-        if tabRoute != route {
-            tabRoute = route
-            note(.bottom, "tab away and back through the \(route)")
-        }
+    }
+
+    /// `ContentPagingUITests.fling`: fast and just past half the page, so it turns on speed and distance alike.
+    @MainActor
+    private func fling(_ app: XCUIApplication, left: Bool) {
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let frame = app.windows.firstMatch.frame
+        let y = frame.height * 0.3
+        origin.withOffset(CGVector(dx: frame.width * (left ? 0.82 : 0.18), dy: y))
+            .press(forDuration: 0.03, thenDragTo: origin.withOffset(CGVector(dx: frame.width * (left ? 0.28 : 0.72), dy: y)),
+                   withVelocity: XCUIGestureVelocity(rawValue: 1500), thenHoldForDuration: 0)
     }
 
     @MainActor
@@ -560,7 +554,7 @@ final class ChatInsetShiftUITests: XCTestCase {
     /// reads (`~/.cmux/chat-zero/shifts2/pin.py`): megabytes become a few hundred kilobytes.
     private func attachTrace() {
         guard let tracePath, let trace = try? String(contentsOfFile: tracePath, encoding: .utf8) else { return }
-        let keep: Set<Substring> = ["t", "kb", "rm", "fy", "ct", "ca", "ptrk", "ri", "ry", "moff", "doff", "cs", "ib", "still", "fm", "rr", "gc"]
+        let keep: Set<Substring> = ["t", "kb", "rm", "fy", "ct", "ca", "ptrk", "ri", "ry", "moff", "doff", "cs", "ib", "still", "fm", "rr", "gc", "pgs", "tid"]
         var out: [Substring] = []
         for line in trace.split(separator: "\n") {
             if line.contains(" ev=") || line.contains(" demo=") {

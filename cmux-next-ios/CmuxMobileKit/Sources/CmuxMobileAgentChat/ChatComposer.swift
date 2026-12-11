@@ -4,6 +4,7 @@ import CmuxMobileArtifacts
 import CmuxMobileDesign
 import struct CmuxMobileModel.AgentHarnessChoice
 import struct CmuxMobileModel.AgentNewChatChoices
+import struct CmuxMobileModel.DevSwitch
 import CmuxMobileRealtime
 import CmuxMobileSupport
 import CmuxMobileTransport
@@ -104,6 +105,8 @@ struct ChatComposer: View {
         // accessory row on a 16e, 2026-12-04).
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: slashMatches.count)
         .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
+        // The strip coming or going moves the card's top at once, like a typed line.
+        .onChange(of: attachments.isEmpty) { ridesTogether() }
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
         .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -269,6 +272,12 @@ struct ChatComposer: View {
         return (files, refused)
     }
 
+    /// `chat.composerRide` at `together`: the stack's next height is not one the composer animates,
+    /// so the transcript takes it in the frame the card does, not over the composer's spring.
+    private func ridesTogether() {
+        if DevSwitch.chatComposerRide.current() == "together" { store.placeBottomStackInstantly = true }
+    }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !collapsed {
@@ -278,7 +287,7 @@ struct ChatComposer: View {
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments)
+                                  onPasteAttachments: pasteAttachments, onHeightChange: ridesTogether)
                     // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
                     // text 16 pt in (ChatComposerMetrics).
                     .padding(.horizontal, ChatComposerMetrics.textInset)

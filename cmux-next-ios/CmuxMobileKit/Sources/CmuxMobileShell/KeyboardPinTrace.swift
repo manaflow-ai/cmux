@@ -304,6 +304,8 @@ final class KeyboardPinTrace: NSObject {
                                 transcript.contentInset.bottom, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
             parts.append("fm=\(motion.rawValue)")
+            // Which transcript these fields read (a workspace's tabs each have one).
+            parts.append("tid=\(UInt(bitPattern: id.hashValue) % 100_000)")
             parts.append("rr=" + (ChatMotionLog.reader?() ?? "-"))
         } else if shownTranscript != nil {
             shownTranscript = nil
@@ -549,17 +551,18 @@ final class KeyboardPinTrace: NSObject {
 
     /// The composer field to follow: the first responder if a composer has
     /// it, else the lowest visible composer field.
-    /// The wide glass cards in the lower half of the window as drawn (the composer's card among
-    /// them, whichever stack draws it): `<top>:<bottom>` each, top to bottom, at most four. The
-    /// composer's own edge on screen, where `ct` is derived from the keyboard (a workspace tab).
+    /// The wide glass cards that reach below the window's top third as drawn (the composer's card
+    /// among them, whichever stack draws it, and a suggestions list over it): `<top>:<bottom>` each,
+    /// top to bottom, at most four. The composer's own edge on screen, where `ct` is derived from
+    /// the keyboard (a workspace tab).
     static func glassCards(in window: UIWindow) -> String {
         var found: [CGRect] = []
         func walk(_ view: UIView) {
             guard !view.isHidden, view.alpha > 0.01 else { return }
-            if view.bounds.width > 300, view.bounds.height > 20, view.bounds.height < 400,
+            if view.bounds.width > 300, view.bounds.height > 20, view.bounds.height < 700,
                NSStringFromClass(type(of: view)).contains("Glass") {
                 let rect = MobileKeyboardProbe().onScreen(view, in: window)
-                if rect.midY > window.bounds.midY { found.append(rect) }
+                if rect.maxY > window.bounds.height * 0.35 { found.append(rect) }
                 return
             }
             for sub in view.subviews { walk(sub) }
