@@ -107,19 +107,34 @@ def wrap(argv):
         env[k] = os.environ.get(k)
     env_n = {k: (norm(v, rs) if v is not None else None) for k, v in sorted(env.items())}
     srcs = {norm(os.path.abspath(d), rs): file_sha(d) for d in deps}
-    ext = {norm(e, rs): file_sha(e) for e in externs}
+    # A dependency is keyed by its producer's key (what a populated cache returns for it: the first machine's
+    # bytes), and separately by its bytes here (what a cache that hashes --extern files sees after a local miss).
+    producers = {}
+    try:
+        with open(log) as f:
+            for line in f:
+                r = json.loads(line)
+                for o in r.get("out_paths", []):
+                    producers[o] = r["key"]
+    except OSError:
+        pass
+    ext_bytes = {norm(str(Path(e).resolve()), rs): file_sha(e) for e in externs}
+    ext = {k: producers.get(k, "bytes:" + v) for k, v in ext_bytes.items()}
     args_n = [norm(x, rs) for x in args]
     parts = {"args": args_n, "env": env_n, "srcs": srcs, "externs": ext,
              "cwd": norm(os.getcwd(), rs)}
-    outs = {}
+    outs, out_paths = {}, []
     for p in sorted(Path(outdir).glob(f"*{name}{extra}*")):
         if p.is_file() and not p.name.endswith(".d"):
             outs[p.name] = file_sha(str(p))
+            out_paths.append(norm(str(p.resolve()), rs))
     pkg = f"{os.environ.get('CARGO_PKG_NAME','?')}@{os.environ.get('CARGO_PKG_VERSION','?')}"
     unit = f"{pkg}:{name}:{','.join(ctypes) or 'bin'}:{a.get('--target','host')}:{sha(' '.join(sorted(feats)).encode())[:6]}"
     if "build_script_build" in name or name.startswith("build_script_"):
         unit += ":build-script"
+    bparts = dict(parts, externs=ext_bytes)
     rec = {"unit": unit, "key": sha(json.dumps(parts, sort_keys=True).encode()),
+           "bkey": sha(json.dumps(bparts, sort_keys=True).encode()), "out_paths": out_paths,
            "comp": {k: sha(json.dumps(v, sort_keys=True).encode()) for k, v in parts.items()},
            "parts": parts, "outs": outs}
     with open(log, "a") as f:
@@ -169,7 +184,8 @@ def compare(a, b):
             roots_[u] = {"differs": diff, **detail}
         miss.append({"unit": u, "why": kind, "differs": diff})
     n = len(b)
-    return {"units": n, "hits": hit, "hit_pct": round(100.0 * hit / n, 1) if n else 0.0,
+    bhits = sum(1 for u, rb in b.items() if u in a and a[u].get("bkey") == rb.get("bkey"))
+    return {"units": n, "hits": hit, "byte_extern_hits": bhits, "hit_pct": round(100.0 * hit / n, 1) if n else 0.0,
             "misses": len(miss), "root_misses": len(roots_), "cascade_misses": cascades,
             "same_key_different_output": len(out_diff), "roots": roots_,
             "out_diff_units": out_diff[:40], "miss_units": [m["unit"] for m in miss]}
@@ -188,10 +204,16 @@ def run(opts):
         sh([str(root / "scripts/install-rust-ci.sh")])
     work = Path(opts.get("out") or tempfile.mkdtemp(prefix="bkd-"))
     work.mkdir(parents=True, exist_ok=True)
+    work = work.resolve()
     variants = opts.get("variants", "path-a,path-b").split(",")
     packages = opts.get("packages", "acpmux").split(",")
     edit = opts.get("edit", "cmux-tui/crates/cmux-bounded/src/lib.rs")
     profile = opts.get("profile", "dev")
+    verb = opts.get("cmd", "build")
+    bins = opts.get("bins", "") == "1"
+    # stamp=1: stamp each build with its commit as the nightly and release builds do (nightly.yml,
+    # nightly-steps/app-build-fast-cmux-tui.sh, macos-cross.sh), so commit-to-commit misses show the stamps' cost.
+    stamp = opts.get("stamp", "") == "1"
     cargo_home = os.environ.get("CARGO_HOME", str(Path.home() / ".cargo"))
     wrapper = Path(__file__).resolve()
     results = {}
@@ -219,8 +241,12 @@ def run(opts):
                     "CARGO_INCREMENTAL": "0",
                     "BKD_ROOTS": "\x1f".join([f"$ROOT={tree}", f"$TARGET={target}", f"$CARGO_HOME={cargo_home}",
                                               f"$HOME={Path.home()}"])})
+        if stamp:
+            sha_v = subprocess.check_output(["git", "-C", str(tree), "rev-parse", "HEAD"], text=True).strip()
+            env.update({"CMUX_TUI_BUILD_COMMIT": sha_v, "CMUX_TUI_GHOSTTY_COMMIT": sha_v, "CMUX_GIT_SHORT_SHA": sha_v[:9],
+                        "CMUX_BUILD_SHA": sha_v})
         t0 = time.time()
-        cmd = ["cargo", "build", "--locked", "--profile", profile]
+        cmd = ["cargo", verb, "--locked", "--profile", profile] + (["--bins"] if bins else [])
         for p in packages:
             cmd += ["-p", p]
         sh(cmd, cwd=tree / "cmux-tui", env=env)
