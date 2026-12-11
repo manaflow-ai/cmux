@@ -601,8 +601,13 @@ fn side_json(side: &str, windows: &[(&'static str, cmux_mobile_link::bandwidth::
             .copied()
     };
     let count = |name: &str| own.iter().filter(|window| window.verdict.name() == name).count();
+    // What the other end received of this end's sending, over the same windows: the truth the estimate is held to.
+    let other: Vec<_> = windows.iter().filter(|(name, _)| *name != side).map(|(_, window)| window).collect();
+    let (received, over) =
+        other.iter().fold((0u64, 0u64), |(bytes, ms), window| (bytes + window.bytes_in, ms + window.ms));
+    let delivered = if over == 0 { 0 } else { received * 8 / over };
     format!(
-        "{{\"windows\":{},\"with_estimate\":{},\"tx_kbps_p50\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
+        "{{\"delivered_kbps\":{delivered},\"windows\":{},\"with_estimate\":{},\"tx_kbps_p50\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
          \"rx_kbps_peak\":{},\"link_limited\":{},\"queue_limited\":{},\"app_limited\":{},\"peer_limited\":{},\"idle\":{},\
          \"pings\":{},\"lost\":{}}}",
         own.len(),
