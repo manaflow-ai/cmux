@@ -3925,9 +3925,10 @@ jobs:
         continue-on-error: true
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
         uses: *a-upload
-        with:
+        with: &rc-variant-upload
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
-          path: &variant-dmg-files |
+          compression-level: ${{ needs.decide.outputs.track == 'rc' && '0' || '6' }}
+          path: |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
             ${{ needs.decide.outputs.dmg_prefix }}-*.delta
             appcast*.xml
@@ -3938,12 +3939,7 @@ jobs:
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
         uses: *a-upload
-        with:
-          name: *variant-artifact
-          path: *variant-dmg-files
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *rc-variant-upload
 
 
       - name: Upload fast arm64 dogfood artifact
