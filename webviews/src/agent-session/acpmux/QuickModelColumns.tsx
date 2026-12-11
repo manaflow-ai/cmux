@@ -1641,6 +1641,14 @@ function Columns({
       ? activeGroup.primary.account
       : undefined
     : rawActiveAccount;
+  // One email's accounts in two orgs read the same by email alone: each of those rows names its org.
+  const emailRows = new Map<string, number>();
+  for (const group of mergedGroups) if (group.email) emailRows.set(group.email, (emailRows.get(group.email) ?? 0) + 1);
+  const orgOf = (group: MergedPickerAccountGroup) =>
+    group.email && (emailRows.get(group.email) ?? 0) > 1
+      ? (group.primary.kind === "route" ? group.primary.account.org : group.primary.org) ||
+        group.members.map((member) => (member.kind === "route" ? member.account.org : member.org)).find(Boolean)
+      : undefined;
   const describeGroup = (group: MergedPickerAccountGroup) => {
     const custom = group.members
       .map((member) =>
@@ -1668,7 +1676,7 @@ function Columns({
             : kindLabel(choice.kind);
       return {
         name,
-        detail: emailDiffers ? email : kind,
+        detail: emailDiffers ? email : (orgOf(group) ?? kind),
         kind,
         face: faceOf({ ...choice, name }, name),
         apiKey: choice.kind === "direct-api-key",
@@ -1678,7 +1686,7 @@ function Columns({
     const name = custom || defaultBuiltin;
     const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
     // No "Default" line: the picker uses the last account picked, so no account is the default.
-    const detail = custom && emailDiffers ? email : custom || email ? signIn : undefined;
+    const detail = custom && emailDiffers ? email : (orgOf(group) ?? (custom || email ? signIn : undefined));
     const groupFace: Face =
       custom || email
         ? { id: builtinId ?? name, name }
