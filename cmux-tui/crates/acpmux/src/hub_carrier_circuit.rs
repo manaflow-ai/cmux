@@ -243,7 +243,7 @@ pub(crate) struct CircuitTicket {
 /// Detector: `fallback_relay_connect_bound_is_under_the_broker_ping`.
 pub(crate) const FALLBACK_RELAY_CONNECT: Duration = Duration::from_millis(2_000);
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod fallback_relay_connect_tests {
     use super::*;
 
