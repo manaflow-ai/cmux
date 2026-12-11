@@ -246,7 +246,7 @@ struct ShellView: View {
             MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             // `devswitch.chat.openWarm` (off by default): what the first chat open would pay for, made ready now.
-            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() })
+            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() }, screen: { WorkspaceOpenWarm.screen() })
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }

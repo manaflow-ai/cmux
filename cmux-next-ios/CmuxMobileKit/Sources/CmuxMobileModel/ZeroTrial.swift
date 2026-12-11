@@ -30,6 +30,9 @@ public enum ZeroTrial {
         ("chat.discloseRows", "spring"),
         ("chat.relayoutHold", "reader"),
         ("chat.readerClamp", "live"),
+        // Read once a launch. `frame` only pays with `tabs.stillsOnOpen` at `settled` (above).
+        ("tabs.pageInsets", "placed"),
+        ("shell.tabBarApply", "frame"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"

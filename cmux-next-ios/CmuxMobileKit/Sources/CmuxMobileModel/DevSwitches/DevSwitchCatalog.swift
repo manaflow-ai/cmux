@@ -94,5 +94,6 @@ extension DevSwitches {
         .chatReaderClamp,
         .chatFoldLand,
         .chatFindClose,
+        .tabsPageBuild,
     ]
 }
