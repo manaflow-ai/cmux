@@ -11,7 +11,10 @@ public enum ZeroTrial {
     /// The order is each fix's bit in the samples' `zero.fixes` gauge: add at the end only.
     public static let fixes: [(name: String, value: String)] = [
         ("tabs.stillsOnOpen", "settled"),
-        ("chat.rowText", "picture"),
+        // `chat.rowText` = `picture` left the list on 2026-12-11 (its own switch still picks it): with it on, a
+        // streaming paragraph is drawn on the main thread at each reveal (136 -> 206 ms of main CPU per streamed
+        // second with the list on, about 41 of it this), page landings gain frames over 16 ms, and its memory
+        // budget does not hold a fling. No sample with a fix on existed before this, so the bits below moved once.
         ("chat.cellFit", "cell"),
         ("chat.roomEdge", "glide"),
         ("chat.streamTail", "ahead"),
