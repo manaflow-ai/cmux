@@ -490,6 +490,62 @@
         "ko": {"stringUnit": {"state": "translated", "value": "이 iPhone에서 Tailscale을 연결해야 Mac에 연결할 수 있습니다. 그 전까지는 ‘기본 제공 연결로 대체’가 켜져 있지 않으면 오프라인으로 표시됩니다."}},
         "ja": {"stringUnit": {"state": "translated", "value": "Mac に接続するには、この iPhone で Tailscale を接続してください。それまでは「ビルトインの接続にフォールバック」がオンでない限り、オフラインと表示されます。"}}
       }
+    },
+    "mobile.signOut.row": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out of cmux?"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Von cmux abmelden?"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter de cmux ?"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "هل تريد تسجيل الخروج من cmux؟"}},
+        "es": {"stringUnit": {"state": "translated", "value": "¿Cerrar sesión en cmux?"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "要登出 cmux 嗎？"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "要退出 cmux 登录吗？"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "cmux에서 로그아웃할까요?"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "cmux からサインアウトしますか？"}}
+      }
+    },
+    "mobile.signOut.confirm.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Sign out"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abmelden"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Se déconnecter"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "تسجيل الخروج"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cerrar sesión"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "登出"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "退出登录"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "로그아웃"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "サインアウト"}}
+      }
+    },
+    "mobile.signOut.confirm.cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {"stringUnit": {"state": "translated", "value": "Cancel"}},
+        "de": {"stringUnit": {"state": "translated", "value": "Abbrechen"}},
+        "fr": {"stringUnit": {"state": "translated", "value": "Annuler"}},
+        "ar": {"stringUnit": {"state": "translated", "value": "إلغاء"}},
+        "es": {"stringUnit": {"state": "translated", "value": "Cancelar"}},
+        "zh-Hant": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "zh-Hans": {"stringUnit": {"state": "translated", "value": "取消"}},
+        "ko": {"stringUnit": {"state": "translated", "value": "취소"}},
+        "ja": {"stringUnit": {"state": "translated", "value": "キャンセル"}}
+      }
     }
   },
   "version": "1.0"
