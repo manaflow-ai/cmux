@@ -54,6 +54,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Same renders pass
         id: same
         uses: ./.github/actions/shotdiff
@@ -86,6 +93,7 @@ jobs:
           [[ "$got" == "$want" ]] || { echo "::error::changed renders: got $got, want $want"; exit 1; }
           ls "$RUNNER_TEMP/shotdiff-changed/diff/web/settings.png" "$RUNNER_TEMP/shotdiff-changed/diff/web/settings-swiftshader.png"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

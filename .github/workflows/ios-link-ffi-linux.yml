@@ -78,6 +78,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -164,6 +165,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -214,11 +216,12 @@ jobs:
           persist-credentials: false
         if: ${{ steps.inputs.outputs.hit != 'true' }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .nightly-tree/scripts/ci
+          path: "scripts/ci"
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
 

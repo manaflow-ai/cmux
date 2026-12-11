@@ -229,6 +229,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -273,11 +274,12 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.setup == 'webviews' || inputs.setup == 'playwright'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
@@ -324,6 +326,14 @@ jobs:
             (cd backend && bun install --frozen-lockfile)
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.setup == 'webviews'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "@top/scripts/ci"
       - name: Prepare full webview tests
         if: inputs.setup == 'webviews'
         run: |
@@ -335,6 +345,14 @@ jobs:
             ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.setup == 'playwright'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "@top/scripts/ci"
       - name: Install gallery dependencies and browsers
         if: inputs.setup == 'playwright'
         run: |
@@ -395,6 +413,14 @@ jobs:
             rmdir "$outside"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.setup == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".fast-checks-checkout/scripts/ci"
       - name: Initialize Rust native dependencies
         if: inputs.setup == 'rust'
         run: |
@@ -452,11 +478,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "contains(inputs.command, 'swift')"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .fast-checks-tools/scripts/ci
+          path: ".fast-checks-checkout/scripts/ci"
       - name: Prefetch SwiftPM binary artifacts
         if: contains(inputs.command, 'swift')
         env:
@@ -484,11 +511,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .fast-checks-venv-tool/scripts/ci
+          path: ".fast-checks-checkout/scripts/ci"
       - name: Provide Python test dependencies
         if: runner.os == 'Linux' && (contains(inputs.command, 'pytest') || contains(inputs.command, 'run_python_test_lane.py') || contains(inputs.command, 'new_tab_split_acceptance.py'))
         timeout-minutes: 3

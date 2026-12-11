@@ -84,6 +84,7 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -155,6 +156,13 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       # The Zig is the one ghostty-next's build.zig.zon names, the libghostty-vt
@@ -210,6 +218,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

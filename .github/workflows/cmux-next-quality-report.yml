@@ -121,6 +121,14 @@ jobs:
           mkdir -p "$(dirname "$v2_gate_out")"
           : > "$v2_gate_out"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.done.outputs.done != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up Rust for agent-service v2 god and small rows
         if: steps.done.outputs.done != 'true'
         timeout-minutes: 30
@@ -128,6 +136,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.done.outputs.done != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

@@ -80,11 +80,12 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: "floor/scripts/ci"
       # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor the sweep reads on the CI pool
       # tokens alone (scripts/ci/job_token_floor.py; GET /rate_limit is free).
       - name: Read the GITHUB_TOKEN floor
@@ -94,6 +95,13 @@ jobs:
         env:
           JOB_TOKEN: ${{ github.token }}
         run: python3 -I floor/scripts/ci/job_token_floor.py ui-proof-stale-sweep/sweep
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Turn stale pending into failure
         env:
           GH_TOKEN: ${{ steps.job-floor.outputs.held != 'true' && github.token || '' }}

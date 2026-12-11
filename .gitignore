@@ -191,3 +191,8 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 # python_tests_reading_changes.py / shell_guards_reading_changes.py writes them here only for a look.
 /ci/test-reads.txt
 /ci/shell-guard-reads.txt
+
+# RFD 0284 step 3: scripts/ci is cmux-infra's, laid at run time from ci-stable ("Lay ci-stable scripts/ci (RFD 0284)";
+# locally scripts/ci-infra-overlay). cmux tracks only the language-boundaries checker there.
+/scripts/ci/*
+!/scripts/ci/language_boundaries.py

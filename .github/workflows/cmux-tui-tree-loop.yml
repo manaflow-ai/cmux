@@ -28,6 +28,13 @@ concurrency:
 permissions: {}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-tree-loop
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   pass:
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     runs-on: cmux-need-xl
@@ -35,6 +42,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
@@ -45,6 +53,13 @@ jobs:
             scripts/cmux-next
             cmux-tui
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Build the newest tip's tree unless it is published
         env:
           GH_TOKEN: ${{ github.token }}

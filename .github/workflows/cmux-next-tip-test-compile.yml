@@ -96,6 +96,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -209,11 +210,12 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .fleet-client-src/scripts/ci
+          path: "scripts/ci"
       - name: Compile the planned test targets on a fleet Mac
         id: compile
         env:

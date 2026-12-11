@@ -727,7 +727,7 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -758,6 +758,14 @@ jobs:
             ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/typescript/package-lock.json') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust toolchain
         if: matrix.language == 'rust'
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1012,7 +1020,7 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: matrix.language == 'typescript'
         shell: bash
@@ -1043,6 +1051,14 @@ jobs:
             ~/.npm
           key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('cmux-tui/bindings/typescript/package-lock.json', 'cmux-tui/bindings/examples/typescript-browser-controller/package-lock.json') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust toolchain
         if: matrix.language == 'rust'
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -1339,6 +1355,13 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A green result of this job for the same input tree (affected_jobs.py result_key) is this
       # run's result: the tested steps are skipped and the job reports green with that run named.
       - name: Reuse a green result for the same input tree
@@ -1401,7 +1424,7 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: ${{ steps.tree.outputs.hit != 'true' }}
         shell: bash
@@ -1517,6 +1540,14 @@ jobs:
           path: cmux-tui/target/debug/cmux-tui
           key: ${{ steps.headless-key.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # cmux-tui-headless-debug.yml saves this target dir; read-only here, cargo rebuilds only what changed.
       # In R2 (.github/actions/cargo-build-r2), not the 10 GB GitHub cache: that store churned ~10 GB/h on 2026-11-28
       # and kept nothing unread past ~35 min, so this entry was evicted before most runs read it. Keyed on the
@@ -1624,6 +1655,14 @@ jobs:
           cargo test -p cmux-sdk --locked --test byte_attachment_live --test typed_state_ops_live --test home_conversation_live --test state_resources_live --test capabilities_per_connection_live -- --nocapture
           cargo test -p cmux-daemon-client --locked --test mirror_live --test mirror_agent_tabs_live --test spaces_live --test session_deltas_live -- --nocapture
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && steps.tree.outputs.hit != 'true' && needs.contract.outputs.sdk_inputs == 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Kept only from a run in which every tested step ran: the live SDK step above runs only when the
       # change touched the SDKs, which is the diff's, not the tree's.
       - name: Record this green result for its input tree

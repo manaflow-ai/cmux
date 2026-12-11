@@ -93,11 +93,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: ops/cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .cmux-ci/scripts/ci
+          path: ".cmux-ci/ops/cmux/scripts/ci"
       - name: List or close stale agent PRs
         env:
           GH_TOKEN: ${{ github.token }}

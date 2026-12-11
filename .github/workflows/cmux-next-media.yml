@@ -171,6 +171,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -448,6 +449,7 @@ jobs:
         run: python3 scripts/cmux-next/media/tour.py --check scripts/cmux-next/media/tours
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -557,11 +559,12 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.scope.outputs.is_ui == 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
@@ -592,11 +595,11 @@ jobs:
           ci=scripts/ci
           if ! grep -q -- '--slots' "$ci/media_tag_lock.py" 2>/dev/null \
             || ! grep -q -- '--slots' "$ci/prune_media_derived_data.py" 2>/dev/null; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin ci-infra/stable
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
             for script in media_tag_lock.py prune_media_derived_data.py; do
-              git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
+              git show "FETCH_HEAD:scripts/ci/$script" > "$ci/$script"
             done
           fi
           echo "MEDIA_CI_SCRIPTS=$ci" >> "$GITHUB_ENV"
@@ -627,11 +630,11 @@ jobs:
           ci="$GITHUB_WORKSPACE/scripts/ci"
           if [ ! -f "$ci/media_app_cache.py" ] || [ ! -f "$ci/media_build_app.sh" ] ||
               [ ! -f "$ci/media_tree_submodules.sh" ]; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-recurse-submodules --no-tags --depth=1 origin ci-infra/stable
             ci="$RUNNER_TEMP/media-tour-ci"
             mkdir -p "$ci"
             for script in media_app_cache.py media_build_app.sh media_module_cache_stamp.py media_tree_submodules.sh; do
-              git show "$GITHUB_SHA:scripts/ci/$script" > "$ci/$script"
+              git show "FETCH_HEAD:scripts/ci/$script" > "$ci/$script"
             done
             chmod +x "$ci/media_build_app.sh" "$ci/media_tree_submodules.sh"
           fi
@@ -1065,6 +1068,13 @@ jobs:
             sudo apt-get install -y -qq --no-install-recommends webp ffmpeg >/dev/null
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Publish the clips
         uses: ./.github/actions/pr-media-publish
         with:
@@ -1311,6 +1321,14 @@ jobs:
         timeout-minutes: 10
         run: python3 -I scripts/cmux-next/recording-shifts-report.py "$RUNNER_TEMP/media" --summary "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.target.outputs.pr != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Upload the media and update the comment
         if: ${{ steps.target.outputs.pr != '' }}
         uses: ./.github/actions/pr-media-publish

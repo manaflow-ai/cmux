@@ -284,6 +284,10 @@ jobs:
             .gitmodules
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Mint the owned-pool read token
         id: route-token
         if: vars.GLAEDA_ROUTE_APP_ID != ''
@@ -367,6 +371,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -569,6 +577,10 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -731,6 +743,10 @@ jobs:
             scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Watch the build and rescue it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -803,6 +819,10 @@ jobs:
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

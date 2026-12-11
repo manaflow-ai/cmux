@@ -1145,7 +1145,8 @@ jobs:
             echo "::warning::merge ref fetch failed on try $try of 3, trying again"; sleep $((try == 1 ? 5 : 15))
           done
           git config core.sparseCheckout true
-          { printf '%s\n' "$SPARSE"; git show "$SHA:scripts/ci/path-route-sparse-checkout.txt" 2>/dev/null || true; } > .git/info/sparse-checkout
+          # The commit carries no scripts/ci (RFD 0284 step 3): "Widen the sparse checkout" reads the laid list.
+          printf '%s\n' "$SPARSE" > .git/info/sparse-checkout
           git checkout -q -f --detach "$SHA"
           # Why: 2026-11-29-sparse-may-be-empty.md
           if [[ $reuse == reused ]]; then if [[ -n "${SPARSE//[[:space:]]/}" ]]; then git sparse-checkout reapply; else git sparse-checkout disable; fi; fi
@@ -1153,11 +1154,20 @@ jobs:
           echo "checked out $(git rev-parse HEAD) from the pool mirror workspace=$reuse sparse_key=${key:-}"
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: needs.ci-infra-overlay.result != 'skipped'
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.ci-infra-overlay.result == 'skipped'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: 2026-12-11-overlay-inline.md
       - name: Lay ci-infra/stable scripts/ci here (pull request)
         id: ovl
@@ -1178,6 +1188,14 @@ jobs:
             fi; sleep $((t * 3))
           done
           echo "::warning::ci-infra/stable fetch failed: this commit's own scripts/ci runs (RFD 0284)"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.ovl.outputs.ref != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Upload it for this run's jobs
         if: steps.ovl.outputs.ref != ''
         continue-on-error: true
@@ -1188,6 +1206,13 @@ jobs:
           path: ${{ runner.temp }}/ci-infra/scripts/ci
           retention-days: 1  # retention-class: handoff
           include-hidden-files: true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Widen the sparse checkout with a parallel blob fetch
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1431,6 +1456,7 @@ jobs:
       - name: Record the job's deadline for rate-limit waits
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1607,6 +1633,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1650,6 +1677,14 @@ jobs:
           key: cmux-pool-snapshot-newest
           restore-keys: |
             cmux-pool-snapshot-
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: note-21
       - name: Place the macOS jobs
         id: place
@@ -1718,6 +1753,14 @@ jobs:
           # Why: note-394
           FRESH_JOBS: ${{ (github.run_attempt == 1 || contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && 'release-compile' || github.event_name == 'workflow_dispatch' && inputs.dev_daily == true && 'cmux-scheme-compile') || '' }}
         run: bash -e scripts/ci/cmux-next-steps/macos-placement-place-the-macos-jobs.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled()"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: note-427
       - name: Scheduler grants for named Mac jobs
         id: grant
@@ -1742,6 +1785,14 @@ jobs:
           path: ${{ runner.temp }}/cmux-pool-snapshot
           key: cmux-pool-snapshot-${{ steps.pool-snapshot-fetched.outputs.fetched }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && github.event_name != 'push' && github.run_attempt == 1"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: 2026-11-24-macos-placement-4.md, note-124
       - name: Mark a run on the minis
         id: marker
@@ -1782,6 +1833,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2394,6 +2446,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2624,6 +2677,7 @@ jobs:
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "(inputs.same_tree_sha != '' && inputs.same_tree_state || needs.path_route.outputs.tree_state) == 'failed'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2688,6 +2742,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2758,6 +2813,7 @@ jobs:
           permission-organization-self-hosted-runners: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2805,6 +2861,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2886,6 +2943,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2954,6 +3012,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -2999,6 +3058,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -3120,6 +3180,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.CMUX_FAST_TIER_FLEET != 'report'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -3130,6 +3191,14 @@ jobs:
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         run: scripts/ci/reset-stale-submodules.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report' && github.event_name == 'pull_request' && (vars.CI_FAST_TIER_CURRENT_BASE || '1') != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: note-fast-tier-current-base
       - name: Build on the base's current tip
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && github.event_name == 'pull_request' && (vars.CI_FAST_TIER_CURRENT_BASE || '1') != '0' }}
@@ -3146,6 +3215,14 @@ jobs:
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report' && (vars.CI_NEXT_JOB_REUSE == '1' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository))"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: note-40
       - name: Fingerprint this job's inputs
         id: reuse-key
@@ -3162,6 +3239,14 @@ jobs:
             --extra "pool=${{ contains(runner.name, '-glaeda') && 'owned' || startsWith(runner.name, 'blacksmith-') && 'blacksmith' || runner.environment == 'github-hosted' && 'hosted' || runner.name }}" \
             --extra "image=${ImageOS:-}${ImageVersion:+-$ImageVersion}" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reuse-key.outputs.key != '' && inputs.no_reuse != true"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Look for a pass on the same inputs
         id: reuse
         if: ${{ steps.reuse-key.outputs.key != '' && inputs.no_reuse != true }}
@@ -3171,6 +3256,14 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.key }}
         run: python3 -I scripts/ci/job_reuse.py lookup --key "$KEY" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reuse.outputs.hit == 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Reuse that pass
         if: ${{ steps.reuse.outputs.hit == 'true' }}
         env:
@@ -3178,6 +3271,14 @@ jobs:
           RUN_URL: ${{ steps.reuse.outputs.run_url }}
           SHA: ${{ steps.reuse.outputs.sha }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-reuse-that-pass.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report' && ((contains(runner.name, '-glaeda')) && steps.reuse.outputs.hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: 2026-11-24-fast-tier-4.md, note-41, note-385
       - name: Keep Swift package builds on this owned Mac
         id: spm-root
@@ -3205,6 +3306,14 @@ jobs:
           CMUX_FAST_CACHE_WORKSPACE: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/fast-tier-cache-key.sh "$CMUX_FAST_CACHE_WORKSPACE" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report' && (steps.spm-root.outputs.seed == '1' && steps.fast-cache-key.outputs.swift-prefix != '' && steps.reuse.outputs.hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: owned_spm_scratch.py SEED_KEPT_MARKER (a kept build of this prefix skips the seed download)
       - name: Build on the seed root's kept seed
         id: seed-kept
@@ -3216,6 +3325,14 @@ jobs:
           ROOT: ${{ steps.spm-root.outputs.root }}
         run: python3 scripts/ci/owned_spm_scratch.py seed-kept "$ROOT" "$PREFIX"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.CMUX_FAST_TIER_FLEET != 'report' && ((!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore the CmuxNext build
         id: fast-cache-restore
         if: ${{ env.CMUX_FAST_TIER_FLEET != 'report' && ((!contains(runner.name, '-glaeda') || steps.spm-root.outputs.seed == '1') && steps.seed-kept.outputs.kept != '1' && steps.reuse.outputs.hit != 'true') }}
@@ -3231,6 +3348,14 @@ jobs:
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
           restore-keys: ${{ steps.fast-cache-key.outputs.swift-restore-keys }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(steps.fast-cache-restore.outputs.cache-matched-key != '') && steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Name the restored seed
         id: fast-cache-seed
         if: ${{ (steps.fast-cache-restore.outputs.cache-matched-key != '') && steps.reuse.outputs.hit != 'true' }}
@@ -3240,6 +3365,14 @@ jobs:
           SEED_ROOT: ${{ steps.spm-root.outputs.seed }}
           ROOT: ${{ steps.spm-root.outputs.root }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-name-the-restored-seed.sh
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(steps.fast-cache-seed.outputs.commit != '') && steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore the CmuxHomeRender build of that seed
         if: ${{ (steps.fast-cache-seed.outputs.commit != '') && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
@@ -3361,6 +3494,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "startsWith(runner.name, 'fsr-')"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -3370,6 +3504,14 @@ jobs:
         if: ${{ startsWith(runner.name, 'fsr-') }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-stop-on-a-freestyle-runner-whose-link-cannot-finish-this-job.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: 2026-11-29-at-land-2.md
       - name: Merge the head onto the live base
         if: ${{ github.event_name == 'pull_request' }}
@@ -3379,10 +3521,25 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-merge-the-head-onto-the-live-base.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.FAST_TIER_PR_SCOPE == '1'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: List the changed paths
         if: ${{ env.FAST_TIER_PR_SCOPE == '1' }}
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-list-the-changed-paths.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Why: note-208
       - name: Install Linux build dependencies
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-install-linux-build-dependencies.sh
@@ -3782,6 +3939,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -3905,6 +4063,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -4342,6 +4501,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -4451,6 +4611,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -4659,6 +4820,14 @@ jobs:
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
       - name: Build package and tests
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         id: build-tests
@@ -4792,6 +4961,14 @@ jobs:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter BranchStateResourcesTests
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(!cancelled() && (steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure')) && steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
       # Why: note-58
       - name: Regenerate stale files
         id: regenerate
@@ -4881,11 +5058,12 @@ jobs:
           sparse-checkout: scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .base-red-src/scripts/ci
+          path: "scripts/ci"
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
@@ -4914,6 +5092,13 @@ jobs:
           POOL: ${{ steps.base-red-token-pool.outputs.token }}
           MINT: ${{ steps.base-red-token-mint.outputs.token }}
         run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".base-red-src/scripts/ci"
       - name: Red on the base right now?
         id: decide
         env:
@@ -4982,6 +5167,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: *generated-files-linux-checkout
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -5159,6 +5345,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -5377,6 +5564,14 @@ jobs:
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ format('{0}/scripts/ci"
       - name: Build package and tests
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         working-directory: ${{ format('{0}/Packages/macOS/CmuxNext', steps.spm-root.outputs.root || github.workspace) }}
@@ -5435,6 +5630,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: *base-exports-up
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && steps.reuse.outputs.hit != 'true' && format('{0}', vars.CMUX_NEXT_PR_EXPORTS_PACK) != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
       # Why: note-516
       - name: Pack the exports for the PR autofix
         id: pr-exports
@@ -5453,6 +5656,14 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: *pr-exports-up
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(steps.actions.outcome == 'failure' || steps.settings.outcome == 'failure') && steps.reuse.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
       # Why: note-277
       - name: Regenerate stale files
         id: regenerate
@@ -5574,6 +5785,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -5656,6 +5868,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -5765,6 +5978,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -5965,6 +6179,7 @@ jobs:
           fetch-depth: 1
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6038,6 +6253,7 @@ jobs:
           permission-organization-self-hosted-runners: read
           permission-actions: read
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6115,6 +6331,7 @@ jobs:
             scripts/ci/deadline_http.py
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6228,6 +6445,7 @@ jobs:
           submodules: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6740,6 +6958,7 @@ jobs:
           permission-actions: read
           permission-checks: read
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6784,6 +7003,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-cmux-bot-same-tree-status-token-with
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6855,6 +7075,7 @@ jobs:
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with: *mint-the-owned-pool-read-token-with
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -6917,6 +7138,7 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -7141,8 +7363,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cmux-next-dev-handoff"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json"
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" > "$RUNNER_TEMP/cmux-next-dev-handoff/run.json"
-          # The job has no checkout: read the receipt script at this run's commit.
-          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=$GITHUB_SHA" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
+          # The job has no checkout: read the receipt script on ci-infra/stable (no commit carries scripts/ci).
+          gh api -H 'Accept: application/vnd.github.raw' "repos/$GH_REPO/contents/scripts/ci/cmux-next-dev-handoff-receipt.py?ref=ci-infra/stable" > "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py"
           python3 -I "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.py" "$RUNNER_TEMP/cmux-next-dev-handoff/jobs.json" "$RUNNER_TEMP/cmux-next-dev-handoff/run.json" "$RUN_ID" "$SOURCE_SHA" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/cmux-next-dev-handoff/receipt.json"
       - name: Upload queue-delay receipt
         if: steps.receipt.outcome == 'success'
@@ -7279,6 +7501,7 @@ jobs:
           permission-pull-requests: read
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -7325,6 +7548,7 @@ jobs:
         with: *mint-the-cmux-bot-read-token-with-2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -7414,6 +7638,7 @@ jobs:
           permission-statuses: write
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -7482,6 +7707,7 @@ jobs:
         with: *mint-the-cmux-bot-status-token-with
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

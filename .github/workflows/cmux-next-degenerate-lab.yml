@@ -141,6 +141,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'push' && steps.done.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -262,6 +263,14 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.part == 'daemon' || matrix.part == 'chat'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A one-job JIT VM need not carry the pinned toolchain the pool image does.
       - name: Set up pinned Rust
         if: matrix.part == 'daemon' || matrix.part == 'chat'
@@ -282,6 +291,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.part == 'webview'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -305,6 +315,14 @@ jobs:
         working-directory: webviews
         run: bun install --frozen-lockfile
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.part == 'webview'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "@top/scripts/ci"
       - name: Install system Chrome
         if: matrix.part == 'webview'
         working-directory: webviews

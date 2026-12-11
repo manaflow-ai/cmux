@@ -108,11 +108,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .chat-size-base/scripts/ci
+          path: "scripts/ci"
       # Two release builds of acpmux and two 1 GB chats; the same room the acpmux sweep asks for, and more.
       - name: Make room on the pool host
         if: runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-')
@@ -126,6 +127,13 @@ jobs:
             df -h "$GITHUB_WORKSPACE" || true
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

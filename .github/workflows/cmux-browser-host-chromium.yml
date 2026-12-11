@@ -61,17 +61,25 @@ jobs:
         with:
           node-version-file: .node-version-22
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Cache Playwright's apt packages
         uses: ./.github/actions/playwright-apt-cache
         with:
           engines: chromium
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: "@top/scripts/ci"
       # System Google Chrome, not Playwright's bundled Chromium (older than the CVE-2026-118306 fix).
       - name: Install system Google Chrome
         working-directory: tests/browser-parity
@@ -92,6 +100,13 @@ jobs:
           command -v Xvfb >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q xvfb; }
           command -v Xvfb
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 

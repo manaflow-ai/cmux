@@ -83,6 +83,14 @@ jobs:
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.reach.outputs.hit == 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust
         if: ${{ steps.reach.outputs.hit == 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -108,6 +116,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.reach.outputs.hit == 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

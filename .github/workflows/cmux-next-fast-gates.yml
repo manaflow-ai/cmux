@@ -494,6 +494,14 @@ jobs:
           done
           python3 -I scripts/ci/fast_check_route.py route --workflow .github/workflows/cmux-next-fast-gates.yml --labels "$LABELS"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && format('{0}', vars.CI_FAST_COMPILE) != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A dispatch is the run whose verdict lands the pull request (the head merged with the current tip), so it compiles
       # what the change touches there too: compile-rust runs on that merge and post folds its result into the status.
       # The base's router on the route step's file list (or one pulls/N/files read when it wrote none); no list (a failed
@@ -531,6 +539,14 @@ jobs:
             { echo "rust=true"; echo "locks=true"; echo "swift=true"; } >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.resolve.outputs.gone != 'true' && ((github.event_name == 'pull_request' && steps.route.outputs.fast_gates != 'false' && github.event.pull_request.head.repo.full_name == github.repository && (contains(github.event.pull_request.body, 'CI-Receipt:') || (startsWith(github.event.pull_request.head.ref, 'lane/') && (vars.CI_RECEIPT_DISCOVER || '1') != '0'))) || (github.event_name == 'workflow_dispatch' && steps.resolve.outputs.lane_dispatch == 'true' && steps.route.outputs.fast_gates != 'false')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled'))"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A local test receipt (scripts/ci/ci_receipt.py): a change tested locally counts as a CI pass, and the gates are
       # skipped. The receipt is a Fast checks run of the canonical `python3 scripts/ci/ci_receipt.py produce fast-gates`
       # on this head (`cmux-ci test`), which GitHub attests: no key. A valid receipt posts cmux-next/fast-gates success
@@ -569,7 +585,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no base to take the verifier from"; exit 1; }
-          if ! git cat-file -e "$BASE:scripts/ci/ci_receipt.py" 2>/dev/null; then
+          # The verifier comes from the laid ci-stable scripts/ci (RFD 0284 step 3: no commit carries it), which a
+          # pull request cannot change, as it could not change the base's.
+          if [ ! -f scripts/ci/ci_receipt.py ]; then
             echo "valid=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=CI receipt::the base has no receipt verifier yet; the gates run"
             exit 0
@@ -577,16 +595,16 @@ jobs:
           verifier="$RUNNER_TEMP/receipt-verifier/scripts/ci"
           mkdir -p "$verifier"
           for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do
-            git show "$BASE:scripts/ci/$file" > "$verifier/$file"
+            cp "scripts/ci/$file" "$verifier/$file"
           done
           # ci_scratch.py (#71187): ci_receipt.py and cmux_next_fast_gates.py import it; a base from before it does not.
-          if git cat-file -e "$BASE:scripts/ci/ci_scratch.py" 2>/dev/null; then
-            git show "$BASE:scripts/ci/ci_scratch.py" > "$verifier/ci_scratch.py"
+          if [ -f scripts/ci/ci_scratch.py ]; then
+            cp scripts/ci/ci_scratch.py "$verifier/ci_scratch.py"
           fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
-          if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then
-            git show "$BASE:scripts/ci/gh_http.py" > "$verifier/gh_http.py"
+          if [ -f scripts/ci/gh_http.py ]; then
+            cp scripts/ci/gh_http.py "$verifier/gh_http.py"
           fi
           DISCOVER_ARGS=()
           # The base's verifier decides: one from before discover existed has no --pr.
@@ -1087,6 +1105,14 @@ jobs:
               echo "::notice title=Static checks::no controller verdict ($word); running on Actions fallback" ;;
           esac
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Key the fallback concurrency comparison
         id: concurrency-key
         if: ${{ steps.controller.outputs.verdict != 'pass' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -1099,6 +1125,14 @@ jobs:
             echo "key=$key" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Reuse the fallback concurrency comparison
         id: concurrency-result
         if: ${{ steps.concurrency-key.outcome == 'success' && steps.concurrency-key.outputs.key != '' }}
@@ -1110,6 +1144,14 @@ jobs:
           job: fast-static-concurrency
           key: ${{ steps.concurrency-key.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.controller.outputs.verdict != 'pass'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Run the checks job's guards the change reaches
         id: static-guards
         if: ${{ steps.controller.outputs.verdict != 'pass' }}
@@ -1130,6 +1172,14 @@ jobs:
           fi
           python3 -I scripts/ci/fast_gate_static_checks.py --repo "$GITHUB_WORKSPACE" --base HEAD^1 --head HEAD --summary "$GITHUB_STEP_SUMMARY" ${reuse[@]+"${reuse[@]}"}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "success() && steps.static-guards.outputs.concurrency_pass == 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Save the green fallback concurrency comparison
         if: ${{ success() && steps.static-guards.outputs.concurrency_pass == 'true' }}
         continue-on-error: true
@@ -1323,6 +1373,13 @@ jobs:
           echo "packages=$tests"
           echo "packages=$tests" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: The build fleet's test-target compile at the head
         id: read
         timeout-minutes: 26
@@ -1452,6 +1509,14 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_SAME_HEAD_WAIT) != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A land-tier label event (ready-to-land, full-ci) starts this job again while the push's run is still compiling
       # the same head; the lookup below then missed (nothing saved yet) and the same crates compiled twice. #70747
       # (2026-12-01): 01:36-01:55Z for the push, 01:53-02:14Z again for ready-to-land, with `pr pipeline / linux` (the
@@ -1480,6 +1545,13 @@ jobs:
         continue-on-error: true
         run: echo "key=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Reuse a green compile of this merged tree
         id: tree
         timeout-minutes: 3
@@ -2074,6 +2146,13 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up pinned Rust
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
@@ -2139,6 +2218,13 @@ jobs:
           BASE: ${{ needs.resolve.outputs.base }}
         run: python3 scripts/ci/cmux_next_fast_gates.py prepare --event workflow_dispatch --pr "$PR" --head "$HEAD_SHA" --base "$BASE"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true

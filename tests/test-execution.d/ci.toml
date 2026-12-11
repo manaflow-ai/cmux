@@ -1784,3 +1784,7 @@ lane = "linux-guard"
 path = "tests/test_session_move_test_threads.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_session_move_test_threads.py"
+
+[[test]]
+path = "tests/test_ci_scripts_from_overlay.py"
+lane = "linux-guard"

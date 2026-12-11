@@ -436,7 +436,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           fetch-depth: 1
-          sparse-checkout: /scripts/ci/nightly_handoff_gate.py
+          sparse-checkout: |
+            /scripts/ci/nightly_handoff_gate.py
+            /scripts/ci/language_boundaries.py
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
       - name: Require the classic NIGHTLY handoff for publication-capable main events
@@ -4949,6 +4951,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
@@ -4990,6 +4993,7 @@ jobs:
           sparse-checkout: |
             .gitmodules
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/nightly-steps/macos-matrix-gate.sh
             scripts/ci/nightly-steps/toolchain-verify.sh
@@ -5072,6 +5076,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
@@ -5116,6 +5121,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/macos_matrix_gate.py
+            scripts/ci/language_boundaries.py
             scripts/ci/github_refusal.py
             scripts/fuzz/macos-matrix/images.json
             scripts/ci/deadline_http.py
@@ -6335,6 +6341,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/gh_app_token.sh
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
             scripts/ci/nightly-steps/publish-lease.sh
@@ -6448,6 +6455,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/nightly_next_ring.py
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-next-guard.py
             scripts/ci/publish-release-assets.py
             scripts/ci/gh_budget_wait.sh
@@ -8703,6 +8711,7 @@ jobs:
           path: .publish-tooling
           sparse-checkout: |
             scripts/ci/gh_app_token.sh
+            scripts/ci/language_boundaries.py
             scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
             scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
             scripts/ci/nightly-steps/publish-lease.sh

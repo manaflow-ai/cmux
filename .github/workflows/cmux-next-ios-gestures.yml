@@ -109,6 +109,14 @@ jobs:
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "vars.CMUX_FLEET_CONTROLLER != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
       # (sha256-checked against its manifest) can detach. Unreachable, this runner's own client waits as before.
       - name: Fleet client from the controller
@@ -119,6 +127,7 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

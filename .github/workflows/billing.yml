@@ -286,6 +286,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -635,6 +636,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.IOS == 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -670,6 +672,14 @@ jobs:
             exit 1
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && env.STOREKIT_KIND != '' && startsWith(env.STOREKIT_PATH, 'cmux-next-ios')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # -----------------------------------------------------------------------
       # StoreKit Testing for the iOS billing client: the test target
       # BillingStoreKitTests drives SKTestSession against a checked-in
@@ -708,6 +718,14 @@ jobs:
           JOBS: "8"
         run: bash cmux-next-ios/rust/scripts/build-xcframework.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && env.STOREKIT_KIND != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: StoreKit Testing (iOS simulator)
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
         # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a

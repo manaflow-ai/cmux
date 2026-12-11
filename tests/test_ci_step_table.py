@@ -128,8 +128,8 @@ class ControllerLandGatesTest(unittest.TestCase):
             "scripts/ci/changed_test_files.py",
             "tests/test_ci_no_github_token_polling.py",
             "scripts/ci/nightly_golden.py",
-            ".github/ci-infra.manifest",
-            ".github/ci-infra.pin",
+            ".github/workflows/ci.yml",
+            ".github/actions/ci-infra-stable/action.yml",
         ):
             with self.subTest(path=path):
                 self.assertIn(step, ci_steps.controller_land_gates(table, [path]))

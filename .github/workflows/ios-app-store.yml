@@ -346,6 +346,13 @@ jobs:
       - name: Ensure App Store availability
         run: python3 ios/scripts/asc_bootstrap_app_availability.py --app "$ASC_APP_ID"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # The archive used to resolve every Swift package from the network
       # (about 129 s of the 592 s archive step in run 36522549397). Restore
       # the ios-spm- package checkouts that ios-testflight.yml's upload lane
@@ -371,6 +378,7 @@ jobs:
             ios-spm-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

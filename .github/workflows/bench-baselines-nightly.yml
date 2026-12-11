@@ -90,6 +90,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.due.outputs.due == 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -144,6 +145,7 @@ jobs:
       contents: read
     env:
       CMUX_BENCH_MACHINE_CLASS: macos-arm64-fleet-light
+    needs: ci-infra-overlay
     steps:
       - name: Is a record due
         id: due
@@ -181,6 +183,14 @@ jobs:
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.due.outputs.due == 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - uses: ./.github/actions/fleet-client
         if: steps.due.outputs.due == 'true'
         with:

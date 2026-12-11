@@ -70,6 +70,7 @@ jobs:
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -180,6 +181,7 @@ jobs:
         run: python3 -I tests/test_ci_nightly_interaction_latency.py
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -220,6 +222,14 @@ jobs:
         working-directory: webviews
         run: bun install --frozen-lockfile
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.plan.outputs.count != '0'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "@top/scripts/ci"
       - name: Install Playwright browsers
         if: steps.plan.outputs.count != '0'
         working-directory: webviews

@@ -108,6 +108,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.mode != 'app-token'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -148,6 +149,14 @@ jobs:
           permission-contents: write
           permission-workflows: write
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.mode != 'github-token'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Verify app token moves the workflow-changing ref
         if: inputs.mode != 'github-token'
         env:

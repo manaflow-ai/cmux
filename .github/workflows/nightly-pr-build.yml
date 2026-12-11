@@ -91,6 +91,7 @@ jobs:
             /.gitmodules
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -212,6 +213,7 @@ jobs:
           fi
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.cache.outputs.cache-hit != 'true' && steps.verdict.outputs.passed != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -354,18 +356,12 @@ jobs:
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.cache.outputs.cache-hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      - name: Use the merge ref's Nightly driver for the source checkout
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        env:
-          RECIPE_SHA: ${{ github.sha }}
-        run: |
-          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
-          git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py
       - name: Install Linux build dependencies
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: scripts/ci/apt-ensure.sh clang libclang-dev pkg-config

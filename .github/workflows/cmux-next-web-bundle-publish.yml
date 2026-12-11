@@ -232,6 +232,7 @@ jobs:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.pr || inputs.ref"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -391,6 +392,14 @@ jobs:
             exit 1
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.key.outputs.published != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.key.outputs.published != 'true'
         shell: bash
@@ -455,6 +464,14 @@ jobs:
           { echo "prefix=$prefix"; echo "key=$prefix$(( $(date +%s) / 21600 ))"; echo "dir=$RUNNER_TEMP/react-compiler-cache"; } >> "$GITHUB_OUTPUT"
           { echo "seeds<<EOF"; echo "$prefix"; echo "agent-pane-compiler-v1-$LOCK-"; echo "EOF"; } >> "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != ''"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore the React Compiler cache
         id: compiler-cache-restore
         if: ${{ steps.key.outputs.published != 'true' && steps.compiler-cache.outputs.key != '' }}
@@ -576,9 +593,17 @@ jobs:
             /scripts/ci/cargo-giant-lock.sh
             /.gitmodules
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -701,6 +726,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "needs.build.outputs.published != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -734,6 +760,14 @@ jobs:
           name: cmux-next-web-cas
           path: ${{ runner.temp }}/web-cas
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.cas.result == 'success'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # Objects first, then <key>/cas.json: its presence means every object it names is there,
       # and the pointer step reads it to add the pointer's `cas` field. A failure here leaves
       # the pointer as it was (archive only).
@@ -788,6 +822,14 @@ jobs:
           test -d "$out/Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane"
           echo "published https://files.cmux.com/cmux-next-web/$KEY/manifest.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'push'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A pushed commit's key by its sha, written once its bundles are verified above: `cmux app try dir:` of a
       # clean checkout of this commit (hot-verify.py head_web_key) reads it in one fetch instead of hashing the
       # web inputs (6-11 s for a landed commit on a Mac, 2026-12-07, against a dev build's 5 s end to end).
@@ -809,6 +851,14 @@ jobs:
             --key "cmux-next-web/head/$GITHUB_SHA.json" --content-type application/json
           echo "head ${GITHUB_SHA:0:12} -> $KEY: https://files.cmux.com/cmux-next-web/head/$GITHUB_SHA.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!inputs.pr && !inputs.ref"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: OpenSSL with ML-DSA-87 (signed update envelopes)
         # web-ota-pointer.py makes and checks the envelopes' ML-DSA-87 signature, which needs OpenSSL 3.5+.
         if: ${{ !inputs.pr && !inputs.ref }}
@@ -894,6 +944,14 @@ jobs:
           name: cmux-next-web-pr-layer
           path: ${{ runner.temp }}/pr-layer
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "inputs.pr || inputs.ref || needs.build.outputs.merged_pr"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # The pointer is not content-addressed: latest.json moves to every new head (short cache),
       # and <head>-<base>.json names one layer for good.
       - name: Upload the PR layer pointer

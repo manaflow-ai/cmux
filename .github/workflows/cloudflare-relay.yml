@@ -160,6 +160,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -292,6 +293,7 @@ jobs:
             cmux-tui/crates/cmux-remote-protocol
             scripts/ci
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -418,16 +420,24 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "${{ github.workspace }}/.relay-tools/scripts/ci"
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
         working-directory: ${{ github.workspace }}
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -467,6 +477,14 @@ jobs:
       - name: Set up pinned Rust toolchain
         if: needs.plan.outputs.mode != 'version'
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.plan.outputs.mode != 'version'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "cmux-tui/relays/cloudflare-do/scripts/ci"
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -490,6 +508,13 @@ jobs:
           echo "version=$previous" >> "$GITHUB_OUTPUT"
           printf '%s serves version `%s` before this run. Roll back to it: dispatch Cloudflare relay on feat-cmux-next with action=rollback, target=staging, rollback_to=%s\n' \
             "$WORKER" "$previous" "$previous" >> "$GITHUB_STEP_SUMMARY"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".relay-tools/scripts/ci"
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -585,6 +610,13 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y clang libclang-dev pkg-config
           fi
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
       - name: Resolve Ghostty Zig version
@@ -636,6 +668,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -696,6 +729,7 @@ jobs:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -754,6 +788,7 @@ jobs:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -872,16 +907,24 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "${{ github.workspace }}/.relay-tools/scripts/ci"
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
         working-directory: ${{ github.workspace }}
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash
@@ -921,6 +964,14 @@ jobs:
       - name: Set up pinned Rust toolchain
         if: needs.plan.outputs.mode != 'version'
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "needs.plan.outputs.mode != 'version'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "cmux-tui/relays/cloudflare-do/scripts/ci"
       - name: Install the Worker builder
         if: needs.plan.outputs.mode != 'version'
         run: |
@@ -944,6 +995,13 @@ jobs:
           echo "version=$previous" >> "$GITHUB_OUTPUT"
           printf '%s serves version `%s` before this run. Roll back to it: dispatch Cloudflare relay on feat-cmux-next with action=rollback, target=production, rollback_to=%s\n' \
             "$WORKER" "$previous" "$previous" >> "$GITHUB_STEP_SUMMARY"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: ".relay-tools/scripts/ci"
       # Again here, not only in plan: a re-run of this job alone must not ship an older source.
       - name: Refuse a source older than the one serving
         working-directory: .
@@ -1029,6 +1087,7 @@ jobs:
           name: relay-journey-production-baseline
           path: ${{ runner.temp }}/cloud-journey
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1100,11 +1159,12 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .build/node-pin/scripts/ci
+          path: "scripts/ci"
       - name: Restore pinned Node from the CI cache bucket
         working-directory: .  # the pins sit at the workspace root, not the job default
         shell: bash

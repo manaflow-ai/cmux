@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Every scripts/ci file a workflow runs comes from the ci-stable overlay, now that cmux carries no copy.
+
+RFD 0284 step 3. Leo, 2026-12-08: "we should have better solutions which dont require this sync ceremony". cmux
+no longer tracks cmux-infra's scripts/ci (only the files in TRACKED below); every job gets it at run time from the
+ci-infra-overlay artifact ("Lay ci-stable scripts/ci (RFD 0284)") or, in nightly.yml, from its own
+"Run cmux-infra's CI scripts at ci-stable" step. Before the deletion a job with no overlay quietly ran cmux's copy;
+after it, that job dies on a missing file. This guard is the detector for that class across every workflow and the
+composite actions they call (tests/test_nightly_sparse_checkout_scripts.py, which found seven such nightly steps in
+#79972, covers the sparse checkouts inside nightly.yml). It refuses:
+
+- a step that runs scripts/ci after a cmux checkout with no overlay since that checkout that covers the step: an
+  unconditional lay, or one with the step's own condition, at the checkout the step reads from;
+- a nightly.yml checkout the overlay step cannot find: its sparse list must include scripts/ci/language_boundaries.py,
+  the one scripts/ci file cmux still tracks, which the step needs to find and accept the directory
+  (`find -path '*/scripts/ci'`, then a file name both trees share);
+- a step that reads a scripts/ci file out of a cmux commit (git show/archive/cat-file, `git checkout SHA --`, the
+  contents API): commits no longer carry it (an archive of the whole directory only brings the marker below, and the
+  overlay after it does the rest);
+- a tracked file under scripts/ci other than TRACKED;
+- a scripts/ci path a workflow or action names that the overlay does not have (checked when the overlay is laid,
+  as in CI; locally `scripts/ci-infra-overlay` lays it).
+"""
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci" / "_vendor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import yaml  # noqa: E402
+
+from test_ci_infra_overlay_steps import LAY, cmux_tree  # noqa: E402
+
+GUARD = "[deterministic guard]"
+WORKFLOWS = ROOT / ".github" / "workflows"
+ACTIONS = ROOT / ".github" / "actions"
+ANCHOR = "Run cmux-infra's CI scripts at ci-stable"
+# The token-free lay for jobs that cannot need ci-infra-overlay (no needs allowed, or no secret on the path).
+PUBLIC = "./.github/actions/ci-infra-stable"
+# Reads of a commit's scripts/ci that are moot now, each with why (file, job) -> reason.
+ALLOW = {
+    ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "compares the head's scripts/ci/macos-stubs with the base's; "
+    "with neither carrying it, no retry takes the base's stubs (both builds lay the same ci-stable ones)",
+    ("cmux-tui-build-package.yml", "build"): "merges the base's macos-stubs only when MACOS_STUBS_REF is set, which "
+    "darwin-fallback-plan no longer does",
+}
+# The one file cmux tracks under scripts/ci: the language-boundaries checker, which language-boundaries.yml runs from
+# the base commit by design (cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md). It also marks a cmux checkout's
+# scripts/ci for nightly.yml's overlay step.
+MARKER = "scripts/ci/language_boundaries.py"
+TRACKED = {MARKER}
+# A read of scripts/ci in a run body: a path, or the directory on sys.path.
+READ = re.compile(r"(?<![\w.$-])(?:\./)?scripts/ci(?:/[\w./-]*)?")
+NAMED = re.compile(r"(?<![\w.$/-])(?:\./)?(scripts/ci/[\w-]+(?:/[\w-]+)*\.(?:sh|py|cjs|mjs|js|ts|json|txt|toml))\b")
+FROM_COMMIT = re.compile(
+    r"git\b[^\n|;&]*\b(?:show|cat-file(?: blob| -e| -p)?)\s+\"?\$?[\w{}.^:\"-]*:\"?(?:\./)?scripts/ci\b"
+    r"|git\b[^\n|;&]*\barchive\b[^\n|;&]*\sscripts/ci/[\w.-]"
+    r"|git\b[^\n|;&]*\bcheckout\s+\"?\$?[\w{}.\"-]+\"?\s+--\s[^\n|;&]*scripts/ci/"
+    r"|contents/scripts/ci\b")
+
+
+def norm(path) -> str:
+    p = str(path or "").strip().strip('"')
+    for prefix in ("${{ github.workspace }}", "$GITHUB_WORKSPACE", "${GITHUB_WORKSPACE}"):
+        p = p.removeprefix(prefix)
+    p = p.strip("/").removeprefix("./")
+    return p or "."
+
+
+def cond(obj) -> str | None:
+    c = obj.get("if") if isinstance(obj, dict) else None
+    if c is None or c == "" or c is True:
+        return None
+    c = str(c).strip()
+    if c.startswith("${{") and c.endswith("}}"):
+        c = c[3:-2].strip()
+    return c
+
+
+def sparse_list(step):
+    w = step.get("with") or {}
+    spec = w.get("sparse-checkout") if isinstance(w, dict) else None
+    if not spec:
+        return None
+    cone = str(w.get("sparse-checkout-cone-mode", True)).lower() != "false"
+    return [line.strip() for line in str(spec).splitlines() if line.strip()], cone
+
+
+def covers_marker(spec) -> bool:
+    if spec is None:
+        return True
+    patterns, cone = spec
+    for pat in patterns:
+        if pat.startswith("!"):
+            continue
+        if cone:
+            d = pat.strip("/")
+            # Cone mode takes every file of each listed directory's parents: scripts/ci's own files, the marker too.
+            if MARKER.startswith(d + "/") or d == "scripts/ci" or d.startswith("scripts/ci/"):
+                return True
+        else:
+            p, pat = "/" + MARKER, "/" + pat.lstrip("/")
+            if p == pat or (pat.endswith("/") and p.startswith(pat)) or pat in ("/scripts/ci", "scripts/ci/", "/*"):
+                return True
+    return False
+
+
+def body(step) -> str:
+    w = step.get("with") if isinstance(step.get("with"), dict) else {}
+    return str(step.get("run", "")) + "\n" + str(w.get("script", ""))
+
+
+def composite_steps(uses: str) -> list[dict]:
+    if not uses.startswith("./.github/actions/"):
+        return []
+    d = ROOT / uses.removeprefix("./")
+    for name in ("action.yml", "action.yaml"):
+        if (d / name).exists():
+            doc = yaml.safe_load((d / name).read_text()) or {}
+            return [s for s in ((doc.get("runs") or {}).get("steps") or []) if isinstance(s, dict)]
+    return []
+
+
+WORKSPACE = re.compile(r"(?:\$\{\{\s*github\.workspace\s*\}\}|\$\{?GITHUB_WORKSPACE\}?|"
+                       r"\$\{?GITHUB_ACTION_PATH\}?/\.\./\.\./\.\.|\$\{\{\s*github\.action_path\s*\}\}/\.\./\.\./\.\.)$")
+
+
+def join(cwd: str, rel: str) -> str | None:
+    parts = [] if cwd == "." else cwd.split("/")
+    for piece in rel.split("/"):
+        if piece in ("", "."):
+            continue
+        if piece == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(piece)
+    return "/".join(parts) or "."
+
+
+def guarded(text: str, m: re.Match) -> bool:
+    """A read behind its own existence check ([ -f X ], or VAR=X and [ -f $VAR ]) skips when the file is missing."""
+    before = text[max(0, m.start() - 8):m.start()]
+    if any(f"-{c} " in before for c in "fedx"):
+        return True
+    path = m.group(0)
+    if any(f"-{c} {q}{path}" in text for c in "fedx" for q in ("", '"')):
+        return True
+    var = re.search(r"(\w+)=[\"']?[\w./-]*$", text[max(0, m.start() - 60):m.start()])
+    return bool(var and re.search(rf"-[fedx] \"?\$\{{?{var.group(1)}\b", text))
+
+
+def reads(step, cwd: str = ".") -> set[str]:
+    """The directories (workspace-relative) whose scripts/ci this step runs: '.' for the workspace root."""
+    # Comment lines name scripts for the reader; they run nothing.
+    text = "\n".join(line for line in body(step).splitlines() if not line.lstrip().startswith("#"))
+    out = set()
+    if "scripts/ci" not in text:
+        return out
+    for m in READ.finditer(text):
+        hit = m.group(0).removeprefix("./")
+        if hit in TRACKED:
+            continue
+        # A call behind its own existence check is guarded; the BASH_ENV loader checks for itself.
+        if guarded(text, m):
+            continue
+        # The token in front of scripts/ci: a workspace variable, a relative directory, or another variable (a
+        # temp dir, a mirror tree: not a checkout this guard follows).
+        k = m.start()
+        head = text[max(0, k - 60):k]
+        ws = re.search(r"\$\{\{\s*github\.(?:workspace|action_path)\s*\}\}(?:/\.\.)*/$", head)
+        if ws:
+            k -= len(ws.group(0))
+        while k > 0 and (text[k - 1].isalnum() or text[k - 1] in "_./${}-"):
+            k -= 1
+        if k > 0 and text[k - 1] == ")":
+            # $(git rev-parse --show-toplevel)/scripts/ci is the root's; another command substitution is not followed.
+            if "--show-toplevel" in text[max(0, k - 40):k]:
+                out.add("@top")
+            continue
+        token = text[k:m.start()]
+        if WORKSPACE.search(token.rstrip("/")):
+            out.add(".")
+        elif "$" in token:
+            continue
+        else:
+            at = join(cwd, token)
+            if at is not None:
+                out.add(at)
+    return out
+
+
+def older_tree_scripts(step) -> bool:
+    """nightly.yml's "Add the workflow commit's new step scripts to an older build tree" checks out added
+    scripts/ci/nightly-steps files only (none, once commits carry no scripts/ci): not a new tree."""
+    run = str(step.get("run", ""))
+    return "git checkout FETCH_HEAD --" in run and "-- scripts/ci/nightly-steps" in run and "uses" not in step
+
+
+def lay(trees: dict, at: str, c: str | None) -> None:
+    """A lay over the tree at AT: unconditional covers every checkout so far; a conditional one covers the checkouts
+    that ran under that same condition, and readers under it."""
+    tree = trees.setdefault(at, {"all": False, "base": False, "uncovered": set(), "lays": set(), "spec": None})
+    if c is None:
+        tree.update({"all": True, "uncovered": set()})
+    else:
+        # Conditional checkouts (a retry after a failed checkout, a pool mirror or a hosted checkout) are each
+        # followed by a lay under the condition of the readers they serve: any lay after them covers them.
+        tree["uncovered"] = set()
+        tree["lays"].add(c)
+
+
+def under(path: str, root: str) -> bool:
+    return root == "." or path == root or path.startswith(root + "/")
+
+
+def findings(name: str, text: str) -> list[str]:
+    doc = yaml.safe_load(text) or {}
+    out = []
+    wf_cwd = ((doc.get("defaults") or {}).get("run") or {}).get("working-directory")
+    for job_name, job in (doc.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        job_cwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or wf_cwd
+        trees: dict[str, dict] = {}   # a directory whose scripts/ci a step runs -> what lays cover it
+        checkouts: dict[str, object] = {}  # checkout path -> its sparse list
+        steps = [s for s in (job.get("steps") or []) if isinstance(s, dict)]
+        for i, step in enumerate(steps):
+            label = step.get("name") or step.get("id") or step.get("uses") or str(i)
+            text_ = body(step)
+            if not ("origin main" in text_ or "ci-infra/stable" in text_ or (name, job_name) in ALLOW):
+                for m in FROM_COMMIT.finditer(text_):
+                    if not any(t in m.group(0) for t in TRACKED):
+                        out.append(f"{name}:{job_name} step {label!r} reads scripts/ci from a commit "
+                                   f"({m.group(0).strip()[:60]!r}); commits no longer carry it: read the laid "
+                                   "overlay (or fetch ci-infra/stable)")
+                        break
+            if step.get("name") == LAY:
+                if "scripts/ci" in str(step.get("if", "")):
+                    out.append(f"{name}:{job_name} lays scripts/ci only if {cond(step)!r}: that file is what the lay "
+                               "brings, so it never runs; drop the condition")
+                dest = norm(str((step.get("with") or {}).get("path", "scripts/ci")))
+                lay(trees, norm(dest.removesuffix("scripts/ci")), cond(step))
+                continue
+            if str(step.get("uses", "")) == PUBLIC:
+                lay(trees, norm(str((step.get("with") or {}).get("path", "."))), cond(step))
+                continue
+            if str(step.get("name", "")).startswith(ANCHOR):
+                for at, spec in checkouts.items():
+                    if covers_marker(spec):
+                        lay(trees, at, cond(step))
+                continue
+            unpack = ("scripts/ci" in str(step.get("name", "")) and "tar -x" in str(step.get("run", ""))
+                      and "GITHUB_WORKSPACE" in str(step.get("run", "")))
+            if (cmux_tree(step) and not older_tree_scripts(step)) or unpack:
+                at = norm((step.get("with") or {}).get("path") if isinstance(step.get("with"), dict) else None)
+                if unpack:
+                    at = norm((step.get("env") or {}).get("SCRIPTS_DIR"))
+                ref = str((step.get("with") or {}).get("ref", "")) if isinstance(step.get("with"), dict) else ""
+                if ref in ("main", "refs/heads/main") or re.fullmatch(r"[0-9a-f]{40}", ref):
+                    # main, or a fixed older commit: that tree still carries its own scripts/ci.
+                    checkouts[at] = None
+                    trees[at] = {"all": True, "base": False, "uncovered": set(), "lays": set()}
+                    continue
+                c = cond(step)
+                checkouts[at] = None if unpack else sparse_list(step)
+                trees.setdefault(at, {"all": False, "base": False, "uncovered": set(), "lays": set()})
+                for p, tree in trees.items():
+                    if not under(p, at):
+                        continue
+                    if c is None:
+                        tree.update({"all": False, "base": True, "uncovered": set(), "lays": set()})
+                    else:
+                        tree["uncovered"].add(c)
+                if name == "nightly.yml" and at == "." and not covers_marker(checkouts[at]):
+                    if any("." in reads(s) for s in steps[i + 1:]):
+                        out.append(f"{name}:{job_name} checkout {label!r} leaves out {MARKER}: the overlay "
+                                   f"step cannot find it; add /{MARKER} to its sparse list")
+                continue
+            cwd = norm(step.get("working-directory") or job_cwd)
+            parts = [(step, cwd)]
+            uses = str(step.get("uses", ""))
+            if uses.startswith("./.github/actions/"):
+                # A composite action's run steps start in the workspace root.
+                parts += [(s, norm(s.get("working-directory"))) for s in composite_steps(uses) if s.get("run")]
+            c = cond(step)
+            bad = None
+            for part, part_cwd in parts:
+                for at in sorted(reads(part, part_cwd)):
+                    if at == "@top":  # the checkout the step's working directory sits in
+                        at = max((t for t in checkouts if under(part_cwd, t)), key=len, default=".")
+                    if not any(under(at, t) for t in checkouts):
+                        continue  # no cmux checkout holds it (yet)
+                    tree = trees.get(at) or {"all": False, "base": True, "uncovered": set(), "lays": set()}
+                    if not tree["uncovered"] and (tree["all"] or not tree["base"] or c in tree["lays"]):
+                        continue
+                    why = sorted(map(str, tree["uncovered"])) or sorted(map(str, tree["lays"])) or "none"
+                    bad = (f"{name}:{job_name} step {label!r} runs {at}/scripts/ci with no overlay there that covers "
+                           f"it since its checkout (uncovered, or laid only when: {why})")
+                    break
+                if bad:
+                    break
+            if bad:
+                out.append(bad)
+    return out
+
+
+def named_paths() -> set[str]:
+    found = set()
+    for p in list(WORKFLOWS.glob("*.y*ml")) + list(ACTIONS.rglob("*.y*ml")) + list(ACTIONS.rglob("*.sh")):
+        for m in NAMED.finditer(p.read_text()):
+            found.add(m.group(1))
+    return found
+
+
+# Named by a workflow and in neither cmux's last copy nor ci-stable (2026-12-11): a main checkout's file
+# (delivery_workflows.py), a placeholder (STEP), or a call that was already broken before step 3. New ones are refused.
+KNOWN_MISSING = {
+    "scripts/ci/billing_nightly.py", "scripts/ci/delivery_workflows.py", "scripts/ci/display-suites.txt",
+    "scripts/ci/gh_budget_wait.cjs", "scripts/ci/ios_internal_runner.py", "scripts/ci/job_token_floor.py",
+    "scripts/ci/receipt-inputs/static-checks-STEP.txt",
+}
+
+
+def overlay_laid() -> bool:
+    return (ROOT / "scripts" / "ci" / "_vendor").is_dir()
+
+
+class ScriptsFromOverlay(unittest.TestCase):
+    def test_every_scripts_ci_read_has_an_overlay(self) -> None:
+        bad = []
+        for p in sorted(WORKFLOWS.glob("*.y*ml")):
+            if p.name in ("ci-infra-overlay.yml",):
+                continue
+            bad += findings(p.name, p.read_text())
+        self.assertEqual(bad, [], f"{GUARD} RFD 0284 step 3: cmux carries no scripts/ci; each of these runs without "
+                         "the ci-stable overlay. Lay it first (cmux-infra cmux/artifact_overlay_steps.py, or a "
+                         f"\"{LAY}\" step with no if):\n  " + "\n  ".join(bad))
+
+    def test_only_the_base_checker_is_tracked(self) -> None:
+        tracked = subprocess.run(["git", "ls-files", "scripts/ci"], cwd=ROOT, capture_output=True, text=True,
+                                 check=True).stdout.split()
+        if not tracked:
+            self.skipTest("not a git checkout")
+        self.assertEqual(sorted(set(tracked) - TRACKED), [],
+                         f"{GUARD} RFD 0284: scripts/ci is cmux-infra's (cmux/scripts/ci there); edit it in "
+                         "manaflow-ai/cmux-infra. ci-stable reaches cmux CI with no cmux PR.")
+
+    def test_every_named_scripts_ci_path_is_in_the_overlay(self) -> None:
+        if not overlay_laid():
+            self.skipTest("overlay not laid (scripts/ci-infra-overlay lays it)")
+        missing = sorted(p for p in named_paths() if not (ROOT / p).exists() and p not in KNOWN_MISSING)
+        self.assertEqual(missing, [], f"{GUARD} workflows name scripts/ci files ci-stable does not have")
+
+    def test_the_detector_catches_each_shape(self) -> None:
+        wf = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@x
+      - name: "Lay ci-stable scripts/ci (RFD 0284)"
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@x
+      - name: Tier
+        run: python3 scripts/ci/head_tier.py
+"""
+        self.assertIn("no overlay there that covers", findings("w.yml", wf)[0])
+        self.assertEqual(findings("w.yml", wf.replace("        if: github.event_name == 'push'\n", "")), [])
+        same = wf.replace("        run: python3", "        if: github.event_name == 'push'\n        run: python3")
+        self.assertEqual(findings("w.yml", same), [])
+        sys_path = wf.replace("run: python3 scripts/ci/head_tier.py", 'run: python3 -c "sys.path.insert(0, \'scripts/ci\')"')
+        self.assertTrue(findings("w.yml", sys_path))
+        guarded = wf.replace("python3 scripts/ci/head_tier.py", "test -n x && [ -f scripts/ci/x.py ] && python3 x.py")
+        self.assertEqual(findings("w.yml", guarded), [])
+        show = """on: push
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@x
+      - name: "Lay ci-stable scripts/ci (RFD 0284)"
+        uses: actions/download-artifact@x
+      - run: git show "$BASE:scripts/ci/ci_receipt.py" > v.py
+"""
+        self.assertIn("from a commit", findings("w.yml", show)[0])
+        for line in ('git --git-dir="$m" archive "$SHA" scripts/ci/x.py | tar -x',
+                     'git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py',
+                     'gh api "repos/$R/contents/scripts/ci/x.py?ref=$SHA"'):
+            self.assertTrue(findings("w.yml", show.replace('git show "$BASE:scripts/ci/ci_receipt.py" > v.py', line)),
+                            line)
+        nightly = """on: push
+jobs:
+  decide:
+    steps:
+      - uses: actions/checkout@x
+        with:
+          sparse-checkout: |
+            /scripts/ci/nightly-steps/decide.cjs
+          sparse-checkout-cone-mode: false
+      - name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
+        run: true
+      - run: node scripts/ci/nightly-steps/decide.cjs
+"""
+        self.assertTrue(findings("nightly.yml", nightly))
+        public = wf.replace("""      - name: "Lay ci-stable scripts/ci (RFD 0284)"
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@x""", """      - uses: ./.github/actions/ci-infra-stable""")
+        self.assertEqual(findings("w.yml", public), [])
+        gated = wf.replace("if: github.event_name == 'push'", "if: hashFiles('scripts/ci/job-own-home.sh') != ''")
+        self.assertIn("never runs", findings("w.yml", gated)[0])
+        fixed = nightly.replace("/scripts/ci/nightly-steps/decide.cjs", "/scripts/ci/language_boundaries.py")
+        self.assertEqual(findings("nightly.yml", fixed), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

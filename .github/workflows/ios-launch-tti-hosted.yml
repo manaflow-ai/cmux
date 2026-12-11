@@ -111,17 +111,18 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: .measure/scripts/ci
+          path: "scripts/ci"
       - name: One harness for both legs
         run: |
           set -euo pipefail
           cp .harness/scripts/ci/cmux-next-ios-sim.sh scripts/ci/cmux-next-ios-sim.sh
           rm -rf .harness
-          mkdir -p "$RUNNER_TEMP/floor" && cp .floor/scripts/ci/ios-launch-floor.sh .floor/scripts/ci/ios-launch-premain.sh "$RUNNER_TEMP/floor/" && rm -rf .floor
+          mkdir -p "$RUNNER_TEMP/floor" && cp scripts/ci/ios-launch-floor.sh scripts/ci/ios-launch-premain.sh "$RUNNER_TEMP/floor/" && rm -rf .floor
           mkdir -p "$RUNNER_TEMP/measure"
           cp .measure/scripts/measure/ios-first-connect-simctl.sh "$RUNNER_TEMP/measure/"
           rm -rf .measure

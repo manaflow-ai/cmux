@@ -318,6 +318,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled')"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -347,6 +348,13 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
       # outputs read it; marking the pull request ready runs the full tier on the same head.
@@ -445,14 +453,15 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -uo pipefail
-          # The selector and the HTTP transport it imports (deadline_http.py), from the base revision.
+          # The selector and the HTTP transport it imports (deadline_http.py), from the laid ci-stable scripts/ci
+          # (RFD 0284): like the base revision it once came from, out of a pull request's reach.
           mkdir -p "$RUNNER_TEMP/delta-selector"
           selector="$RUNNER_TEMP/delta-selector/delta_since_green.py"
-          if ! git show HEAD^1:scripts/ci/delta_since_green.py > "$selector" 2>/dev/null; then
-            echo "The base revision has no delta selector; routing the pull request diff."
+          if ! cp scripts/ci/delta_since_green.py "$selector" 2>/dev/null; then
+            echo "No delta selector in the laid scripts/ci; routing the pull request diff."
             exit 0
           fi
-          git show HEAD^1:scripts/ci/deadline_http.py > "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
+          cp scripts/ci/deadline_http.py "$RUNNER_TEMP/delta-selector/deadline_http.py" 2>/dev/null || true
           python3 -I "$selector" --repository "$GITHUB_REPOSITORY" \
             --merge-sha "$MERGE_SHA" --head-sha "$HEAD_SHA" \
             --pull-request "$PR_NUMBER" --base-ref "$BASE_REF" \
@@ -1328,6 +1337,7 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1369,6 +1379,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1972,6 +1983,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
