@@ -269,6 +269,9 @@ jobs:
           ref: ${{ github.sha }}
           path: .build/node-pin
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
@@ -447,6 +450,9 @@ jobs:
           path: .fast-checks-tools
           persist-credentials: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             scripts/ci/swiftpm_prefetch_binary_artifacts.py
             .gitmodules
           sparse-checkout-cone-mode: false
@@ -479,6 +485,9 @@ jobs:
           path: .fast-checks-venv-tool
           persist-credentials: false
           sparse-checkout: |
+            # build-web-bundles.sh builds this crate to wasm from these files alone (gen-github-refs-wasm.mjs).
+            /cmux-tui/crates/cmux-github-refs/
+            /cmux-tui/rust-toolchain.toml
             scripts/ci/venv-with-packages.sh
             /.gitmodules
           sparse-checkout-cone-mode: false
