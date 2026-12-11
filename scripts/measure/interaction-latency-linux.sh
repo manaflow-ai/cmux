@@ -80,7 +80,7 @@ fi
 # Playwright's WebKit with its system libraries, and the system Chrome, as the runner job's "Install Playwright".
 playwright_version="$(cd webviews && python3 -I -c 'import json; print(json.load(open("package.json"))["devDependencies"]["playwright"])' 2>/dev/null || echo unknown)"
 export PLAYWRIGHT_BROWSERS_PATH="$cache/playwright-$playwright_version"
-(cd webviews && ./node_modules/.bin/playwright install --with-deps webkit) || exit 1
+(cd webviews && "$root/scripts/ci/playwright-install.sh" webkit) || exit 1
 chrome_out="$(cd webviews && "$bench_root/scripts/ci/ensure-system-chrome.sh")" || exit 1
 printf '%s\n' "$chrome_out"
 shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
