@@ -18,7 +18,7 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
   checkout the step can follow is sparse and its list leaves X out: exit 127, as decide's "Read the Node pins"
   (inline-01) did on nightly-next on 2026-12-11 (run 48679416459). Add X to that checkout's sparse-checkout list.
 - action-missing: a `uses: ./...` local action or reusable workflow that is not in the tree.
-- Every other .github/workflows/nightly*.yml is read for script-missing and action-missing too (sibling_findings):
+- Every other .github/workflows/nightly*.yml or nightly*.yaml is read for script-missing and action-missing too (sibling_findings):
   a PR that removes or moves a script any nightly workflow starts fails here, not at the next nightly.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
@@ -158,7 +158,43 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
-def not_checked_out(job: dict):
+_PREFETCH_LIST = re.compile(r"prefetch-sparse-checkout\.sh\s*<\s*(\S+)")
+
+
+def _widen(cover, dirs):
+    """cover after a step lays more of the tree: None stays the whole tree."""
+    if cover is None or not dirs:
+        return cover
+    pats, cone = cover
+    extra = tuple(d.strip("/") if cone else "/" + d.strip("/") + ("/" if not d.endswith("*") and "." not in d.rsplit("/", 1)[-1] else "")
+                  for d in dirs)
+    return (pats + extra, cone)
+
+
+def _laid_paths(step: dict, root: Path | None) -> list[str]:
+    """Workspace paths a non-checkout step puts in place after a sparse checkout.
+
+    actions/download-artifact with a repo-relative `path:` lays that directory (RFD 0284's "Lay ci-stable
+    scripts/ci" step); `prefetch-sparse-checkout.sh < LIST` widens the sparse checkout by LIST's patterns.
+    """
+    uses = step.get("uses") or ""
+    w = step.get("with") or {}
+    if "download-artifact" in uses:
+        path = str(w.get("path") or "").strip()
+        if path and "${{" not in path and not path.startswith(("/", "~", "..")):
+            return [path.removeprefix("./")]
+        return []
+    out: list[str] = []
+    if root is not None:
+        for listed in _PREFETCH_LIST.findall(step.get("run") or ""):
+            f = root / listed.removeprefix("./")
+            if f.is_file():
+                out += [ln.strip() for ln in f.read_text().splitlines()
+                        if ln.strip() and not ln.strip().startswith(("#", "!"))]
+    return out
+
+
+def not_checked_out(job: dict, root: Path | None = None):
     """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
     step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
     unconditional one replaces every alternative. Before any root checkout nothing is judged here
@@ -171,6 +207,9 @@ def not_checked_out(job: dict):
             continue
         if not alts:
             continue
+        laid = _laid_paths(step, root)
+        if laid:
+            alts = [(_widen(cover, laid), who) for cover, who in alts]
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
             bare = path[2:] if path.startswith("./") else path
             if guarded or not bare.startswith("scripts/"):
@@ -203,6 +242,14 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
             cache[uses] = wf_outputs
         outputs |= cache[uses]
     return outputs
+
+
+def missing_scripts(step: dict, i: int, root: Path, missing: set[str] = frozenset()):
+    """Find literal script invocations that fail because the repository file is absent."""
+    for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
+        rel = sim.repo_path(path)
+        if rel and not guarded and (rel in missing or not (root / rel).exists()):
+            yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
 
 
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
@@ -250,14 +297,11 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                         later = m.group(1) in step_ids
                         add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
                                                     f"{'a later step' if later else 'no step id of ' + name}: null here")
-            for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
-                rel = sim.repo_path(path)
-                if rel and not guarded and (rel in missing or not (root / rel).exists()):
-                    add("script-missing", name, f"step {step.get('name') or i!r} runs {path}, not in the tree: "
-                                                f"exit {code} at run time")
+            for msg in missing_scripts(step, i, root, missing):
+                add("script-missing", name, msg)
             if step.get("id"):
                 seen.append(step["id"])
-        for i, step, path, who in not_checked_out(job):
+        for i, step, path, who in not_checked_out(job, root):
             add("script-not-checked-out", name, f"step {step.get('name') or i!r} runs {path}, which the sparse "
                                                 f"checkout {who!r} leaves out: exit 127 at run time; add "
                                                 f"/{path.removeprefix('./')} to its sparse-checkout list")
@@ -272,9 +316,6 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                 if not any(fnmatch.fnmatch(label, pat) for pat in live):
                     add("label-not-live", name, f"runs-on can name {label!r}; no live runner carries it")
     return findings
-
-
-SIBLING_RULES = ("script-missing", "action-missing")
 
 
 def action_missing(wf: dict, root: Path):
@@ -299,7 +340,8 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
     Leo, 2026-12-11: "the nightly reads scripts that aren't guaranteed to be on the build host": the lint read
     nightly.yml only, so a script only nightly-sign.yml or nightly-next-*.yml starts could vanish unseen."""
     out = []
-    for f in sorted((root / ".github" / "workflows").glob("nightly*.yml")):
+    workflows = root / ".github" / "workflows"
+    for f in sorted(p for p in workflows.glob("nightly*") if p.suffix in (".yml", ".yaml")):
         if f.resolve() == skip.resolve():
             continue
         try:
@@ -309,10 +351,14 @@ def sibling_findings(root: Path, skip: Path, live=None) -> list[dict]:
             continue
         if not isinstance(w, dict) or not isinstance(w.get("jobs"), dict):
             continue
-        for x in lint(w, root, None):
-            if x["rule"] in SIBLING_RULES:
-                x["job"] = f"{f.name}:{x['job']}"
-                out.append(x)
+        # These checks do not need expressions, reusable output loading, or checkout graph analysis.
+        for name, job in w["jobs"].items():
+            if not isinstance(job, dict):
+                continue
+            for i, step in enumerate(job.get("steps") or []):
+                if isinstance(step, dict):
+                    for msg in missing_scripts(step, i, root):
+                        out.append({"rule": "script-missing", "job": f"{f.name}:{name}", "message": msg})
         for job, msg in action_missing(w, root):
             out.append({"rule": "action-missing", "job": f"{f.name}:{job}", "message": msg})
     return out
