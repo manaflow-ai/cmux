@@ -665,7 +665,17 @@ jobs:
       - name: Install Rust target
         if: steps.stored.outputs.hit != 'true'
         shell: bash
-        run: rustup target add ${{ matrix.target }}
+        env:
+          CMUX_RUST_PACKAGE_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          source scripts/lib/rust-targets.sh
+          channel="$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.toml)"
+          if [[ -z "$channel" ]]; then
+            echo "::error::No pinned Rust channel in cmux-tui/rust-toolchain.toml"
+            exit 1
+          fi
+          ensure_rust_targets --toolchain "$channel" "$CMUX_RUST_PACKAGE_TARGET"
 
       # The React Compiler's output for the pane bundle (CMUX_VITE_TRANSFORM_CACHE,
       # scripts/agent-pane/reactCompilerPlugin.mjs). The Babel pass was 51 of the 60 s this step took

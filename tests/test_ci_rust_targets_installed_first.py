@@ -166,5 +166,57 @@ class RustTargetsInstalledFirst(unittest.TestCase):
                 self.assertEqual(unguarded_target_adds(line), [])
 
 
+
+class PackageRustTarget(unittest.TestCase):
+    def test_package_step_checks_exact_local_target_before_installing(self) -> None:
+        import os
+        import tempfile
+        import textwrap
+
+        target = "x86_64-apple-darwin"
+        workflow = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
+        step = workflow.split("      - name: Install Rust target\n", 1)[1].split("\n      - name:", 1)[0]
+        run = re.search(r"(?m)^        run: (.*)$", step)
+        self.assertIsNotNone(run)
+        if run.group(1) == "|":
+            script = textwrap.dedent(re.search(r"(?m)^        run: \|\n((?: {10}[^\n]*(?:\n|$))+)", step).group(1))
+        else:
+            script = run.group(1).replace("$" + "{{ matrix.target }}", target)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cmux-tui").mkdir()
+            (root / "cmux-tui/rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.95.0"\n')
+            helper = root / HELPER
+            helper.parent.mkdir(parents=True)
+            helper.write_text((ROOT / HELPER).read_text())
+            rustup = root / "rustup"
+            rustup.write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$*" >> calls\n'
+                'case "$*" in\n'
+                '  "target list --toolchain 1.95.0 --installed")\n'
+                '    printf "%s\\n" x86_64-unknown-linux-gnu\n'
+                '    [[ "$HAVE_INTEL" != 1 ]] || printf "%s\\n" x86_64-apple-darwin ;;\n'
+                '  "target add --toolchain 1.95.0 x86_64-apple-darwin") [[ "$HAVE_INTEL" == 0 ]] ;;\n'
+                '  *) exit 92 ;;\n'
+                'esac\n'
+            )
+            rustup.chmod(0o755)
+            for have in ("1", "0"):
+                with self.subTest(have=have):
+                    (root / "calls").write_text("")
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=root, capture_output=True, text=True,
+                        env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                             "CMUX_RUST_PACKAGE_TARGET": target, "HAVE_INTEL": have,
+                             "RUSTUP_TOOLCHAIN": "unrelated-1.97.0", "RUST_TARGETS_ATTEMPTS": "1"},
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    expected = ["target list --toolchain 1.95.0 --installed"]
+                    if have == "0":
+                        expected.append(f"target add --toolchain 1.95.0 {target}")
+                    self.assertEqual((root / "calls").read_text().splitlines(), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
