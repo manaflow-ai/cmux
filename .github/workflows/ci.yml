@@ -529,7 +529,12 @@ jobs:
             # Keep both sides of renames visible to path-based guard routing.
             # A guarded file moved into docs/ must still run its owning checks.
             rm -f ${RUNNER_TEMP}/cmux-ci-base-workflow.yml
-            if ! git diff --no-renames --name-only "$BASE_SHA" "$MERGE_SHA" > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
+            # A scripts/ci file the change deletes is cmux-infra's (RFD 0284 step 3): the overlay lays its ci-stable copy
+            # back, so it routes nothing here. #80161 deleted 1,700 of them, and walking each as an unowned helper ran
+            # past this job's 5 minutes (313 s on cmux34, then fail-open).
+            if ! { git diff --no-renames --name-only --diff-filter=d "$BASE_SHA" "$MERGE_SHA" \
+                   && git diff --no-renames --name-only --diff-filter=D "$BASE_SHA" "$MERGE_SHA" -- . ':!scripts/ci/**'; } \
+                   > ${RUNNER_TEMP}/cmux-ci-changed-files.txt; then
               # Absence means unavailable; an existing empty file means a known empty diff.
               rm -f ${RUNNER_TEMP}/cmux-ci-changed-files.txt
               echo "Could not compute PR diff; running all CI areas." >&2
@@ -684,6 +689,11 @@ jobs:
                 .github/workflows/ci-macos.yml
               do
                 mkdir -p "$trusted_root/$(dirname "$trusted_path")"
+                # scripts/ci is the laid ci-stable overlay, never the change's (RFD 0284 step 3: no commit carries it).
+                if [[ "$trusted_path" == scripts/ci/* ]]; then
+                  cp "$GITHUB_WORKSPACE/$trusted_path" "$trusted_root/$trusted_path" || { trusted_ok=false; break; }
+                  continue
+                fi
                 if [ -z "$trusted_base" ] || ! git show "$trusted_base:$trusted_path" > "$trusted_root/$trusted_path"; then
                   trusted_ok=false
                   break
