@@ -85,6 +85,7 @@ jobs:
       actions: read # the in-flight read of this workflow's runs
     outputs:
       build: ${{ steps.feed.outputs.build }}
+      tooling_sha: ${{ steps.tooling-pin.outputs.sha }}
       # Another run whose smoke of this build is queued or running, else empty: a scheduled tick then
       # starts no second smoke of it.
       in_flight: ${{ steps.in-flight.outputs.in_flight }}
@@ -119,18 +120,39 @@ jobs:
         uses: ./.github/actions/mirror-checkout
         with:
           ref: ${{ env.TOOLING_REF }}
+          # The picker uses only this stdlib-only helper and the API call logger.
           sparse: |
-            scripts/ci
+            scripts/ci/nightly_next_launch_smoke.py
+            scripts/ci/api_call_log
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: tooling-checkout
         if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: ${{ env.TOOLING_REF }}
           persist-credentials: false
           sparse-checkout: |
-            scripts/ci
+            scripts/ci/nightly_next_launch_smoke.py
+            scripts/ci/api_call_log
             .gitmodules
           sparse-checkout-cone-mode: false
+
+      # Downstream jobs reuse the exact commit that picked the build. The mirror
+      # can serve a SHA without another network ref lookup, and a moving branch
+      # cannot change the verdict tooling between pick, launch and rollback.
+      - name: Pin the tooling commit
+        id: tooling-pin
+        shell: bash
+        env:
+          MIRROR_SERVED: ${{ steps.mirror-1.outputs.served }}
+          MIRROR_SHA: ${{ steps.mirror-1.outputs.sha }}
+          CHECKOUT_SHA: ${{ steps.tooling-checkout.outputs.commit }}
+        run: |
+          set -euo pipefail
+          sha="$CHECKOUT_SHA"
+          if [ "$MIRROR_SERVED" = true ]; then sha="$MIRROR_SHA"; fi
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo 'missing exact smoke tooling SHA' >&2; exit 1; }
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
 
       # The newest build Nightly apps are offered (nightly_next_launch_smoke.py pick):
       # a Dev-ring (cmux-next-dev) or Canary-only item is never smoked, so a newer
@@ -230,7 +252,7 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           sparse: |
             scripts/ci/fresh_home_launch_smoke.py
             scripts/ci/apfs_clone.py
@@ -241,7 +263,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/fresh_home_launch_smoke.py
@@ -413,14 +435,14 @@ jobs:
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           sparse: |
             scripts/ci/nightly_next_launch_smoke.py
             .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-2.outputs.served != 'true'
         with:
-          ref: ${{ env.TOOLING_REF }}
+          ref: ${{ needs.pick.outputs.tooling_sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/nightly_next_launch_smoke.py
