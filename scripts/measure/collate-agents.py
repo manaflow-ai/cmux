@@ -254,10 +254,10 @@ def main():
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "collate-agents.json"), "w") as f:
             f.write(text)
-    # The remote moves before every round. Each fetch must see that round's tip, even with a
-    # 30-second window configured.
-    ok = all(result["stale_worktrees"] == 0 and result["error_count"] == 0
-             for result in res.values())
+    # The remote moves before every round. Each pass must finish on the newest tip, even with
+    # a 30-second window configured.
+    ok = all(res[mode]["stale_worktrees"] == 0 and res[mode]["error_count"] == 0
+             for mode in ("before", "after", "after_ttl30"))
     sys.exit(0 if ok else 1)
 
 
