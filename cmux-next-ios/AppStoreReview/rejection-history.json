@@ -73,6 +73,17 @@
         "lint:url.status",
         "lint:metadata.support-url"
       ]
+    },
+    {
+      "date": "2026-12-03 (submission a334b604, 1.0.0 build 20261124084607, iPad Air 11-inch (M3), iPadOS 27.2.1)",
+      "guideline": "5.1.1(v)",
+      "summary": "Reviewer found no option to initiate account deletion",
+      "apple_said_paraphrased": "The app supports account creation but does not include an option to initiate account deletion. Reply with a physical-device recording: sign in, navigate to deletion, the full deletion flow.",
+      "root_cause": "Delete Account was in the build (source 10abad813fc0) but only on Settings > Account, reached through the account row at the top of Settings, a row that shows only initials, name and email and never the word Account. The review notes named that path; the reviewer did not find it. No check asked for deletion on the Settings tab itself.",
+      "detectors": [
+        "lint:account.deletion-settings-root",
+        "uitest:testSettingsTabOffersDeleteAccountInOneTap"
+      ]
     }
   ]
 }
