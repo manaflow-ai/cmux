@@ -232,10 +232,63 @@ final class ChatTranscriptBuilder {
             followsActions = rows.rows.last?.isActions ?? false
             out.append(rows)
         }
-        if memos.count > turns.count + 8 {
-            let live = Set(turns.map(\.id))
+        if memos.count > turns.count + ahead.count + 8 {
+            let live = Set(turns.map(\.id)).union(ahead)
             memos = memos.filter { live.contains($0.key) }
             blockRows = blockRows.filter { live.contains($0.value.turnID) }
+        }
+        return out
+    }
+
+    /// Turns whose rows were built ahead of their place in the transcript (`buildAhead`): `build`
+    /// keeps what it holds for them until they are in it.
+    var ahead: Set<String> = []
+
+    /// Builds the rows of the first `count` turns of `turns` as `build` will find them once `turns`
+    /// is the transcript: a page of older turns about to go in front of the ones shown, built a few
+    /// turns a frame, so the reload that takes the page in builds none of them.
+    ///
+    /// Goes on from turn `from` for `budget` (one turn at least) and returns the rows of the turns it
+    /// reached. Each turn's context is made as `build` makes it; a turn whose context turns out
+    /// different when it goes in is simply built again there.
+    func buildAhead(turns: [AgentTurn], count: Int, from: Int, budget: Duration, earlierHistory: Bool,
+                    startLabels: [String: String] = [:], folds: (String) -> Bool? = { _ in nil }) -> [ChatTurnRows] {
+        var out: [ChatTurnRows] = []
+        // Older turns only: none of them is the transcript's last.
+        guard from >= 0, from < count, count < turns.count else { return out }
+        let start = ContinuousClock.now
+        assignSenderTones(turns)
+        let lastCompleted = turns.lastIndex { $0.status == .completed } ?? -1
+        var followsActions = from > 0 ? memos[turns[from - 1].id]?.rows.rows.last?.isActions ?? false : false
+        for index in from..<count {
+            let turn = turns[index]
+            var turnFolds: [String: Bool] = [:]
+            if mode == .chat, turn.status != .running {
+                for key in MacTurnFold.keys(turn) { turnFolds[key] = folds(key) }
+            }
+            if mode == .chat, turn.backgroundEnd != nil {
+                let key = ChatRow.BackgroundLine.key(turnID: turn.id)
+                turnFolds[key] = folds(key)
+            }
+            let context = ChatTurnContext(isFirst: index == 0, isLast: false, earlierHistory: index == 0 && earlierHistory,
+                                          followsActions: followsActions, askOpen: false, choicesFor: nil,
+                                          nextPrompt: Self.reply(turns[index + 1].prompt),
+                                          senderTones: turnTones(turn), folds: turnFolds, recovered: index < lastCompleted,
+                                          startLabel: startLabels[turn.id])
+            let rows: ChatTurnRows
+            if let memo = memos[turn.id], memo.context == context, memo.turn == turn,
+               !memo.waitsForDiff || memo.diffVersion == diffs.version {
+                rows = memo.rows
+            } else {
+                let built = buildTurn(turn, context: context)
+                generation += 1
+                turnBuilds += 1
+                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation)
+                memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
+            }
+            followsActions = rows.rows.last?.isActions ?? false
+            out.append(rows)
+            if start.duration(to: .now) >= budget { break }
         }
         return out
     }

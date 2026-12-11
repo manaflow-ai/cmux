@@ -27,6 +27,13 @@ enum ChatListEngine {
     static var trustsMeasures: Bool {
         UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
     }
+
+    /// `devswitch.chat.landing = whole`: a page of older turns is made ready before its turns go into
+    /// the chat, and goes in with one reload (`ChatTranscriptList.stage`). Otherwise, as before, the
+    /// turns go in as they arrive and the list takes them in over several reloads.
+    static var landsWhole: Bool {
+        UserDefaults.standard.string(forKey: DevSwitches.key("chat.landing")) == "whole"
+    }
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads
@@ -55,6 +62,12 @@ enum ChatPerfSignal {
         #if DEBUG
         NotificationCenter.default.post(name: eventName, object: nil, userInfo: ["name": name, "detail": detail])
         #endif
+    }
+
+    /// The calling thread's own CPU time so far, in milliseconds: what a piece of work cost the main
+    /// thread whatever else the device was doing (a wall clock on a loaded host counts the wait too).
+    static func cpuMs() -> Double {
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
     }
 }
 
@@ -203,6 +216,13 @@ final class ChatSteadyHeights {
     var isScrolling: () -> Bool = { false }
     /// Rows measured since the last call: the list puts them in.
     var landed: ([String]) -> Void = { _ in }
+    /// A row measured from the queue and its height (`ChatTranscriptList`'s kept heights).
+    var measured: ((ChatRow, State, CGFloat) -> Void)?
+    #if DEBUG
+    /// One frame's measuring from the queue: the main thread's CPU time when it began, and the rows
+    /// measured (the page landing ledger).
+    var spent: ((Double, Int) -> Void)?
+    #endif
 
     private var queue: [String] = []
     private var landedIDs: [String] = []
@@ -235,6 +255,11 @@ final class ChatSteadyHeights {
 
     fileprivate func frame() {
         let start = CACurrentMediaTime()
+        #if DEBUG
+        let cpuStart = ChatPerfSignal.cpuMs()
+        let measuresBefore = measures
+        defer { if measures != measuresBefore { spent?(cpuStart, measures - measuresBefore) } }
+        #endif
         let budget = isScrolling() ? Self.scrollBudget : Self.restBudget
         let width = width()
         if width > 0, let context = context() {
@@ -243,7 +268,9 @@ final class ChatSteadyHeights {
                 let id = queue[index]
                 index += 1
                 guard let job = pending(id) else { continue }
-                note(id, job.state, height: measure(job.row, context: context, width: width))
+                let height = measure(job.row, context: context, width: width)
+                note(id, job.state, height: height)
+                measured?(job.row, job.state, height)
                 landedIDs.append(id)
                 if CACurrentMediaTime() - start >= budget { break }
             }

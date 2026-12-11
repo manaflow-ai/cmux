@@ -6,6 +6,15 @@ import CmuxMobileModel
 import Foundation
 import Observation
 
+/// A list that makes a page of older turns ready before the page goes into the chat
+/// (``AgentChatStore/stager``): the page goes in when `stageEarlier` returns.
+@MainActor
+protocol AgentChatEarlierStager: AnyObject, Sendable {
+    /// `older`, oldest first, is about to go in front of the turns shown; `hasEarlierAfter`: history
+    /// older than the page remains once it is in.
+    func stageEarlier(_ older: [AgentTurn], hasEarlierAfter: Bool) async
+}
+
 /// One prompt and everything the agent did for it.
 public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public enum Status: String, Hashable, Sendable, Codable { case running, completed, cancelled, failed }
@@ -248,6 +257,12 @@ public final class AgentChatStore {
     /// The older page being read is the Mac's: it is not on this phone, in memory or on its disk
     /// (the transcript's top spinner shows at once for it, `ChatEdgeSpinners`).
     public var isLoadingEarlierFromMac: Bool { isLoadingEarlier && !isPoppingEarlier }
+    /// The list showing this chat, when it makes a page of older turns ready before the page goes in
+    /// (``AgentChatEarlierStager``, `devswitch.chat.landing = whole`). Nil: a page goes in as it arrives.
+    @ObservationIgnored weak var stager: (any AgentChatEarlierStager)?
+    /// The Mac's older page that is with the stager, or waits behind one that is: pages go in in the
+    /// order they came.
+    @ObservationIgnored private var earlierStaging: Task<Void, Never>?
     /// The main actor's time spent putting older pages in, in all (the scroll-up bench reads it
     /// per frame: a page that lands costs the frame it lands in).
     @ObservationIgnored public private(set) var earlierApplyTime: Duration = .zero
@@ -1351,15 +1366,21 @@ public final class AgentChatStore {
             if isLoadingHistory != loading { isLoadingHistory = loading }
         case .earlierPage(let events, let hasEarlier):
             let start = ContinuousClock.now
+            let cpuStart = Self.threadCpuMs()
             defer {
                 earlierApplyTime += start.duration(to: .now)
                 Self.perfCount("chat.macPageMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+                Self.perfCount("chat.landCpuMs", Self.threadCpuMs() - cpuStart)
             }
-            isLoadingEarlier = false
-            sourceHasEarlier = hasEarlier
-            refreshEarlierHistory()
-            prependEarlier(events)
-            collapseIfAsked()
+            if let stager, !events.isEmpty {
+                stageEarlier(events, hasEarlier: hasEarlier, stager: stager)
+            } else {
+                isLoadingEarlier = false
+                sourceHasEarlier = hasEarlier
+                refreshEarlierHistory()
+                prependEarlier(events)
+                collapseIfAsked()
+            }
         case .gapOpened(let beforeTurnID):
             openGap(before: beforeTurnID)
         case .gapPage(let events, let done):
@@ -1471,6 +1492,14 @@ public final class AgentChatStore {
             Task { @MainActor [weak self] in
                 await Self.benchDiskDelay()
                 let page = await spill.pop()
+                // The list makes the page's rows ready first; the turns go in when it has.
+                if let self, let stager = self.stager, !page.isEmpty {
+                    let shown = Set(self.turns.map(\.id))
+                    let back = page.reversed().filter { !shown.contains($0.id) }
+                    if !back.isEmpty {
+                        await stager.stageEarlier(back, hasEarlierAfter: self.sourceHasEarlier || self.turnsOnDisk > page.count)
+                    }
+                }
                 self?.restoreSpilled(page)
             }
             return
@@ -1778,6 +1807,16 @@ public final class AgentChatStore {
     private static func perfCount(_ name: String, _ by: Double) {
         #if DEBUG
         NotificationCenter.default.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// The calling thread's own CPU time so far, in milliseconds (the page landing counters:
+    /// `chat.landCpuMs` is what a landing cost the main thread, whatever else the device ran).
+    private static func threadCpuMs() -> Double {
+        #if DEBUG
+        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+        #else
+        0
         #endif
     }
 
@@ -2102,9 +2141,11 @@ public final class AgentChatStore {
     /// A page of spilled turns (newest first) goes back in front of the shown ones.
     private func restoreSpilled(_ page: [AgentTurn]) {
         let start = ContinuousClock.now
+        let cpuStart = Self.threadCpuMs()
         defer {
             earlierApplyTime += start.duration(to: .now)
             Self.perfCount("chat.restoreMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+            Self.perfCount("chat.landCpuMs", Self.threadCpuMs() - cpuStart)
         }
         isLoadingEarlier = false
         isPoppingEarlier = false
@@ -2120,6 +2161,7 @@ public final class AgentChatStore {
         let shown = Set(turns.map(\.id))
         let back = page.reversed().filter { !shown.contains($0.id) }
         if !back.isEmpty {
+            Self.perfCount("chat.pagesEarlier", 1)
             turns.insert(contentsOf: back, at: 0)
             for turn in back {
                 replayedIDs.insert(turn.id)
@@ -2137,14 +2179,57 @@ public final class AgentChatStore {
     /// history.
     private func prependEarlier(_ events: [AgentSessionEvent]) {
         guard !events.isEmpty else { return }
+        prepend(earlierStore(events))
+    }
+
+    /// A page of older records as turns of their own.
+    private func earlierStore(_ events: [AgentSessionEvent]) -> AgentChatStore {
         let older = AgentChatStore.scratch(summary: summary)
         older.nextFrame = nil
         older.apply(.batch(events))
+        return older
+    }
+
+    /// The Mac's page of older records goes to the list first (`stager`), which makes its rows ready,
+    /// and in front of the shown turns once it has. Until then the page is still being read, as far
+    /// as everything else here can tell (`isLoadingEarlier`): nothing spills, collapses or seeks, and
+    /// no other page is asked for.
+    private func stageEarlier(_ events: [AgentSessionEvent], hasEarlier: Bool, stager: any AgentChatEarlierStager) {
+        let older = earlierStore(events)
+        let shown = Set(turns.map(\.id))
+        let added = older.turns.filter { !shown.contains($0.id) }
+        if !isLoadingEarlier { isLoadingEarlier = true }
+        let before = earlierStaging
+        earlierStaging = Task { @MainActor [weak self, weak stager] in
+            await before?.value
+            if !added.isEmpty, let stager, let self {
+                await stager.stageEarlier(added, hasEarlierAfter: hasEarlier || self.turnsOnDisk > 0)
+            }
+            guard let self else { return }
+            let start = ContinuousClock.now
+            let cpuStart = Self.threadCpuMs()
+            defer {
+                self.earlierApplyTime += start.duration(to: .now)
+                Self.perfCount("chat.macPageMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+                Self.perfCount("chat.landCpuMs", Self.threadCpuMs() - cpuStart)
+            }
+            self.revision &+= 1
+            self.isLoadingEarlier = false
+            self.sourceHasEarlier = hasEarlier
+            self.refreshEarlierHistory()
+            self.prepend(older)
+            self.collapseIfAsked()
+            self.refreshDerived()
+        }
+    }
+
+    private func prepend(_ older: AgentChatStore) {
         turnSeqs.merge(older.turnSeqs) { current, _ in current }
         promptSeqs.merge(older.promptSeqs) { current, _ in current }
         let shown = Set(turns.map(\.id))
         let added = older.turns.filter { !shown.contains($0.id) }
         guard !added.isEmpty else { return }
+        Self.perfCount("chat.pagesEarlier", 1)
         turns.insert(contentsOf: added, at: 0)
         let known = Set(subagents.map(\.id))
         subagents.insert(contentsOf: older.subagents.filter { !known.contains($0.id) }, at: 0)

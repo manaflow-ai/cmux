@@ -173,6 +173,14 @@ final class ChatScrollBench: NSObject {
         var tapRoute: String?
         var measureMs = 0.0, heldPt = 0.0
         var counts: [String: Double] = [:]
+        /// Page landings (`chat.landCpuMs`: each slice of main-thread work a landing caused, by the
+        /// thread's own CPU time): frames by the landing work in them, the most in one frame, the
+        /// largest single slice, and the frames with the most.
+        var landOver8 = 0, landOver12 = 0, landOver16 = 0
+        /// Frames with landing work in them, and those whose whole main-thread CPU time was over 12 and 16 ms.
+        var landFrameCount = 0, landCpuOver12 = 0, landCpuOver16 = 0
+        var landWorstFrameMs = 0.0, landWorstSliceMs = 0.0
+        var landFrames: [[String: Any]] = []
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
@@ -356,12 +364,24 @@ final class ChatScrollBench: NSObject {
             }
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 { stats.seedMissKinds["r " + detail, default: 0] += 1 }
+        // One page landing, start to end: its reloads and why, list changes, rows measured on the main thread, CPU.
+        if name == "chat.landing" {
+            var line: [String: Any] = ["phase": "landing", "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                                       "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]
+            for part in detail.split(separator: " ") {
+                let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+                guard pair.count == 2 else { continue }
+                if let value = Double(pair[1]) { line[pair[0]] = num(value, 1) } else { line[pair[0]] = pair[1] }
+            }
+            emit(Self.line(line))
+        }
     }
 
     @objc private func perfCount(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
+        if name == "chat.landCpuMs" { stats.landWorstSliceMs = max(stats.landWorstSliceMs, by) }
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -574,6 +594,23 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
             stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
             stats.sampledRaw.append(raw)
+        }
+        // The page landing work in the frame (the main thread's CPU time for it).
+        if let landMs = frameCounts["chat.landCpuMs"], landMs > 0 {
+            stats.landFrameCount += 1
+            if cpuMs > 12 { stats.landCpuOver12 += 1 }
+            if cpuMs > 16 { stats.landCpuOver16 += 1 }
+            if landMs > 8 { stats.landOver8 += 1 }
+            if landMs > 12 { stats.landOver12 += 1 }
+            if landMs > 16 { stats.landOver16 += 1 }
+            stats.landWorstFrameMs = max(stats.landWorstFrameMs, landMs)
+            if landMs > 8, stats.landFrames.count < 5 || landMs > ((stats.landFrames.last?["landMs"] as? NSNumber)?.doubleValue ?? 0) {
+                var frame: [String: Any] = ["landMs": num(landMs, 1), "cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "atMs": num((now - stepStart) * 1000, 0)]
+                for (name, value) in frameCounts where name != "chat.landCpuMs" { frame[String(name.dropFirst(5))] = num(value, 1) }
+                stats.landFrames.append(frame)
+                stats.landFrames.sort { (($0["landMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["landMs"] as? NSNumber)?.doubleValue ?? 0) }
+                if stats.landFrames.count > 5 { stats.landFrames.removeLast() }
+            }
         }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
@@ -1163,6 +1200,12 @@ final class ChatScrollBench: NSObject {
         var counts: [String: Any] = [:]
         for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
         line["counts"] = counts
+        if stats.landWorstSliceMs > 0 {
+            line["landing"] = ["frames": stats.landFrameCount, "frameCpuOver12": stats.landCpuOver12, "frameCpuOver16": stats.landCpuOver16,
+                               "over8": stats.landOver8, "over12": stats.landOver12, "over16": stats.landOver16,
+                               "worstFrameMs": num(stats.landWorstFrameMs, 1), "worstSliceMs": num(stats.landWorstSliceMs, 1),
+                               "worst": stats.landFrames] as [String: Any]
+        }
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,
