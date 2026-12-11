@@ -411,6 +411,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-12-06-decide-no-build-when-no-app-input-changed.md
       should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && steps.saved-data.outcome != 'failure' && steps.rc-redundant.outputs.redundant != 'true' && steps.decide.outputs.should_build || 'false' }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
+      ci_infra_ref: ${{ steps.ci-infra-ref.outputs.sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
       should_publish: ${{ steps.app-input-digest.outputs.skip_unchanged == 'true' && 'false' || steps.decide.outputs.should_publish }}
@@ -545,6 +546,20 @@ jobs:
             /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts-local
+      - name: Hand this run's ci-infra/stable commit to later jobs
+        id: ci-infra-ref
+        # Why: docs/ci/nightly-workflow-notes/2026-12-11-one-ci-infra-ref-per-run.md (zero network: the fleet git mirror)
+        shell: bash
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          sha=${CI_INFRA_REF_SHA:-}
+          m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && [ -z "${CI_INFRA_PIN:-}" ] && [ -d "$m" ]; then
+            sha=$(git --git-dir="$m" rev-parse --verify -q "refs/heads/ci-infra/stable^{commit}" 2>/dev/null) || sha=
+          fi
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "ci-infra/stable for this run: ${sha:0:12}"
+          else echo "no local ci-infra/stable commit: later jobs each resolve ci-infra/stable"; fi
 
       - name: Read the Node pins
         id: node-pins
@@ -745,6 +760,10 @@ jobs:
             if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
             else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
           fi
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-one-ci-infra-ref-per-run.md
+          if [ "$how" = ci-infra/stable ] && [[ "${CI_INFRA_RUN_REF:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            ref=$CI_INFRA_RUN_REF how="ci-infra/stable as decide resolved it for this run"
+          fi
           # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
           fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
@@ -767,7 +786,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-pin-missing-takes-stable.md
           unpin() {
             echo "::warning::$missing: taking ci-infra/stable instead (clear vars.CI_INFRA_PIN)"
-            ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)"
+            ref=refs/heads/ci-infra/stable how="ci-infra/stable (vars.CI_INFRA_PIN missing on GitHub)" want=
             what="manaflow-ai/cmux $ref (credential: none, an anonymous read of the public repo with the job header cleared)"
             missing="$what is missing on GitHub: ci-infra/stable renamed or deleted"
           }
@@ -822,6 +841,8 @@ jobs:
           src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
           sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
           echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
+          ref_sha=$want; [ -n "$ref_sha" ] || [ "$got" != git ] || ref_sha=$(g rev-parse HEAD 2>/dev/null) || ref_sha=
+          echo "CI_INFRA_REF_SHA=$ref_sha" >> "$GITHUB_ENV"
           echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how, via $got)" >> "$GITHUB_STEP_SUMMARY"
           n=0
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
@@ -6781,6 +6802,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/attempt-github-run-attempt.md
       attempt: ${{ github.run_attempt }}
     env: &one-env
+      CI_INFRA_RUN_REF: ${{ needs.decide.outputs.ci_infra_ref }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: *required-sdk-major
       CMUX_NIGHTLY_KEEP_STATE: "1"
