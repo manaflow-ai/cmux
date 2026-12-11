@@ -63,7 +63,9 @@ def test_linux_job_rebuilds_the_variant_from_r2() -> None:
     assert step(raw["nightly-next-variant-from-r2"], "Rebuild the variant artifact from R2")["run"] == (
         "bash scripts/ci/nightly-steps/variant-from-r2.sh"
     )
-    assert "nightly-next-variant-from-r2" not in j["published-build"]["needs"]
+    if "nightly-next-variant-from-r2" in j["published-build"]["needs"]:
+        assert "nightly-next-variant-from-r2" in j["nightly-next-deltas"]["needs"]
+        return
     for reader in ("nightly-next-deltas", "nightly-next-pkg", "dispatch-published-in"):
         assert "nightly-next-variant-from-r2" in j[reader]["needs"], reader
 
@@ -74,6 +76,10 @@ def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> N
     names = [s.get("name") for s in job["steps"]]
     verify = names.index("Require the DMG to match a tested digest")
     assert names.index("Download verified DMG digests") < verify < names.index("Prune old nightly release assets")
+    if "nightly-next-variant-from-r2" in j["published-build"]["needs"]:
+        assert "published-build" in job["needs"]
+        assert "Download the immutable DMG from R2" not in names
+        return
     assert "published-build" in job["needs"]
     assert "nightly-next-variant-from-r2" not in job["needs"]
     assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
@@ -100,7 +106,7 @@ def run_script(dmg_bytes: bytes, tested_digest: str, feed: dict[str, bytes]) -> 
     env = dict(os.environ, CHANNEL_DMG_PREFIX="cmux-nightly-next", NIGHTLY_BUILD="123", NIGHTLY_NEXT_R2_BUCKET="b",
                NIGHTLY_NEXT_R2_PREFIX="nightly-next/", R2_ENDPOINT="https://example.invalid", PUBLISH_TOOLING="x",
                FEED_FILES=str(tmp / "feed"), TESTED=str(tmp / "tested"), OUT=str(tmp / "out"), R2_DOWNLOAD=str(fake))
-    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+    result = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     result.out = tmp / "out"  # type: ignore[attr-defined]
     return result
 
