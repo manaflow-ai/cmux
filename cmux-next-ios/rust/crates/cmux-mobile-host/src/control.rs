@@ -13,10 +13,6 @@
 //! - `{"type":"devices","devices":[{"id","identity_key","approval_key"}],
 //!   "denied":[{"id","identity_key"}]}`: the phones the user approved, and those whose request
 //!   the user refused (`pairing.rs`). Sent at start and on every change.
-//! - `{"type":"pair_asking","requests":[{"id","identity_key","approval_key","kind"}]}`: the pairing
-//!   requests the app is putting before its person now (its prompt, or a row in Settings >
-//!   Mobile), the whole set each time it changes. Only those phones hear that they are asked;
-//!   every other waiting phone hears that it is held while the app decides (`pairing.rs`).
 //!
 //! - `{"type":"mac_identity","private_key":"<hex>","public_key":"<hex>"}`: this
 //!   Mac's identity key from the app's Keychain, which `auth` proves to phones
@@ -391,10 +387,6 @@ pub enum Inbound {
         tab: String,
     },
     Devices(crate::pairing::DeviceTrust),
-    /// The pairing requests the app asks its person about, the whole set.
-    PairAsking {
-        requests: Vec<crate::pairing::AskingRequest>,
-    },
     DropPhone {
         phone_device_id: String,
     },
@@ -631,8 +623,6 @@ pub struct Supplied {
     pub token: watch::Receiver<Option<String>>,
     pub acpmux: watch::Receiver<AcpmuxEndpoint>,
     pub devices: watch::Receiver<Option<crate::pairing::DeviceTrust>>,
-    /// The pairing requests the app asks its person about (`pair_asking`).
-    pub asking: watch::Receiver<Vec<crate::pairing::AskingRequest>>,
     /// This Mac's identity key (`mac_identity`), once the app sent it.
     pub identity: watch::Receiver<Option<crate::pairing::MacIdentity>>,
     /// Browser hosts the app starts for the `browser` service.
@@ -649,7 +639,6 @@ pub fn spawn_stdin_reader() -> Supplied {
     let (token_tx, token) = watch::channel(None);
     let (acpmux_tx, acpmux) = watch::channel(None);
     let (devices_tx, devices) = watch::channel(None);
-    let (asking_tx, asking) = watch::channel(Vec::new());
     let (identity_tx, identity) = watch::channel(None);
     let (exposure_tx, session_exposure) = watch::channel(load_session_exposure());
     let (standby_tx, standby) = watch::channel(None);
@@ -680,9 +669,6 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::Devices(trust)) => {
                     devices_tx.send_replace(Some(trust));
-                }
-                Some(Inbound::PairAsking { requests }) => {
-                    asking_tx.send_replace(requests);
                 }
                 Some(Inbound::PhoneCredentials { credentials }) => set_phone_credentials(credentials),
                 Some(Inbound::SessionExposure { session_id, allowed }) => {
@@ -767,7 +753,7 @@ pub fn spawn_stdin_reader() -> Supplied {
         crate::size_release::stop_and_release(crate::size_release::EXIT_WAIT).await;
         std::process::exit(0);
     });
-    Supplied { token, acpmux, devices, asking, identity, browser, surface, session_exposure, standby }
+    Supplied { token, acpmux, devices, identity, browser, surface, session_exposure, standby }
 }
 
 /// The wire name of a transport.
@@ -902,27 +888,6 @@ mod tests {
                 }],
                 denied: vec![crate::pairing::DeniedDevice { id: "q".into(), identity_key: "04".into() }],
             }))
-        );
-        assert_eq!(
-            Inbound::parse(
-                r#"{"type":"pair_asking","requests":[{"id":"p","identity_key":"04a","approval_key":"04b"},{"id":"m","identity_key":"04c","kind":"mac"}]}"#
-            ),
-            Some(Inbound::PairAsking {
-                requests: vec![
-                    crate::pairing::AskingRequest {
-                        id: "p".into(),
-                        identity_key: "04a".into(),
-                        approval_key: "04b".into(),
-                        kind: crate::peer::PeerKind::Phone,
-                    },
-                    crate::pairing::AskingRequest {
-                        id: "m".into(),
-                        identity_key: "04c".into(),
-                        approval_key: String::new(),
-                        kind: crate::peer::PeerKind::Mac,
-                    },
-                ]
-            })
         );
         assert_eq!(
             Inbound::parse(r#"{"type":"drop_phone","phone_device_id":"P"}"#),

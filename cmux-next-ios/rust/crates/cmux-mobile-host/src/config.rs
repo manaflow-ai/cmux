@@ -433,7 +433,6 @@ impl HostConfig {
                 std::sync::Arc::new(|event| crate::control::emit(&event)),
             )
             .with_identity(supplied.identity.clone())
-            .with_asking(supplied.asking.clone())
             .with_push_keys(std::sync::Arc::new(crate::push_keys::PushKeys::load(
                 default_state_dir().join("push-keys.json"),
             )))
