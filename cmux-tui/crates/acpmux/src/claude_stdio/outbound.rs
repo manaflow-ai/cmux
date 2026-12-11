@@ -460,10 +460,10 @@ impl Translator {
                     // reads the steer; with none waiting, or while a foreground subagent runs
                     // (`interrupt_ends_work`), nothing stops.
                     //
-                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`, the urgent-steer watcher, removed by #75529) stops
-                    // only a step waiting on the model: Claude Code answers an interrupt during a
-                    // tool call with "The user doesn't want to proceed ... STOP", the person's
-                    // refusal, for a stop no person made (cosmic-gray, 2026-12-01 06:20Z: a Bash
+                    // acpmux's own watchdog (`by: STEP_BY_WATCHDOG`; the urgent-steer watcher,
+                    // removed by #75529) stops only a step waiting on the model: Claude Code answers
+                    // an interrupt during a tool call with "The user doesn't want to proceed ...
+                    // STOP", the person's refusal, for a stop no person made (2026-12-01 06:20Z: a Bash
                     // call cut 2 minutes in, then "You stopped after 4m 39s"). That steer waits for
                     // the call's result, where Claude Code reads it anyway.
                     method::MUX_STEP_NOW => {
