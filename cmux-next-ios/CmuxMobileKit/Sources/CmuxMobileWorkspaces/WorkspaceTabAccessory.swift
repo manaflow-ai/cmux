@@ -22,6 +22,16 @@ struct WorkspaceTabAccessory: View {
     var body: some View {
         let _ = ChatOpenTrace.count("body.accessory")
         row.modifier(AccessoryFloor(context: context))
+            // `chat.composerRide`: outside the floor's effect, so the composer's stack is moved to its
+            // new place on the composer's spring, not put there (`AgentChatBottomStack.composerRideKey`).
+            .animation(Animation.cmuxMobileSmooth.unlessReduceMotion, value: rideKey)
+    }
+
+    /// 0 unless `chat.composerRide` is `together` and the tab is an agent's.
+    private var rideKey: Int {
+        guard AgentChatBottomStack.composerRides, let tab = source.entry(tabID)?.tab, case .agent = tab.kind,
+              let workspace = source.listedWorkspace else { return 0 }
+        return AgentChatBottomStack.composerRideKey(store: source.chatStore(tab, workspace), surface: source.surface(tab.id))
     }
 
     @ViewBuilder private var row: some View {

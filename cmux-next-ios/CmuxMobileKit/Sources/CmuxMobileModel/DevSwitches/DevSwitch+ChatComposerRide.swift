@@ -11,7 +11,9 @@ extension DevSwitch {
     /// list), and a closing list drops onto the card.
     ///
     /// `together`, read once a launch: the rows take an unanimated height in the frame the card does,
-    /// and the stack animates its own place on the list's rows and the strip, on the composer's spring.
+    /// and a workspace tab moves the composer's stack to its new place on the list's rows and the strip,
+    /// on the composer's spring (`WorkspaceTabAccessory`). Following, room the stack gives back with no
+    /// animation goes first to rows that wait under it (`ChatKeyboardDock.updateInsets`).
     public static let chatComposerRide = DevSwitch("chat.composerRide", title: "Chat Rides Composer Height", default: "spring", [
         "spring": "Rows reach the card over the spring", "together": "Rows and stack move with the card",
     ])

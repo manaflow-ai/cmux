@@ -913,12 +913,27 @@ public struct AgentChatBottomStack: View {
         self.bottomPadding = bottomPadding
     }
 
-    /// How many commands the draft's "/" lists, for the stack's own animation (`chat.composerRide`);
-    /// 0 with the switch off, so nothing here rides it.
-    private var slashRows: Int {
-        guard ChatComposer.ridesTogether, surface.text.hasPrefix("/") else { return 0 }
+    /// `devswitch.chat.composerRide` is `together` (read once a launch).
+    @MainActor public static var composerRides: Bool { ChatComposer.ridesTogether }
+
+    /// `chat.composerRide` at `together`: what the stack's holder animates the stack's place on
+    /// (`WorkspaceTabAccessory`): how many commands the draft's "/" lists, and whether the attachment
+    /// strip shows. 0 with the switch off.
+    ///
+    /// The composer animates its list and its strip inside itself (`ChatComposer`), and those views
+    /// move against the nearest effect around them, which in a workspace tab is the holder's
+    /// (`AccessoryFloor`'s `visualEffect`). That effect was placed with no animation: the stack's top
+    /// went to its new place in one frame, and the card, animated inside it, was drawn up by the
+    /// list's height (309 pt for a full list, 74 pt for the strip) and slid back down; a closing
+    /// list dropped onto the card. Animated by the holder on this value, on the composer's spring,
+    /// the stack's place and what is in it move on one curve. An animation on this stack's own root
+    /// is inside that effect and changes nothing (measured: the card still 295 pt off).
+    @MainActor public static func composerRideKey(store: AgentChatStore, surface: AgentChatSurface) -> Int {
+        guard ChatComposer.ridesTogether else { return 0 }
+        let strip = surface.attachments.isEmpty ? 0 : 10_000
+        guard surface.text.hasPrefix("/") else { return strip }
         let cmux = CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil }
-        return ChatComposer.slashMatches(text: surface.text, commands: ChatComposer.commands(cmux: cmux, agent: store.availableCommands)).count
+        return strip + ChatComposer.slashMatches(text: surface.text, commands: ChatComposer.commands(cmux: cmux, agent: store.availableCommands)).count
     }
 
     public var body: some View {
@@ -1018,13 +1033,6 @@ public struct AgentChatBottomStack: View {
         // History (the chat opening, a reattach) brings its open ask and queue in place.
         .animation(store.lastChangeWasReplay ? nil : Animation.cmuxMobileSmooth.unlessReduceMotion, value: store.pendingPermission?.request.id)
         .animation(store.lastChangeWasReplay ? nil : Animation.cmuxMobileSmooth.unlessReduceMotion, value: store.queue)
-        // `chat.composerRide` at `together`. The composer animates its slash list and its attachment
-        // strip itself, inside (`ChatComposer`), and whoever holds this stack places its top at once:
-        // the card was drawn up by the list's height in one frame and slid back down over the spring
-        // (309 pt for a full list, 74 pt for the strip), and on the way out the list dropped onto the
-        // card. Animated here too, the stack's place and what is in it move on one curve.
-        .animation(Animation.cmuxMobileSmooth.unlessReduceMotion, value: slashRows)
-        .animation(Animation.cmuxMobileSmooth.unlessReduceMotion, value: ChatComposer.ridesTogether && !surface.attachments.isEmpty)
         .onChange(of: store.pendingPermission?.request.id) { _, new in
             surface.replyInsteadOfPermission = false
             // Never pull the composer out from under someone typing.
