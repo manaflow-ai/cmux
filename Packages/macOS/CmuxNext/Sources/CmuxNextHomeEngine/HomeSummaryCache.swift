@@ -23,15 +23,15 @@ nonisolated final class HomeSummaryCache: Sendable {
     }
 
     private let state = Mutex(State())
-    private let map: @Sendable (CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary
+    private let map: @Sendable (CmuxNextDaemon.ConversationSummary, String) -> CmuxHomeCore.ConversationSummary?
     private let chiefName: @Sendable () -> String
 
     /// - Parameters:
     ///   - chiefName: The Chief's name the rules put on the Chief's head; a change maps every head again.
-    ///   - map: One head as its Home row (`HomeCoreMapping.summary`: one Rust call).
+    ///   - map: One Rust mapping; nil uses a fallback for this read only.
     init(chiefName: @escaping @Sendable () -> String = { HomeStrings.chiefName },
-                map: @escaping @Sendable (CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary
-                    = HomeCoreMapping.summary) {
+                map: @escaping @Sendable (CmuxNextDaemon.ConversationSummary, String) -> CmuxHomeCore.ConversationSummary?
+                    = HomeCoreMapping.mappedSummary) {
         self.chiefName = chiefName
         self.map = map
     }
@@ -54,7 +54,7 @@ nonisolated final class HomeSummaryCache: Sendable {
                 return entry.row
             }
             crossed += 1
-            let row = map(head)
+            guard let row = map(head, chief) else { return HomeCoreMapping.fallbackSummary(head) }
             next[head.id] = Entry(head: head, chiefName: chief, row: row)
             return row
         }
@@ -71,11 +71,13 @@ nonisolated final class HomeSummaryCache: Sendable {
         if let entry = state.withLock({ $0.rows[head.id] }), entry.chiefName == chief, entry.head == head {
             return entry.row
         }
-        let row = map(head)
+        let row = map(head, chief)
         state.withLock {
-            $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+            if let row {
+                $0.rows[head.id] = Entry(head: head, chiefName: chief, row: row)
+            }
             $0.bridgeCalls += 1
         }
-        return row
+        return row ?? HomeCoreMapping.fallbackSummary(head)
     }
 }

@@ -29,7 +29,7 @@ import Testing
     }
 
     static func cache(_ counter: Counter) -> HomeSummaryCache {
-        HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head in
+        HomeSummaryCache(chiefName: { counter.chief.withLock { $0 } }, map: { head, _ in
             counter.calls.withLock { $0 += 1 }
             return HomeCoreMapping.plainSummary(head, owner: .local)
         })
@@ -92,6 +92,28 @@ import Testing
         #expect(counter.count == 5)
         _ = cache.rows([heads[0], heads[1], changed, heads[3]])
         #expect(counter.count == 5)
+    }
+
+    @Test func aFallbackRowDoesNotPoisonTheCache() {
+        for singleHead in [false, true] {
+            let counter = Counter()
+            let head = Self.heads(1)[0]
+            let cache = HomeSummaryCache(chiefName: { "Localized Chief" }, map: { candidate, chief in
+                #expect(chief == "Localized Chief")
+                let call = counter.calls.withLock { value in value += 1; return value }
+                return call == 1 ? nil : HomeCoreMapping.plainSummary(candidate, owner: .local)
+            })
+            if singleHead {
+                _ = cache.row(head)
+                _ = cache.row(head)
+                _ = cache.row(head)
+            } else {
+                _ = cache.rows([head])
+                _ = cache.rows([head])
+                _ = cache.rows([head])
+            }
+            #expect(counter.count == 2)
+        }
     }
 
     /// Through the real rules (`HomeCoreMapping.summary`): before = one call per head per read.

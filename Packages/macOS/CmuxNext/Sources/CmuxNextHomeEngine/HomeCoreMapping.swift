@@ -62,11 +62,21 @@ public nonisolated enum HomeCoreMapping {
 
     /// A local head (`mapping.summary`).
     static func summary(_ summary: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
+        mappedSummary(summary, chiefName: HomeStrings.chiefName) ?? fallbackSummary(summary)
+    }
+
+    /// Use the same locale-dependent input that identifies the cache entry.
+    static func mappedSummary(
+        _ summary: CmuxNextDaemon.ConversationSummary, chiefName: String
+    ) -> CmuxHomeCore.ConversationSummary? {
         struct Request: Encodable { let summary: CmuxNextDaemon.ConversationSummary; let chiefName: String }
         struct Reply: Decodable { let summary: HomeCoreMapping.SummaryRow }
-        return HomeCoreMapping.mappingRule("summary", Request(summary: summary, chiefName: HomeStrings.chiefName),
+        return HomeCoreMapping.mappingRule("summary", Request(summary: summary, chiefName: chiefName),
                                             fallback: Reply?.none)?.summary.summary
-            ?? HomeCoreMapping.plainSummary(summary, owner: summary.owner == "cloud" ? .cloud : .local)
+    }
+
+    static func fallbackSummary(_ summary: CmuxNextDaemon.ConversationSummary) -> CmuxHomeCore.ConversationSummary {
+        HomeCoreMapping.plainSummary(summary, owner: summary.owner == "cloud" ? .cloud : .local)
     }
 
     /// The parts an op sends (`mapping.parts`). The local owner stores text, work, attachment
