@@ -81,7 +81,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-ios-fast-verdict-dispatch
           merge-multiple: true
           path: scripts/ci
       # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
@@ -131,6 +131,7 @@ jobs:
     needs: [resolve]
     uses: ./.github/workflows/pr-pipeline.yml
     with:
+      ci_overlay: ios-fast-verdict-dispatch
       # No table job: linux, web-browser, ios, ios-macos and mac skip; the ios fast verdict always plans.
       jobs: '["ios-fast-verdict-dispatch"]'
       ref: ${{ needs.resolve.outputs.merge }}
@@ -211,7 +212,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-ios-fast-verdict-dispatch
           merge-multiple: true
           path: scripts/ci
       - name: Post the verdict

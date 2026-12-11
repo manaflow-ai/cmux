@@ -2421,6 +2421,7 @@ class PipelineTest(unittest.TestCase):
         router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(router["jobs"]["route"]["outputs"]["table"], "${{ steps.route.outputs.table }}")
         self.assertEqual(router["jobs"]["pipeline"]["with"], {
+            "ci_overlay": "pr-router",
             "jobs": "${{ needs.route.outputs.table || '' }}",
             "only": "${{ needs.route.outputs.only || '' }}", "defer_web_browser": True,
             "ios_fast_skip": "${{ needs.route.outputs.ios_fast_skip == 'true' }}"})

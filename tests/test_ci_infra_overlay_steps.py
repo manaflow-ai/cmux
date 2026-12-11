@@ -193,6 +193,33 @@ jobs:
                 corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
                 self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
 
+    def test_workflows_download_one_overlay_per_step(self) -> None:
+        # The router and its compile-preflight callee can both upload in one run.
+        # A wildcard can extract both archives into the same directory concurrently.
+        callers = ("pr-router", "ios-fast-verdict-dispatch", "cmux-next-compile-preflight",
+                   "cmux-next-pr-pipeline-linux-batch")
+        pipeline = "./.github/workflows/pr-pipeline.yml"
+
+        for workflow in (*callers, "pr-pipeline"):
+            jobs = yaml.safe_load((WORKFLOWS / f"{workflow}.yml").read_text())["jobs"]
+            with self.subTest(workflow=workflow):
+                if workflow == "pr-pipeline":
+                    expected_pattern = "ci-infra-overlay-${{ inputs.ci_overlay }}"
+                else:
+                    producer = jobs[JOB]["with"]["name"]
+                    self.assertRegex(producer, r"^[a-z0-9-]+$")
+                    expected_pattern = f"ci-infra-overlay-{producer}"
+                    for job in jobs.values():
+                        if job.get("uses") == pipeline:
+                            self.assertEqual(job.get("with", {}).get("ci_overlay"), producer)
+
+                downloads = [step["with"] for job in jobs.values() for step in job.get("steps", [])
+                             if step.get("name") == LAY]
+                self.assertTrue(downloads)
+                for inputs in downloads:
+                    self.assertEqual(inputs.get("pattern"), expected_pattern)
+                    self.assertIs(inputs.get("merge-multiple"), True)
+
 
 if __name__ == "__main__":
     unittest.main()

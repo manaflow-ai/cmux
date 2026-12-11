@@ -214,7 +214,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-pr-router
           merge-multiple: true
           path: .ci-sparse/pr-router-route/scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -1173,6 +1173,7 @@ jobs:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
       cancel-in-progress: false
     with:
+      ci_overlay: pr-router
       defer_web_browser: true
       jobs: ${{ needs.route.outputs.table || '' }}
       only: ${{ needs.route.outputs.only || '' }}
@@ -1201,6 +1202,7 @@ jobs:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-web-pipeline-${{ needs.route.outputs.qkey || github.run_id }}
       cancel-in-progress: false
     with:
+      ci_overlay: pr-router
       jobs: '["web-browser"]'
       web_browser_only: true
       web_bundle_key: ${{ needs.compile-preflight.outputs.web_bundle_key }}
@@ -1292,7 +1294,7 @@ jobs:
         timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-pr-router
           merge-multiple: true
           path: .ci-sparse/pr-router-ios-fast-status/scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -1441,7 +1443,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-pr-router
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)

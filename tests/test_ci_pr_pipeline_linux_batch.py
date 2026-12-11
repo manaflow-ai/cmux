@@ -39,6 +39,9 @@ class PrPipelineLinuxBatch(unittest.TestCase):
         for w, g in zip(want, got):
             if w.get("uses", "").startswith("actions/checkout"):
                 w["with"] = {"ref": "${{ inputs.sha || '' }}", **w["with"]}
+            if w.get("name") == "Lay ci-stable scripts/ci (RFD 0284)":
+                # The batch calls its own overlay producer instead of receiving an input from the router.
+                w["with"]["pattern"] = "ci-infra-overlay-cmux-next-pr-pipeline-linux-batch"
             if w.get("id") == "run":
                 # The router's nightly gate (pr-pipeline's inputs.only, a step list) is the pull request's alone: the
                 # batch's inputs.only names a job (a bisect probe's `linux`), so it runs every step instead.

@@ -157,7 +157,7 @@ jobs:
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-cmux-next-compile-preflight
           merge-multiple: true
           path: ${{ runner.temp }}/ci-infra-overlay
       # pr-router.yml passes source_ref: github.sha, the merge commit the checkout above already holds, so the
@@ -210,7 +210,7 @@ jobs:
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-cmux-next-compile-preflight
           merge-multiple: true
           path: web-source/scripts/ci
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".

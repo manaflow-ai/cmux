@@ -13,6 +13,11 @@ name: pr pipeline
 on:
   workflow_call:
     inputs:
+      # Use one artifact from the caller. A literal download pattern still allows an absent overlay.
+      ci_overlay:
+        description: The caller's CI overlay name, without the ci-infra-overlay- prefix.
+        required: true
+        type: string
       defer_web_browser:
         description: The router runs web-browser separately after the bundle producer.
         required: false
@@ -230,7 +235,7 @@ jobs:
         if: "github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -452,7 +457,7 @@ jobs:
         if: "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && env.PATHS_FILE != ''"
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -642,7 +647,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -803,7 +808,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -1027,7 +1032,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
@@ -1226,7 +1231,7 @@ jobs:
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          pattern: ci-infra-overlay-*
+          pattern: ci-infra-overlay-${{ inputs.ci_overlay }}
           merge-multiple: true
           path: scripts/ci
       - name: Lay ci-stable copied tests (RFD 0284)
