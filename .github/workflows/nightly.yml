@@ -7825,9 +7825,6 @@ jobs:
     outputs:
       app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
       source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
-    outputs:
-      app_sha256: ${{ steps.prebuild-pack.outputs.sha256 }}
-      source_sha: ${{ steps.prebuild-pack.outputs.source_sha }}
       contract: ${{ steps.prebuild-pack.outputs.contract }}
       manifest: ${{ steps.prebuild-pack.outputs.manifest }}
       artifact_id: ${{ steps.up_app.outputs.artifact-id }}
