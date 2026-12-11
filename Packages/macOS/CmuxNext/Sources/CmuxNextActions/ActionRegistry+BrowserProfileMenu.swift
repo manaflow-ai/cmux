@@ -72,7 +72,7 @@ extension ActionRegistry {
     /// 1. Current profile header (avatar, name, and why this tab has it — non-interactive).
     /// 2. Up to ``maxQuickBrowserProfiles`` recent/most-used profiles, each switching with `profileSwitchAction`.
     ///    Overflow and internal/test profiles tuck cleanly into **Other Profiles** (omitted when empty).
-    /// 3. Footer actions: **Add Profile…**, **New Incognito Window**, and **Manage Profiles…**.
+    /// 3. Footer actions: **Add Profile…** and **New Incognito Window**.
     ///
     /// Every clickable row runs a registered command-palette action (`MenuPaletteParityTests`).
     public func makeBrowserProfileMenu(
@@ -154,15 +154,6 @@ extension ActionRegistry {
             incognito.image = rowIcon("eyeglasses")
             footer.append(incognito)
         }
-        if let manage = makeContextMenuItem(
-            for: "openSettings",
-            in: .browserPage,
-            arguments: ["section": .string("rooms"), "setting": .string("card.browserProfiles")],
-            title: Self.browserProfileManage
-        ) {
-            manage.image = rowIcon("gearshape")
-            footer.append(manage)
-        }
 
         if !footer.isEmpty {
             if !menu.items.isEmpty { menu.addItem(.separator()) }
@@ -196,11 +187,6 @@ extension ActionRegistry {
 
     static var browserProfileOtherProfiles: String {
         String(localized: "menu.browserProfile.otherProfiles", defaultValue: "Other Profiles",
-               table: "BrowserProfileActions", bundle: .localizedModule)
-    }
-
-    static var browserProfileManage: String {
-        String(localized: "menu.browserProfile.manage", defaultValue: "Manage Profiles…",
                table: "BrowserProfileActions", bundle: .localizedModule)
     }
 }

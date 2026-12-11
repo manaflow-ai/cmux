@@ -1,0 +1,154 @@
+/* Post-onboarding one-time inline hairline rows directly below the New Tab composer. */
+.nt-post-agents {
+  --nt-post-gap: 6px;
+  --nt-post-row-height: 42px;
+  --nt-post-row-pad-y: 6px;
+  --nt-post-left-gap: 10px;
+  --nt-post-btn-height: 26px;
+  --nt-post-btn-pad-x: 10px;
+  --nt-post-ready-gap: 5px;
+  width: 100%;
+  padding-top: var(--ds-space-2, 8px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--nt-post-gap);
+}
+
+.nt-post-agents-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2, 8px);
+  padding: 0 var(--ds-space-1) var(--grid-half-step);
+}
+
+.nt-post-agents-title {
+  margin: 0;
+  font-size: var(--text-body, 13px);
+  line-height: var(--text-body--line-height, 18px);
+  font-weight: var(--weight-medium, 500);
+  color: var(--acpmux-composer-dim, var(--agent-muted));
+  letter-spacing: 0;
+}
+
+.nt-post-agents-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-control, 6px); /* concentric-allow: icon button, not a container */
+  background: none;
+  color: var(--acpmux-composer-dim, var(--agent-muted));
+  display: grid;
+  place-items: center;
+  transition:
+    background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out),
+    color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.nt-post-agents-close:hover {
+  background: var(--agent-control-hover);
+  color: var(--agent-text);
+}
+
+.nt-post-agents-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+}
+
+.nt-post-agents-row {
+  min-height: var(--nt-post-row-height);
+  padding: var(--nt-post-row-pad-y) var(--ds-space-1, 4px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3, 12px);
+  border-bottom: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+}
+
+.nt-post-agents-left {
+  display: flex;
+  align-items: center;
+  gap: var(--nt-post-left-gap);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.nt-post-agents-name {
+  font-size: var(--text-body, 13px);
+  line-height: var(--text-body--line-height, 18px);
+  font-weight: var(--weight-medium, 500);
+  color: var(--agent-text);
+  white-space: nowrap;
+}
+
+.nt-post-agents-hint {
+  font-size: var(--text-detail, 12px);
+  line-height: var(--text-detail--line-height, 16px);
+  color: var(--acpmux-composer-dim, var(--agent-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nt-post-agents-row[data-status="failed"] .nt-post-agents-hint {
+  color: var(--agent-danger);
+}
+
+.nt-post-agents-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--nt-post-gap);
+}
+
+.nt-post-agents-btn {
+  height: var(--nt-post-btn-height);
+  padding: 0 var(--nt-post-btn-pad-x);
+  border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
+  border-radius: var(--ds-radius-control, 6px);
+  background: var(--acpmux-composer-bg);
+  color: var(--agent-text);
+  font: inherit;
+  font-size: var(--text-detail, 12px);
+  font-weight: var(--weight-medium, 500);
+  white-space: nowrap;
+  transition: background-color var(--cmux-motion-micro, 120ms) var(--cmux-ease-out, ease-out);
+}
+
+.nt-post-agents-btn:hover {
+  background: var(--acpmux-composer-hover);
+}
+
+.nt-post-agents-btn:active {
+  background: var(--agent-control-active, var(--acpmux-composer-hover));
+}
+
+.nt-post-agents-ready {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--nt-post-ready-gap);
+  font-size: var(--text-detail, 12px);
+  color: var(--agent-ok, var(--agent-soft));
+}
+
+.nt-post-agents-spinner {
+  color: var(--agent-soft);
+}
+
+.nt-post-agents button:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
+  outline-offset: var(--grid-half-step);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nt-post-agents-close,
+  .nt-post-agents-btn {
+    transition: none;
+  }
+}

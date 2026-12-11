@@ -346,6 +346,8 @@ export class SettingsStore {
   private cacheChanged = true;
   /** The newest revision a finished or running scope read is sure to show. */
   private covered = 0;
+  /** The newest read of the user scope still out (`refresh`); an older one ends with it. */
+  private reading: Promise<void> | null = null;
   /** Settings > Appearance's undo stack (appearanceHistory.ts): page state, never written. */
   readonly appearance = new AppearanceHistory();
   /** Appearance targets as they were when Appearance first showed this visit. */
@@ -483,8 +485,14 @@ export class SettingsStore {
       connection: (connected) => {
         if (this.disposed) return;
         if (!connected) return this.linkDown();
+        // The host says the link's state once right after the subscribe reply (PageRouter.subscribe).
+        // With the link never down that is no news: a read for it threw away the one start() had
+        // out, and the page's first paint waited for a second. A link that was down reads again,
+        // and so does a page with no values and no read out.
+        const back = !this.ui.connected;
         this.linkUp(true);
-        void this.refresh();
+        const { queryKey } = this.scopeQuery();
+        if (back || (!this.reading && this.queryClient.getQueryData(queryKey) === undefined)) void this.refresh();
       },
     });
     if (this.disposed) stopTransport();
@@ -522,11 +530,23 @@ export class SettingsStore {
     // Any read starting now shows at least `revision`: the owner applied it before announcing.
     if (revision !== undefined) this.covered = revision;
     const { queryKey } = this.scopeQuery();
+    let end!: () => void;
+    const mine = new Promise<void>((resolve) => (end = resolve));
+    this.reading = mine;
     await this.queryClient.cancelQueries({ queryKey, exact: true });
     const read = await this.queryClient.fetchQuery({ ...this.scopeQuery(), staleTime: 0 }).catch(() => undefined);
     if (read) this.covered = Math.max(this.covered, read.revision);
     // A failed or cancelled read covers nothing it did not show: the next announcement reads again.
     else this.covered = this.queryClient.getQueryData<ScopeData>(queryKey)?.revision ?? 0;
+    end();
+    // A read that began meanwhile cancelled this one: this ends with that read, so whoever waits
+    // for the values (start(), and the page's first paint on it) never goes on with none. A first
+    // open showed every control disabled at its default for a few refreshes that way (2026-12-08).
+    for (let newest = this.reading; newest && newest !== mine; newest = this.reading) {
+      await newest;
+      if (newest === this.reading) break;
+    }
+    if (this.reading === mine) this.reading = null;
   }
 
   /** Re-reads the host lists (after an action, or when the host has no change stream). */

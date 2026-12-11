@@ -11,6 +11,7 @@ final class BrowserChromeSiteTheme {
     /// Child scope rooted on `toolbar` and `accessoryBar` so icons, URL text, badges, and hover fills
     /// automatically take high-contrast dark or light ink for the active website header color.
     private let toolbarScope: ThemeScope
+    private let zoneDividers = BrowserToolbarZoneDividers()
     private var rootsAttached = false
     /// Currently applied opaque 0xAARRGGBB website header color; nil when using the theme's card surface.
     private(set) var activeARGB: UInt32?
@@ -27,6 +28,12 @@ final class BrowserChromeSiteTheme {
         rootsAttached = true
         toolbarScope.root(chrome.toolbar)
         toolbarScope.root(chrome.accessoryBar)
+        zoneDividers.install(in: chrome)
+    }
+
+    func refreshDividers() {
+        guard let chrome else { return }
+        zoneDividers.refresh(for: chrome)
     }
 
     func reparent() {
@@ -73,8 +80,8 @@ final class BrowserChromeSiteTheme {
         chrome.onSiteChromeARGBChange?(next)
     }
 
-    /// Paints `toolbar`, `accessoryBar`, and `separator` with either the exact website header RGB
-    /// (seamless merge, zero 1 px divider discontinuity) or the theme's card ground.
+    /// Paints `toolbar`, `accessoryBar`, and `separator` ground with either the exact website header RGB
+    /// or the theme's card surface, while `zoneDividers` overlays contrast-matched 1 px hairlines.
     func applyToolbarSurfaces(animated: Bool) {
         guard let chrome else { return }
         chrome.performWithTheme {
@@ -82,14 +89,16 @@ final class BrowserChromeSiteTheme {
             let inShellRow = chrome.hosted.rowField.inRow && CornerFlush.isShellActive
             let siteCG = activeARGB.map(PageBackground.cgColor)
             let toolbarSurface = siteCG ?? Palette.surfaceOverride(.browserChrome)?.cgColor ?? surface
-            let separatorColor = siteCG ?? chrome.themeTokens.textPrimary.withAlpha(0.08).cgColor
             chrome.layer?.backgroundColor = inShellRow ? nil : surface
             chrome.contentContainer.layer?.backgroundColor = inShellRow ? surface : nil
             paintBackground(inShellRow ? nil : toolbarSurface, on: chrome.toolbar.layer, animated: animated && !inShellRow)
             paintBackground(toolbarSurface, on: chrome.accessoryBar.layer, animated: animated)
-            paintBackground(separatorColor, on: chrome.separator.layer, animated: animated)
+            paintBackground(inShellRow ? nil : toolbarSurface, on: chrome.separator.layer, animated: animated && !inShellRow)
             chrome.contentContainer.layer?.borderColor = Palette.separator.cgColor
         }
+        zoneDividers.refresh(for: chrome)
+        OmnibarStyle.refreshToolbarButtonCorners(in: chrome)
+        chrome.addressBar.field.repaintInk()
     }
 
     private func paintBackground(_ color: CGColor?, on layer: CALayer?, animated: Bool) {

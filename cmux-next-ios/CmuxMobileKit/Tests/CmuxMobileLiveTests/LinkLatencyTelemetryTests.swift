@@ -52,6 +52,31 @@ import Testing
         #expect(histogram.quantile(0.5) == 500)
     }
 
+    @Test func aWireGuardDialSendsItsHandshakeAsADialSample() throws {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency, team: { true })
+        // Marks count from the dial's start: the handshake is response less initiation.
+        events.connected([("signaling_open", 100), ("wg_init_sent", 300), ("wg_resp_received", 420)], transport: .wireGuard)
+        latency.flush()
+
+        let handshake = try #require(sink.records.first { code($0, "op") == "wg_handshake" })
+        #expect(code(handshake, "transport") == "wireguard")
+        guard case .histogram(let histogram)? = handshake.fields["latency_ms"] else { Issue.record("no histogram"); return }
+        #expect(histogram.quantile(0.5) == 200) // 120 ms falls in the 200 ms bucket
+        #expect(LinkConnectivityEvents.handshakeMs([("wg_init_sent", 50)]) == nil)
+        #expect(LinkConnectivityEvents.handshakeMs([("wg_resp_received", 10), ("wg_init_sent", 50)]) == nil)
+    }
+
+    @Test func outsideTheTeamGateADialSendsNoHandshakeSample() {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency, team: { false })
+        events.connected([("signaling_open", 100), ("wg_init_sent", 300), ("wg_resp_received", 420)], transport: .wireGuard)
+        latency.flush()
+        #expect(!sink.records.contains { code($0, "op") == "wg_handshake" })
+        // The steps everyone sends still go.
+        #expect(sink.records.contains { code($0, "op") == "wg_init_sent" })
+    }
+
     @Test func aProbeAndAConnectAreLinkRTTSamples() {
         let (latency, sink) = recorder()
         let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
@@ -139,6 +164,98 @@ import Testing
         #expect(!sink.records.contains { code($0, "population") == "reconnect" })
     }
 
+    // MARK: What the link measured about itself
+
+    private func histogram(_ record: TelemetryRecord) -> LogHistogram? {
+        if case .histogram(let value)? = record.fields["latency_ms"] { return value }
+        return nil
+    }
+
+    @Test func aPathChangeAndABusyStreamAreLinkRTTSamplesAndAPingGivenUpIsATimeout() throws {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
+        events.measured(LinkProofSample(busyRoundTripMillis: [110, 98, 480], busyGivenUp: 1,
+                                        afterPathChangeMillis: [81], afterPathChangeGivenUp: 2),
+                        transport: .wireGuard, path: .httpsRelay)
+        latency.flush()
+
+        let records = sink.records
+        #expect(records.count == 2, "durations only: nothing was counted, so there is no link_quality record")
+        #expect(records.allSatisfy { code($0, "surface") == "link_rtt" && code($0, "transport") == "wireguard" && code($0, "path") == "relay" })
+        let busy = try #require(records.first { code($0, "op") == "busy" })
+        #expect(number(busy, "ok_count") == 3)
+        #expect(number(busy, "timeout_count") == 1)
+        #expect(histogram(busy)?.count == 3, "a ping given up is not a round trip")
+        let moved = try #require(records.first { code($0, "op") == "path_change" })
+        #expect(number(moved, "ok_count") == 1)
+        #expect(number(moved, "timeout_count") == 2)
+        #expect(number(moved, "count") == 3)
+    }
+
+    @Test func whatALinkCountedIsOneLinkQualityRecordThatAddsUpAndKeepsTheLargestPeak() throws {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
+        events.measured(LinkProofSample(probes: 24, probesLate: 3, probesOnInputLane: 2, heldMillis: 14_800, heldBytes: 32 << 20,
+                                        peakSendBytes: 2_300_000, peakReceiveBytes: 96_000, repairTurnOns: 2, repairRebuilt: 40),
+                        transport: .wireGuard, path: .turnTLS)
+        events.measured(LinkProofSample(probes: 6, heldMillis: 200, heldBytes: 1 << 20, peakSendBytes: 900_000, peakReceiveBytes: 4_000_000,
+                                        closed: true, closedBusy: true, closedAfterProbe: false),
+                        transport: .wireGuard, path: .turnTLS)
+        latency.flush()
+
+        #expect(sink.records.count == 1)
+        let record = try #require(sink.records.first)
+        #expect(code(record, "surface") == "link_quality")
+        #expect(code(record, "op") == "link")
+        #expect(code(record, "path") == "turn_tls")
+        let expected: [String: Double] = [
+            "probe_count": 30, "probe_late_count": 3, "probe_lane_count": 2, "repair_on_count": 2, "repair_rebuilt_count": 40,
+            "held_ms": 15_000, "held_bytes": Double(33 << 20), "peak_up_bytes": 2_300_000, "peak_down_bytes": 4_000_000,
+            "drop_count": 1, "drop_busy_count": 1,
+        ]
+        for (key, value) in expected { #expect(number(record, key) == value, "\(key)") }
+        // A count of zero is not sent, and counters alone are not samples.
+        #expect(number(record, "drop_probe_count") == nil)
+        #expect(number(record, "count") == nil)
+        #expect(histogram(record) == nil)
+    }
+
+    @Test func aLinkThatMeasuredNothingSendsNothing() {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
+        events.measured(LinkProofSample(), transport: .wireGuard, path: .direct)
+        latency.flush()
+        #expect(sink.records.isEmpty)
+    }
+
+    /// The controller asks the live link where the link already reports something: here its drop,
+    /// keyed by the path it had, and counted once.
+    @Test func theControllerSendsWhatTheLinkMeasuredWhenItDrops() async throws {
+        let (latency, sink) = recorder()
+        let dialer = MockDialer(fail: false)
+        let controller = LinkController(transport: .wireGuard, dialer: dialer, latency: latency, accessToken: { _ in "t" })
+        controller.endpoint = { LinkEndpoint(baseURL: URL(string: "https://x")!, teamID: "t", deviceID: "d", macDeviceID: $0) }
+        controller.send(.target(LinkMachine.Target(macID: "m", name: "Mac", isOnline: true)))
+        try await pollUntil { controller.phase.isConnected }
+        let link = try #require(controller.link as? MockMacLink)
+        link.queueLinkProof(LinkProofSample(afterPathChangeMillis: [5_200], probes: 2, closed: true, closedBusy: true, closedAfterProbe: true))
+        await link.close()
+        try await pollUntil {
+            latency.flush()
+            return sink.records.contains { code($0, "surface") == "link_quality" }
+        }
+        controller.send(.target(nil))
+        latency.flush()
+
+        let quality = sink.records.filter { code($0, "surface") == "link_quality" }
+        #expect(quality.count == 1)
+        #expect(quality.first.flatMap { number($0, "drop_count") } == 1)
+        #expect(quality.first.flatMap { number($0, "drop_probe_count") } == 1)
+        #expect(quality.first.flatMap { code($0, "path") } == "direct")
+        let moved = try #require(sink.records.first { code($0, "op") == "path_change" })
+        #expect(histogram(moved)?.count == 1)
+    }
+
     @Test func linkRecordsFitTheCatalog() throws {
         let (latency, sink) = recorder()
         let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
@@ -149,6 +266,11 @@ import Testing
                 events.linkUp(transport: transport, path: path, rtt: 20)
                 events.probed(.success(20), transport: transport, path: path)
                 events.reconnected(since: latency.now(), transport: transport, path: path)
+                events.measured(LinkProofSample(busyRoundTripMillis: [110], busyGivenUp: 1, afterPathChangeMillis: [81],
+                                                afterPathChangeGivenUp: 1, probes: 9, probesLate: 2, probesOnInputLane: 1,
+                                                heldMillis: 900, heldBytes: 4_096, peakSendBytes: 70_000, peakReceiveBytes: 80_000,
+                                                repairTurnOns: 1, repairRebuilt: 3, closed: true, closedBusy: true, closedAfterProbe: true),
+                                transport: transport, path: path)
             }
         }
         latency.flush()

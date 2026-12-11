@@ -2,9 +2,10 @@
 # First live code build, cold against seeded, on one fleet Mac (scripts/live-code/seed.sh):
 #   seed   : seed.sh build HEAD, the seed job: a cold build in a recorded DerivedData, pruned and kept
 #   cold   : build.sh into a fresh DerivedData with CMUX_LIVE_CODE_SEED=0
-#   seeded : build.sh into another fresh DerivedData; it restores the seed of HEAD first
-# The seeded build restores into a different DerivedData path than the seed was built in, so a path the
-# build state depends on shows as a slower seeded build. result.txt in OUT has the seconds of each.
+#   seeded : build.sh into a fresh DerivedData at the seed's own path; it restores the seed of HEAD first
+# A seed serves only the DerivedData path it was built in (Xcode's build plan names it; seed.sh restore
+# turns another path into a miss), so the seeded build uses the seed job's path, emptied after the seed was
+# kept. result.txt in OUT has the seconds of each.
 #   scripts/measure/live-code-seed-delta.sh OUT
 set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"  # measure_out_dir: never an empty OUT
@@ -37,7 +38,7 @@ measure_quiet cold "$out/cold.log" env CMUX_LIVE_CODE_SEED=0 CMUX_LIVE_CODE_DERI
 echo "cold_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 rm -rf "$out/dd-cold"
 t=$SECONDS
-measure_quiet seeded "$out/seeded.log" env CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-seeded" ./scripts/live-code/build.sh "$out/seeded" live-code debug; rc=$?
+measure_quiet seeded "$out/seeded.log" env CMUX_LIVE_CODE_DERIVED_DATA="$out/dd-seed" ./scripts/live-code/build.sh "$out/seeded" live-code debug; rc=$?
 echo "seeded_first_build_s $((SECONDS - t)) rc=$rc" >> "$res"
 grep "live-code seed:" "$out/seeded.log" "$out/seed.log" | cut -c1-300 >> "$res"
 cat "$res"
