@@ -165,6 +165,20 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # The copied-test artifact contains cmux-infra's versions of shared guard tests. Keep those for unchanged paths,
+      # but never let it replace a test changed by this pull request before the changed-tests check runs it.
+      - name: Restore changed test files from the pull request
+        if: ${{ !cancelled() && steps.candidates.outputs.full == 'true' }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r path; do
+            case "$path" in
+              tests/*)
+                git cat-file -e "HEAD:$path" 2>/dev/null || continue
+                git checkout -- "$path"
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed-tests-paths"
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
         run: |
