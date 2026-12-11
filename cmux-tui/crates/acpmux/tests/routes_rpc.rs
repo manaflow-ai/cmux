@@ -23,13 +23,12 @@ use acpmux::server::{Origin, serve_connection_with};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
-static ROUTES_TEST_LOCK: Mutex<()> = Mutex::new(());
+static ROUTES_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn scratch() -> daemon_env::Scratch {
     let root = daemon_env::Scratch::new("acpmux-routes");
@@ -141,7 +140,7 @@ fn hub(root: &Path) -> Arc<Hub> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_switches_from_proxy_a_to_proxy_b_without_a_restart() {
-    let _lock = ROUTES_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _lock = ROUTES_TEST_LOCK.lock().await;
     let scratch = scratch();
     let root = scratch.path();
     // SAFETY: ROUTES_TEST_LOCK serializes the process-wide environment used by these tests.
@@ -465,7 +464,7 @@ notes = "The work account"
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_uses_the_account_selected_after_a_429() {
-    let _lock = ROUTES_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _lock = ROUTES_TEST_LOCK.lock().await;
     let scratch = scratch();
     let root = scratch.path();
     unsafe {
