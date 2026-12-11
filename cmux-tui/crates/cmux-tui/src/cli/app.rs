@@ -1536,9 +1536,17 @@ pub(super) fn socket_path(global: &GlobalArgs) -> Result<PathBuf, String> {
     let identity = AppIdentity::detect(|key| std::env::var(key).ok(), exe.as_deref());
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let Some(flag) = explicit_daemon_route(global) else {
-        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY.
+        // No app here (ssh, copied `cmux`): the sole answering NIGHTLY. So too a `cmux` in no
+        // bundle whose environment names a NIGHTLY build whose socket is not there.
+        let bundled = AppIdentity::from_bundle(exe.as_deref()).is_some();
         return identity
-            .map(|identity| identity.control_socket(&home))
+            .map(|identity| {
+                let own = identity.control_socket(&home);
+                if fallback_socket::stands_in(&identity, bundled, &own) {
+                    return fallback_socket::nightly(&home).unwrap_or(own);
+                }
+                own
+            })
             .or_else(|| fallback_socket::nightly(&home))
             .ok_or_else(|| messages.no_app.to_owned());
     };
