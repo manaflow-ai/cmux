@@ -484,18 +484,7 @@ enum ImmersiveDemoContent {
             outline: 2px solid var(--focus);
             outline-offset: 2px;
           }
-          .topbar {
-            position: sticky;
-            top: 0;
-            z-index: 10;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            height: 46px;
-            padding: 0 24px;
-            background: var(--bg);
-            border-bottom: 1px solid var(--border);
-          }
+          .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 clamp(20px, 3.5vw, 40px); background: var(--bg); border-bottom: 1px solid var(--border); }
           .crumb {
             display: inline-flex;
             align-items: center;
@@ -534,13 +523,7 @@ enum ImmersiveDemoContent {
             box-shadow: var(--chip-shadow);
           }
           .seg button.hit { transform: scale(0.96); }
-          .tabs {
-            display: flex;
-            gap: 20px;
-            padding: 0 24px;
-            border-bottom: 1px solid var(--border);
-            background: var(--bg);
-          }
+          .tabs { display: flex; gap: 20px; padding: 0 clamp(20px, 3.5vw, 40px); border-bottom: 1px solid var(--border); background: var(--bg); }
           .tab {
             position: relative;
             padding: 10px 0;
@@ -564,13 +547,7 @@ enum ImmersiveDemoContent {
             height: 1.5px;
             background: var(--text);
           }
-          main {
-            max-width: 60ch;
-            padding: 22px 24px 32px;
-            display: flex;
-            flex-direction: column;
-            gap: 28px;
-          }
+          main { width: 100%; padding: clamp(16px, 2.8vh, 28px) clamp(20px, 3.5vw, 40px) clamp(22px, 3.5vh, 36px); display: flex; flex-direction: column; gap: clamp(20px, 3vh, 32px); }
           .section-head {
             display: flex;
             align-items: baseline;
@@ -750,6 +727,7 @@ enum ImmersiveDemoContent {
             color: var(--text-secondary);
             border-color: var(--border-strong);
           }
+          @media (max-height: 420px) { .topbar { height: 38px; } .tab { padding: 8px 0; } main { padding: 14px clamp(20px, 3.5vw, 40px) 18px; gap: 18px; } .section-head { padding-bottom: 7px; } .check-row { padding: 8px 4px; } .check-detail { padding: 0 4px 8px 28px; } }
           @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition: none !important; }
           }
