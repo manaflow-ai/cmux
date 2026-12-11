@@ -58,6 +58,8 @@ on:
     # Named, never inherited: the caller passes only the feed's R2 token, and every job here
     # that reads it names environment release-next, whose branch policy still bounds it.
     secrets:
+      CI_INFRA_DEPLOY_KEY:  # the ci-infra-overlay job (RFD 0284); its public fetch needs no key
+        required: false
       NIGHTLY_NEXT_R2_ACCESS_KEY_ID:
         required: false
       NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY:
@@ -115,7 +117,18 @@ env:
   NIGHTLY_APPCAST: appcast-arm64.xml
 
 jobs:
+  # RFD 0284: this workflow also starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
+  # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-next-rollback
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   rollback:
+    needs: ci-infra-overlay
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next'
     # Production secrets: GitHub releases them only to protected refs (the
     # environment's deployment branch policy: branch nightly-next).

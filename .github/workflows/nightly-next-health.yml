@@ -39,6 +39,8 @@ on:
         default: false
         type: boolean
     secrets:
+      CI_INFRA_DEPLOY_KEY:  # the ci-infra-overlay job (RFD 0284); its public fetch needs no key
+        required: false
       NIGHTLY_NEXT_R2_ACCESS_KEY_ID:
         required: false
       NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY:
@@ -71,6 +73,16 @@ env:
   NIGHTLY_HEALTH_DIR: ${{ inputs.drill && 'drill/health/' || 'next/health/' }}
 
 jobs:
+  # RFD 0284: this workflow also starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable, so its "Lay ci-stable" steps found 0 artifacts and ran cmux's own stale copy. In a call, the
+  # caller's upload is first and this one's gets 409 and stays green. Guard: tests/test_ci_infra_overlay_steps.py.
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: nightly-next-health
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # No secrets: it only dispatches this workflow on nightly-next.
   start:
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'schedule' && vars.NIGHTLY_NEXT_HEALTH_GATE != 'off'
@@ -85,6 +97,7 @@ jobs:
         run: gh workflow run nightly-next-health.yml -R "$GITHUB_REPOSITORY" --ref nightly-next
 
   judge:
+    needs: ci-infra-overlay
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' &&
       (github.event_name == 'workflow_dispatch' || inputs.drill) && (inputs.drill || vars.NIGHTLY_NEXT_HEALTH_GATE != 'off')
