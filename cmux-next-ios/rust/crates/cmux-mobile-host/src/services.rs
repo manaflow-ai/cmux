@@ -671,6 +671,9 @@ async fn daemon(
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
     let deflate = crate::link_deflate::asked(args);
+    // A phone's channel on a stream of its own may be the one its Workspaces list is read on
+    // (`list_first.rs`): the link's chat rows wait while it reads.
+    let list_gate = (!machine && sender.on_input_stream()).then(|| crate::list_first::gate(&peer.session_id));
     splice(
         &path,
         session,
@@ -680,6 +683,7 @@ async fn daemon(
         receiver,
         peer.session_exposure.clone(),
         deflate,
+        list_gate,
     )
     .await
 }
@@ -710,7 +714,8 @@ async fn chief(
     let policy = if machine { policy.for_machine() } else { policy };
     // A phone's Chief lane names the phone to the Chief's owner (T45) where it dials the app's acpmux.
     let lane = (!machine).then(|| (peer.device_id.clone(), Lane::Chief(owner.app_acpmux.clone())));
-    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, false).await
+    splice(&owner.path, "chief", LinePolicy::Chief(policy, lane), None, sender, receiver, None, false, None)
+        .await
 }
 
 /// Bound an unanswered ordered command; its splice closes on expiry. Terminal
@@ -729,6 +734,7 @@ async fn splice(
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
     deflate: bool,
+    list_gate: Option<Arc<crate::list_first::Gate>>,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -881,6 +887,7 @@ async fn splice(
     let mut to_daemon = tokio::spawn(async move {
         let mut pending: Vec<u8> = Vec::new();
         let mut sized = crate::size_release::SizeClaims::default();
+        let mut list_reading: Option<crate::list_first::Reading> = None;
         loop {
             let event = tokio::select! {
                 ready = side_ready.recv(), if claims => {
@@ -936,6 +943,13 @@ async fn splice(
                 }
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
+                }
+                // The list is being read on this channel, until the channel ends.
+                if list_reading.is_none()
+                    && let Some(gate) = &list_gate
+                    && crate::list_first::is_page_request(&line)
+                {
+                    list_reading = Some(gate.reading());
                 }
                 let refused = marked.refusal(&line).await;
                 if let Some(answer) =
@@ -1384,6 +1398,21 @@ async fn acpmux(
     let mut asked = crate::chat_traffic::Asked::default();
     // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
     let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
+    // A phone that reads its Workspaces list on this link gets the list first: the rows of chats
+    // it has not open wait for it (`list_first.rs`). A machine peer reads no such list.
+    let list_gate =
+        (!machine && crate::list_first::asked(args)).then(|| crate::list_first::gate(&peer.session_id));
+    if list_gate.is_some() {
+        rows.hold_for_list();
+    }
+    let held_for_list = std::time::Instant::now();
+    let list_settled = async {
+        match list_gate {
+            Some(gate) => gate.settled(crate::list_first::GRACE, crate::list_first::MOST).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(list_settled);
     let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
@@ -1477,6 +1506,18 @@ async fn acpmux(
                 }
                 _ => break,
             },
+            // The list is whole, or nothing waits for it any more: the rows kept for it go.
+            () = &mut list_settled, if rows.holds_for_list() => {
+                let kept = rows.stats();
+                tracing::info!(
+                    phone = %peer.device_id,
+                    held_ms = held_for_list.elapsed().as_millis() as u64,
+                    rows = kept.list_held,
+                    bytes = kept.list_held_bytes,
+                    "acpmux rows waited for the Workspaces list"
+                );
+                rows.list_settled(std::time::Instant::now());
+            }
             // A held row's interval ended.
             _ = async {
                 match rows.due(std::time::Instant::now()) {
@@ -1542,7 +1583,7 @@ async fn acpmux(
     }
     let _ = ws_sink.close().await;
     let paced = rows.stats();
-    if paced.replaced > 0 || paced.told > 0 {
+    if paced.replaced > 0 || paced.told > 0 || paced.list_held > 0 {
         tracing::info!(
             phone = %peer.device_id,
             every_ms = rows.every().as_millis() as u64,
@@ -1552,6 +1593,8 @@ async fn acpmux(
             rows_replaced_bytes = paced.replaced_bytes,
             open_told = paced.told,
             open_last = paced.open,
+            list_held = paced.list_held,
+            list_held_bytes = paced.list_held_bytes,
             "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
         );
     }
