@@ -752,6 +752,29 @@ async fn a_fork_keeps_the_chats_model_and_effort_when_the_agent_answers_with_its
     };
     assert_eq!(set("model"), Some(json!("claude-haiku-5-5")), "{sets:?}");
     assert_eq!(set("effort"), Some(json!("low")), "{sets:?}");
+    // The harness announces its default on set_model and acknowledges restored effort
+    // only in the RPC response. The client must still see the restored level.
+    let page = c
+        .request(method::MUX_EVENTS, json!({"sessionId": fid, "kinds": ["config_option_update"]}))
+        .await
+        .unwrap();
+    let efforts: Vec<_> = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| {
+            event["msg"]["params"]["update"]["configOptions"]
+                .as_array()?
+                .iter()
+                .find(|option| option["id"] == "effort")?["currentValue"]
+                .as_str()
+        })
+        .collect();
+    assert_eq!(
+        efforts.last(),
+        Some(&"low"),
+        "the last client update must name the restored effort: {efforts:?}"
+    );
     let _ = std::fs::remove_file(&calls);
 }
 
