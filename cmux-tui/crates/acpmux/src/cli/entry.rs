@@ -57,6 +57,12 @@ pub unsafe fn process_main() -> Result<()> {
         // SAFETY: as above, before any thread exists.
         unsafe { std::env::remove_var(key) };
     }
+    // gh runs through the gh-quota shim in everything this process starts (`gh_shim_path.rs`).
+    #[cfg(unix)]
+    // SAFETY: as above, before any thread exists.
+    unsafe {
+        crate::gh_shim_path::put_first()
+    };
     crate::heap_profile::start();
     // glibc builds: sixteen malloc arenas, not eight per core (malloc_arenas.rs).
     // SAFETY: as above, before any thread exists.
