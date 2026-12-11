@@ -163,8 +163,10 @@ def route_variants(expected: str) -> set[str]:
                      "github.repository_owner == 'manaflow-ai' && 'mac-std' ||  ")
         if suffix.startswith(legacy_rc):
             tail = suffix[len(legacy_rc):]
-            return {expected, RC_DRY_ROUTE_PREFIX + tail,
-                    RC_DRY_ROUTE_PREFIX + fork_fallback + tail}
+            # fork_free_route removes the fork clause but leaves its two surrounding spaces.
+            rc_prefix = RC_DRY_ROUTE_PREFIX[:-1] + "  "
+            return {expected, rc_prefix + tail,
+                    rc_prefix + fork_fallback + tail}
         return {expected, RC_DRY_ROUTE_PREFIX + suffix,
                 RC_DRY_ROUTE_PREFIX + fork_fallback + suffix}
     return {expected}
