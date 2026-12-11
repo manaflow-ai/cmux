@@ -116,11 +116,9 @@ struct DeepLinkNavigator {
     }
 
     /// Selects the tab that shows the session, else (after the person's Open, `SessionLinkGate`)
-    /// opens it in a new agent tab beside the source tab when one was supplied, or in the focused
-    /// pane. A session that acpmux does not have is refused with no question. Then the page scrolls to
-    /// the turn, a page not loaded yet once its row renders.
-    private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool,
-                             beside: String? = nil) throws {
+    /// opens it in a new agent tab beside the source tab when supplied, or in the focused pane.
+    /// A session that acpmux does not have is refused without a question. The turn scrolls once its page renders.
+    private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool, beside: String? = nil) throws {
         let tabs = services.agentTabs
         let reveal = { @MainActor () -> Bool in
             guard let shown = tabs.tab(showing: id), services.revealTab(shown, intent: intent) else { return false }
@@ -128,9 +126,7 @@ struct DeepLinkNavigator {
             return true
         }
         if reveal() { return }
-        guard let pane = beside.flatMap({ services.linkOpener.source(tab: $0) }) ?? services.windows.active?.focusedPane else {
-            throw ActionFailure(message: MiscHandlerStrings.noPane)
-        }
+        guard let pane = beside.flatMap({ services.linkOpener.source(tab: $0) }) ?? services.windows.active?.focusedPane else { throw ActionFailure(message: MiscHandlerStrings.noPane) }
         // The store commits the tab first; the turn waits for its page. A pane that left its
         // window while the question was up opens nothing.
         let openNew: @MainActor () -> Bool = { [weak pane] in
@@ -155,9 +151,7 @@ struct DeepLinkNavigator {
     /// `beside` identifies the tab whose pane should receive a newly opened session.
     /// `notFound` runs when acpmux lists no such chat (nil: the refusal shows, "not available to you" for an `aid-` id).
     /// `bare`: a harness session id, or a footer's opaque `aid-` id, to resolve instead (a cmux.com link with no harness).
-    func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool,
-                       beside: String? = nil,
-                       notFound: (@MainActor () -> Void)? = nil) throws {
+    func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool, beside: String? = nil, notFound: (@MainActor () -> Void)? = nil) throws {
         guard AgentPaneTunables.agentLinks.value else { throw ActionFailure(message: RefusalStrings.agentLinksOff) }
         let turn = link?.message.map(AgentTabStore.messageReveal)
         if case .agent(let harness, let session) = link?.target,
