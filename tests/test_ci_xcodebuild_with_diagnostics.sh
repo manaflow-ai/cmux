@@ -438,6 +438,25 @@ if [[ "$status" -ne 0 || "$(cat "$TMP_DIR/crash-cas.count")" != 2 ]] \
   cat "$TMP_DIR/crash-cas.log" >&2
   exit 1
 fi
+# A cached build compiles Swift one file per job (Xcode 27.2 crashes replaying a
+# cached batch job); the crash rerun above dropped it with the cache.
+if ! grep -q 'fake build run 1 args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=1 SWIFT_ENABLE_BATCH_MODE=NO$' "$TMP_DIR/crash-cas.log"; then
+  echo "FAIL: a build with the compilation cache on must turn Swift batch mode off" >&2
+  cat "$TMP_DIR/crash-cas.log" >&2
+  exit 1
+fi
+"$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES >"$TMP_DIR/batch-given.log" 2>&1
+if ! grep -q 'fake xcodebuild args: -scheme cmux COMPILATION_CACHE_ENABLE_CACHING=YES SWIFT_ENABLE_BATCH_MODE=YES$' "$TMP_DIR/batch-given.log"; then
+  echo "FAIL: a caller's own SWIFT_ENABLE_BATCH_MODE must be kept" >&2
+  cat "$TMP_DIR/batch-given.log" >&2
+  exit 1
+fi
+"$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/no-cache.log" 2>&1
+if grep -q 'SWIFT_ENABLE_BATCH_MODE' "$TMP_DIR/no-cache.log"; then
+  echo "FAIL: a build without the compilation cache must keep batch mode" >&2
+  cat "$TMP_DIR/no-cache.log" >&2
+  exit 1
+fi
 # A crash on a kept host build root marks it for nightly_build_state.prune_host.
 mkdir -p "$TMP_DIR/host-root"
 set +e
