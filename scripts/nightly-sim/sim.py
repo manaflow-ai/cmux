@@ -503,12 +503,24 @@ class Sim:
     def _vcpu_fits(labels: list[str], ncpu: int) -> bool:
         return vcpu_fits(labels, ncpu)
 
+    @staticmethod
+    def _label_is_served(label: str, served: set[str]) -> bool:
+        if label in served:
+            return True
+        if label in _VCPU_ALIASES or _VCPU_NEED.match(label):
+            return True
+        match = _VCPU_LABEL.match(label)
+        if not match:
+            return False
+        prefix = label.rsplit("-", 1)[0]
+        return prefix in served or any(item.startswith(prefix + "-") for item in served)
+
     def _host_can_run(self, labels: list[str]) -> tuple[bool, str]:
         missing = []
         too_small = []
         for host in self.runner_hosts:
             served = set(host["served_labels"])
-            absent = [label for label in labels if label not in served]
+            absent = [label for label in labels if not self._label_is_served(label, served)]
             if absent:
                 missing.append(f"{host['name']} missing {absent}")
             elif self._vcpu_fits(labels, host["ncpu"]):
@@ -571,7 +583,10 @@ class Sim:
             return labels, ""
         labels = self._controller_labels(run, name, job)
         if labels:
-            detail = f"runs-on unresolved ({workflow_error}); using controller key_labels" if workflow_error else ""
+            detail = (
+                f"runs-on unresolved ({workflow_error}); using controller key_labels"
+                if workflow_error else "runs-on unresolved; using controller key_labels"
+            )
             return labels, detail
         detail = f"runs-on unresolved ({workflow_error}); using default labels" if workflow_error else ""
         return list(DEFAULT_RUNNER_LABELS), detail
