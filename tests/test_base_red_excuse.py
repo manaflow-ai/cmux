@@ -17271,11 +17271,11 @@ class AnExpressionNameBesideAnExactOneIsNotJob(RealShapesOfNovember11):
 class AlignedStartsIsLinear(unittest.TestCase):
     """#41220's review F1: _aligned_starts rescanned the remaining headers from each candidate, so 10,000 same-second
     headers over 3 steps took 17.6 s to come back ambiguous, inside land-judge on every red. It is one pass per step
-    now, with the same answers as the frozen first version (tests/aligned_starts_bench.py times both)."""
+    now, with the same answers as the frozen first version (scripts/ci/bench_aligned_starts.py, which times both)."""
 
     @classmethod
     def setUpClass(cls):
-        import aligned_starts_bench as bench_aligned_starts  # tests/, on sys.path above
+        import bench_aligned_starts  # scripts/ci, on sys.path above
         cls.bench = bench_aligned_starts
 
     def both(self, job, log_text, names):
