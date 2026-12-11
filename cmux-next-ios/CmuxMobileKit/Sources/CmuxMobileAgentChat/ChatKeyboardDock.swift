@@ -2192,7 +2192,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// Reduce Motion: a jump lands at once, with the transcript shown
     /// throughout. Tests set it.
-    var reducesMotion: () -> Bool = { UIAccessibility.isReduceMotionEnabled }
+    var reducesMotion: () -> Bool = {
+        #if DEBUG
+        // `CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION=1`: the follow moves as on a phone, on a simulator whose
+        // Reduce Motion is on (the fleet's are: a bench run there landed every new turn at once).
+        if ChatListEngine.benchFollowMotion { return false }
+        #endif
+        return UIAccessibility.isReduceMotionEnabled
+    }
 
     /// Each step the chase draws, with the time it covers (its frame's, at most
     /// `ChatFollowChase.maxFrameSeconds`): the follow's speed by its own clock (tests).

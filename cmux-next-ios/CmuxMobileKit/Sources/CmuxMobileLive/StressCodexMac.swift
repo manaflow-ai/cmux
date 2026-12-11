@@ -361,9 +361,12 @@ public actor StressCodexMac {
         guard sessions[sessionID] != nil, sessions[sessionID]?.auto == nil, stream != .off else { return }
         let speed = self.speed
         let continuous = stream != .normal
+        // `CMUX_MOBILE_STRESS_STREAM_FIRST_MS=N`: the first of them begins that long after the chat opens (600 by default).
+        var first = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STREAM_FIRST_MS"].flatMap(Double.init).map { $0 / 1000 }
         sessions[sessionID]?.auto = Task { [weak self] in
             while !Task.isCancelled {
-                let wait = continuous ? 0.6 : Double.random(in: 4...12) / speed
+                let wait = continuous ? first ?? 0.6 : Double.random(in: 4...12) / speed
+                first = nil
                 do { try await Task.sleep(for: .seconds(wait)) } catch { return }
                 await self?.autoTurn(sessionID)
             }

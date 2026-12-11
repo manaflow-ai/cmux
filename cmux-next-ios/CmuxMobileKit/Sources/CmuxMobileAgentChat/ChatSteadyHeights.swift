@@ -65,6 +65,11 @@ enum ChatListEngine {
         #endif
     }()
 
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION=1` (`ChatTranscriptController.reducesMotion`).
+    static let benchFollowMotion = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION"] == "1"
+    #endif
+
     /// `chat.openEmpty` at `known`: a chat its source knows to have no turn does not rest its composer for the
     /// load (`AgentChatStore.opensEmpty`). Read once a launch; `CMUX_MOBILE_CHAT_OPEN_EMPTY` says it for one
     /// DEBUG launch.

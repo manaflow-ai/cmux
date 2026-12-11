@@ -34,6 +34,14 @@ struct WindowTopInsetProbe: UIViewRepresentable {
         return scene?.keyWindow?.safeAreaInsets.top
     }
 
+    /// The key window's bottom inset now (the home indicator's): what the safe area's bottom is once a
+    /// host's bottom bar has left.
+    @MainActor static func keyWindowBottom() -> CGFloat? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.keyWindow?.safeAreaInsets.bottom
+    }
+
     final class Probe: UIView {
         var action: ((CGFloat) -> Void)?
         private var last: CGFloat?

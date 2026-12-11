@@ -24,6 +24,8 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// `settled` only: the stand-in drawn before the view is in its window said it is in one now. A
     /// screen whose safe area is zero inside its window (a host that ignores it) is built then.
     @State private var placed = false
+    /// The host's bottom bar is on its way out (`tabsKitBottomBarLeaves`).
+    @Environment(\.tabsKitBottomBarLeaves) private var bottomBarLeaves
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -56,6 +58,10 @@ public struct TabsView<Source: TabsDataSource>: View {
                     // `settled`: no screen is built for a size of zero. `placed`: nor before the view is
                     // in its window, where it has no safe area yet though the window has one (the open
                     // bench, 2026-12-11: a page built at a top of 78 pt, then again at its own 120 pt).
+                    // `placed`: while the host's bottom bar is on its way out, the bottom the pages rest at
+                    // once it is gone (the window's own), read now: this closure runs again when the
+                    // safe area changes.
+                    let restingBottom = TabsKitDevSwitch.waitsForWindow && bottomBarLeaves ? WindowTopInsetProbe.keyWindowBottom() : nil
                     let unplaced = TabsKitDevSwitch.settlesPageInsets && (full.size.height <= 0 || full.size.width <= 0
                         || (TabsKitDevSwitch.waitsForWindow && !placed && (windowTop ?? 0) > 0
                             && outer.safeAreaInsets.top <= 0 && outer.safeAreaInsets.bottom <= 0))
@@ -65,7 +71,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
                                hostBarBottom: hostBarTop == nil ? 0 : outer.safeAreaInsets.top,
-                               safeBottom: outer.safeAreaInsets.bottom,
+                               safeBottom: restingBottom.map { min($0, outer.safeAreaInsets.bottom) } ?? outer.safeAreaInsets.bottom,
                                safeLeading: outer.safeAreaInsets.leading, safeTrailing: outer.safeAreaInsets.trailing,
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                         // The window controls' corner on iPad (an iPhone app in a window): the top
