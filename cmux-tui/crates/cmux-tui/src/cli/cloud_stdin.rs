@@ -43,9 +43,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 impl Command {
     fn answer(&self, noun: &str, rest: &[String], stdin: impl Read) -> Value {
         if !rest.is_empty() {
-            return self.invalid(&format!(
-                "cmux cloud {noun} takes its request as JSON on stdin"
-            ));
+            return self.invalid(&format!("cmux cloud {noun} takes its request as JSON on stdin"));
         }
         if matches!(self, Self::AuthHandoff) {
             // Hand-off requests are well under 1 KiB and can carry a sign-in credential.
@@ -60,10 +58,7 @@ impl Command {
             return self.invalid("the request could not be read");
         }
         let _ = rustls::crypto::ring::default_provider().install_default();
-        match tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
+        match tokio::runtime::Builder::new_current_thread().enable_all().build() {
             Ok(runtime) => runtime.block_on(async {
                 match self {
                     Self::Apps => cloud_apps_relay::relay(input).await,
