@@ -2365,7 +2365,6 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
-          BUILD_RESULT: ${{ needs.build.result }}
           # MAC_LIVE_ONLY: a try build has no Linux legs, so their missing artifacts refuse nothing.
           MAC_LIVE_ONLY: ${{ (github.event_name == 'workflow_dispatch' && inputs.mac_live_only == true && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && '1' || '' }}
           # BRANCH_BUILD_SUPERSEDED (build): on a branch push or dispatch a cancelled build may be one a
