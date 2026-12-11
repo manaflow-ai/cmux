@@ -123,5 +123,83 @@ class CopyGuardJudges(unittest.TestCase):
                                        {mod.COPY_GUARD: (base_rc, base_out, 0.0)}), [mod.COPY_GUARD])
 
 
+class CopyGuardBaseOnAPullRequestHead(unittest.TestCase):
+    """On the merge tree the guard's base is --base, not HEAD^1 (2026-12-11, cmux#78989, #79859, #79742).
+
+    A controller placement checks out the pull request's head. When that head merged the base in, HEAD^1 is the lane,
+    so the base's own pin bump and drift were charged to a pull request that never touched scripts/ci."""
+
+    git = CopyGuardJudges.git
+
+    def fixture(self, repo: Path) -> dict[str, str]:
+        import hashlib
+        (repo / "scripts/ci").mkdir(parents=True)
+        (repo / ".github").mkdir()
+        (repo / "scripts/ci/affected-jobs.json").write_text("{}\n")
+        digest = hashlib.sha256(b"{}\n").hexdigest()
+        (repo / ".github/ci-infra.manifest").write_text(f"# copy\n{digest}  scripts/ci/affected-jobs.json\n")
+        (repo / ".github/ci-infra.pin").write_text("0" * 40 + "\n")
+        git_fixture_env.init_repo(repo)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "fork point")
+        fork = self.git(repo, "rev-parse", "HEAD").strip()
+        # The base: a pin bump, then a hand edit of a pinned file (cmux#79422's drift).
+        (repo / ".github/ci-infra.pin").write_text("1" * 40 + "\n")
+        (repo / "scripts/ci/affected-jobs.json").write_text('{"edited": "by hand"}\n')
+        self.git(repo, "commit", "-q", "-am", "base: pin bump and a hand edit")
+        base = self.git(repo, "rev-parse", "HEAD").strip()
+        # The lane forked before both and touches no copy path.
+        self.git(repo, "checkout", "-q", "-b", "lane", fork)
+        (repo / "README.md").write_text("lane\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "lane change")
+        lane = self.git(repo, "rev-parse", "HEAD").strip()
+        return {"fork": fork, "base": base, "lane": lane}
+
+    def test_a_head_that_merged_the_base_in_is_judged_from_the_base(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            revs = self.fixture(repo)
+            self.git(repo, "merge", "-q", "--no-ff", "--no-edit", revs["base"])  # HEAD^1 = lane, HEAD^2 = base
+            self.assertEqual(self.git(repo, "rev-parse", "HEAD^1").strip(), revs["lane"])
+            self.assertEqual(mod.copy_base(repo, revs["base"], "HEAD"), revs["base"])
+            cmd = mod.on_merge(guard()[1], mod.copy_base(repo, revs["base"], "HEAD"))
+            self.assertIn(f"CMUX_CI_COPY_BASE={revs['base']}", cmd)
+            self.assertNotIn(mod.COPY_BASE_ENV, cmd)
+
+    def test_githubs_merge_ref_keeps_head_1(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            revs = self.fixture(repo)
+            self.git(repo, "checkout", "-q", "--detach", revs["base"])
+            self.git(repo, "merge", "-q", "--no-ff", "--no-edit", revs["lane"])  # HEAD^1 = base, as on refs/pull/N/merge
+            self.assertEqual(mod.copy_base(repo, revs["base"], "HEAD"), "HEAD^1")
+
+    def test_a_tree_without_the_history_gets_the_base_itself(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+            git_fixture_env.init_repo(repo)
+            self.git(repo, "commit", "-q", "--allow-empty", "-m", "only")
+            self.assertEqual(mod.copy_base(repo, "f" * 40, "HEAD"), "f" * 40)
+
+    def test_the_base_tree_keeps_head_1(self):
+        self.assertIn(mod.COPY_BASE_ENV, guard()[1])
+
+    def test_the_copy_test_on_such_a_head_is_green_from_the_base_and_red_from_head_1(self):
+        test = ROOT / "tests/test_scripts_ci_moved_to_cmux_infra.py"
+        if not test.is_file():
+            self.skipTest("the copy test is cmux's; run against a cmux checkout (run_guards.py --cmux)")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp, "repo")
+            (repo / "tests").mkdir(parents=True)
+            shutil.copy(test, repo / "tests" / test.name)
+            revs = self.fixture(repo)
+            self.git(repo, "merge", "-q", "--no-ff", "--no-edit", revs["base"])
+            rc, out, _ = mod.run(mod.on_merge(guard()[1], mod.copy_base(repo, revs["base"], "HEAD")), repo)
+            self.assertEqual(rc, 0, out)
+            self.assertNotEqual(mod.run(guard()[1], repo)[0], 0, "HEAD^1 charges the base's drift to the lane")
+
+
 if __name__ == "__main__":
     unittest.main()

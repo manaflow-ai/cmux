@@ -35,7 +35,12 @@ Idle rule (cmuxterm-hq docs/ci/idle-pr-heads-2026-11-21.md, hq#16419): a head th
 pull request whose own last commit is more than 24 hours old gets the tier `none`: the router starts nothing, and
 ci.yml and cmux-next.yml run it like a draft. Base merges were 37% of PR runner-minutes over 11-13..19, most on
 PRs nobody was working on. A PR that is landing runs its full tier at the land's own merge run, a fresh commit
-brings the full tier back, and so does the `full-ci` label.
+brings the full tier back, and so does the `full-ci` label. A PR land-judge boarded on the merge train (the
+`merge-train` label, tools/land_judge/merge_train.py) is landing too: its base merge is the land's merge run, and land
+waits on that head's own checks. cmux#74661 at 252134c5b745 (2026-12-11): the base merge pushed for the train got
+`none`, "cmux next cef shim compile" skipped, and land-judge stopped compile_missing until a hand dispatch. Such a
+head is a landing head for every rule (the git-made base merge's cheap sync rule too): it runs the affected landing
+tier, the `land_affected` callees its changed paths reach. Detector: tests/test_ci_idle_rule_merge_train.py.
 
 Land rule (cmuxterm-hq goals/ci-runner-min-per-day-50k.md, cut 1): a ready head into feat-cmux-next from this
 repository, without the `ready-to-land` label (next-autoland's handoff label; land-judge adds it when asked to land),
@@ -216,6 +221,9 @@ FULL_CI = "full-ci"
 # The start of the red-head base merge rule's reason (head_tier docstring, cut b).
 RERUN_REASON = "rerun red only"
 LAND_LABEL = "ready-to-land"  # next_autoland.LABEL: the PR is handed off to land
+# land_judge/merge_train.py LABEL: land-judge boarded the PR on the merge train, so its base merge is the
+# land's own merge run and the idle rule never skips it (cmux#74661).
+TRAIN_LABEL = "merge-train"
 LAND_BASE = "feat-cmux-next"
 # A Leo ask's id (leo-asks): a pull request body naming one is handed off to land from its first head (the ask rule).
 ASK_ID = re.compile(r"\bask-[0-9a-f]{10}\b")
@@ -942,7 +950,9 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
     if full_ci_applies(event, one_shot):
         return "full", "full-ci label"
     land_on = (land_switch or "0").strip() not in ("0", "") and land_rule_applies(event)
-    landing = (LAND_LABEL in labels or for_ask(event) or eager_pulse(event)) and pr.get("draft") is not True
+    # A merge-train PR is landing (TRAIN_LABEL): its base merge is the land's merge run, never idle or a plain sync.
+    landing = ((LAND_LABEL in labels or TRAIN_LABEL in labels or for_ask(event) or eager_pulse(event))
+               and pr.get("draft") is not True)
     if (idle_switch or "1").strip() != "0" and not landing and event.get("action") == "synchronize" and idle(
             facts, time.time() if now is None else now):
         return "none", (f"this head only merges the base into a pull request with no commit of its own for "
