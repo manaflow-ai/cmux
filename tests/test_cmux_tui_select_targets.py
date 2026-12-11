@@ -97,6 +97,13 @@ class SelectTargets(unittest.TestCase):
             legs = matrix(**{**CHANNEL_ENV, "TARGET_SET": f"linux-{arch}"})
             self.assertEqual([(l["target"], l["runner"]) for l in legs], [(f"{arch}-unknown-linux-musl", "cmux-owned-build-x64")])
 
+    def test_the_channel_runner_override_never_names_a_dead_pool_label(self):
+        # LIVE_POOL_RUNNER: a repo variable naming a label with no runner held the channel 61 min (2026-12-11).
+        given = re.search(r"\n      linux_fat_runner: (.*)\n", CHANNEL.read_text()).group(1)
+        self.assertIn("fromJSON(vars.RUNNER_POOLS)._dead", given)
+        self.assertIn("|| fromJSON(vars.RUNNER_POOLS).linux_16", given)
+        self.assertNotIn("cmux-need-build-l'", given)
+
     def test_the_channel_x86_64_matrix_takes_its_linux_fat_runner(self):
         # The channel's plan job hands the script build-x86_64's linux_fat_runner, so the prebuilt matrix picks the
         # runner plan-build would have (the highmem VM), not the owned build slot default.
