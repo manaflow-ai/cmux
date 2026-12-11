@@ -205,6 +205,9 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 CMUX_LINUX_CREDENTIAL_JOBS = {
     "decide", "find-nightly-next-recovery", "pick-nightly-build-runner", "pick-nightly-next-signer",
     "resolve-nightly-ghostty-cli-helper", "route-visual-gate-nightly",
+    # These controls use the workflow token (and the retry/report App fallback) while staying on the
+    # isolated Linux control pool; their ownership and reasons are recorded in test_nightly_trusted_routing.py.
+    "retry-nightly-next", "report-nightly-failure",
 }
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
@@ -363,9 +366,7 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 allowed = (credential_names(job) if name in CMUX_LINUX_CREDENTIAL_JOBS
                            else CMUX_LINUX_READ_SECRETS.get(name, set()))
                 if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(expected)) or not credential_names(job) <= allowed:
-                    failures[name] = ("a cmux-linux control takes only cmux-linux and holds no secret; "
-                                      f"actual={workflow_jobs.runs_on_cells(job)!r} "
-                                      f"accepted={sorted(route_variants(expected))!r}")
+                    failures[name] = "a cmux-linux control takes only cmux-linux and holds only its allowlisted credentials"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
             cells, routes = workflow_jobs.runs_on_cells(job), manaflow_routes(name)
