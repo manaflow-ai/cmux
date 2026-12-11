@@ -65,7 +65,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     /// What every `chief` channel is opened with: the Mac sends its large lines (a page of
     /// messages, a chunk of a photo) compressed (cmux-mobile-host `link_deflate.rs`). An older Mac
     /// ignores it and sends text, which reads the same.
-    public static let channelArgs = DeflatedMessage.channelArgs
+    public static let channelArgs = ["compression": "deflate"]
 
     /// The client of a channel opened with ``channelArgs``.
     public static func client(on channel: any LinkChannel) -> DaemonClient {
