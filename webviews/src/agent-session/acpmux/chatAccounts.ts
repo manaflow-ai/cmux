@@ -75,6 +75,13 @@ export type ChatAccounts = {
   /// account is added only once it signed in (cmux#68911: Add account wrote a route nobody had
   /// signed in to, and nothing happened).
   signIn?: AccountSignInTransport;
+  /// Signs `routeId` out on this Mac (`_acpmux/account/sign_out`), from the picker's account rows
+  /// (Leo 2026-12-10: sign in and out "on the new tab page/wherever the composer may be and not just
+  /// the settings"). acpmux moves the family default to another signed-in account itself.
+  signOut?(routeId: string): Promise<void>;
+  /// Calls `onChange` for each account change acpmux announces (`_acpmux/accounts_changed`: a
+  /// sign-in or sign-out in Settings, another chat or the CLI); returns the remover.
+  subscribe?(onChange: () => void): () => void;
   /// Runs `family`'s own login in a terminal tab (the command acpmux names in its harness health),
   /// for a CLI that keeps one login (Antigravity, Gemini CLI, Copilot, OpenCode, …): "opened", the
   /// host refused the tab ("refused"), or acpmux names no login for it ("none").

@@ -18,7 +18,7 @@ extension AuthCoordinator {
     /// locked, the failure was transient and this throws
     /// ``AuthError/networkError`` so the caller retries without signing out.
     /// When neither token survives from available storage, the session is
-    /// genuinely gone, so this calls ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)`` (flipping
+    /// genuinely gone, so this calls ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:ending:)`` (flipping
     /// ``isAuthenticated`` to `false`, which routes the root scene to the
     /// sign-in page) and throws
     /// ``AuthError/unauthorized``.
@@ -43,7 +43,7 @@ extension AuthCoordinator {
             if let devToken = await devAuthAccessTokenFallback() {
                 return devToken
             }
-            clearAuthState(reason: "access token unavailable and no refresh token survives", preservePendingCode: true)
+            clearAuthState(reason: "access token unavailable and no refresh token survives", preservePendingCode: true, ending: .expired)
             throw AuthError.unauthorized
         }
     }
@@ -341,7 +341,7 @@ extension AuthCoordinator {
     ///   caller should retry rather than sign out; ``AuthError/unauthorized``
     ///   only when the session is genuinely gone from available storage (the
     ///   refresh token was definitively rejected and cleared). The definitive
-    ///   case also calls ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)`` so ``isAuthenticated`` flips to
+    ///   case also calls ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:ending:)`` so ``isAuthenticated`` flips to
     ///   `false` and the root scene routes to the sign-in page instead of
     ///   showing a stale shell.
     public func forceRefreshAccessToken() async throws -> String {
@@ -353,7 +353,7 @@ extension AuthCoordinator {
             if sessionTokenTransitionIsActive {
                 throw AuthError.networkError
             }
-            clearAuthState(reason: "forced token refresh failed and no refresh token survives", preservePendingCode: true)
+            clearAuthState(reason: "forced token refresh failed and no refresh token survives", preservePendingCode: true, ending: .expired)
             throw AuthError.unauthorized
         }
     }

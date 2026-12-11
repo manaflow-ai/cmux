@@ -1841,6 +1841,29 @@ function Columns({
     const ok = await accounts.pick(routeId);
     if (ok) returnToModels();
   };
+  // Sign out in place (Leo 2026-12-10: sign in and out "on the new tab page/wherever the composer may
+  // be and not just the settings"): the daemon's own sign-out, the one Settings > Accounts runs. Only a
+  // signed-in account the daemon added (a route of a family it signs in), never the CLI's own login,
+  // which its terminal owns.
+  const accountSignOut = account?.accounts.signOut ?? appAccounts?.signOut;
+  const [signingOut, setSigningOut] = useState<string | null>(null);
+  const [signOutFailed, setSignOutFailed] = useState(false);
+  const signOutOf = (member: MergedPickerAccountGroup["primary"]): (() => void) | undefined => {
+    if (!accountSignOut || member.kind !== "route" || !member.signedIn || !addFamily || !signsInInPlace(addFamily))
+      return undefined;
+    const routeId = member.routeId;
+    return () => {
+      if (signingOut) return;
+      setSigningOut(routeId);
+      setSignOutFailed(false);
+      void accountSignOut(routeId)
+        .catch(() => setSignOutFailed(true))
+        .finally(() => {
+          setSigningOut(null);
+          accounts.reload();
+        });
+    };
+  };
   // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
   // launch setups such as `claude-sr2`), then the accounts of the selected harness.
   type Other = {
@@ -1852,6 +1875,9 @@ function Columns({
     disabled?: boolean;
     current?: boolean;
     pick(): void;
+    /** Signs this account out in place (absent: nothing here can). */
+    signOut?(): void;
+    routeId?: string;
   };
   const harnessName = owner?.name ?? ownerName;
   // In the tab's own order, so a pick moves only the check, never the rows.
@@ -1896,6 +1922,9 @@ function Columns({
               ...(info.apiKey ? { apiKey: true } : {}),
               ...(disabled ? { disabled: true } : {}),
               pick: () => void pickAccount(pickMember.routeId),
+              ...(signOutOf(pickMember) && pickMember.routeId
+                ? { signOut: signOutOf(pickMember), routeId: pickMember.routeId }
+                : {}),
             };
           })
       : [];
@@ -1958,6 +1987,25 @@ function Columns({
         : `Connect an account or API key to start using ${emptyBrand} models.`;
 
   // Inline accounts view rendered directly inside the model picker frame (Quiet Footer Swap).
+  // The row's Sign out: shown on hover or focus, its own button so it never picks the row.
+  const signOutButton = (routeId: string | undefined, run: (() => void) | undefined) =>
+    run && routeId ? (
+      <button
+        type="button"
+        className="acpmux-cols-acct-signout"
+        data-testid="picker-account-sign-out"
+        data-busy={signingOut === routeId ? "" : undefined}
+        disabled={signingOut !== null}
+        onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+        onClick={(event) => {
+          event.stopPropagation();
+          run();
+        }}
+      >
+        {signingOut === routeId ? t("picker.accountSigningOut") : t("picker.accountSignOut")}
+      </button>
+    ) : null;
   const accountsPanel = (
     <div className="acpmux-cols-accounts" data-testid="picker-accounts-panel">
       <header className="acpmux-cols-subhead">
@@ -2104,11 +2152,17 @@ function Columns({
                   </span>
                   <span className="acpmux-cols-acct-trail">
                     {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                    {activeGroup && signOutButton(activeGroup.primary.routeId ?? undefined, signOutOf(activeGroup.primary))}
                     <span className="acpmux-cols-check">
                       <CheckIcon />
                     </span>
                   </span>
                 </DrivenRow>
+              )}
+              {showAccountsForOwner && signOutFailed && (
+                <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" role="status">
+                  {t("picker.accountSignOutFailed")}
+                </div>
               )}
               {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
@@ -2139,6 +2193,7 @@ function Columns({
                   </span>
                   <span className="acpmux-cols-acct-trail">
                     {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                    {signOutButton(other.routeId, other.signOut)}
                     <span className="acpmux-cols-check" />
                   </span>
                 </DrivenRow>

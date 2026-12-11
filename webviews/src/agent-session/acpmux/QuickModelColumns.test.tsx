@@ -143,6 +143,9 @@ type Calls = {
   defaults: string[];
   listFamilyCalls: string[];
   recheckAuthCalls: number;
+  signedOut?: string[];
+  /// The open list's `ChatAccounts.subscribe` listener: calling it is acpmux's `_acpmux/accounts_changed`.
+  accountsChanged?: () => void;
 };
 
 function Harness({
@@ -196,6 +199,20 @@ function Harness({
       if (session.failSwitch) throw new Error("route.unavailable");
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
+    subscribe: (onChange: () => void) => {
+      calls.accountsChanged = onChange;
+      return () => {
+        if (calls.accountsChanged === onChange) delete calls.accountsChanged;
+      };
+    },
+    ...(session.signOut
+      ? {
+          signOut: async (routeId: string) => {
+            (calls.signedOut ??= []).push(routeId);
+            if (session.signOut === "fails") throw new Error("account.sign_out");
+          },
+        }
+      : {}),
     ...(session.terminalLogIn
       ? {
           logIn: async (harness: string) => {
@@ -311,6 +328,8 @@ type Session = {
   accounts?: ChatAccountList;
   accountSignIn?: ChatAccounts["signIn"];
   listFamily?: (family: string) => Promise<ChatAccountList> | ChatAccountList;
+  /// The picker's inline Sign out (`ChatAccounts.signOut`): "fails" makes acpmux refuse it.
+  signOut?: "works" | "fails";
   noSessionId?: boolean;
   failSwitch?: boolean;
   signInCtx?: Partial<SignIn>;
@@ -2730,4 +2749,78 @@ test("subscription rows show formatted plan or Subscription instead of OAuth", a
   );
   expect(subRow?.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("Subscription");
   expect(accountsPanel()!.textContent).not.toContain("OAuth");
+});
+
+// Leo 2026-12-10: sign in and out "on the new tab page/wherever the composer may be and not just the settings".
+const twoCodexAccounts = (family: string): ChatAccountList => ({
+  family,
+  active: "work-codex",
+  scope: "family",
+  ids: ["work-codex", "personal-codex"],
+  accounts: [
+    { id: "work-codex", name: "Work Codex", kind: "chatgpt-plan", signedIn: true },
+    { id: "personal-codex", name: "Personal Codex", kind: "chatgpt-plan", signedIn: true },
+  ],
+});
+const signOutButtons = () =>
+  [...accountsPanel()!.querySelectorAll<HTMLButtonElement>("[data-testid=picker-account-sign-out]")];
+
+test("an account signs out in place from the picker's accounts panel on New Tab, without picking the row", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: twoCodexAccounts,
+    signOut: "works",
+  });
+  await openCard();
+  const buttons = signOutButtons();
+  expect(buttons.length).toBe(2);
+  const personal = buttons.find((button) => button.closest("[role=button]")?.textContent?.includes("Personal Codex"))!;
+  await click(personal);
+  expect(calls.signedOut).toEqual(["personal-codex"]);
+  // The sign-out never picked the row: no default moved, the panel stays open and the list reads again.
+  expect(calls.defaults).toEqual([]);
+  expect(accountsPanel()).not.toBeNull();
+  expect(calls.listFamilyCalls.length).toBeGreaterThan(1);
+});
+
+test("a refused sign-out says so in the panel", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: twoCodexAccounts,
+    signOut: "fails",
+  });
+  await openCard();
+  await click(signOutButtons()[0]!);
+  await settle();
+  expect(accountsPanel()!.textContent).toContain(translate("picker.accountSignOutFailed"));
+});
+
+test("no Sign out without the daemon's sign-out, or on the CLI's own login", async () => {
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: twoCodexAccounts,
+  });
+  await openCard();
+  expect(signOutButtons()).toEqual([]);
+});
+
+test("an account change acpmux announces anywhere reads the open accounts list again", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: twoCodexAccounts,
+  });
+  await openCard();
+  const before = calls.listFamilyCalls.length;
+  expect(calls.accountsChanged).toBeDefined();
+  await act(async () => calls.accountsChanged!());
+  await settle();
+  expect(calls.listFamilyCalls.length).toBe(before + 1);
 });

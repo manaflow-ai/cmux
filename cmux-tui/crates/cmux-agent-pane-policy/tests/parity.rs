@@ -623,12 +623,16 @@ fn route_default_set_is_allowlisted() {
     ] {
         assert!(matches!(full_check(text, &state), Checked::Frame { .. }), "{text}");
     }
-    let bad = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true}}"#;
-    assert!(
-        matches!(
-            full_check(bad, &state),
-            Checked::Refuse { refused, .. } if refused.refusal == Refusal::IntentInvalid
-        ),
-        "{bad}"
-    );
+    // A param the policy does not know is dropped, never a refusal (`stripping_unknown_params`: a
+    // newer page never loses its call to it); the frame goes on with the known ones only.
+    let extra = r#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/route/default.set","params":{"scope":"family:claude","routeId":"claude-work","extra":true}}"#;
+    match full_check(extra, &state) {
+        Checked::Frame { frame, facts } => {
+            let params = frame["params"].as_object().expect("params");
+            assert!(!params.contains_key("extra"), "{extra}");
+            assert_eq!(params["routeId"], "claude-work");
+            assert_eq!(facts.dropped, vec!["extra".to_owned()]);
+        }
+        Checked::Refuse { refused, .. } => panic!("{extra} refused: {:?}", refused.refusal),
+    }
 }

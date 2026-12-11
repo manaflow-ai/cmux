@@ -2497,6 +2497,20 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               },
               onSignedIn: recheckAuth,
             }),
+            subscribe: (onChange) => {
+              const client = directClient.current;
+              if (!client) return () => undefined;
+              return client.watchAccounts(() => {
+                recheckAuth();
+                onChange();
+              });
+            },
+            signOut: async (routeId) => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              await client.accountSignOut(routeId);
+              recheckAuth();
+            },
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
             logIn: async (harness) => {
