@@ -588,11 +588,16 @@ final class ChatNativeLayouts {
     }
 
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
-    func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
-        guard let environment else { return }
+    ///
+    /// `always`: `ready` is called once for a batch that started, whatever landed (none, when a newer
+    /// revision or a new environment overtook it), so a caller can count the batches still out.
+    /// Returns whether a batch started.
+    @discardableResult
+    func prepare(_ jobs: [Job], urgent: Bool, always: Bool = false, ready: @escaping @MainActor ([String]) -> Void) -> Bool {
+        guard let environment else { return false }
         let generation = generation
         let fresh = jobs.filter { queued[$0.id] != Queued(generation: generation, revision: $0.revision, expanded: $0.expanded) }
-        guard !fresh.isEmpty else { return }
+        guard !fresh.isEmpty else { return false }
         for job in fresh { queued[job.id] = Queued(generation: generation, revision: job.revision, expanded: job.expanded) }
         Task { [weak self] in
             let made = await Task.detached(priority: urgent ? .userInitiated : .utility) {
@@ -602,14 +607,40 @@ final class ChatNativeLayouts {
             for job in fresh where self.queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
                 self.queued[job.id] = nil
             }
-            guard self.generation == generation else { return }
+            guard self.generation == generation else {
+                if always { ready([]) }
+                return
+            }
             var landed: [String] = []
             for (job, layout) in made where self.entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
                 self.entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
                 self.madeOffMain += 1
                 landed.append(job.id)
             }
-            if !landed.isEmpty { ready(landed) }
+            if always || !landed.isEmpty { ready(landed) }
+        }
+        return true
+    }
+
+    /// Lays out `jobs` off the main thread and returns once their layouts are kept here (or dropped:
+    /// a newer revision of the row, a new environment). A page made ready before it goes in
+    /// (`ChatTranscriptList.stage`) waits on this instead of taking a reload per batch.
+    func prepared(_ jobs: [Job]) async {
+        guard let environment else { return }
+        let generation = generation
+        let fresh = jobs.filter { !has($0.id, revision: $0.revision, expanded: $0.expanded) }
+        guard !fresh.isEmpty else { return }
+        for job in fresh { queued[job.id] = Queued(generation: generation, revision: job.revision, expanded: job.expanded) }
+        let made = await Task.detached(priority: .userInitiated) {
+            fresh.map { ($0, ChatNativeLayout.make($0.kind, id: $0.id, expanded: $0.expanded, environment: environment)) }
+        }.value
+        for job in fresh where queued[job.id] == Queued(generation: generation, revision: job.revision, expanded: job.expanded) {
+            queued[job.id] = nil
+        }
+        guard self.generation == generation else { return }
+        for (job, layout) in made where entries[job.id].map({ $0.revision < job.revision || $0.expanded != job.expanded }) ?? true {
+            entries[job.id] = Entry(revision: job.revision, expanded: job.expanded, layout: layout)
+            madeOffMain += 1
         }
     }
 }

@@ -215,6 +215,22 @@ final class ChatScrollBench: NSObject {
         var tapRoute: String?
         var measureMs = 0.0, heldPt = 0.0
         var counts: [String: Double] = [:]
+        /// Page landings (`chat.landCpuMs`: each slice of main-thread work a landing caused, by the
+        /// thread's own CPU time): frames by the landing work in them, the most in one frame, the
+        /// largest single slice, and the frames with the most.
+        var landOver8 = 0, landOver12 = 0, landOver16 = 0
+        /// Frames with landing work in them, and those whose whole main-thread CPU time was over 12 and 16 ms.
+        var landFrameCount = 0, landCpuOver12 = 0, landCpuOver16 = 0
+        var landWorstFrameMs = 0.0, landWorstSliceMs = 0.0
+        var landFrames: [[String: Any]] = []
+        /// The frames a page went into the list in (`chat.landApplies`): each one's whole main-thread CPU time,
+        /// whatever else ran in it (the list's layout pass after the change, cells for the scroll).
+        var landApplyCpu: [Double] = []
+        /// SwiftUI rows measured off screen (`chat.measureMs`, whoever asked): frames with any, frames with over 4 and
+        /// over 8 ms of it, the most in one frame, the costliest single row, and rows over 4 ms each (a row cannot be
+        /// measured in parts). Not the frame the chat's first rows went in.
+        var measureFrames = 0, measureOver4 = 0, measureOver8 = 0, measureRowsOver4 = 0
+        var measureWorstFrameMs = 0.0, measureWorstRowMs = 0.0
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
@@ -406,6 +422,8 @@ final class ChatScrollBench: NSObject {
     /// When the last tick returned (0: what followed it is counted already), and the thread's CPU time then.
     private var tickEnded: CFTimeInterval = 0
     private var tickEndedCpu = 0.0
+    /// The chat's first rows are in (`chat.opens`): rows measured from here on are not the chat opening.
+    private var loadedOnce = false
     private var frameCpuStart = 0.0
     private var frameWallStart: CFTimeInterval = 0
     private var awakeSince = 0.0
@@ -468,6 +486,21 @@ final class ChatScrollBench: NSObject {
             if stats.truthEvents.count < 6 { stats.truthEvents.append(text) }
             if truthEvents.count < 24 { truthEvents.append((stepIndex >= 0 ? steps[stepIndex].name : "") + ": " + text) }
         }
+        if name == "chat.waitRows" {
+            emit(Self.line(["phase": "waitRows", "rows": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                            "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
+        }
+        // One page landing, start to end: its reloads and why, list changes, rows measured on the main thread, CPU.
+        if name == "chat.landing" {
+            var line: [String: Any] = ["phase": "landing", "step": stepIndex >= 0 ? steps[stepIndex].name : "",
+                                       "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]
+            for part in detail.split(separator: " ") {
+                let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
+                guard pair.count == 2 else { continue }
+                if let value = Double(pair[1]) { line[pair[0]] = num(value, 1) } else { line[pair[0]] = pair[1] }
+            }
+            emit(Self.line(line))
+        }
     }
 
     @objc private func perfCount(_ note: Notification) {
@@ -478,6 +511,12 @@ final class ChatScrollBench: NSObject {
             || name == "chat.lateRows" || name == "chat.forcedIn" {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
+        if name == "chat.landCpuMs" { stats.landWorstSliceMs = max(stats.landWorstSliceMs, by) }
+        if name == "chat.measureMs", loadedOnce {
+            stats.measureWorstRowMs = max(stats.measureWorstRowMs, by)
+            if by > 4 { stats.measureRowsOver4 += 1 }
+        }
+        if name == "chat.opens" { loadedOnce = true }
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -827,6 +866,31 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
             stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
             stats.sampledRaw.append(raw)
+        }
+        if let measured = frameCounts["chat.measureMs"], measured > 0, frameCounts["chat.opens"] == nil {
+            stats.measureFrames += 1
+            if measured > 4 { stats.measureOver4 += 1 }
+            if measured > 8 { stats.measureOver8 += 1 }
+            stats.measureWorstFrameMs = max(stats.measureWorstFrameMs, measured)
+        }
+        // The page landing work in the frame (the main thread's CPU time for it).
+        // (Not the frame the chat's first rows went in: that is the chat opening, not a page.)
+        if let landMs = frameCounts["chat.landCpuMs"], landMs > 0, frameCounts["chat.opens"] == nil {
+            stats.landFrameCount += 1
+            if frameCounts["chat.landApplies"] != nil, stats.landApplyCpu.count < 400 { stats.landApplyCpu.append(cpuMs) }
+            if cpuMs > 12 { stats.landCpuOver12 += 1 }
+            if cpuMs > 16 { stats.landCpuOver16 += 1 }
+            if landMs > 8 { stats.landOver8 += 1 }
+            if landMs > 12 { stats.landOver12 += 1 }
+            if landMs > 16 { stats.landOver16 += 1 }
+            stats.landWorstFrameMs = max(stats.landWorstFrameMs, landMs)
+            if landMs > 8, stats.landFrames.count < 5 || landMs > ((stats.landFrames.last?["landMs"] as? NSNumber)?.doubleValue ?? 0) {
+                var frame: [String: Any] = ["landMs": num(landMs, 1), "cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "atMs": num((now - stepStart) * 1000, 0)]
+                for (name, value) in frameCounts where name != "chat.landCpuMs" { frame[String(name.dropFirst(5))] = num(value, 1) }
+                stats.landFrames.append(frame)
+                stats.landFrames.sort { (($0["landMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["landMs"] as? NSNumber)?.doubleValue ?? 0) }
+                if stats.landFrames.count > 5 { stats.landFrames.removeLast() }
+            }
         }
         // What the list did in the slowest frames (its own counters over the frame).
         if ms > 50 {
@@ -1631,6 +1695,18 @@ final class ChatScrollBench: NSObject {
         var counts: [String: Any] = [:]
         for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
         line["counts"] = counts
+        if stats.measureFrames > 0 {
+            line["measuring"] = ["frames": stats.measureFrames, "over4": stats.measureOver4, "over8": stats.measureOver8,
+                                 "worstFrameMs": num(stats.measureWorstFrameMs, 1), "worstRowMs": num(stats.measureWorstRowMs, 1),
+                                 "rowsOver4": stats.measureRowsOver4] as [String: Any]
+        }
+        if stats.landWorstSliceMs > 0 {
+            line["landing"] = ["frames": stats.landFrameCount, "frameCpuOver12": stats.landCpuOver12, "frameCpuOver16": stats.landCpuOver16,
+                               "over8": stats.landOver8, "over12": stats.landOver12, "over16": stats.landOver16,
+                               "worstFrameMs": num(stats.landWorstFrameMs, 1), "worstSliceMs": num(stats.landWorstSliceMs, 1),
+                               "applyFrameCpuMs": stats.landApplyCpu.map { num($0, 1) },
+                               "worst": stats.landFrames] as [String: Any]
+        }
         if !stats.seedMissKinds.isEmpty { line["seedMissKinds"] = stats.seedMissKinds }
         if !stats.worstFrames.isEmpty { line["worstFrames"] = stats.worstFrames }
         line["frameCpu"] = ["over8": stats.cpuOver8, "over12": stats.cpuOver12, "over16": stats.cpuOver16,

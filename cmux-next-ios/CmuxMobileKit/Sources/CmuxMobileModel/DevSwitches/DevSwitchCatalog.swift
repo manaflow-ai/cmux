@@ -70,5 +70,6 @@ extension DevSwitches {
         .chatRoomEdge,
         .chatCellFit,
         .chatOpenLand,
+        .chatLanding,
     ]
 }
