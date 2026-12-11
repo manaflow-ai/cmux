@@ -44,11 +44,13 @@ public nonisolated struct SidebarSessionTreeState: Hashable, Sendable {
     /// a parent drawn below the top level starts folded, so a coordinator shows its lanes and each
     /// lane's own sessions wait in its roll-up until opened.
     public var foldsDeep: Bool
-    /// With `sidebar.showAgentSessions` off, an agent-started workspace with a parent draws no row, except one that
-    /// needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the selection: a session opened from
-    /// Command-K, a notification or its parent chat's list shows while selected). Those draw as their own top-level
-    /// rows, never nested under a parent: no ancestor comes back with them. The parent chat lists them (Session Info's
-    /// Subagents). The setting is on by default, so this state is an explicit opt-out.
+    /// Sessions started by agents stay out of the list (`sidebar.showAgentSessions` off, the default; Leo 2026-11-25
+    /// about the nested helper sessions: "idk who asked for those in teh sidebar. it's weird"): a workspace with a
+    /// parent draws no row, except one that needs the person (``SidebarAgentState/blocked``) and one in `keeps` (the
+    /// selection: a session opened from Command-K, a notification or its parent chat's list shows while selected).
+    /// Those draw as their own top-level rows, never nested under a parent (Leo 2026-11-27, of the sidebar: "the
+    /// subagent sessoins being hidden per workspace"): no ancestor comes back with them. The parent chat lists them
+    /// (Session Info's Subagents).
     public var hidesStarted: Bool
     /// The agent-started sessions that draw while `hidesStarted` hides the rest: the selected ones.
     public var keeps: Set<WorkspaceID>
@@ -255,8 +257,8 @@ public final class SidebarSessionTree {
     /// The parents below the top level the user opened (they start folded), kept across launches.
     public private(set) var opened: Set<WorkspaceID> { didSet { shapeRevision &+= 1 } }
     /// Whether sessions started by agents list in the sidebar (nested under their parents, as before); nil reads the
-    /// person's setting `sidebar.showAgentSessions` (on by default). An explicit opt-out hides them through
-    /// `SidebarSessionTreeState.hidesStarted`. A test pins it.
+    /// person's setting `sidebar.showAgentSessions` (off by default: they hide, `SidebarSessionTreeState.hidesStarted`).
+    /// A test pins it.
     public var showsStartedOverride: Bool?
     /// `sidebar.showAgentSessions`, or the override.
     public var showsStarted: Bool { showsStartedOverride ?? DesignSettings.shared.sidebarSections.showAgentSessions }
