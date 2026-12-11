@@ -12802,7 +12802,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
 			<string>Shows your machines in the sidebar with Add Host and per-host terminal actions.</string>
 			<key>pfm_name</key>
@@ -13572,6 +13572,63 @@
 			<string>Dictate With</string>
 			<key>pfm_type</key>
 			<string>string</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<string>onDevice</string>
+			<key>pfm_description</key>
+			<string>What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key.</string>
+			<key>pfm_name</key>
+			<string>agentPane.dictationEngine</string>
+			<key>pfm_range_list</key>
+			<array>
+				<string>onDevice</string>
+				<string>openai</string>
+				<string>groq</string>
+				<string>localServer</string>
+				<string>whisperCpp</string>
+				<string>custom</string>
+			</array>
+			<key>pfm_title</key>
+			<string>Dictation Engine</string>
+			<key>pfm_type</key>
+			<string>string</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<string></string>
+			<key>pfm_description</key>
+			<string>Where the dictation service lives. Empty uses the engine's default.</string>
+			<key>pfm_name</key>
+			<string>agentPane.dictationEngineURL</string>
+			<key>pfm_title</key>
+			<string>Dictation Server URL</string>
+			<key>pfm_type</key>
+			<string>string</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<string></string>
+			<key>pfm_description</key>
+			<string>The model the dictation service uses. Empty uses the engine's default.</string>
+			<key>pfm_name</key>
+			<string>agentPane.dictationEngineModel</string>
+			<key>pfm_title</key>
+			<string>Dictation Model</string>
+			<key>pfm_type</key>
+			<string>string</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
+			<string>Speak to the chat’s agent using the selected dictation engine and hear replies in the system voice.</string>
+			<key>pfm_name</key>
+			<string>agentPane.voiceButton</string>
+			<key>pfm_title</key>
+			<string>Show Voice Mode Button</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
 		</dict>
 		<dict>
 			<key>pfm_default</key>
