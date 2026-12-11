@@ -17,6 +17,7 @@ cmux-has-netem
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
+cmux-linux-nightly
 cmux-mac
 cmux-macos-vm-1
 cmux-macos-vm-2
