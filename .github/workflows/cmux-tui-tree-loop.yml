@@ -4,8 +4,10 @@ name: cmux-tui tree loop
 # recurringly running per commit or whatever, one keeps running and then builds the next as it finishes").
 #
 # One loop at a time (the concurrency group below, never cancelled): each pass reads the newest feat-cmux-next tip,
-# and when its tree key is not published it dispatches cmux-tui-artifacts.yml at feat-cmux-next with tree_loop=true
-# and waits for that run. With tree_loop the run's fat build legs take the warm route (vars.CMUX_TUI_TREE_LOOP_RUNNER,
+# and when its tree key is not published it dispatches cmux-tui-artifacts.yml at feat-cmux-next and waits for that
+# run. cmux-tui-artifacts.yml has no tree_loop input yet: passing it got HTTP 422 "Unexpected inputs provided:
+# [tree_loop]" (run 48730951515), so the dispatch builds on the normal route until it does. Planned: the fat build
+# legs take the warm route (vars.CMUX_TUI_TREE_LOOP_RUNNER,
 # default Blacksmith 32 vCPU: its sticky disk keeps each leg's cargo target, 6-7 min builds, 2026-12-09 finding), so
 # every build is incremental. Next: a reserved owned VM slot with a kept cargo disk (cmux-ci owned runners), then
 # the variable points here. The publish job and its attestations are the workflow's own, unchanged.
@@ -91,7 +93,7 @@ jobs:
           pools="${GH_TOKEN:-} ${GH_TOKEN_SPARES:-}"
           out="$(GH_TOKEN="$DISPATCH_TOKEN" GH_TOKEN_SPARES="$pools" \
             gh workflow run cmux-tui-artifacts.yml -R "$REPO" --ref feat-cmux-next \
-            -f tree_loop=true -f daemon_tests=false)"
+            -f daemon_tests=false)"
           echo "$out"
           # gh prints the new run's URL when GitHub returns it; else look it up (pool only). A pool token's
           # dispatch is its App's [bot], not github-actions[bot].

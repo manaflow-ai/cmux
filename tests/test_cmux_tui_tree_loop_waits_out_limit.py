@@ -58,5 +58,16 @@ class TreeLoopWaitsOutTheLimit(unittest.TestCase):
         self.assertNotIn('"github-actions[bot]"', str(build["run"]))
 
 
+    def test_the_dispatch_passes_only_inputs_the_artifacts_workflow_declares(self) -> None:
+        import re
+        build = next(s for s in self.steps if "gh workflow run" in str(s.get("run", "")))
+        artifacts = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-artifacts.yml").read_text(encoding="utf-8"))
+        on = artifacts.get("on", artifacts.get(True))
+        declared = set((on["workflow_dispatch"] or {}).get("inputs", {}))
+        passed = set(re.findall(r"-f ([a-z_]+)=", str(build["run"])))
+        self.assertTrue(passed)
+        self.assertLessEqual(passed, declared, "run 48730951515: HTTP 422 Unexpected inputs provided")
+
+
 if __name__ == "__main__":
     unittest.main()
