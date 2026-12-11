@@ -20,7 +20,8 @@ import subprocess
 import sys
 import time
 
-from build_metrics import command_output
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from build_metrics import command_output  # noqa: E402
 
 
 SCHEMA = "cmux-next-swiftpm-build/v1"
