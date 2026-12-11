@@ -304,6 +304,135 @@ fn the_record_is_written_on_a_count_or_every_ten_seconds() {
     assert_eq!(copy.pause_seq(), 1);
 }
 
+/// The updater reads the published target while the pause-watch thread writes
+/// the next record. A temporary record stays beside the old complete target
+/// until rename publishes the new one, and repeated publications stay within
+/// the local metadata-write budget.
+#[test]
+fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let base = 2_000_000_000_000_i128;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pauses.json");
+    let part = file.with_extension("json.part");
+    let watch = Arc::new(PauseWatch::new());
+    watch.persist_to(file.clone());
+
+    fn valid_pause_record(bytes: &[u8], base: i128) -> bool {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else { return false };
+        let Some(object) = value.as_object() else { return false };
+        if object.len() != 3 {
+            return false;
+        }
+        let Some(last_look) = object.get("last_look_ns").and_then(serde_json::Value::as_i64) else {
+            return false;
+        };
+        let Some(pauses) = object.get("pauses").and_then(serde_json::Value::as_u64) else {
+            return false;
+        };
+        let Some(pause_from) = object.get("pause_from_ns").and_then(serde_json::Value::as_i64)
+        else {
+            return false;
+        };
+        (last_look == 0 && pauses == 0 && pause_from == PAUSE_FROM_NONE)
+            || (last_look >= i64::try_from(base).unwrap()
+                && pauses > 0
+                && (pause_from == PAUSE_FROM_NONE || pause_from < last_look))
+    }
+
+    let stop_reader = Arc::new(AtomicBool::new(false));
+    let invalid_reads = Arc::new(AtomicUsize::new(0));
+    let observed_reads = Arc::new(AtomicUsize::new(0));
+    let reader_stop = Arc::clone(&stop_reader);
+    let reader_invalid = Arc::clone(&invalid_reads);
+    let reader_observed = Arc::clone(&observed_reads);
+    let reader_file = file.clone();
+    let reader = thread::Builder::new()
+        .name("cmux-host-updater".to_owned())
+        .spawn(move || {
+            while !reader_stop.load(Ordering::Acquire) {
+                if let Ok(bytes) = std::fs::read(&reader_file) {
+                    reader_observed.fetch_add(1, Ordering::Relaxed);
+                    if !valid_pause_record(&bytes, base) {
+                        reader_invalid.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                thread::yield_now();
+            }
+        })
+        .unwrap();
+
+    let (part_ready_tx, part_ready_rx) = mpsc::channel();
+    let allow_rename = Arc::new(AtomicBool::new(false));
+    let writer_allow = Arc::clone(&allow_rename);
+    let writer_watch = Arc::clone(&watch);
+    let (latency_tx, latency_rx) = mpsc::channel();
+    let writer = thread::Builder::new()
+        .name("cmux-host-pause-watch".to_owned())
+        .spawn(move || {
+            BEFORE_RENAME.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || {
+                    part_ready_tx.send(()).unwrap();
+                    while !writer_allow.load(Ordering::Acquire) {
+                        thread::yield_now();
+                    }
+                }));
+            });
+            writer_watch.looked(base, true);
+
+            let mut latencies = Vec::with_capacity(128);
+            for step in 1..=128_i128 {
+                let started = Instant::now();
+                writer_watch.looked(base + step, true);
+                latencies.push(started.elapsed().as_nanos());
+                thread::yield_now();
+            }
+            latency_tx.send(latencies).unwrap();
+        })
+        .unwrap();
+
+    let reached_part = part_ready_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+    let mut target_stayed_complete = reached_part && part.exists();
+    if reached_part {
+        for _ in 0..256 {
+            let bytes = std::fs::read(&file).unwrap();
+            target_stayed_complete &= valid_pause_record(&bytes, base);
+            let seen = PauseWatch::load(&file).seen();
+            target_stayed_complete &= (seen.pauses, seen.last_look_ns) == (0, 0) && part.exists();
+            thread::yield_now();
+        }
+    }
+    allow_rename.store(true, Ordering::Release);
+    let latencies = latency_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    writer.join().unwrap();
+    stop_reader.store(true, Ordering::Release);
+    reader.join().unwrap();
+
+    assert!(reached_part, "the pause-watch writer did not reach the pre-rename hook");
+    assert!(target_stayed_complete, "the updater observed a target change before rename");
+    assert!(!part.exists(), "the temporary pause record remained after publication");
+    assert_eq!(invalid_reads.load(Ordering::Acquire), 0, "the updater read partial JSON");
+    assert!(observed_reads.load(Ordering::Acquire) > 0, "the updater reader made no observations");
+
+    let mut ordered = latencies;
+    ordered.sort_unstable();
+    let p95 = ordered[ordered.len() * 95 / 100];
+    let max = *ordered.last().unwrap();
+    println!(
+        r#"{{"name":"cmux-host.pause-record-publish","p95_ns":{p95},"max_ns":{max},"samples":{}}}"#,
+        ordered.len()
+    );
+    assert!(
+        p95 < Duration::from_millis(250).as_nanos(),
+        "pause record publication p95 was {p95} ns"
+    );
+}
+
 #[test]
 fn one_resume_seen_by_both_detectors_is_one_resume() {
     use ResumeSource::{ClockSet, PauseWatch};
