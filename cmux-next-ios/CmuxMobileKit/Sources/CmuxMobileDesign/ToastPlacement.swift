@@ -123,18 +123,24 @@ final class ToastTopProbeView: UIView {
         if window != nil { report() }
     }
 
-    private func report() {
+    private func measure() {
         guard let id = requested else { return }
         onMeasure?(id, ToastTopEdge.inset(below: self))
-        // A push or pop under way: its bar settles when it ends (a taller or shorter bar, or none).
+    }
+
+    /// Measures now and, when a push or pop is under way, once more when it ends: its bar settles
+    /// then (a taller or shorter bar, or none). The end only measures; it never hooks again.
+    private func report() {
+        measure()
         guard !awaitingTransition, let coordinator = ToastTopEdge.transition(in: window) else { return }
         awaitingTransition = true
-        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.awaitingTransition = false
-                self?.report()
+                self?.measure()
             }
         }
+        if !queued { awaitingTransition = false }
     }
 }
 #endif
