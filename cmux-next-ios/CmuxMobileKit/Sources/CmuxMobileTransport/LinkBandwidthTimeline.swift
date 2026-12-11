@@ -72,11 +72,11 @@ struct LinkBandwidthWindow: Sendable, Equatable {
             "rx_kbps_peak": Double(rxKbpsPeak), "pings": Double(pings), "lost": Double(lost),
         ]
         let optional: [(String, Double?)] = [
-            ("tx_kbps", txKbps.map(Double.init)),
-            ("tx_kbps_p50", txKbpsP50.map(Double.init)), ("tx_kbps_peak", txKbpsPeak.map(Double.init)),
-            ("rx_kbps_p50", rxKbpsP50.map(Double.init)), ("rtt_ms", rttMs.map(Double.init)),
-            ("rtt_var_ms", rttVarMs.map(Double.init)), ("rtt_min_ms", rttMinMs.map(Double.init)),
-            ("rtt_max_ms", rttMaxMs.map(Double.init)), ("peer_wait_ms", peerWaitMs.map(Double.init)),
+            ("tx_kbps", txKbps.map { Double($0) }),
+            ("tx_kbps_p50", txKbpsP50.map { Double($0) }), ("tx_kbps_peak", txKbpsPeak.map { Double($0) }),
+            ("rx_kbps_p50", rxKbpsP50.map { Double($0) }), ("rtt_ms", rttMs.map { Double($0) }),
+            ("rtt_var_ms", rttVarMs.map { Double($0) }), ("rtt_min_ms", rttMinMs.map { Double($0) }),
+            ("rtt_max_ms", rttMaxMs.map { Double($0) }), ("peer_wait_ms", peerWaitMs.map { Double($0) }),
             ("gaps", gaps > 0 ? Double(gaps) : nil),
         ]
         for (key, value) in optional { if let value { numbers[key] = value } }
