@@ -18,7 +18,8 @@ public nonisolated struct DesktopShown: Hashable, Sendable {
     public let fit: BackdropArtFit
     /// The sRGB fill color around a fitted or centered picture, 0...1.
     public let fill: [Double]
-    /// When ``frame`` next changes (the time of day moved on); not part of equality.
+    /// When ``frame`` next changes (the time of day moved on) or a shuffled desktop folder turns to
+    /// its next picture; not part of equality.
     public let nextChange: Date?
 
     public init(path: String, frame: Int? = nil, fit: BackdropArtFit = .fill, fill: [Double] = [0, 0, 0], nextChange: Date? = nil) {
@@ -54,7 +55,9 @@ public nonisolated struct DesktopShown: Hashable, Sendable {
         if let choice, choice.isAerial, let movie = cache.aerial(choice.aerialIDs) {
             return DesktopShown(path: movie, fit: picture.fit, fill: fill)
         }
-        guard let url = picture.resolvedURL(dark: dark) else { return nil }
+        // A shuffled folder's picture for now, and when the next one turns (a re-read then).
+        let shown = picture.shown(dark: dark, at: date)
+        guard let url = shown.url else { return nil }
         let frames = cache.frames(of: url), motion = choice?.motion
         // The frame holds until its next change: a re-read before then reuses it, not the search.
         let moment = cache.moment(of: url.path, motion: motion, at: date) {
@@ -63,7 +66,8 @@ public nonisolated struct DesktopShown: Hashable, Sendable {
             calendar.timeZone = timeZone
             return DesktopStoreChoice.frame(of: frames, motion: motion, at: date, location: BackdropLocation.of(timeZone), calendar: calendar)
         }
-        return DesktopShown(path: url.path, frame: moment.index, fit: picture.fit, fill: fill, nextChange: moment.next)
+        let next = [moment.next, shown.nextTurn].compactMap { $0 }.min()
+        return DesktopShown(path: url.path, frame: moment.index, fit: picture.fit, fill: fill, nextChange: next)
     }
 
     public static func == (lhs: DesktopShown, rhs: DesktopShown) -> Bool {

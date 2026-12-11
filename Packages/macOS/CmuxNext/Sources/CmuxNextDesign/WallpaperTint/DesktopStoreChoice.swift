@@ -36,6 +36,9 @@ nonisolated struct DesktopStoreChoice: Equatable, Sendable {
     let provider: String?
     /// Every string in the choice, nested property lists decoded, in order.
     let strings: [String]
+    /// Every string in the choice's options (`EncodedOptionValues`: placement, color, the
+    /// folder's `shuffleFrequency`), nested property lists decoded, in order.
+    var options: [String] = []
 
     /// Whether the desktop is an aerial (a moving wallpaper idleassetsd downloads).
     var isAerial: Bool { provider?.lowercased().contains("aerial") == true }
@@ -52,6 +55,21 @@ nonisolated struct DesktopStoreChoice: Equatable, Sendable {
             if text.hasPrefix("file://") { return URL(string: text).map(\.standardizedFileURL) }
             return text.hasPrefix("/") ? URL(fileURLWithPath: text).standardizedFileURL : nil
         }
+    }
+
+    /// The folder the choice shuffles through (`Configuration` `type` `imageFolder`): the folder
+    /// macOS rotates the desktop through. `NSWorkspace` can report its parent instead (a folder
+    /// set without a trailing slash, as Idlesse restores it), so this is the folder to list.
+    var folder: URL? {
+        guard strings.contains(where: { $0.caseInsensitiveCompare("imageFolder") == .orderedSame }) else { return nil }
+        return files.first
+    }
+
+    /// How often macOS shuffles ``folder`` (`wallpaper.desktopShuffle` in cmux-design-core):
+    /// a folder with no shuffle id still turns daily, so it never shows only its first picture.
+    var shuffle: BackdropRotation {
+        DesignCore.value("wallpaper.desktopShuffle", ["options": options], as: String?.self, else: nil)
+            .flatMap(BackdropRotation.init(rawValue:)) ?? .daily
     }
 
     /// How the choice moves a dynamic picture; nil when it names no way (the file's own metadata decides).
@@ -81,6 +99,8 @@ nonisolated struct DesktopStoreChoice: Equatable, Sendable {
             if let key, let own = displays[key] as? [String: Any] { scopes.append(own) }
         }
         if let all = root["AllSpacesAndDisplays"] as? [String: Any] { scopes.append(all) }
+        // The default every display without its own entry falls back to (macOS 14 and later).
+        if let fallback = root["SystemDefault"] as? [String: Any] { scopes.append(fallback) }
         for scope in scopes {
             guard let desktop = scope["Desktop"] as? [String: Any] else { continue }
             let content = desktop["Content"] as? [String: Any] ?? desktop
@@ -88,7 +108,9 @@ nonisolated struct DesktopStoreChoice: Equatable, Sendable {
             var found: [String] = []
             AppleWallpapers.collectStrings(choice ?? content, into: &found, depth: 0)
             guard choice != nil || !found.isEmpty else { continue }
-            return DesktopStoreChoice(provider: choice?["Provider"] as? String, strings: found)
+            var options: [String] = []
+            if let encoded = content["EncodedOptionValues"] { AppleWallpapers.collectStrings(encoded, into: &options, depth: 0) }
+            return DesktopStoreChoice(provider: choice?["Provider"] as? String, strings: found, options: options)
         }
         return nil
     }

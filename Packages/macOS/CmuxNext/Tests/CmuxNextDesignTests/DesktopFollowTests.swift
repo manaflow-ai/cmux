@@ -117,8 +117,9 @@ import CmuxNextWakeupsTestSupport
         #expect(DesktopStoreChoice.shownFiles(in: rotation, named: [outside, second]).map(\.lastPathComponent) == ["b.png"],
                 "a file outside the folder is not the rotation's")
         #expect(DesktopStoreChoice.shownFiles(in: rotation, named: []).isEmpty)
-        #expect(DesktopPicture(reportedURL: rotation, fillColor: nil, fallbackFolder: folder, named: [outside]).resolvedURL()?
-            .resolvingSymlinksInPath().lastPathComponent == "a.png", "none of the folder's own named: the first by name")
+        let unnamed = DesktopPicture(reportedURL: rotation, fillColor: nil, fallbackFolder: folder, named: [outside])
+        let days = [0.0, 86_400].map { unnamed.resolvedURL(at: Date(timeIntervalSince1970: 1_800_000_000 + $0), calendar: utc)?.resolvingSymlinksInPath().lastPathComponent }
+        #expect(Set(days) == ["a.png", "b.png"], "none of the folder's own named: it turns through them all, not only the first by name")
 
         let picture = DesktopPicture(reportedURL: rotation, fillColor: nil, fallbackFolder: folder, named: [second])
         #expect(picture.resolvedURL()?.resolvingSymlinksInPath().lastPathComponent == "b.png")
@@ -127,6 +128,81 @@ import CmuxNextWakeupsTestSupport
         let after = DesktopWallpaperWatch.Reading(picture: picture, dark: false)
         #expect(before != after)
         #expect(before == DesktopWallpaperWatch.Reading(picture: DesktopPicture(reportedURL: rotation, fillColor: nil, fallbackFolder: folder, named: [first]), dark: false))
+    }
+
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    /// What a real store held (macOS 26, 2026-12-10): no own Desktop for every display, the
+    /// folder in `SystemDefault` and per display, the URL with no trailing slash, and a 30-minute
+    /// shuffle in the options.
+    private func folderStore(_ url: String, shuffle: String = "shuffle_every_30_minutes") throws -> Data {
+        let configuration = try index(["type": "imageFolder", "url": ["relative": url]])
+        let options = try index(["values": ["placement": ["picker": ["_0": ["id": "Crop"]]],
+                                            "shuffleFrequency": ["picker": ["_0": ["id": shuffle]]]]])
+        let desktop: [String: Any] = ["Desktop": ["Content": ["Choices": [["Provider": "com.apple.wallpaper.choice.image",
+                                                                           "Files": [Any](), "Configuration": configuration]],
+                                                             "Shuffle": "$null", "EncodedOptionValues": options]]]
+        return try index(["AllSpacesAndDisplays": ["Type": "idle"], "SystemDefault": desktop,
+                          "Displays": ["52BFAD9F-59D8-42F1-B316-209BCDEB773E": desktop]])
+    }
+
+    private func pictures(_ names: [String], in directory: URL) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for name in names { _ = try writePNG(name, in: directory) }
+        return directory
+    }
+
+    @Test func aStoreFolderChoiceNamesTheFolderAndHowOftenItShuffles() throws {
+        let url = "file:///Users/x/Pictures/Wallpapers/Air%20Blue/ZZZ/Mindscapes/MacBook_Air_15_2880x1864"
+        for display in ["52BFAD9F-59D8-42F1-B316-209BCDEB773E", nil] {
+            let choice = try #require(DesktopStoreChoice.read(try folderStore(url), display: display))
+            #expect(choice.folder?.lastPathComponent == "MacBook_Air_15_2880x1864")
+            #expect(choice.shuffle == .minutes(30))
+        }
+        #expect(try DesktopStoreChoice.read(try folderStore(url, shuffle: "shuffle_every_hour"), display: nil)?.shuffle == .hourly)
+        #expect(DesktopStoreChoice(provider: nil, strings: ["file:///tmp/a.png"]).folder == nil, "a picture choice names no folder")
+    }
+
+    /// Leo: "previously i only had astra yao, though the folder i had selected ... has three".
+    @Test func aShuffledDesktopFolderTurnsThroughEveryPictureNotOnlyTheFirst() throws {
+        let names = ["ZZZ_Mindscape_Astra_Yao.png", "ZZZ_Mindscape_Claret_Flint.png", "ZZZ_Mindscape_Phoenix_Reffaella.png"]
+        let parent = folder.appendingPathComponent("Mindscapes", isDirectory: true)
+        let rotation = try pictures(names, in: parent.appendingPathComponent("MacBook_Air_15_2880x1864", isDirectory: true))
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        // macOS reports the folder, its parent (set without a trailing slash: what Idlesse restored), or nothing.
+        for reported in [rotation, parent, nil] {
+            let picture = DesktopPicture(reportedURL: reported, fillColor: nil, fallbackFolder: folder,
+                                         storeFolder: URL(fileURLWithPath: rotation.path), shuffle: .minutes(30))
+            let shown = (0..<names.count).compactMap { picture.resolvedURL(at: start.addingTimeInterval(1_800 * Double($0)), calendar: utc)?.lastPathComponent }
+            #expect(Set(shown) == Set(names), "every picture shows once in three turns, reported \(reported?.lastPathComponent ?? "nil")")
+            let turn = picture.shown(dark: false, at: start, calendar: utc).nextTurn
+            #expect(turn == BackdropRotation.minutes(30).nextTurn(after: start, calendar: utc))
+        }
+    }
+
+    @Test func aFileMacOSReportsShowsOverTheStoreFolder() throws {
+        // Idlesse sets one still while it runs; the store's folder must not hide it.
+        let rotation = try pictures(["a.png", "b.png"], in: folder.appendingPathComponent("Rotation", isDirectory: true))
+        let still = try writePNG("display-1-1.png", in: folder)
+        let picture = DesktopPicture(reportedURL: still, fillColor: nil, fallbackFolder: folder, storeFolder: rotation, shuffle: .minutes(30))
+        #expect(picture.resolvedURL() == still)
+        #expect(picture.shown(dark: false).nextTurn == nil)
+        // A folder macOS reports that is not around the store's (another Space's) is the one turned.
+        let other = try pictures(["z.png"], in: folder.appendingPathComponent("Other", isDirectory: true))
+        let elsewhere = DesktopPicture(reportedURL: other, fillColor: nil, fallbackFolder: folder, storeFolder: rotation, shuffle: .minutes(30))
+        #expect(elsewhere.resolvedURL()?.lastPathComponent == "z.png")
+    }
+
+    @Test func theDesktopIsReadAgainWhenTheFolderTurns() throws {
+        let rotation = try pictures(["a.png", "b.png"], in: folder.appendingPathComponent("Rotation", isDirectory: true))
+        let picture = DesktopPicture(reportedURL: rotation, fillColor: nil, fallbackFolder: folder, storeFolder: rotation, shuffle: .hourly)
+        let now = Date()
+        let shown = try #require(DesktopShown.resolve(picture, dark: false, choice: nil, at: now, cache: DesktopStoreCache()))
+        #expect(shown.nextChange == BackdropRotation.hourly.nextTurn(after: now, calendar: .current))
     }
 
     @Test func theFitIsPartOfTheReading() throws {
