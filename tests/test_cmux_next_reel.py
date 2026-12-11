@@ -174,7 +174,7 @@ class PrivateTitleTests(unittest.TestCase):
     def test_a_private_name_in_a_title_or_author_is_withheld_from_the_report(self):
         notes = {"build": "100", "items": [
             {"title": "Tabs keep their order", "author": "Ada", "pr": 11},
-            {"title": "fix the cmux12 runner's cache", "author": "Bob", "pr": 22},
+            {"title": "fix the cmux72 runner's cache", "author": "Bob", "pr": 22},
             {"title": "Sidebar: quieter", "author": "glow-box", "pr": 33},
         ]}
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,7 +187,7 @@ class PrivateTitleTests(unittest.TestCase):
                                   capture_output=True, text=True, timeout=240, env=env)
             self.assertEqual(done.returncode, 0, done.stderr)
             text = (tmp / "out/reel.json").read_text(encoding="utf-8")
-        for private in ("cmux12", "glow-box"):
+        for private in ("cmux72", "glow-box"):
             self.assertNotIn(private, text)
             self.assertNotIn(private, done.stdout + done.stderr)
         prs = {p["pr"]: p for p in json.loads(text)["prs"]}

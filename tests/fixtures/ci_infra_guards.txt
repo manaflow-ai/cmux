@@ -19,6 +19,7 @@ scripts/ci/tests/test_fetch_xcodegen.sh
 scripts/ci/tests/test_fleet_compile_result.py
 scripts/ci/tests/test_ios_launch_samples.py
 scripts/ci/tests/test_ios_sim_release_build.py
+scripts/ci/tests/test_ios_sim_runtime_paths.py
 scripts/ci/tests/test_ios_sim_test_filter.py
 scripts/ci/tests/test_ios_sim_ui_products.py
 scripts/ci/tests/test_launch_tti_control.py
@@ -42,6 +43,7 @@ tests/test_base_autofix_pushed_exports.py
 tests/test_base_coalesce_direct_push.py
 tests/test_base_coalesce_record_dir.py
 tests/test_base_merge_warning.py
+tests/test_base_red_excuse_gate_moved_need.py
 tests/test_base_red_excuse_property.py
 tests/test_base_red_fast_gates.py
 tests/test_bash32_linux_job.py
@@ -50,6 +52,7 @@ tests/test_cargo_groups.sh
 tests/test_check_ghostty_zig_workflows.py
 tests/test_check_pool_whole_baseline.py
 tests/test_check_swift_acpmux_protocol.py
+tests/test_check_tailnet_names.py
 tests/test_check_ui_shell_scenes.py
 tests/test_checks_pr_gate.py
 tests/test_ci_actionlint_download.sh
@@ -63,8 +66,10 @@ tests/test_ci_base_linux_failed_twice.py
 tests/test_ci_base_red_skip.py
 tests/test_ci_blacksmith_linux_failover.py
 tests/test_ci_blacksmith_linux_sizes.py
+tests/test_ci_build_result_pack_args.py
 tests/test_ci_branch_history_fetch.py
 tests/test_ci_browser_data_import_guard.sh
+tests/test_ci_build_result_reuse_by_tree.py
 tests/test_ci_bun_cache_warm.py
 tests/test_ci_cache_restore_receipt.py
 tests/test_ci_canonical_build_root.py
@@ -85,6 +90,7 @@ tests/test_ci_expression_scans.py
 tests/test_ci_fast_checks_failover.py
 tests/test_ci_fast_checks_rust_nextest.py
 tests/test_ci_fast_tier_current_base.py
+tests/test_ci_fast_tier_seed_reservation.py
 tests/test_ci_fast_track.py
 tests/test_ci_fixit_cargo_dispatch.py
 tests/test_ci_fixit_lint.py
@@ -198,7 +204,6 @@ tests/test_ci_overflow_pick_reads_pool.py
 tests/test_ci_owned_catch_up.py
 tests/test_ci_owned_linux_spill.py
 tests/test_ci_owned_mac_jobs_no_sudo.py
-tests/test_ci_owned_pool_rescue.py
 tests/test_ci_owned_pool_sources.py
 tests/test_ci_owned_route_checkout_repair.py
 tests/test_ci_package_bisect.py
@@ -226,7 +231,6 @@ tests/test_ci_pr_media_privacy.py
 tests/test_ci_pr_reads_pool.py
 tests/test_ci_pr_router_handoff_queue.py
 tests/test_ci_pr_swift_test_compile.py
-tests/test_ci_queue_janitor.py
 tests/test_ci_private_names_local.py
 tests/test_ci_product_publication.py
 tests/test_ci_prune_pr_media.py
@@ -285,7 +289,6 @@ tests/test_ci_simple_pool_picker.py
 tests/test_ci_single_host_fallbacks.py
 tests/test_ci_sparse_checkout_own_path.py
 tests/test_ci_stable_next_ui_journey_viewers.py
-tests/test_ci_starved_labels.py
 tests/test_ci_step_shadow_keys.py
 tests/test_ci_tailnet_oidc_identity_scope.py
 tests/test_ci_tailscale_action_keeps_host_identity.py
@@ -317,6 +320,7 @@ tests/test_ci_universal_release_settings.sh
 tests/test_ci_upload_artifact_retention.py
 tests/test_ci_visual_baseline.py
 tests/test_ci_vm_image_qcow2.py
+tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py
 tests/test_ci_why.py
@@ -376,6 +380,7 @@ tests/test_cmux_next_release_build_retention.py
 tests/test_cmux_next_same_tree_failed.py
 tests/test_cmux_next_same_tree_status_never_silent.py
 tests/test_cmux_next_steps_after_checkout.py
+tests/test_cmux_next_swift_suites_only.py
 tests/test_cmux_next_warm_toolchain.py
 tests/test_cmux_next_web_bundle_cache.py
 tests/test_cmux_now_epoch.py
@@ -410,6 +415,7 @@ tests/test_download_run_artifact_retries.py
 tests/test_edge_feed.py
 tests/test_ensure_setup_node.py
 tests/test_fast_checks_concurrency.py
+tests/test_fast_gate_webviews_temp_keys.py
 tests/test_fast_tier_cargo_key.py
 tests/test_fetch_ghostty_zig_packages.sh
 tests/test_fetch_previous_nightly_dmgs.sh
@@ -477,7 +483,9 @@ tests/test_new_red_only.py
 tests/test_next_closes_issues.py
 tests/test_next_line.py
 tests/test_nightly_artifact_alias.py
+tests/test_nightly_build_lease_wait.py
 tests/test_nightly_build_runner.py
+tests/test_nightly_build_state.py
 tests/test_nightly_build_src_worktree_prune.py
 tests/test_nightly_builder.py
 tests/test_nightly_cargo_net_retry.py
@@ -626,6 +634,8 @@ tests/test_seed_zig_package_archives.sh
 tests/test_setup_cmux_tui_rust_cargo_home.sh
 tests/test_shell_guards_reading_changes.py
 tests/test_shell_invocations.py
+tests/test_short_timeout_guard_runs_on_every_pr.py
+tests/test_sign_fetch_published_chromium.py
 tests/test_signer_admission_twin.py
 tests/test_signer_parity_compare.py
 tests/test_signing_keychain_real_import_gate.py
@@ -646,6 +656,8 @@ tests/test_triage_radar.py
 tests/test_triage_rules.py
 tests/test_tui_clippy_seed_cargo_home.py
 tests/test_tui_focused_filter_guard.py
+tests/test_ui_proof_checked_outputs.py
+tests/test_ui_proof_post_refused.py
 tests/test_unittest_results.py
 tests/test_update_release_tag.py
 tests/test_upload_sentry_dsyms.sh
@@ -659,3 +671,7 @@ tests/test_xcode_build_timeline.py
 tests/test_zig_free_step_lockfiles.py
 tests/test_zig_package_mirror.py
 tests/test_nightly_golden.py
+tests/test_ci_routers_ratchet.py
+tests/test_ci_step_key_ignore.py
+tests/test_test_reds_go_timeout.py
+tests/test_test_reds_go_build_failed.py

@@ -34,7 +34,9 @@ from collections.abc import Iterable
 # One-job owned Linux labels: GCP JIT VMs (`cmux-gcp-<role>-jit-x64`) and the provider-agnostic `cmux-need-<role>`
 # words (cmux#76467), each a fresh 4 vCPU VM for one job. A label with a size or machine word asks for more than
 # that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class.
-ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+")
+# cmux-linux (2026-12-10, Leo: "overflow on namespace too"): the shared Linux kind is short too (104 of 105 online busy), and a
+# runner-hook "no machine took the job" re-run as infra went back to the same owned queue; its re-run now takes Namespace.
+ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+|cmux-linux")
 SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
 # Labels for nightly, deploy, release and signing work are not in the class: their jobs keep the owned label on every
 # attempt (Leo's approval covers CI test and gate secrets only; signing and release keys stay on our one-job VMs).
@@ -144,8 +146,11 @@ def rewrite_runs_on(runs_on: str, spill: str, labels: Iterable[str] | None = Non
     return "".join(out)
 
 
+# An owned label set (a Docker job's `fromJSON('["cmux-linux","cmux-has-docker"]')`) takes the same rung: our Docker
+# hosts on attempt 1, a fresh Namespace VM on a re-run (tests/test_ci_runs_on_routing_order.py).
+OWNED_SET = r"fromJSON\('\[\"cmux-[a-z0-9-]+\"(?:,\"cmux-[a-z0-9-]+\")*\]'\)"
 _RUNG = re.compile(r"\(?github\.run_attempt == 1 && (?:" + re.escape(SWITCH) + r" && )?('(?:" + ONE_JOB_LABEL.pattern
-                   + r")') \|\| '"
+                   + r")'|" + OWNED_SET + r") \|\| '"
                    + NAMESPACE_LABEL.pattern + r"'\)?")
 
 

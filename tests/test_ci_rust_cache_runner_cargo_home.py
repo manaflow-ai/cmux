@@ -185,7 +185,7 @@ def script_self_test() -> list[str]:
     """A one-runner host whose ~/.cargo has a directory this runner cannot write gets a CARGO_HOME
     of its own; one with a writable ~/.cargo keeps the default. rust-cache's restore stops at the
     first crate it cannot write into ~/.cargo/registry/cache, and cargo then cannot open it
-    (session move tests on hetzner-2-3, -12, -26, -29, 2026-11-27)."""
+    (session move tests on four Linux hosts, 2026-11-27)."""
     if os.geteuid() == 0:
         return []  # root writes everything; the unwritable case cannot be made here
     errors = []

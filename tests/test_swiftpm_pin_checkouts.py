@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Release prefetcher's checkout reuse with real local git objects."""
+"""Verify the Release prefetcher's pinned checkouts and binary artifact cache."""
 
 import json
 import os
@@ -11,7 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+CI = Path(__file__).resolve().parents[1] / "scripts" / "ci"
+sys.path.insert(0, str(CI))
+import app_ffi_pin
 import swiftpm_prefetch_binary_artifacts as prefetch
 
 
@@ -80,6 +82,49 @@ class PinCheckoutsTest(unittest.TestCase):
     def test_no_checkout_preserves_seed_fetch(self):
         self.assertGreaterEqual(self.extract(self.rev), 1)
         self.assertEqual((self.out / "Package.swift").read_bytes(), b"pinned manifest\n")
+
+
+class ReleaseArtifactCacheTest(unittest.TestCase):
+    def test_release_reconciles_an_old_checksum_in_its_build_root_before_resolve(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            (scripts / "ci").symlink_to(CI, target_is_directory=True)
+            package = root / "Packages/macOS/CmuxNext"
+            package.mkdir(parents=True)
+            source_packages = root / ".spm-cache"
+            cache = source_packages / ".package-cache/artifacts"
+            cache.mkdir(parents=True)
+            archive = root / "current.zip"
+            archive.write_bytes(b"current pinned archive")
+            checksum = prefetch.sha256(archive)
+            pin = app_ffi_pin.render("a" * 40, checksum)
+            (package / "app-ffi-pin.json").write_text(pin)
+            (package / "Package.swift").write_text("import Foundation\n" + app_ffi_pin.loader(checksum))
+            url = json.loads(pin)["url"]
+            archive.rename(cache / prefetch.swiftpm_cache_key(url))
+            old = {"targetName": app_ffi_pin.TARGET, "source": {"url": url, "checksum": "b" * 64}}
+            other = {"targetName": "OtherTarget", "source": old["source"]}
+            state = source_packages / "workspace-state.json"
+            state.write_text(json.dumps({"object": {"artifacts": [old, other]}}))
+
+            # The already verified cache above stands in for the graph prefetch. Run the Release shell wiring.
+            script = (CI / "nightly-steps/app-build-release.sh").read_text()
+            start = script.index("seed_build_root_package_cache() {")
+            end = script.index("\nspm_preflight_log=", start)
+            bash = """
+build_root=$1
+uname() { echo Darwin; }
+python3() {
+    [[ "$2" == --package-path ]] || "$TEST_PYTHON" "$@"
+}
+"""
+            env = {**os.environ, "TEST_PYTHON": sys.executable, "CMUX_SWIFTPM_ARTIFACT_STORE": str(root / "store")}
+            run = subprocess.run(["bash", "-eu", "-c", bash + script[start:end], "fixture", str(root)],
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertEqual(json.loads(state.read_text())["object"]["artifacts"], [other], run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

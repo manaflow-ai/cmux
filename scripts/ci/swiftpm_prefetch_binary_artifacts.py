@@ -28,7 +28,7 @@ Owned Macs (glaeda runners): every runner slot on a mini runs as one user, so al
 (~/Library/Caches/org.swift.swiftpm). On a cache miss SwiftPM downloads the artifact and copies it in at its
 cache name, and a second SwiftPM that missed the same URL at the same moment fails with "failed downloading
 '<url>' ... /artifacts/<name> already exists in file system" (cmux#43892's daemon test, six artifacts new to
-cmux11s-mac-mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
+a fleet mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
 from cache"): each file goes in with an atomic rename, and an exclusive lock on the store (.seed.lock) makes
 jobs starting together download each artifact once, the later ones waiting and then linking the store's
 copy. The cache stays the host's own and warm; nothing is per runner. The Mac store defaults to MAC_STORE,
@@ -566,7 +566,7 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
     (nightly-app-ffi-tip-pin.sh's from-source CCmuxAppFFI) can come from nowhere else. The nightly Release build
     resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, whose artifacts/ is not SwiftPM's default
     cache, so a zip seeded only into the default cache was never read and SwiftPM fetched the release URL: 404
-    (nightly-next run 47487073551, cmux30, 2026-12-05). `seed` reads the store before it downloads anything.
+    (nightly-next run 47487073551, a fleet mini, 2026-12-05). `seed` reads the store before it downloads anything.
     """
     if not re.fullmatch(r"[0-9a-f]{64}", checksum):
         raise ValueError(f"checksum is not 64 hex chars: {checksum}")
