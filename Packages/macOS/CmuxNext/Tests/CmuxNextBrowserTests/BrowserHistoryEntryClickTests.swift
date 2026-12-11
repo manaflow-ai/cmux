@@ -35,11 +35,19 @@ import Testing
     /// A History page row (`history.open`): a middle click or Cmd-click opens a background tab, Shift with
     /// it a selected tab, and the page's own `newTab` (its menu's Open in New Tab) a selected tab.
     @Test func aHistoryRowOpensAsItsClickAsks() {
-        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: false, shift: false) == (false, false))
-        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: false, shift: false) == (true, false))
-        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 2, command: false, shift: false) == (true, true))
-        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: false) == (true, true))
-        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: true) == (true, false))
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: false, shift: false) == nil)
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: false, shift: false) == .foregroundTab)
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 2, command: false, shift: false) == .backgroundTab)
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: false) == .backgroundTab)
+        #expect(BrowserHistoryEntryClick.opening(newTab: true, button: 0, command: true, shift: true) == .foregroundTab)
+    }
+
+    @Test func aHistoryRowPreservesCustomClickDispositions() {
+        let mapping = BrowserLinkClickMapping(cmdClick: .linkPlacement, cmdShiftClick: .newWindow,
+                                              middleClick: .popup)
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: true, shift: false, mapping: mapping) == .linkPlacement)
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 0, command: true, shift: true, mapping: mapping) == .newWindow)
+        #expect(BrowserHistoryEntryClick.opening(newTab: false, button: 2, command: false, shift: false, mapping: mapping) == .popup)
     }
 
     /// A chat link (`AgentPaneNavigation`): a middle click reads as Cmd-click, so its tab opens in the background.
