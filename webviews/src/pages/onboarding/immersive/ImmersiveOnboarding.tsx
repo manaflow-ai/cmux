@@ -194,7 +194,6 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
     mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
@@ -312,6 +311,7 @@ function HandoffWaitNote({ state, send, strings }: { state: ImmersivePayload; se
 const DEFAULT_ACTIVE_STAGES: ReadonlyArray<{ stageIndex: number; label: string }> = [
   { stageIndex: 0, label: "Splash" },
   { stageIndex: 1, label: "Live Tour" },
+  { stageIndex: 2, label: "Agents" },
   { stageIndex: 3, label: "Permissions" },
   { stageIndex: 4, label: "Import" },
   { stageIndex: 5, label: "Make Yours" },
@@ -324,6 +324,7 @@ function resolveActiveStages(state: ImmersivePayload): ReadonlyArray<{ stageInde
   const stages: Array<{ stageIndex: number; label: string }> = [
     { stageIndex: 0, label: "Splash" },
     { stageIndex: 1, label: "Live Tour" },
+    { stageIndex: 2, label: "Agents" },
     { stageIndex: 3, label: "Permissions" },
   ];
   if (state.featureFlags.mobileQR) stages.push({ stageIndex: 7, label: "iPhone" });
@@ -1031,7 +1032,7 @@ function TourBottomHUD({
   const isFinalBeat = state.beat === 4;
   const showNextStyle = !isGated;
   const isNudged = Boolean(state.nudgeMessage) && isGated;
-  const hideControls = state.beat === 1 || (state.beat === 3 && !state.tourInteractiveComplete);
+  const hideControls = state.beat === 1 || ((state.beat === 3 || state.beat === 4) && !state.tourInteractiveComplete);
   const readyToContinue = !hideControls && !isGated;
   const tourIdleShaking = useIdleCtaShake(
     readyToContinue,
@@ -1056,7 +1057,7 @@ function TourBottomHUD({
     >
       {!hideControls && (
         <div
-          key={`ctrl-${state.beat}-${state.beat === 3 ? state.tourInteractiveComplete : "on"}`}
+          key={`ctrl-${state.beat}-${state.beat === 3 || state.beat === 4 ? state.tourInteractiveComplete : "on"}`}
           className="imm-tour-controls"
           data-beat={state.beat}
         >
