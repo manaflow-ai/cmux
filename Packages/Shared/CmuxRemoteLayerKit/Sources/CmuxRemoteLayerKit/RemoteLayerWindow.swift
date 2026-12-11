@@ -9,6 +9,15 @@ public final class RemoteLayerApplication: NSApplication {
     public override var isActive: Bool { windows.contains { ($0 as? RemoteLayerWindow)?.hostActive == true } }
 }
 
+/// AppKit's private live-resize methods on `NSWindow`, declared so ``RemoteLayerWindow/setLiveResize(_:)`` takes their
+/// selectors with `#selector`. Nothing conforms: the window asks `responds(to:)` first, so without them nothing happens.
+@objc protocol RemoteLayerLiveResizeMethods {
+    /// `-[NSWindow _startLiveResize]`.
+    @objc(_startLiveResize) func startLiveResize()
+    /// `-[NSWindow _endLiveResize]`.
+    @objc(_endLiveResize) func endLiveResize()
+}
+
 /// The window a helper's view lives in. It is never seen: its alpha is 0 and it takes no clicks. cmux shows its Core
 /// Animation context instead. Its top left sits at the pane's on screen, so menus and the input method's candidates
 /// open where the person sees the view, and the window draws at that screen's scale. It is the helper's canvas: larger
@@ -59,8 +68,7 @@ final class RemoteLayerWindow: NSWindow {
     func setLiveResize(_ on: Bool) {
         guard on != liveResizing else { return }
         liveResizing = on
-        let selector = Selector((on ? "_startLiveResize" : "_endLiveResize"))
-        // crash-allow: an AppKit method asked for with responds(to:) first; a missing one means no live resize, not a crash
+        let selector = on ? #selector(RemoteLayerLiveResizeMethods.startLiveResize) : #selector(RemoteLayerLiveResizeMethods.endLiveResize)
         if responds(to: selector) { perform(selector) }
     }
 

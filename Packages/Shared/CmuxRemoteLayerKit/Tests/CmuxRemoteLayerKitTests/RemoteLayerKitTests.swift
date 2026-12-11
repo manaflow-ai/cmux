@@ -64,3 +64,20 @@ struct RemoteLayerScrollPhaseTests {
         #expect(RemoteLayerInput.cgMomentumPhase(.cancelled) == 3)
     }
 }
+
+/// AppKit's private live-resize methods ``RemoteLayerWindow/setLiveResize(_:)`` calls. A misspelled selector would not
+/// trap (the window asks `responds(to:)` first) but would quietly drop live resize, so each is checked against AppKit.
+@Suite("Live resize methods")
+struct RemoteLayerLiveResizeMethodsTests {
+    @Test("each is spelled as AppKit's and NSWindow has it")
+    func liveResizeMethods() {
+        let methods: [(Selector, String)] = [
+            (#selector(RemoteLayerLiveResizeMethods.startLiveResize), "_startLiveResize"),
+            (#selector(RemoteLayerLiveResizeMethods.endLiveResize), "_endLiveResize"),
+        ]
+        for (selector, name) in methods {
+            #expect(NSStringFromSelector(selector) == name)
+            #expect(NSWindow.instancesRespond(to: selector), "NSWindow has no \(name)")
+        }
+    }
+}
