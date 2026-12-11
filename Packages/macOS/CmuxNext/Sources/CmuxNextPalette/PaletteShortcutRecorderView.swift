@@ -58,7 +58,7 @@ final class PaletteShortcutRecorderView: NSView {
     /// Height the panel wants for `state`.
     static func height(for state: PaletteShortcutRecorderState) -> CGFloat {
         Metrics.space4 + PaletteLayout.firstHeaderRowHeight + PaletteLayout.rowHeight + PaletteLayout.keycapSize + Metrics.space4
-            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + Metrics.space4
+            + messageHeight + Metrics.space2 + CGFloat(state.options.count) * PaletteLayout.actionsMenuRowHeight + PaletteLayout.listInset
     }
 
     func update(_ state: PaletteShortcutRecorderState) {
@@ -114,6 +114,7 @@ final class PaletteShortcutRecorderView: NSView {
     override func layout() {
         super.layout()
         glass.frame = bounds
+        glass.cornerRadius = PaletteLayout.actionsMenuCornerRadius
         content.frame = CGRect(origin: .zero, size: glass.bounds.size)
         let padding = PaletteLayout.horizontalPadding
         let width = bounds.width - 2 * padding
@@ -138,8 +139,9 @@ final class PaletteShortcutRecorderView: NSView {
         message.preferredMaxLayoutWidth = width
         message.frame = content.pixelAligned(NSRect(x: padding, y: y, width: width, height: Self.messageHeight))
         y += Self.messageHeight + Metrics.space2
+        let rowInset = PaletteLayout.listInset
         for row in rowViews {
-            row.frame = NSRect(x: Metrics.space2, y: y, width: bounds.width - 2 * Metrics.space2, height: PaletteLayout.actionsMenuRowHeight)
+            row.frame = NSRect(x: rowInset, y: y, width: bounds.width - 2 * rowInset, height: PaletteLayout.actionsMenuRowHeight)
             y += PaletteLayout.actionsMenuRowHeight
         }
     }

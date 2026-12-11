@@ -16,6 +16,7 @@ import Foundation
             guard let tab = store.tab(surface: surface), let pane = store.index.pane(holding: tab),
                   let index = pane.tabs.firstIndex(where: { $0 === tab }), let removed = pane.removeTab(surface: surface) else { continue }
             store.index.remove(removed)
+            store.keepLook(of: removed, closedIn: pane) // what Reopen Closed Tab shows in its key's turn (`ClosedTabLook`)
             hidden.append(HiddenTab(tab: removed, pane: pane.handle, index: index))
         }
         guard !hidden.isEmpty else { return nil }

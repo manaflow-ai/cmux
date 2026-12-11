@@ -1,7 +1,7 @@
 // A nightly digest built from summary lines carries each line as both title and summary
 // (scripts/cmux-next/release-notes.py). The page must show the line once, not "Title  Title".
 import { expect, test } from "bun:test";
-import { highlightMedia, releaseView } from "../src/pages/changelog/model";
+import { releaseView } from "../src/pages/changelog/model";
 import { parseCompareMode } from "../src/pages/changelog/store";
 import type { ReleaseNotes, WhatsNewEntry } from "../src/pages/changelog/types";
 
@@ -182,7 +182,8 @@ test("a reviewed entry keeps its words and its summary", () => {
   ]);
 });
 
-// A highlight's before/after pair (release-notes.py add_gallery_media): [after, before], each with its role.
+// No picture, clip or before/after pair reaches the page (Lucas, 2026-12-08): not from a What's New
+// entry, a highlight file or a digest entry's highlight, today or in later notes.
 const after = { url: "data:image/png;base64,QUZURVI=", kind: "image", alt: "The sidebar now", role: "after" as const };
 const before = {
   url: "data:image/png;base64,QkVGT1JF",
@@ -191,44 +192,23 @@ const before = {
   role: "before" as const,
 };
 
-test("a before/after pair shows the after with its before", () => {
-  expect(highlightMedia([after, before])).toEqual({
-    light: after.url,
-    dark: after.url,
-    alt: after.alt,
-    video: false,
-    before: { src: before.url, alt: before.alt },
-  });
-  // The order does not choose the main picture: the after does.
-  expect(highlightMedia([before, after])?.light).toBe(after.url);
-});
-
-test("a lone picture has no before", () => {
-  const lone = { url: "data:image/png;base64,TE9ORQ==", kind: "image", alt: "A picture" };
-  expect(highlightMedia([lone])).toEqual({ light: lone.url, dark: lone.url, alt: lone.alt, video: false });
-});
-
-test("a before alone shows no picture", () => {
-  expect(highlightMedia([before])).toBeUndefined();
-});
-
-test("a before whose source the page cannot show is dropped, and the after stays", () => {
-  const remote = { ...before, url: "https://example.com/before.png" };
-  expect(highlightMedia([after, remote])).toEqual({ light: after.url, dark: after.url, alt: after.alt, video: false });
-});
-
-test("a release's highlight carries its pair to the view", () => {
-  const view = releaseView(
+test("a release with pictures shows none of them", () => {
+  const withMedia = notes([
     {
-      build: "3911762409401",
-      shortVersion: "1.0.0-nightly.3911762409401",
-      date: "2026-10-18",
-      highlights: [{ id: "sidebar", title: "A calmer sidebar", body: "Rows line up.", media: [after, before] }],
-      changes: [],
+      ...entry("sidebar", "A calmer sidebar", "Rows line up."),
+      media: { kind: "image", light: after.url, dark: after.url, alt: { en: after.alt } },
     },
-    "en",
-  );
-  expect(view.hero?.media?.before).toEqual({ src: before.url, alt: before.alt });
+    entry("tabs", "Tabs that remember", "Tabs come back."),
+  ]);
+  withMedia.highlights = [
+    { id: "tabs", title: "Tabs that remember", body: "Tabs come back.", media: [after, before] },
+    { id: "clip", title: "A new tour", body: "Watch it.", media: [{ ...after, kind: "video" }] },
+  ];
+  const view = releaseView(withMedia, "en");
+  const items = [view.hero, ...view.groups.flatMap((g) => g.items)].filter((i) => i !== undefined);
+  expect(items.length).toBeGreaterThan(0);
+  expect(view.hero).toBeUndefined();
+  expect(items.filter((i) => i.media)).toEqual([]);
 });
 
 test("the route names the compare mode; the dragged split by default", () => {

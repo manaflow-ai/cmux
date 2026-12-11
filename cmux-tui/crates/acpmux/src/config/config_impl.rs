@@ -97,6 +97,18 @@ impl Config {
         }
         if matches!(
             key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
+            "lane_gh_fallback" | "lanegh_fallback" | "laneghfallback"
+        ) {
+            self.lane_gh_fallback = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "1" => Some(true),
+                "false" | "off" | "0" => Some(false),
+                "" | "none" | "unset" => None,
+                _ => anyhow::bail!("lane_gh_fallback must be true, false or none"),
+            };
+            return Ok(());
+        }
+        if matches!(
+            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
             "iroh_direct" | "irohdirect"
         ) {
             self.iroh_direct = match value.trim().to_ascii_lowercase().as_str() {

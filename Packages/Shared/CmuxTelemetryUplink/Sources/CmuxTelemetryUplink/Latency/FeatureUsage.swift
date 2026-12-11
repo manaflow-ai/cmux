@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// Foreground seconds and session counts per feature, sent as one `usage_window` record per 15
 /// minutes of foreground time and when the app enters the background.

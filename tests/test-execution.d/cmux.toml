@@ -386,6 +386,10 @@ path = "tests/test_cmux_next_reel.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_reel_clip_count.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_next_release_build_retention.py"
 lane = "linux-guard"
 
@@ -420,6 +424,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_tab_switch_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_pr_swift_suites.py"
 lane = "linux-guard"
 
 [[test]]
@@ -522,10 +530,6 @@ path = "tests/test_cmux_tui_fallback_lost_leg.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_linux_cross_clears.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_feat_publish_order.py"
 lane = "linux-guard"
 
@@ -540,6 +544,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_tui_lane_daemon_tests.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_tui_linux_cross_clears.py"
 lane = "linux-guard"
 
 [[test]]
