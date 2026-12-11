@@ -31,7 +31,6 @@ const OUTPUT_MAX: u64 = 1 << 20;
 const OUTPUT_DEFAULT: u64 = 64 << 10;
 /// The tail each listed task shows.
 pub(super) const LIST_TAIL: u64 = 1 << 10;
-use super::bg_notify::task_watch::STOP_WAIT;
 pub(super) use super::bg_notify::task_watch::{bg_gone, bg_wait_gone};
 
 /// How long a start waits for its runner's answer.
@@ -678,6 +677,8 @@ impl Hub {
 
     /// `_acpmux/bg/stop`: asks the task's runner to stop it (SIGTERM to the task's group, SIGKILL
     /// to the group after the grace) and waits until the runner is gone, at most [`STOP_WAIT`].
+    ///
+    /// [`STOP_WAIT`]: super::bg_notify::task_watch::STOP_WAIT
     pub async fn bg_stop(&self, session: &Session, id: &str) -> Result<Value, RpcError> {
         self.bg_stop_as(session, id, &BgScope::Every).await
     }
@@ -743,6 +744,8 @@ impl Hub {
     /// goes fails the purge, so the chat stays (stopped) rather than leave its tasks to a later
     /// chat of this id. It holds the start lock, so a start in flight is either seen here or sees
     /// the chat closing.
+    ///
+    /// [`STOP_WAIT`]: super::bg_notify::task_watch::STOP_WAIT
     pub(super) async fn bg_purge(&self, session: &Session) -> Result<(), RpcError> {
         let _one = self.bg_starts.lock().await;
         let dir = self.bg_dir(session);
