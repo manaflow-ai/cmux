@@ -173,7 +173,7 @@ mod tests {
         let mut pair = joined("p", "studio", false);
         pair.hostname = Some("studio".into());
         let ssh = HostRow { id: "ssh-1".into(), name: "linux-box".into(), ..HostRow::default() };
-        // A manually added host joined by a line under its own host name.
+        // A manually added host retains its own hostname.
         let mut line = joined("l", "ubuntu", false);
         line.hostname = Some("ubuntu".into());
         let request =
