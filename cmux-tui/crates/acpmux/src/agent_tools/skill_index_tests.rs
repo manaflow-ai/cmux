@@ -29,6 +29,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
             "cmux-browser",
             "cmux-computer-use",
             "cmux-customization",
+            "cmux-iphone-use",
             "cmux-live",
             "cmux-ui-preview",
             "cmux-rich-output",
@@ -48,6 +49,7 @@ fn the_index_lists_the_skills_the_sessions_tools_serve() {
         [
             "cmux-browser",
             "cmux-customization",
+            "cmux-iphone-use",
             "cmux-live",
             "cmux-ui-preview",
             "cmux-rich-output",
