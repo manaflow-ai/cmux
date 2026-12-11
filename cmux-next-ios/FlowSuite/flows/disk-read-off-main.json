@@ -1,0 +1,16 @@
+{
+  "id": "disk-read-off-main",
+  "title": "The resources sampler's free-space reading (the home volume's capacity for important usage, at most every 5 minutes in every build but the App Store one) runs away from the main thread, and a later sample carries it: on an iPhone 16 Plus it held the main thread 37 to 57 ms each time, with a chat at rest",
+  "source": [
+    "aziz:2026-12-11-disk-read-on-main"
+  ],
+  "kit": [
+    "CmuxMobileResourcesTests/SystemResourceProbeTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileResources/SystemResourceProbe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileResources/ResourceSampler.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileResources/ResourceObservability.swift"
+  ]
+}
