@@ -20,7 +20,7 @@ import Foundation
 /// (``DurableTabLink``), and a closed workspace a workspace link names,
 /// reopened from Recently Closed (``DurableWorkspaceLink``). An agent link (`agent/<harness>/<session>`)
 /// reveals a tab this app already shows that session in, else opens the acpmux chat it names as a
-/// session link does (``openAgentLink(_:bare:_:asking:notFound:)``).
+/// session link does (``openAgentLink(_:bare:_:asking:beside:notFound:)``).
 @MainActor
 struct DeepLinkNavigator {
     let services: AppServices
@@ -116,8 +116,9 @@ struct DeepLinkNavigator {
     }
 
     /// Selects the tab that shows the session, else (after the person's Open, `SessionLinkGate`)
-    /// opens it in a new agent tab in the focused pane. A session acpmux does not have is refused
-    /// with no question. Then the page scrolls to the turn, a page not loaded yet once its row renders.
+    /// opens it in a new agent tab beside the source tab when one was supplied, or in the focused
+    /// pane. A session that acpmux does not have is refused with no question. Then the page scrolls to
+    /// the turn, a page not loaded yet once its row renders.
     private func openSession(_ id: String, turn: String?, _ intent: WindowActivation.Intent, asking: Bool,
                              beside: String? = nil) throws {
         let tabs = services.agentTabs
@@ -151,6 +152,7 @@ struct DeepLinkNavigator {
     /// else the acpmux chat the link names (`_acpmux/resolve` reads the link; it lists only this
     /// Mac's and its peers' chats, the reader's own), opened as a session link opens one. A link's
     /// `message=<id>` then scrolls that message into view (schemas/deeplinks/agent-link.json).
+    /// `beside` identifies the tab whose pane should receive a newly opened session.
     /// `notFound` runs when acpmux lists no such chat (nil: the refusal shows, "not available to you" for an `aid-` id).
     /// `bare`: a harness session id, or a footer's opaque `aid-` id, to resolve instead (a cmux.com link with no harness).
     func openAgentLink(_ link: DeepLink?, bare: String? = nil, _ intent: WindowActivation.Intent, asking: Bool,
