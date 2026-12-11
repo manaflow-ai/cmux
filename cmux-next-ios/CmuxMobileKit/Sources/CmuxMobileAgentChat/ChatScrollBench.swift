@@ -184,6 +184,11 @@ final class ChatScrollBench: NSObject {
         /// The frames a page went into the list in (`chat.landApplies`): each one's whole main-thread CPU time,
         /// whatever else ran in it (the list's layout pass after the change, cells for the scroll).
         var landApplyCpu: [Double] = []
+        /// SwiftUI rows measured off screen (`chat.measureMs`, whoever asked): frames with any, frames with over 4 and
+        /// over 8 ms of it, the most in one frame, the costliest single row, and rows over 4 ms each (a row cannot be
+        /// measured in parts). Not the frame the chat's first rows went in.
+        var measureFrames = 0, measureOver4 = 0, measureOver8 = 0, measureRowsOver4 = 0
+        var measureWorstFrameMs = 0.0, measureWorstRowMs = 0.0
         /// Following the newest row: frames the bottom was off its pin, the rows' largest move in a
         /// frame, moves over 40 pt (a snap), and moves back down right after a move up (a jitter).
         var pinFrames = 0, pinWorst = 0.0, followWorst = 0.0, followSnaps = 0, followJitters = 0
@@ -327,6 +332,8 @@ final class ChatScrollBench: NSObject {
     }
 
     private var frameCounts: [String: Double] = [:]
+    /// The chat's first rows are in (`chat.opens`): rows measured from here on are not the chat opening.
+    private var loadedOnce = false
     private var frameCpuStart = 0.0
     private var cpuRun8 = 0, cpuRun16 = 0
     private var frameWallStart: CFTimeInterval = 0
@@ -393,6 +400,11 @@ final class ChatScrollBench: NSObject {
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
         if name == "chat.landCpuMs" { stats.landWorstSliceMs = max(stats.landWorstSliceMs, by) }
+        if name == "chat.measureMs", loadedOnce {
+            stats.measureWorstRowMs = max(stats.measureWorstRowMs, by)
+            if by > 4 { stats.measureRowsOver4 += 1 }
+        }
+        if name == "chat.opens" { loadedOnce = true }
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -635,6 +647,12 @@ final class ChatScrollBench: NSObject {
         if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
             stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
             stats.sampledRaw.append(raw)
+        }
+        if let measured = frameCounts["chat.measureMs"], measured > 0, frameCounts["chat.opens"] == nil {
+            stats.measureFrames += 1
+            if measured > 4 { stats.measureOver4 += 1 }
+            if measured > 8 { stats.measureOver8 += 1 }
+            stats.measureWorstFrameMs = max(stats.measureWorstFrameMs, measured)
         }
         // The page landing work in the frame (the main thread's CPU time for it).
         // (Not the frame the chat's first rows went in: that is the chat opening, not a page.)
@@ -1243,6 +1261,11 @@ final class ChatScrollBench: NSObject {
         var counts: [String: Any] = [:]
         for (name, value) in stats.counts { counts[String(name.dropFirst(5))] = num(value, 1) }
         line["counts"] = counts
+        if stats.measureFrames > 0 {
+            line["measuring"] = ["frames": stats.measureFrames, "over4": stats.measureOver4, "over8": stats.measureOver8,
+                                 "worstFrameMs": num(stats.measureWorstFrameMs, 1), "worstRowMs": num(stats.measureWorstRowMs, 1),
+                                 "rowsOver4": stats.measureRowsOver4] as [String: Any]
+        }
         if stats.landWorstSliceMs > 0 {
             line["landing"] = ["frames": stats.landFrameCount, "frameCpuOver12": stats.landCpuOver12, "frameCpuOver16": stats.landCpuOver16,
                                "over8": stats.landOver8, "over12": stats.landOver12, "over16": stats.landOver16,
