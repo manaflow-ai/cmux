@@ -516,6 +516,21 @@ import Testing
         #expect(coordinator.scaffoldTab == .feed)
     }
 
+    /// An iPad split shows destinations in the tab bar, so narrowing it to the
+    /// stack keeps the tab the person picked even with a workspace open.
+    @Test func narrowingATabBarSplitKeepsThePickedTab() {
+        for tab in [MobilePrimaryTab.feed, .notifications, .cloud] {
+            let coordinator = MobilePrimarySearchCoordinator(initialScope: .workspaces)
+            coordinator.updateLayout(isCompact: false, hostsDestinationsInSidebar: false)
+            coordinator.selectScaffoldTab(tab)
+
+            coordinator.updateLayout(isCompact: true, hostsDestinationsInSidebar: false, opensWorkspace: true)
+
+            #expect(coordinator.destination == tab)
+            #expect(coordinator.scaffoldTab == tab)
+        }
+    }
+
     @Test func scaffoldTabFollowsTheDestinationUnlessTheSidebarHostsIt() {
         let coordinator = MobilePrimarySearchCoordinator(initialScope: .workspaces)
         for destination in [MobilePrimaryTab.home, .workspaces, .feed, .notifications, .cloud] {
