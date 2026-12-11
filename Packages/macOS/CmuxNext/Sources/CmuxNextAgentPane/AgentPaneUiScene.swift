@@ -1,5 +1,6 @@
 #if DEBUG
 public import AppKit
+public import CmuxNextDesign
 
 /// DEBUG ONLY: the UI shell's AgentPane scene (Prototypes/UiLayerHost `cmux-ui-agentpane --shoot DIR --scene
 /// agentpane-native`, goal auto-ui-preview-under-60s): the pane's native AppKit parts with fixture data, the
@@ -121,10 +122,10 @@ private final class AgentPanePreviewView: NSView {
         let height = 76 + CGFloat(rows.count) * rowHeight + 48
         super.init(frame: NSRect(x: 0, y: 0, width: 460, height: height))
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor  // glass-opaque-allow: DEBUG fixture window background for deterministic scene shots
 
         let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 18, weight: .semibold)
+        titleLabel.font = Typography.system(size: TypeScale.heading, weight: TypeScale.emphasis)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let stack = NSStackView()
@@ -134,7 +135,7 @@ private final class AgentPanePreviewView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         for (label, value) in rows {
             let line = NSTextField(labelWithString: "(label)  (value)")
-            line.font = .systemFont(ofSize: 13)
+            line.font = Typography.system(size: TypeScale.detail)
             line.lineBreakMode = .byTruncatingTail
             line.translatesAutoresizingMaskIntoConstraints = false
             line.widthAnchor.constraint(equalToConstant: 420).isActive = true
