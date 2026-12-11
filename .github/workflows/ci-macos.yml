@@ -126,9 +126,12 @@ on:
         type: string
     secrets:
       # The org's manaflow-glaeda-route App key (read-only on runners), for
-      # admission-placement's and late-placement's live read of the runners. Optional: without it
-      # the jobs keep their run-start placement.
+      # the live read of the runners (no placement job reads it now). Optional.
       GLAEDA_ROUTE_APP_KEY:
+        required: false
+      # cmux-bot's App key: the routing and read tokens mint as cmux-bot first, the
+      # controller's App only when it is unset.
+      CMUX_BOT_APP_KEY:
         required: false
       # No CMUX_CEF_R2_* key: compile admission runs on owned Macs and reads
       # the Chromium engine without one (its "Decide whether admission embeds
@@ -140,102 +143,35 @@ permissions:
 # A called workflow does not inherit the caller's workflow-level env, so the
 # R2 cache URL must be declared here or every R2 restore reports a miss.
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CI_CACHE_R2_PUBLIC_URL: ${{ vars.CI_CACHE_R2_PUBLIC_URL || 'https://ci-cache.cmux.com' }}
+  # Warnings never fail a pull request's compile (Leo, 2026-11-19): the Swift warning budget only warns there;
+  # merge queues, pushes, nightly and release keep it an error. scripts/ci/warnings_policy.py.
+  CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
 
 jobs:
-  admission-placement:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    # Spread-first admission (vars.CI_OWNED_SPREAD == '1'): a std mini has
-    # two root runners and a compile takes either free root, so two compiles
-    # can share a mini while another mini's root runners sit idle. Just before
-    # admission queues, this reads the runners live and pins admission to an
-    # idle root runner on a mini running no root job, else an idle warm one,
-    # else the root label (scripts/ci/admission_placement.py). It runs on
-    # attempt 1 and on a full re-run, which skips the minis that failed a job
-    # in the attempt before. A re-run of failed jobs keeps its outputs from
-    # that attempt, so admission takes them only when `attempt` is this one.
-    # Picking here rather than in `changes` leaves other runs' late-placement
-    # no gap to take the pinned runner first. Any failure outputs "" and
-    # admission keeps pr_admission_runner on attempt 1, its label after.
-    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch') && vars.CI_OWNED_SPREAD == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && startsWith(inputs.pr_root_runner, 'glaeda-root-') && contains(inputs.pr_owned_jobs, ' admission ') && inputs.macos == 'true' && (inputs.compile_admitted != 'true' || inputs.full_suite == 'true') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      runner: ${{ steps.place.outputs.runner }}
-      placement: ${{ steps.place.outputs.placement }}
-      # The attempt that placed: a re-run of failed jobs keeps these outputs
-      # from the attempt before, whose pin admission must not reuse.
-      attempt: ${{ steps.place.outputs.attempt }}
-    steps:
-      # The picker's code from the base branch, as ci.yml's changes job uses it.
-      - name: Check out the trusted picker
-        continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ github.event.pull_request.base.sha || github.sha }}
-          sparse-checkout: scripts/ci
-          persist-credentials: false
-      - name: Mint the owned-pool routing token
-        id: route-token
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-          # On a re-run, the jobs of the attempt before (admission_placement.failed_members()).
-      # All or nothing: without the org permission granted, the repository one alone.
-      - name: Mint the routing token without the org permission
-        id: route-token-repo
-        if: steps.route-token.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-      - name: Place compile admission
-        id: place
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          ROOT_RUNNER: ${{ inputs.pr_root_runner }}
-          ADMISSION_WARM: ${{ inputs.pr_admission_warm }}
-        run: python3 scripts/ci/admission_placement.py
-
   macos-compile-admission:
     name: macOS compile admission
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-build-cache-reader' || '' }}
     # Spend one macOS slot proving that the product compiles before
     # cli-product-tests (the shell regressions) starts. That job downloads
     # this run's build products, so a successful build is not repeated.
-    # admission-placement may pin this attempt to one root runner; a skipped or
-    # failed placement never holds admission back (!cancelled()).
-    needs:
-      - admission-placement
+    # The controller places it (RFD 0106 step 8); no picker job pins a runner.
     if: ${{ !cancelled() && inputs.macos == 'true' && (inputs.compile_admitted != 'true' || inputs.full_suite == 'true') }}
     # Pull requests and main's full-suite workflow_dispatch of ci.yml
     # compile on the pool and Xcode seed-derived-data.yml builds with, so both
     # can adopt its DerivedData seed below. Merge groups and dispatches on
     # other branches keep the macos-15 lane. On an owned pool, admission may
-    # also require the static label of one root runner: admission-placement's
-    # spread-first pick made in this attempt, else on attempt 1 the one that
+    # also require the static label of one root runner: on attempt 1 the one that
     # kept a build of the run's merge base (pr_admission_runner). A re-run
     # never reuses an earlier attempt's pin, which may name the mini that
     # failed: it takes the root label. Only the rescue bot's re-run
     # (github-actions[bot] or cmux-bot[bot]) from
     # attempt 3 on (the rescue moving a job stuck or refused on attempt 2)
-    # takes pr_retry_runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (startsWith(inputs.pr_runner, 'blacksmith-') && inputs.pr_runner || 'blacksmith-6vcpu-macos-15') || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && ((github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' admission ')) && (github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_retry_runner) || needs.admission-placement.outputs.attempt == github.run_attempt && needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) || github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_root_runner || inputs.pr_runner || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_15) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+    # takes pr_retry_runner. A fork pull request (#68244 retired its Blacksmith
+    # label) takes GitHub-hosted macos-26, never an owned Mac.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && ((github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' admission ')) && (github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_retry_runner) || github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner) || inputs.pr_root_runner || inputs.pr_runner || vars.MACOS_RUNNER_PR || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 75
     permissions:
       contents: read
@@ -261,7 +197,9 @@ jobs:
       CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS: ${{ vars.CMUX_NODE_PRODUCT_CACHE_WAIT_SECONDS }}
       CMUX_ARTIFACT_PEER_URLS: ${{ vars.CMUX_ARTIFACT_PEER_URLS }}
       CMUX_ARTIFACT_PEER_TOKEN_FILE: ${{ vars.CMUX_ARTIFACT_PEER_TOKEN_FILE }}
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || vars.CMUX_CI_XCODE_APP_MACOS_15) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
+      # No fixed Xcode off the pull-request lane: the runner label names whatever pool the overflow switch moves it to, so an
+      # empty pin lets select-ci-xcode.sh take xcode-pins.txt's Xcode for the booted macOS (cmux#78673).
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (inputs.pr_xcode_app || (github.event_name != 'pull_request' || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CMUX_CI_XCODE_APP_PR || (vars.CI_PAID_MACOS_OVERFLOW != '1' && vars.CMUX_CI_XCODE_APP_MACOS_26 || vars.CMUX_CI_XCODE_APP_MACOS_15)) || '' }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       # Where an owned Mac keeps this job's build state (owned_build_state.py).
       CMUX_OWNED_STATE_ROOT: /Users/Shared/cmux-build-fleet/ci
@@ -271,8 +209,9 @@ jobs:
       # here at the canonical root matches on any pool with the same Xcode.
       # The macOS runner guard still requires it to track runs-on. A warm
       # admission (pr_admission_runner) names its first label, the root label:
-      # the consumers need a root runner, not this one.
-      CMUX_PRODUCT_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (startsWith(inputs.pr_runner, 'blacksmith-') && inputs.pr_runner || 'blacksmith-6vcpu-macos-15') || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && ((github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' admission ')) && (github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)[0] || inputs.pr_retry_runner) || needs.admission-placement.outputs.attempt == github.run_attempt && needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner)[0] || github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)[0] || inputs.pr_root_runner || inputs.pr_runner || vars.MACOS_RUNNER_PR || fromJSON(vars.RUNNER_POOLS).macos_15) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+      # the consumers need a root runner, not this one. The side lane's label
+      # array (CI_SIDE_LANE_LABELS) names its first, the side pool label.
+      CMUX_PRODUCT_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && ((github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' admission ')) && (github.run_attempt == 1 && !contains(inputs.pr_owned_jobs, ' admission ') && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)[0] || inputs.pr_retry_runner) || github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)[0] || inputs.pr_root_runner || inputs.pr_runner || vars.MACOS_RUNNER_PR || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_15 || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
       CMUX_XCODEBUILD_NONINTERACTIVE_IDLE_TIMEOUT_SECONDS: "1200"
       CMUX_XCODEBUILD_NONINTERACTIVE_RESTART_BUDGET: "2"
       SWIFT_BACKTRACE: "interactive=no,timeout=0s,symbolicate=off,color=no"
@@ -338,7 +277,8 @@ jobs:
       - name: Checkout
         id: checkout
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: recursive
           persist-credentials: false
@@ -356,7 +296,8 @@ jobs:
         id: checkout-retry
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 8
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: recursive
           persist-credentials: false
@@ -431,6 +372,12 @@ jobs:
           print(f"hosted admission queue-to-start: {seconds:.3f}s")
           PY
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Choose this job's canonical build root
         id: build-slot
         run: |
@@ -811,6 +758,7 @@ jobs:
           CMUX_CEF_NO_R2: "1"
           CMUX_RB_HOST_NO_R2: "1"
           CMUX_CEF_R2_ENV_FILE: /dev/null
+          CMUX_CEF_STORE_URL: ${{ vars.CMUX_FLEET_CONTROLLER }}
         run: |
           set -euo pipefail
           if cef_dir="$(env -u GH_TOKEN -u GITHUB_TOKEN scripts/cmux-next/ensure-cef.sh --optional)" && [[ -n "$cef_dir" ]]; then
@@ -892,6 +840,11 @@ jobs:
           # broken fleet cache fails the same way. Admission keeps the text
           # match, so a real compile error stays one build.
           source scripts/cmux-next/lib/compilation-cache.sh
+          # Xcode's build service crashing mid-build ("Build again to
+          # continue") is no compile error; one clean retry gets a new one.
+          if [ "$status" -ne 0 ] && cmux_next_build_service_crashed "$compile_log"; then
+            retry_compile=1
+          fi
           if [ "$status" -ne 0 ] && [ "$first_compile_fleet" -eq 1 ]; then
             if cmux_next_runtime_cas_failed "$compile_log"; then
               retry_compile=1
@@ -1026,7 +979,7 @@ jobs:
         with:
           name: xcode-build-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/xcode-build-metrics.json
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           if-no-files-found: ignore
 
       - name: Validate Swift warning budget
@@ -1121,7 +1074,7 @@ jobs:
           name: app-host-products-v1-${{ steps.product-key.outputs.key }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/app-host-products.tar.gz
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           compression-level: 0
 
       - name: Record compile admission metrics
@@ -1224,7 +1177,7 @@ jobs:
           name: macos-compile-admission-metrics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.admission-metrics.outputs.path }}
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
       # One line per owned admission in the mini's admissions.jsonl: its start
@@ -1253,8 +1206,7 @@ jobs:
           COMPILE_OUTCOME: ${{ steps.hosted-compile.outcome }}
           METRICS: ${{ steps.admission-metrics.outputs.path }}
           BUILD_LOGS: ${{ env.CMUX_COMPILE_ADMISSION_DERIVED_DATA }}
-          ADMISSION_RUNNER: ${{ needs.admission-placement.outputs.attempt == github.run_attempt && needs.admission-placement.outputs.runner || github.run_attempt == 1 && inputs.pr_admission_runner || '' }}
-          PLACEMENT: ${{ needs.admission-placement.outputs.placement }}
+          ADMISSION_RUNNER: ${{ github.run_attempt == 1 && inputs.pr_admission_runner || '' }}
           PICKER_ROUTE: ${{ github.run_attempt == 1 && inputs.pr_admission_route || '' }}
         run: python3 scripts/ci/warm_distance.py admission "$CMUX_OWNED_STATE_ROOT"
 
@@ -1292,7 +1244,7 @@ jobs:
           name: owned-warm-keys
           overwrite: true
           path: ${{ steps.owned-warm-keys.outputs.path }}
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: ignore
 
       - name: Seed node-local compiled product cache
@@ -1380,127 +1332,6 @@ jobs:
                   )
           PY
 
-  late-placement:
-    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    # The picker (pr_runner_pool.py) places every job when the run starts, but
-    # cli-product-tests starts only after compile admission, often ten minutes
-    # later. When the owned pool was full
-    # at the start they are committed to Blacksmith and queue there even after
-    # root runners drain. This re-reads the idle root runners live once
-    # admission succeeds and moves the jobs that are not already owned onto
-    # them, one per idle runner (scripts/ci/late_placement.py). They reuse
-    # admission's uploaded products there, as after an owned admission. Any
-    # failure outputs {} and leaves every job where the picker put it.
-    # It also moves owned gui-token jobs to pr_retry_runner (Blacksmith) when
-    # the gui runners' queue is more than a round long and Blacksmith's queue
-    # would start them sooner (late_placement.py "Overflow off a full gui
-    # pool"), so it runs after an owned admission too. It runs again whenever
-    # admission does (a full re-run, or a re-run of a failed admission); a
-    # re-run of failed jobs after admission keeps its outputs from the attempt
-    # before, so the jobs take `runners` only when `attempt` is this one.
-    # The bot's attempt 3 (the rescue's move of a stuck attempt 2) skips it,
-    # so every job of that attempt takes the retry runner.
-    # Pull requests only: main's full-suite dispatch already runs on the owned
-    needs:
-      - macos-compile-admission
-    if: ${{ !cancelled() && needs.macos-compile-admission.result == 'success' && github.repository_owner == 'manaflow-ai' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-4vcpu-ubuntu-2404' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
-    timeout-minutes: 3
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      # Only jobs the rescue watch can find move: a marker that failed to
-      # upload leaves every job where the picker put it.
-      # Jobs moved only to Blacksmith (the gui overflow) need no marker.
-      # Attempt 2 on has no fixed-name marker: the sweeper finds a re-run by
-      # listing (owned_pool_rescue.owned_reruns()).
-      runners: ${{ (steps.place.outputs.onto_owned == 'false' || steps.late-marker.outcome == 'success' && (steps.late-watch-marker.outcome == 'success' || github.run_attempt > 1)) && steps.place.outputs.runners || '{}' }}
-      # The attempt that placed: a re-run of failed jobs keeps these outputs
-      # from the attempt before, and its jobs take their owned labels instead.
-      attempt: ${{ steps.place.outputs.attempt }}
-    steps:
-      # The picker's code from the base branch, as ci.yml's changes job uses it.
-      - name: Check out the trusted picker
-        continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          sparse-checkout: scripts/ci
-          persist-credentials: false
-      - name: Mint the owned-pool routing token
-        id: route-token
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-          permission-organization-self-hosted-runners: read
-          # The gui and Blacksmith backlogs: the jobs of in-flight CI runs (late_placement.gui_backlog()).
-      # All or nothing: without the org permission granted, the repository one alone.
-      - name: Mint the routing token without the org permission
-        id: route-token-repo
-        if: steps.route-token.outcome == 'failure'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          permission-administration: read
-      - name: Place the jobs after admission
-        id: place
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          MACOS: ${{ inputs.macos }}
-          FULL_SUITE: ${{ inputs.full_suite }}
-          OWNED_JOBS: ${{ inputs.pr_owned_jobs }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          ADMISSION_ROOT: ${{ inputs.pr_root_runner }}
-          ADMISSION_RUNNER: ${{ needs.macos-compile-admission.outputs.runner }}
-          ADMISSION_XCODE_APP: ${{ needs.macos-compile-admission.outputs.xcode_app }}
-          # Where owned gui-token jobs go when the gui runners' queue is past a round.
-          RETRY_RUNNER: ${{ inputs.pr_retry_runner }}
-          POOL_QUEUE_ROUNDS: ${{ vars.CI_PR_POOL_QUEUE_ROUNDS }}
-        run: python3 scripts/ci/late_placement.py
-      # A moved job waits for a root runner, which another run may take first.
-      # The rescue sweeper finds this run by the fixed-name marker below, and
-      # this marker tells it jobs moved (owned_pool_rescue.py,
-      # LATE_MARKER_PREFIX), so it watches them like any owned job.
-      - name: Record the moved jobs
-        if: steps.place.outputs.runners != '' && steps.place.outputs.runners != '{}' && steps.place.outputs.onto_owned != 'false'
-        continue-on-error: true
-        env:
-          RUNNERS: ${{ steps.place.outputs.runners }}
-        run: mkdir -p "$RUNNER_TEMP/late-placement" && printf '%s\n' "$RUNNERS" > "$RUNNER_TEMP/late-placement/runners.json"
-      - name: Upload the late placement marker
-        id: late-marker
-        if: steps.place.outputs.runners != '' && steps.place.outputs.runners != '{}' && steps.place.outputs.onto_owned != 'false'
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: macos-pool-late-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/late-placement/runners.json
-          if-no-files-found: error
-          retention-days: 1
-      # The rescue sweeper finds late-placed runs by this fixed name.
-      - name: Upload the late owned-pool watch marker
-        id: late-watch-marker
-        if: steps.place.outputs.runners != '' && steps.place.outputs.runners != '{}' && steps.place.outputs.onto_owned != 'false' && github.run_attempt == 1
-        continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: owned-pool-watch-late
-          path: ${{ runner.temp }}/late-placement/runners.json
-          if-no-files-found: error
-          retention-days: 1
-
   cli-product-tests:
     permissions:
       contents: read
@@ -1509,7 +1340,6 @@ jobs:
       id-token: write
     needs:
       - macos-compile-admission
-      - late-placement
     # !cancelled(): the implicit success()
     # gate would count a legitimately skipped linux job in the transitive needs
     # chain as a reason to skip every macOS job.
@@ -1524,7 +1354,7 @@ jobs:
     # token (one testmanagerd), so it takes pr_gui_runner where there is one:
     # on the root label it waited 240 s behind another job's token and was
     # refused.
-    runs-on: ${{ needs.late-placement.outputs.attempt == github.run_attempt && fromJSON(needs.late-placement.outputs.runners || '{}')['cli-product'] || (github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' cli-product ')) && inputs.pr_retry_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}
+    runs-on: ${{ (github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' cli-product ')) && inputs.pr_retry_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}
     timeout-minutes: 40
     env:
       CMUX_NODE_PRODUCT_CACHE_ROOT: ${{ vars.CMUX_NODE_PRODUCT_CACHE_ROOT }}
@@ -1540,7 +1370,7 @@ jobs:
       - name: Verify GitHub-hosted route
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          REQUESTED_RUNNER: ${{ needs.late-placement.outputs.attempt == github.run_attempt && fromJSON(needs.late-placement.outputs.runners || '{}')['cli-product'] || (github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' cli-product ')) && inputs.pr_retry_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}
+          REQUESTED_RUNNER: ${{ (github.run_attempt > 2 && (contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) || github.event_name != 'pull_request') || !contains(inputs.pr_owned_jobs, ' cli-product ')) && inputs.pr_retry_runner || inputs.pr_gui_runner || needs.macos-compile-admission.outputs.runner }}
           RUNNER_CONTEXT_NAME: ${{ runner.name }}
         run: |
           set -euo pipefail
@@ -1580,7 +1410,7 @@ jobs:
       # No submodules: this lane never compiles Ghostty or the app, it only
       # restores an already-built product and runs shell regressions.
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -1597,6 +1427,12 @@ jobs:
           mkdir -p "$DERIVED_DATA_PATH"
           echo "CMUX_DERIVED_DATA_PATH=$DERIVED_DATA_PATH" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Try node-local compiled product cache
         id: node-products
         continue-on-error: true
@@ -1720,16 +1556,33 @@ jobs:
           echo "no node runtime in the runner image; installing via setup-node"
           echo "found=false" >> "$GITHUB_OUTPUT"
 
+      - name: Restore pinned Node from the CI cache bucket
+        if: ${{ !cancelled() && steps.detect-node.outputs.found == 'false' }}
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version-22)" || true
+
       - name: Install node (runner image has none)
         if: ${{ !cancelled() && steps.detect-node.outputs.found == 'false' }}
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "22.23.4"
+          node-version-file: .node-version-22
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: ${{ !cancelled() }}
+        shell: bash
+        continue-on-error: true
+        env:
+          TOOLCHAIN_R2_ALL: "1"
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun for Pi extension dispatch regression
         if: ${{ !cancelled() }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
       - name: Install pinned nushell (shell-integration tests)
@@ -1777,19 +1630,61 @@ jobs:
 
       - name: Validate bash prompt bootstrap export compatibility
         if: ${{ !cancelled() }}
+        env:
+          BASH_VERSION_PIN: '5.3'
+          BASH_SHA256: 0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba
         run: |
           set -euo pipefail
-          # macOS provides the legacy Bash 3.2 path; install Homebrew Bash so
-          # this regression also exercises the newer PROMPT_COMMAND array path.
-          if ! brew list --formula bash >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install bash
+          # macOS provides the legacy Bash 3.2 path; a Bash 5 also runs so this
+          # regression exercises the newer PROMPT_COMMAND array path. The host's
+          # Homebrew Bash when it has one; else a pinned, sha256-checked source
+          # build in this runner user's own cache, never `brew install`: fleet
+          # Macs run CI as separate users, and a job's user may not own /opt/homebrew.
+          BASH_NEW_BIN="$(brew --prefix bash 2>/dev/null || true)/bin/bash"
+          if [[ ! -x "$BASH_NEW_BIN" ]]; then
+            prefix="$HOME/Library/Caches/cmux-ci/bash/$BASH_VERSION_PIN"
+            BASH_NEW_BIN="$prefix/bin/bash"
+            if [[ ! -x "$BASH_NEW_BIN" ]]; then
+              work="$(mktemp -d "$RUNNER_TEMP/bash-src.XXXXXX")"
+              curl -fsSL --retry 3 --retry-delay 2 -o "$work/bash.tar.gz" "https://ftpmirror.gnu.org/bash/bash-$BASH_VERSION_PIN.tar.gz"
+              got="$(shasum -a 256 "$work/bash.tar.gz" | awk '{ print $1 }')"
+              [[ "$got" == "$BASH_SHA256" ]] || { echo "::error::bash-$BASH_VERSION_PIN.tar.gz has sha256 $got, expected $BASH_SHA256"; exit 1; }
+              tar -xzf "$work/bash.tar.gz" -C "$work"; rm -rf "$prefix.part"
+              ( cd "$work/bash-$BASH_VERSION_PIN" && ./configure --prefix="$prefix.part" --without-bash-malloc --disable-nls >/dev/null &&
+                make -j"$(sysctl -n hw.ncpu)" >/dev/null && make install >/dev/null )
+              rm -rf "$prefix"; mv "$prefix.part" "$prefix"
+            fi
           fi
-          BASH_NEW_BIN="$(brew --prefix bash)/bin/bash"
           test -x /bin/bash
           test -x "$BASH_NEW_BIN"
           CMUX_BASH_32_BIN=/bin/bash \
             CMUX_BASH_NEW_BIN="$BASH_NEW_BIN" \
             python3 tests/test_issue_11257_prompt_command_export.py
+
+      # No fish on the host: the pinned, sha256-checked fish release (a self-contained binary) in this runner user's
+      # own cache, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own /opt/homebrew.
+      - name: fish for the shell regressions
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FISH_VERSION: 4.9.3
+          FISH_SHA256: 3619fa92d540ed0dff4816594429290550d21b92226e0523457e5f0242c5e9a8
+        run: |
+          set -euo pipefail
+          command -v fish >/dev/null 2>&1 && exit 0
+          dir="$HOME/Library/Caches/cmux-ci/fish/$FISH_VERSION"
+          bin="$dir/fish-$FISH_VERSION.app/Contents/Resources/base/usr/local/bin"
+          if [[ ! -x "$bin/fish" ]]; then
+            zip="$(mktemp "$RUNNER_TEMP/fish.XXXXXX")"
+            curl -fsSL --retry 3 --retry-delay 2 -H "Authorization: Bearer $GH_TOKEN" -o "$zip" \
+              "https://github.com/fish-shell/fish-shell/releases/download/$FISH_VERSION/fish-$FISH_VERSION.app.zip"
+            got="$(shasum -a 256 "$zip" | awk '{ print $1 }')"
+            [[ "$got" == "$FISH_SHA256" ]] || { echo "::error::fish-$FISH_VERSION.app.zip has sha256 $got, expected $FISH_SHA256"; exit 1; }
+            rm -rf "$dir.part"; mkdir -p "$dir.part"; unzip -q "$zip" -d "$dir.part"
+            rm -rf "$dir"; mv "$dir.part" "$dir"
+          fi
+          "$bin/fish" --version
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Run shell and no-socket regressions
         if: ${{ !cancelled() }}
@@ -1803,9 +1698,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          if ! command -v fish >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install fish
-          fi
           command -v fish >/dev/null 2>&1 || {
             echo "fish is required for the issue #9075 shell socket regression" >&2
             exit 1
@@ -1873,8 +1765,10 @@ jobs:
     # controller with `cmux-ci run`. The controller places it on a mini whose
     # capacity ledger fits the light class; that mini checks out the commit
     # itself and streams the log and exit code back. PACKAGE_TESTS_VIA_STEP
-    # below restates the runs-on branch for the steps.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-15' || github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+    # below restates the runs-on branch for the steps. Its last fallback is the
+    # macOS 15 label itself, not the macos_15 pool: the pool can fail over to
+    # macOS 26, and the SDK 15 Ghostty helper Xcode below exists only on macOS 15.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-15' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_PAID_MACOS_OVERFLOW == '1' && vars.MACOS_RUNNER_DUAL_XCODE || 'macos-15' }} # ephemeral-required: the last fallback must be a macOS 15 image (SDK 15 Ghostty helper Xcode), hosted since #68244
     timeout-minutes: 60
     # actions: read lets the select step find the packages earlier runs of
     # this branch passed (scripts/ci/reuse_package_results.py).
@@ -1884,7 +1778,7 @@ jobs:
     env:
       # The owned label's Xcode (the lane pin) exactly when runs-on took it;
       # the pool picker's Wiring tests keep the two conditions equal.
-      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_15 }}
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' swift-package ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || '' }}
       CMUX_CI_HELPER_XCODE_APP: ${{ vars.CMUX_CI_HELPER_XCODE_APP_MACOS_15 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
       # A same-repository pull request run skips the packages whose inputs
@@ -1892,7 +1786,7 @@ jobs:
       # Never on the full suite; CI_PACKAGE_RESULT_REUSE=0 turns it off.
       CMUX_PACKAGE_REUSE: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && inputs.full_suite != 'true' && (vars.CI_PACKAGE_RESULT_REUSE || '1') != '0' && '1' || '0' }}
       CMUX_PACKAGE_REUSE_BRANCH: ${{ github.head_ref }}
-      PACKAGE_TESTS_VIA_STEP: ${{ github.repository_owner == 'manaflow-ai' && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)) && vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY != '' && github.event_name == 'pull_request' && !(inputs.full_suite == 'true' && inputs.release_build == 'true') && '1' || '0' }}
+      PACKAGE_TESTS_VIA_STEP: ${{ '0' }}
     steps:
       # This job's tests can start acpmux daemons: they get a home of the job's
       # own, never the runner's ~/.acpmux, the mini's own daemon
@@ -1939,7 +1833,7 @@ jobs:
         id: checkout
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
         continue-on-error: true
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: recursive
           # Depth 2 reaches the parent this commit was built on, which is what
@@ -1954,11 +1848,18 @@ jobs:
 
       - name: Retry checkout without the git object seed
         if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: recursive
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.PACKAGE_TESTS_VIA_STEP != '1'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Select package tests
         id: select
         if: env.PACKAGE_TESTS_VIA_STEP != '1'
@@ -1975,7 +1876,7 @@ jobs:
         if: ${{ inputs.full_suite == 'true' && inputs.release_build == 'true' }}
         env:
           # feat-cmux-next ships no Intel app: its pull requests compile the Release check arm64 only.
-          REQUESTED_ARCHS: ${{ inputs.release_archs != 'default' && inputs.release_archs || github.base_ref == 'feat-cmux-next' && 'arm64' || vars.CI_RELEASE_BUILD_ARCHS }}
+          REQUESTED_ARCHS: ${{ inputs.release_archs != 'default' && inputs.release_archs || (github.base_ref == 'feat-cmux-next' || github.ref_name == 'feat-cmux-next') && 'arm64' || vars.CI_RELEASE_BUILD_ARCHS }}
         run: |
           set -euo pipefail
           archs="$(./scripts/ci/release-build-archs.sh "$REQUESTED_ARCHS")"
@@ -2062,7 +1963,7 @@ jobs:
           name: cmux-ghostty-cli-helper
           path: ghostty-cli-helper/ghostty
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
 
       - name: Retry Release Ghostty CLI helper upload
         if: ${{ inputs.full_suite == 'true' && inputs.release_build == 'true' && steps.upload-ghostty-cli-helper.outcome == 'failure' }}
@@ -2071,7 +1972,7 @@ jobs:
           name: cmux-ghostty-cli-helper
           path: ghostty-cli-helper/ghostty
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           overwrite: true
 
       - name: Select Xcode
@@ -2135,9 +2036,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
       # The input keys of the packages that passed (or were reused), even when
@@ -2149,7 +2052,7 @@ jobs:
         with:
           name: swift-package-passed-${{ github.run_attempt }}
           path: ${{ steps.run-packages.outputs.passed_packages }}
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           overwrite: true
 
       # Phase 1 has no automatic fallback: when the fleet cannot take the step
@@ -2193,7 +2096,7 @@ jobs:
             --script scripts/ci/package-test-lane.sh --ref "$GITHUB_SHA" \
             --arg=run --arg="--event=$EVENT_NAME" --arg="--full-suite=$FULL_SUITE" \
             --env "CMUX_CI_XCODE_APP=$STEP_XCODE_APP" \
-            --env CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=26 | tee "$lane_log" || status=$?
+            --env "CMUX_CI_REQUIRED_MACOS_SDK_MAJOR=$(case "$STEP_XCODE_APP" in *Xcode_27*) echo 27 ;; *Xcode_26*) echo 26 ;; esac)" | tee "$lane_log" || status=$?
           # The fleet step has no GITHUB_OUTPUT; its fingerprint receipt comes
           # back as one line of the streamed log.
           receipt="$(sed -n 's/^CMUX_INTERFACE_FINGERPRINT=//p' "$lane_log" | tail -n 1)"
@@ -2262,14 +2165,14 @@ jobs:
           name: swift-package-tests-crash-reports-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/package-test-crash-reports
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   release-admission:
     needs:
       - swift-package-tests
       - macos-compile-admission
     if: ${{ !cancelled() && needs.swift-package-tests.result == 'success' && needs.macos-compile-admission.result == 'success' && inputs.release_build == 'true' && inputs.full_suite == 'true' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     steps:
       - name: Wait for routed Linux preflight
@@ -2360,7 +2263,7 @@ jobs:
     # gives it the light pool's side runners,
     # and swift-package-tests (the only lane ci.yml hands the light label
     # through pr_side_runner) never shares a run with it.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
     timeout-minutes: 60
     permissions:
       actions: read
@@ -2369,9 +2272,9 @@ jobs:
     env:
       # The owned label's Xcode exactly when runs-on took it, as swift-package-tests.
       CMUX_CI_XCODE_APP: ${{ (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
+      CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(((github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) && (inputs.pr_xcode_app || vars.CMUX_CI_XCODE_APP_PR) || vars.CMUX_CI_XCODE_APP_MACOS_26), 'Xcode_27') && '27' || '26' }}
       CMUX_SKIP_ZIG_BUILD: "1"
-      CMUX_PRODUCT_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-6vcpu-macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || (vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26)) }}
+      CMUX_PRODUCT_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'macos-26' || (github.event_name == 'pull_request' && contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) || github.event_name == 'workflow_dispatch' && github.run_attempt <= 2) && contains(inputs.pr_owned_jobs, ' release-build ') && (inputs.pr_side_runner || inputs.pr_runner) || vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
       CMUX_RELEASE_SOURCE_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -2387,7 +2290,7 @@ jobs:
           fi
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           submodules: recursive
 
@@ -2449,6 +2352,12 @@ jobs:
           echo "Disk after cleanup:"
           df -h /
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Identify reusable unsigned Release product
         id: release-product-key
         env:
@@ -2551,7 +2460,7 @@ jobs:
             while IFS= read -r setting; do
               fleet_cache_settings+=("$setting")
             done < <(bash scripts/ci/fleet-compilation-cache.sh)
-            CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -project cmux.xcodeproj -scheme cmux -configuration Release -derivedDataPath build-universal \
+            CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 xcodebuild -skipPackagePluginValidation -project cmux.xcodeproj -scheme cmux -configuration Release -derivedDataPath build-universal \
               -destination 'generic/platform=macOS' \
               -clonedSourcePackagesDirPath .spm-cache \
               -packageCachePath "$PWD/.spm-cache/.package-cache" \
@@ -2559,13 +2468,43 @@ jobs:
               ONLY_ACTIVE_ARCH=NO \
               COMPILATION_CACHE_ENABLE_CACHING=YES \
               COMPILATION_CACHE_LIMIT_SIZE=3221225472 \
-              "${fleet_cache_settings[@]}" \
+              ${fleet_cache_settings[@]+"${fleet_cache_settings[@]}"} \
               COMPILER_INDEX_STORE_ENABLE=NO \
               CODE_SIGNING_ALLOWED=NO ASSETCATALOG_COMPILER_APPICON_NAME=AppIcon-Nightly build
           }
-          cmux_fleet_cache_build scripts/ci "$RUNNER_TEMP/release-build.log" release_build
+          log_dir="$(mktemp -d "$RUNNER_TEMP/release-build.XXXXXX")"
+          echo "build_log=$log_dir/release-build.log" >> "$GITHUB_OUTPUT"
+          cmux_fleet_cache_build scripts/ci "$log_dir/release-build.log" release_build
           ended="$(date +%s)"
           echo "compile_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
+
+      # Restoring CompilationCache.noindex on CI is not a use Xcode's cache was
+      # designed for, so this summary puts the CAS hit and miss counts (per
+      # target, where macros and bridging headers show up as misses) beside
+      # the restore seconds ("Cache restore") and compile seconds above.
+      - name: Report Release compilation cache hits
+        if: always() && !cancelled() && steps.build-release.outcome != 'skipped'
+        continue-on-error: true
+        env:
+          BUILD_LOG: ${{ steps.build-release.outputs.build_log }}
+          COMPILE_SECONDS: ${{ steps.build-release.outputs.compile_seconds }}
+          COMPILE_OUTCOME: ${{ steps.build-release.outcome }}
+        run: |
+          set -euo pipefail
+          # The local-cache retry writes a sibling log. Count the final attempt.
+          if [[ -n "$BUILD_LOG" && -f "$BUILD_LOG.retry" ]]; then
+            BUILD_LOG="$BUILD_LOG.retry"
+          fi
+          if [[ ! -s "$BUILD_LOG" ]]; then
+            echo "Release compilation cache counts unavailable (no build log)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          args=(build-universal --build-log "$BUILD_LOG" --output "$RUNNER_TEMP/release-build-metrics.json"
+            --compile-outcome "$COMPILE_OUTCOME" --summary "$GITHUB_STEP_SUMMARY")
+          if [[ "$COMPILE_SECONDS" =~ ^[0-9]+$ ]]; then
+            args+=(--compile-seconds "$COMPILE_SECONDS")
+          fi
+          python3 scripts/ci/build_metrics.py "${args[@]}"
 
       - name: Download Release Ghostty CLI helper
         if: steps.restore-release-product.outputs.hit != 'true'
@@ -2627,7 +2566,7 @@ jobs:
           ./scripts/ci/verify-binary-archs.sh "$RELEASE_ARCHS" "$APP_BINARY" "$CLI_BINARY" "$HELPER_BINARY"
           test "$(shasum -a 256 "$HELPER_BINARY" | awk '{print $1}')" = "$EXPECTED_GHOSTTY_SHA256"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"
-          [[ "$SDK_VERSION" == 26.* ]]
+          [[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]
           ended="$(date +%s)"
           echo "validation_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
 
@@ -2654,7 +2593,7 @@ jobs:
           name: release-products-v1-${{ steps.release-product-key.outputs.key }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cmux-release-product.tar.gz
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           compression-level: 0
 
       - name: Emit Release product reuse receipt
@@ -2749,7 +2688,7 @@ jobs:
           name: release-product-reuse-receipt-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-product-reuse-receipt.json
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
           compression-level: 0
 
   macos-status:
@@ -2763,7 +2702,7 @@ jobs:
     # A cancelled run already has its terminal outcome; avoid spending a
     # Blacksmith runner on the status rollup.
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       # Compile-avoidance shadow (RFC #15391, Work 3). The package lane

@@ -4,7 +4,7 @@
 // data URLs in one managed <style>. With none of its keys, the chat draws and measures as before.
 import { afterAll, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import type { PreparedText } from "@chenglou/pretext";
+import type { PreparedText } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><html><head></head></html>", { url: "http://localhost/" });
@@ -90,6 +90,29 @@ describe("with no pack keys", () => {
       "--cv-codeblock-line-height": null,
       "--cv-mono": null,
       "--cv-column": null,
+      // A transcript look's parts (transcriptLook.ts): unset, the reply and the prompt draw as the chat.
+      "--cv-reply-font-size": null,
+      "--cv-reply-line-height": null,
+      "--cv-prompt-font": null,
+      "--cv-prompt-tracking": null,
+      "--cv-prompt-font-size": null,
+      "--cv-prompt-line-height": null,
+      // The transcript look's primitives (transcriptLook.ts), none set by the cmux look.
+      "--cv-user-bubble-pad-block": null,
+      "--cv-user-bubble-pad-inline": null,
+      "--cv-look-bubble-radius": null,
+      "--cv-user-bubble-share": null,
+      "--cv-user-bubble-fill": null,
+      "--cv-user-align": null,
+      "--cv-card-radius": null,
+      "--cv-code-radius": null,
+      // A tool row's type tokens (transcriptLook.ts, #46778): unset, a tool row draws in the chat's own type.
+      "--cv-tool-font": null,
+      "--cv-tool-command-font": null,
+      "--cv-tool-output-font": null,
+      "--cv-tool-text-scale": null,
+      "--cv-tool-output-scale": null,
+      "--cv-tool-weight": null,
     });
     expect(chatDisplayVariables(DEFAULT_CHAT_DISPLAY)).toEqual(variables);
   });

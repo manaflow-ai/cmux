@@ -36,6 +36,8 @@ test("content equality ignores timestamps, the router harness and the kill switc
   expect(catalogContent(changed)).not.toBe(catalogContent(published));
   // A new default with no kill in the harness is a change.
   expect(catalogContent(doc([harness("claude", [{ id: "a", name: "A" }, { id: "b", name: "B" }], "b")]))).not.toBe(catalogContent(published));
+  // The app's search words ship with the catalog: a new spelling alone is a change to publish.
+  expect(catalogContent({ ...published, searchWords: { efforts: { high: ["hi"] } } })).not.toBe(catalogContent(published));
 });
 
 test("only agent chat models are Vertex candidates", () => {
@@ -72,7 +74,8 @@ test("a proposal edits the real router catalog and the staging allowlist only", 
   const allow = addToStagingAllowlist(wrangler, "google/gemini-4-xenon")!;
   const staging = allow.split("\n").find((l) => l.includes('"ENVIRONMENT": "staging"'))!;
   const production = allow.split("\n").find((l) => l.includes('"ENVIRONMENT": "production"'))!;
-  expect(staging).toContain("google/gemini-4-neon,google/gemini-4-xenon");
+  // Appended at the end of the staging list, after every model already there.
+  expect(staging).toMatch(/"INFERENCE_MODEL_ALLOWLIST": "[^"]*google\/gemini-4-neon,[^"]*,google\/gemini-4-xenon"/);
   expect(production).not.toContain("gemini-4-xenon");
   expect(addToStagingAllowlist(wrangler, "google/gemini-4-neon")).toBeNull();
 });

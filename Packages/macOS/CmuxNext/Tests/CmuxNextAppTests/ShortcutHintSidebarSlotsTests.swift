@@ -27,8 +27,9 @@ struct ShortcutHintSidebarSlotsTests {
             kind: .custom(SidebarCustomSection(id: SidebarLayoutDocument.topSectionID.rawValue, title: "", showsTitle: false)), nodes: [])
     }
 
-    private static func layOut(_ sections: [CmuxNextSidebar.SidebarSection]) -> (SidebarModel, SidebarView, NSWindow) {
+    private static func layOut(_ sections: [CmuxNextSidebar.SidebarSection], foldsDone: Bool = false) -> (SidebarModel, SidebarView, NSWindow) {
         let model = SidebarModel(sections: sections)
+        model.foldsDone = foldsDone
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.frame = NSRect(x: 0, y: 0, width: 260, height: 700)
         let window = NSWindow(contentRect: NSRect(x: 200, y: 100, width: 260, height: 700), styleMask: [.titled],
@@ -102,7 +103,7 @@ struct ShortcutHintSidebarSlotsTests {
             .workspace(ws("b")),
             .workspace(ws("c")),
         ])
-        let (model, sidebar, window) = Self.layOut([section])
+        let (model, sidebar, window) = Self.layOut([section], foldsDone: true)
         defer { window.closeAfterTest() }
         #expect(Self.digitsWithoutChip(model, sidebar).isEmpty,
                 "digits without a chip: \(Self.digitsWithoutChip(model, sidebar)); order \(model.itemOrder.items)")
