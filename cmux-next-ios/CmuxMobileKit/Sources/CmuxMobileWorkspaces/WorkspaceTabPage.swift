@@ -54,9 +54,10 @@ struct WorkspaceTabPage: View {
     /// it for one DEBUG launch, as for the tabs kit's half, `TabsKitDevSwitch.settlesPageInsets`).
     static let runsOnChange: Bool = {
         #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_PAGE_INSETS"] { return asked == "settled" }
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_PAGE_INSETS"] { return asked == "settled" || asked == "placed" }
         #endif
-        return DevSwitch.tabsPageInsets.current() == "settled"
+        let value = DevSwitch.tabsPageInsets.current()
+        return value == "settled" || value == "placed"
     }()
 
     /// The open bench: which of the page's inputs each run of its body saw (DEBUG and Demo builds).
