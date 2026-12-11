@@ -1031,7 +1031,11 @@ impl ProfileClient {
                     Some(wanted) => {
                         let records = listed()?;
                         let field = |record: &Value, key: &str| {
-                            record.get(key).and_then(Value::as_str).unwrap_or("")
+                            record
+                                .get(key)
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_owned()
                         };
                         if records.iter().any(|record| field(record, "id") == wanted) {
                             wanted.to_owned()
