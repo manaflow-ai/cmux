@@ -2,7 +2,9 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextSettings
+@testable import CmuxNextSidebar
 @testable import CmuxNextTabs
 import CmuxNextTestSupport
 import Foundation
@@ -54,5 +56,54 @@ import Testing
         #expect(abs(left - top) <= 0.01, "\(style) \(density) @\(scale)x: the first tab is \(left) pt from the left, \(top) pt from the top")
         // Both on the pixel grid: a half-point gap at 1x would blur the pill's edge.
         #expect(abs((left * scale).rounded() - left * scale) <= 0.01, "\(style) \(density) @\(scale)x: left gap \(left) is off the pixel grid")
+    }
+
+    @Test(arguments: DensityPreset.allCases)
+    func flatFirstTabMatchesTopAndBottomFromSidebarBorderAtEveryDensity(preset: DensityPreset) throws {
+        MainPaneGutterSuites.pinsCornerFlushOff(true)
+        let design = DesignSettings.shared
+        let saved = (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titlebar, design.sidebarBorder, design.sidebarSide)
+        defer {
+            MainPaneGutterSuites.pinsCornerFlushOff(false)
+            (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titlebar, design.sidebarBorder, design.sidebarSide) = saved
+        }
+        (design.chromeStyle, design.densityTokens, design.tabBarPosition, design.titlebar, design.sidebarBorder, design.sidebarSide) =
+            (.flat, preset.tokens, .top, .minimal, SidebarBorder(shows: true), .left)
+        _ = NSApplication.shared
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 260),
+                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true; window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let sidebar = SidebarContainerView(model: SidebarModel()), root = WindowRootView(sidebar: sidebar)
+        window.contentView = root; root.layoutSubtreeIfNeeded()
+        let stripHeight = PaneChromeMetrics.current.resolvedStripHeight(scale: window.backingScaleFactor)
+        let strip = TabStripView(model: TabStripModel(tabs: [TabItem(id: TabID("a"), title: "zsh"), TabItem(id: TabID("b"), title: "Google")], selectedID: TabID("a")))
+        strip.dragsWindowFromEmptySpace = false
+        let host = NSView(frame: root.contentHost.bounds); host.autoresizingMask = [.width, .height]
+        strip.frame = NSRect(x: 0, y: host.bounds.height - stripHeight, width: host.bounds.width, height: stripHeight)
+        strip.autoresizingMask = [.width, .minYMargin]; host.addSubview(strip)
+        root.show(host); root.layoutSubtreeIfNeeded(); strip.layoutSubtreeIfNeeded()
+
+        let line = sidebar.handle.convert(sidebar.handle.resolvedLineFrame, to: nil)
+        let pill = strip.convert(try #require(strip.firstTabPillFrame), to: nil)
+        let stripRect = strip.convert(strip.bounds, to: nil)
+        let top = (root.bounds.maxY - WindowTitlebar.topRowRim(in: window)) - pill.maxY
+        let bottom = pill.minY - stripRect.minY, leftFromBorder = pill.minX - line.maxX
+        #expect(abs(leftFromBorder - top) <= 0.01 && abs(leftFromBorder - bottom) <= 0.01,
+                "\(preset): left \(leftFromBorder) vs top \(top) / bottom \(bottom)")
+
+        design.sidebarBorder = SidebarBorder(shows: false)
+        strip.updateWindowControlsAvoidance(); strip.layoutSubtreeIfNeeded()
+        let borderlessLeft = strip.convert(try #require(strip.firstTabPillFrame), to: nil).minX - strip.convert(strip.bounds, to: nil).minX
+        #expect(abs(borderlessLeft - top) <= 0.01, "\(preset): borderless left \(borderlessLeft) vs \(top)")
+
+        design.sidebarBorder = SidebarBorder(shows: true)
+        root.sidebarSide = .right; root.layoutSubtreeIfNeeded()
+        let filled = TabStripView(model: TabStripModel(tabs: (0..<12).map { TabItem(id: TabID("t\($0)"), title: "Tab \($0)") }, selectedID: TabID("t0")))
+        filled.dragsWindowFromEmptySpace = false; filled.frame = strip.frame; host.addSubview(filled); filled.layoutSubtreeIfNeeded()
+        let rightLine = sidebar.handle.convert(sidebar.handle.resolvedLineFrame(restingWidth: Metrics.sidebarBorderWidth), to: nil)
+        let rightFromBorder = rightLine.minX - filled.convert(filled.newTabButton.frame, to: nil).maxX
+        #expect(abs(rightFromBorder - top) <= 0.01, "\(preset): right from border \(rightFromBorder) vs top \(top)")
     }
 }
