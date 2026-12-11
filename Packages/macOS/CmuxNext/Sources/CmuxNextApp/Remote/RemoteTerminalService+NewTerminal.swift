@@ -46,12 +46,8 @@ extension RemoteTerminalService {
         #if DEBUG || CMUX_BENCH_HOOKS
         do throws(AgentTabRefusal) {
             let place = try decideChatPlace(besides: tab, home: home)
-            DebugRemoteOrigin.notePlace(tab, verdict: place.machine.map { "machine:\(sessionName(of: $0))" } ?? "here")
-            return place
-        } catch {
-            DebugRemoteOrigin.notePlace(tab, verdict: "refused: \(error.message)")
-            throw error
-        }
+            DebugRemoteOrigin.notePlace(tab, verdict: place.machine.map { "machine:\(sessionName(of: $0))" } ?? "here"); return place
+        } catch { DebugRemoteOrigin.notePlace(tab, verdict: "refused: \(error.message)"); throw error }
         #else
         try decideChatPlace(besides: tab, home: home)
         #endif
