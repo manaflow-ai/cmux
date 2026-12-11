@@ -62,6 +62,7 @@ import ios_gate_screen_diff  # noqa: E402
 import fleet_config  # noqa: E402
 import proof_record  # noqa: E402
 import select_flows  # noqa: E402
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 
 # The loop runs from the PR's checkout, so a head older than a fix to the loop runs the old loop. Merging the base
 # into the head (merge_base_first) brings the fix, but only onto disk; the old code is still the one running and
@@ -162,7 +163,15 @@ def gh_json(*args: str):
 
 
 def workers_from(spec: str) -> list[str]:
+    """SPEC's named workers, each checked against Leo's own Macs (FORBIDDEN_WORKERS, the registry's owner "leo").
+    Fails closed: with no registry read (a CI runner has none) the set is empty, and a named worker cannot be told from
+    one of Leo's GUI Macs, so it is refused; no names (automatic placement) needs no registry. cmux#79266 (2026-12-10):
+    CI read an empty set and passed one of his Macs. Detector: tests/test_ios_verify_forbidden.py."""
     out = [w.strip() for w in spec.split(",") if w.strip()]
+    if out and not FORBIDDEN_WORKERS:
+        raise SystemExit(f"ios verify: no fleet registry was read (FLEET_REGISTRY or the ws-sync deploy copy), so "
+                         f"{', '.join(out)} cannot be told from Leo's GUI Macs, which take no builds; set "
+                         "FLEET_REGISTRY, or name no workers for automatic placement")
     bad = [w for w in out if w.split(".")[0] in FORBIDDEN_WORKERS]
     if bad:
         raise SystemExit(f"ios verify: {', '.join(bad)} take no builds (Leo's GUI Macs); pick fleet minis")
@@ -1252,9 +1261,18 @@ def pr_view(pr: str | None, repo: str | None) -> dict:
     return view
 
 
+def fetch_pr(number, head: str, *refs: str) -> None:
+    """Fetch REFS and PR NUMBER's head (HEAD by its id when GitHub has no refs/pull/N/head, which failed the whole
+    fetch, base included). A failure is left to the caller's check that HEAD arrived."""
+    pr_head_ref.fetch_pull_heads(
+        lambda specs: subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "-q", "--no-recurse-submodules", "origin",
+                                      *specs], capture_output=True, text=True),
+        [*refs, pr_head_ref.spec(number)], {int(number): head})
+
+
 def fetch_head(view: dict) -> str:
     """Fetch the PR's base and head (refs/pull/N/head: any checkout of the repo has it, whatever branch it is on)."""
-    git("fetch", "-q", "--no-recurse-submodules", "origin", view["baseRefName"], f"refs/pull/{view['number']}/head", check=False)
+    fetch_pr(view["number"], view["headRefOid"], view["baseRefName"])
     oid = view["headRefOid"]
     if not git("cat-file", "-t", f"{oid}^{{commit}}", check=False):
         git("fetch", "-q", "--no-recurse-submodules", "origin", oid)  # a head not yet under refs/pull: GitHub serves a reachable commit by id
@@ -1352,7 +1370,7 @@ def base_update(view: dict, head: str) -> str:
             raise SystemExit(f"ios verify: GitHub took the base merge but #{number}'s head is still {head[:10]} after "
                              f"{BASE_UPDATE_WAIT_S} s; rerun once it moves")
         time.sleep(5)
-    git("fetch", "-q", "--no-recurse-submodules", "origin", f"refs/pull/{number}/head", check=False)
+    fetch_pr(number, new)
     if not git("cat-file", "-t", f"{new}^{{commit}}", check=False):
         git("fetch", "-q", "--no-recurse-submodules", "origin", new)
     if subprocess.run(["git", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", head, new]).returncode:

@@ -10,6 +10,7 @@ import { PLANS_URL, type PlanRefusal } from "./ops";
 import { askLine, capBanner, capBannerText, day, spentLine, usd } from "./spendCap";
 import type { CloudState, CloudStore } from "./store";
 import { format, L } from "./strings";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /**
  * The team's spending cap across the top of the page, from `cloud.plan.get`'s `spend_cap`: near the cap (the
@@ -153,7 +154,10 @@ export function PlanNotice({
       className={`cloud-plan-notice kind-${refusal.kind}`}
       title={refusalTitle(refusal, t)}
       message={refusalText(refusal, t, language)}
-      actions={refusal.plan ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)] : []}
+      // No See plans while pricing is off by release flag: the refusal is said alone.
+      actions={
+        refusal.plan && releaseFlagOn("pricingRelease") ? [seePlans(refusal.plan, t(L.seePlans), onCheckout, paymentOff)] : []
+      }
       onDismiss={onDismiss}
       dismissLabel={t(L.dismissError)}
     />

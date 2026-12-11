@@ -59,7 +59,7 @@ jobs:
     with:
       name: cmux-tui
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   validate-inputs:
     name: validate exact commit request
@@ -2288,6 +2288,8 @@ jobs:
       # arm64 only on PR, merge, nightly and dogfood paths.
       package_npm: false
       package_pypi: false
+      # A gate: a commit whose cmux-tui tree a green feat-cmux-next leg already built reuses it.
+      reuse_by_tree: true
       include_windows: ${{ inputs.mode == 'full' }}
       target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Focused runs build the macOS target on a Linux runner

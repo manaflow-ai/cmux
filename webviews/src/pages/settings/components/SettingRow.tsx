@@ -1,7 +1,8 @@
 import { memo, useId, useRef, type ComponentProps, type ReactNode, type Ref, useState } from "react";
 import { ContextMenu, type ContextMenuItem } from "../../../ui/ContextMenu";
 import { useRowState, useStore, type RowState } from "../context";
-import { labsGateOf } from "../labsGates";
+import { labsGateOf, releaseGateOf } from "../labsGates";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import { Editor } from "../editors/Editor";
 import { editorFace } from "../editors/editorFaceKind";
 import { MenuFace, SwitchFace } from "../editors/EditorFace";
@@ -174,7 +175,11 @@ const SettingRowBody = memo(function SettingRowBody({
 export const SettingRow = memo(function SettingRow(props: ComponentProps<typeof SettingRowBody>) {
   const gate = labsGateOf(props.row.key);
   const flag = useRowState(gate ?? props.row.key);
+  // A row behind a release flag (cmux Cloud's) is hidden the same way while the flag is off.
+  const release = releaseGateOf(props.row.key);
+  const released = useReleaseFlag(release ?? "cloudRelease");
   if (gate && flag.value !== true) return null;
+  if (release && !released) return null;
   return <SettingRowBody {...props} />;
 });
 

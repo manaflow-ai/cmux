@@ -177,8 +177,8 @@ if [[ ",$harness," == *",codex,"* && -s "$out/harness-install-codex.log" ]]; the
     # ... under $HOME" with the stub's Codex in $work/codex-home. A cmux-ci step's HOME is its own folder, so the
     # stub's Codex goes in $HOME/.codex there; a HOME whose ~/.codex holds a login or config (a person's Mac) keeps
     # it, and the stub gets the run's own folder (its moves then fail the same way, said in the report).
-    codex_home="$work/codex-home"
-    if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+    # codex-stub-home.py pick-home: an earlier run's stub sign-in there is reused, a real one never touched.
+    codex_home="$(python3 -I scripts/measure/codex-stub-home.py pick-home "$HOME" "$work")" || codex_home="$work/codex-home"
     echo "CMM codex home: $codex_home"
     codex_home_arg=()
     if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then

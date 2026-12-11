@@ -11,10 +11,27 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+def pull_request_check(path: Path) -> bool:
+    """A workflow that runs only on pull requests (and by hand) checks a change and delivers nothing, so a newer
+    push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree."""
+    import yaml
+
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    on = document.get("on", document.get(True))
+    triggers = set(on) if isinstance(on, dict) else set([on] if isinstance(on, str) else on or [])
+    return "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}
+
+
 def delivery_workflows() -> list[Path]:
     paths = sorted(WORKFLOWS.glob("nightly*.yml"))
     paths += sorted(WORKFLOWS.glob("cmux-next-dev-daily*.yml"))
-    return sorted(set(paths))
+    return sorted(path for path in set(paths) if not pull_request_check(path))
+
+
+def test_pull_request_checks_are_not_delivery() -> None:
+    delivery = {path.name for path in delivery_workflows()}
+    assert "nightly-sim.yml" not in delivery
+    assert {"nightly.yml", "nightly-sign.yml", "cmux-next-dev-daily.yml"} <= delivery, delivery
 
 
 def test_delivery_workflows_never_cancel_in_progress_work() -> None:
@@ -108,13 +125,15 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
     # nightlies anyway?"); the loop's own retry (nightly_next_loop_retry) joins it, and every other
     # nightly-next run stays run-scoped, among them the tail a loop run dispatches after its GitHub release
     # (nightly_next_post_publish), so nothing replaces that tail and it never holds the push group. Only the
-    # build-only Xcode 27.2 verification dispatch (#69631) comes before it, run-scoped, so it never joins that group.
+    # build-only Xcode 27.2 verification dispatch (#69631) and the rc_dry=intel dry run (#80173) come before it,
+    # run-scoped, so neither joins that group.
     prefix, _first, dash, _rest = gh.EXPRESSION.split(top)[:4]
     assert (prefix, dash) == ("nightly-build-", "-"), top
     assert re.match(r" (inputs\.verify_xcode_27_2 && github\.run_id \|\| )?"
+                    r"(inputs\.rc_dry == 'intel' && format\('rc-dry-\{0\}', github\.run_id\) \|\| )?"
                     r"github\.ref == 'refs/heads/nightly-next' && "
                     r"\(\(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch' && "
-                    r"inputs\.nightly_next_loop_retry != ''\) && \(vars\.NIGHTLY_NEXT_ONE_JOB != 'on' [^)]*\) && 'push' \|\| "
+                    r"inputs\.nightly_next_loop_retry != ''\) && \(\(vars\.NIGHTLY_NEXT_ONE_JOB \|\| 'on'\) != 'on' [^)]*\) && 'push' \|\| "
                     r"format\('run-\{0\}', github\.run_id\)\) \|\|",
                     _rest), top
     assert "nightly_next_post_publish" not in top, top
