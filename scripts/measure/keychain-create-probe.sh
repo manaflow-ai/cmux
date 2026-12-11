@@ -7,7 +7,9 @@
 # keychain three ways: by name under a temporary HOME (what the test does), by an absolute /tmp path, and
 # by name under the real HOME. With passwordless sudo it also repeats the /tmp case in the user's launchd
 # domain (launchctl asuser) and, given --bsexec-label LABEL, inside that system launchd job's bootstrap
-# namespace (launchctl bsexec), the context a runner started by that job gives its jobs.
+# namespace (launchctl bsexec), the context a runner started by that job gives its jobs. There it also
+# checks that the user resolves by name, then drops to the user's uid without a name lookup (perl) and
+# repeats the create and runs the real import test itself; the same test also runs plainly first.
 # Every keychain it makes is deleted and the user search list is put back. No secret is read or made.
 #
 # Run: cmux-ci run --class light --measurement --label measure --script scripts/measure/keychain-create-probe.sh \
@@ -77,6 +79,13 @@ try "absolute /tmp path" "$tmp/probe-abs-$n.keychain" \
 try "by name, real HOME" "$HOME/Library/Keychains/probe-real-$n.keychain" \
   security create-keychain -p probe "probe-real-$n.keychain"
 
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+real_test="$repo/tests/test_signing_keychain_real_import.sh"
+if [ -f "$real_test" ]; then
+  out="$(cd "$repo" && bash "$real_test" 2>&1)"; rc=$?
+  echo "--- real import test, plain: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+fi
+
 if sudo -n /usr/bin/true 2>/dev/null; then
   uid="$(id -u)" user="$(id -un)"
   try "launchctl asuser $uid, absolute /tmp path" "$tmp/probe-asuser-$n.keychain" \
@@ -85,6 +94,26 @@ if sudo -n /usr/bin/true 2>/dev/null; then
     pid="$(sudo -n /bin/launchctl print "system/$label" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1)"
     echo "system/$label pid: ${pid:-none}"
     if [ -n "$pid" ]; then
+      echo "    started: $(ps -o lstart= -p "$pid" 2>&1)"
+      as_root_in() { sudo -n /bin/launchctl bsexec "$pid" "$@"; }
+      echo "--- bsexec $pid, root: id $user: $(as_root_in /usr/bin/id "$user" 2>&1)"
+      echo "--- bsexec $pid, root: dscl UniqueID: $(as_root_in /usr/bin/dscl . -read "/Users/$user" UniqueID 2>&1)"
+      echo "--- bsexec $pid, root: managername: $(as_root_in /bin/launchctl managername 2>&1)"
+      gid="$(id -g)"
+      # Drop to uid/gid by number: no name lookup, so it works where sudo -u cannot resolve the user.
+      as_user_in() {
+        as_root_in /usr/bin/perl -e 'my ($u, $g) = splice @ARGV, 0, 2; $( = $g; $) = "$g $g"; $< = $> = $u; exec @ARGV or die "exec: $!\n"' "$uid" "$gid" "$@"
+      }
+      echo "--- bsexec $pid, uid $uid: id: $(as_user_in /usr/bin/id 2>&1)"
+      mkdir -p "$tmp/bx/home/Library/Keychains"
+      try "bsexec $pid, uid $uid, absolute /tmp path" "$tmp/probe-bx-abs-$n.keychain" \
+        as_user_in /usr/bin/security create-keychain -p probe "$tmp/probe-bx-abs-$n.keychain"
+      try "bsexec $pid, uid $uid, by name, HOME=$tmp/bx/home" "$tmp/bx/home/Library/Keychains/probe-bx-home-$n.keychain" \
+        as_user_in /usr/bin/env HOME="$tmp/bx/home" /usr/bin/security create-keychain -p probe "probe-bx-home-$n.keychain"
+      if [ -f "$real_test" ]; then
+        out="$(cd "$repo" && as_user_in /usr/bin/env HOME="$HOME" PATH="$PATH" /bin/bash "$real_test" 2>&1)"; rc=$?
+        echo "--- real import test, bsexec $pid, uid $uid: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+      fi
       try "launchctl bsexec $pid (system/$label), absolute /tmp path" "$tmp/probe-bsexec-$n.keychain" \
         sudo -n /bin/launchctl bsexec "$pid" sudo -n -u "$user" security create-keychain -p probe "$tmp/probe-bsexec-$n.keychain"
       try "launchctl bsexec $pid (system/$label), by name, HOME=$tmp/home" "$tmp/home/Library/Keychains/probe-bsexec-home-$n.keychain" \
