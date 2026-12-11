@@ -1309,7 +1309,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         let shownID = dataSource.itemIdentifier(for: indexPath)
         // A cell made ahead (prefetched) before its row changed shows the row as it is now.
-        if let id = shownID, lookup.stale.contains(id) { redraw(cell, id) }
+        if let id = shownID, lookup.stale.contains(id) { redraw(cell, id, via: "willDisplay") }
         // The oldest turn shown came into view (the reader scrolled up, or the first page is
         // shorter than the screen): read the page before it. The list keeps the reader's rows
         // in place as it lands (`reload`'s anchor).
@@ -3611,7 +3611,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // screen or not.
             for id in reconfigure {
                 lookup.stale.insert(id)
-                if let cell = cell(for: id) { redraw(cell, id) }
+                if let cell = cell(for: id) { redraw(cell, id, via: "in place") }
             }
             layout.invalidateLayout()
         } else if !changed.isEmpty {
@@ -4212,7 +4212,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// Draws `id`'s current state into the cell that shows it (the data source's registration does
     /// the same for a cell it dequeues).
-    private func redraw(_ cell: UICollectionViewCell, _ id: String) {
+    private func redraw(_ cell: UICollectionViewCell, _ id: String, via: String) {
+        #if DEBUG
+        cells.noteRedraw(cell, id, via: via)
+        #endif
         if let native = cell as? ChatNativeRowCell {
             lookup.configureNative(native, id: id)
         } else if let hosted = cell as? ChatRowCell {
@@ -4350,6 +4353,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     let width = self.layout.columnWidth
                     cell.frame = CGRect(x: 0, y: 0, width: width, height: max(self.layout.knownHeight(of: id)?.height ?? 120, 44))
                     cell.overrideUserInterfaceStyle = self.collectionView.traitCollection.userInterfaceStyle
+                    #if DEBUG
+                    self.cells.noteWarm(id)
+                    #endif
                     self.lookup.configureNative(cell, id: id)
                     cell.layoutIfNeeded()
                     let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
@@ -4425,7 +4431,7 @@ final class ChatHostedRegistrations {
             cell = view.dequeueConfiguredReusableCell(using: registrations[key] ?? fallback, for: indexPath, item: id)
         }
         #if DEBUG
-        if Self.probes > 0 { stamps.setObject(pool as NSString, forKey: cell) }
+        if Self.probes > 0 { stamps.setObject((pool + "\t" + id) as NSString, forKey: cell) }
         #endif
         return cell
     }
@@ -4450,13 +4456,50 @@ final class ChatHostedRegistrations {
     var classified: [String: String] = [:]
     private var probed = 0
     private var mismatched = 0
+    private var redrawn = 0
+
+    /// The pool `cell` was dequeued from and the row it was dequeued for.
+    func stamp(of cell: UICollectionViewCell) -> (pool: String, id: String)? {
+        guard let text = stamps.object(forKey: cell) as String? else { return nil }
+        let parts = text.split(separator: "\t", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? (parts[0], parts[1]) : nil
+    }
+
+    /// The warm-up is about to draw `id` into its detached cell: said when the row's own cell is from
+    /// another pool than the row reads now (the draw then records the wrong pool for it).
+    func noteWarm(_ id: String) {
+        guard Self.probes > 0, let have = made[id] else { return }
+        let now = name(lookup.pool(for: id))
+        guard have != now else { return }
+        ChatPerfSignal.count("chat.poolWarmOther")
+        NSLog("%@", "CHATBENCH {\"poolWarm\":{\"id\":\"\(id.prefix(48))\",\"made\":\"\(have)\",\"now\":\"\(now)\"}}")
+    }
+
+    /// A cell is about to be drawn again without a dequeue (`via`: in place in a reload, or as it comes
+    /// into view): said when the cell was dequeued for another row, or from another pool than `id` reads
+    /// now. Either leaves `ChatRowLookup.shownPool` naming a pool the row's cell is not from.
+    func noteRedraw(_ cell: UICollectionViewCell, _ id: String, via: String) {
+        guard Self.probes > 0, let stamp = stamp(of: cell) else { return }
+        let now = name(lookup.pool(for: id))
+        guard stamp.id != id || stamp.pool != now else { return }
+        redrawn += 1
+        ChatPerfSignal.count("chat.poolRedrawOther")
+        guard redrawn <= 40 else { return }
+        let said: [String: Any] = ["via": via, "id": String(id.prefix(48)), "kind": lookup.rows[id]?.costKind ?? "gone", "now": now,
+                                   "cellFor": String(stamp.id.prefix(48)), "cellPool": stamp.pool, "made": made[id] ?? "none",
+                                   "drew": lookup.shownPool[id] ?? "none", "nth": redrawn]
+        if let data = try? JSONSerialization.data(withJSONObject: ["poolRedraw": said], options: [.sortedKeys]),
+           let text = String(data: data, encoding: .utf8) {
+            NSLog("%@", "CHATBENCH " + text)
+        }
+    }
 
     private func probe(_ view: UICollectionView, _ indexPath: IndexPath, _ id: String, _ pool: String) -> String {
         guard Self.probes > 0, reconfiguring.contains(id) else { return pool }
         probed += 1
         ChatPerfSignal.count("chat.poolProbed")
         if probed % 200 == 0 { NSLog("%@", "CHATBENCH {\"poolProbe\":{\"probed\":\(probed),\"mismatched\":\(mismatched)}}") }
-        let stamp: String? = view.cellForItem(at: indexPath).flatMap { stamps.object(forKey: $0) }.map { $0 as String }
+        let stamp: String? = view.cellForItem(at: indexPath).flatMap { stamp(of: $0)?.pool }
         guard let have = stamp ?? made[id], have != pool else { return pool }
         mismatched += 1
         ChatPerfSignal.count("chat.poolMismatch")

@@ -533,7 +533,7 @@ final class ChatScrollBench: NSObject {
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
     private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked",
-                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.snapshots", "chat.foldSpring"]
+                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.snapshots", "chat.foldSpring"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -2816,6 +2816,7 @@ final class ChatScrollBench: NSObject {
             // dequeue from another pool than their cell's, and the planted one.
             let probe: [String: Any] = ["probed": num(runCounts["poolProbed"] ?? 0, 0), "mismatched": num(runCounts["poolMismatch"] ?? 0, 0),
                                         "planted": num(runCounts["poolPlanted"] ?? 0, 0), "mode": ChatHostedRegistrations.probes,
+                                        "redrawOther": num(runCounts["poolRedrawOther"] ?? 0, 0), "warmOther": num(runCounts["poolWarmOther"] ?? 0, 0),
                                         "kept": ChatTranscriptList.keepsCellPool]
             summary["poolProbe"] = probe
         }
