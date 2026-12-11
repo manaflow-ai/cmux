@@ -72,9 +72,8 @@ test("a provider row says whose login it uses and its plan; each account shows w
   expect(codex.querySelector("[data-harness-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
   const rows = [...codex.querySelectorAll<HTMLElement>("[data-account]")];
   expect(rows.map((row) => row.dataset.account)).toEqual(["codex-login", "codex-2"]);
-  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe(
-    "Authenticated as alex@example.com · ChatGPT Pro",
-  );
+  expect(rows[0]!.querySelector(".harness-account-name")?.textContent).toContain("alex@example.com");
+  expect(rows[0]!.querySelector("[data-account-auth]")?.textContent).toBe("Authenticated · ChatGPT Pro");
   expect(rows[0]!.querySelector("[data-account-folder]")?.textContent).toBe("Login folder ~/.codex");
   // A shadow home names the folder whose settings and chats it shares (here by the account's id).
   expect(rows[1]!.querySelector("[data-account-folder]")?.textContent).toBe(
@@ -270,6 +269,10 @@ test("the header says when acpmux last checked", async () => {
 test("plans read as their product names, other text as given; under a minute is just now", () => {
   expect(planName("codex", "pro")).toBe("ChatGPT Pro");
   expect(planName("claude", "max")).toBe("Claude Max");
+  expect(planName("claude", "max_5x")).toBe("Claude Max");
+  expect(planName("claude", "ultra")).toBe("Claude Ultra");
+  expect(planName("claude", "max_20x")).toBe("Claude Ultra");
+  expect(planName("claude", "default_claude_max_20x")).toBe("Claude Ultra");
   expect(planName("codex", "ChatGPT Pro 20x")).toBe("ChatGPT Pro 20x");
   expect(planName("codex", null)).toBeNull();
   expect(agoText(1_000_000, 1_030_000, "en")).toBeNull();
