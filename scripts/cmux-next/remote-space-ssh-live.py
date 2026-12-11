@@ -596,7 +596,10 @@ def setup_and_terminal():
     name = f"rs-proof {opts.tag} {RUN}"  # a run of its own: the tag's daemon keeps an earlier run's spaces
     act("space.new", {"name": name}, focus=False)
     space = S["space"] = wait(lambda: find_space(name), "the new space", 20)
-    provisional = sorted(set(workspaces()) - before - remote_workspace_ids())
+    # space.new answers once the space is made; its first workspace on this Mac is made after the answer
+    # (RoomHandlers.create's task): wait for it, or it is missed, never closed, and entering the Space shows it (T2).
+    provisional = wait(lambda: sorted(set(workspaces()) - before - remote_workspace_ids()) or None,
+                       "space.new's first workspace on this Mac", 20) or []
     bound = cli(["room", space, "update", "--default-session", session])
     followed = cli(["room", space, "follow", "--sessions", session])
     # After the bind, as the Create a Space page does: close the provisional workspace space.new made on this Mac.
