@@ -78,5 +78,13 @@ class WorkflowGateTests(unittest.TestCase):
                 )
 
 
+    def test_changed_since_counts_only_findings_the_change_adds(self):
+        # cmux#80527: a one-step edit to cmux-next.yml went red for 27 findings its base already had.
+        old = {"rule": "output-undefined", "job": "a", "message": "a.if: needs.b.outputs.run: b declares no output run"}
+        added = {"rule": "script-not-checked-out", "job": "c", "message": "step 2 runs x.sh"}
+        self.assertEqual(workflow_gate.new_findings([old, added], [old]), [added])
+        self.assertEqual(workflow_gate.new_findings([old, old], [old]), [old])
+        self.assertEqual(workflow_gate.new_findings([old], [old, added]), [])
+
 if __name__ == "__main__":
     unittest.main()
