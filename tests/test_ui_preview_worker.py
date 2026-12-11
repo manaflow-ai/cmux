@@ -1095,11 +1095,29 @@ for line in sys.stdin:
             (worker.web_tree / "webviews").mkdir(parents=True)
             worker.bun = lambda: str(fake)
             try:
-                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"), {"a.b": "a.b.png"})
-                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"), {"c": "c.png"})
+                self.assertEqual(worker.web.shoot(["a.b"], Path(tmp) / "one"),
+                                 {"a.b": {"light": "light.a.b.png", "dark": "dark.a.b.png"}})
+                self.assertEqual(worker.web.shoot(["c"], Path(tmp) / "two"),
+                                 {"c": {"light": "light.c.png", "dark": "dark.c.png"}})
                 self.assertEqual(launches.read_text(), "x")
             finally:
                 worker.stop_shooter()
+
+    def test_web_scene_rows_keep_light_and_dark_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = FakeWorker(Path(tmp))
+            before = {}
+            after = {}
+            for appearance in w.WEB_APPEARANCES:
+                before[appearance] = Path(tmp) / f"before-{appearance}.png"
+                after[appearance] = Path(tmp) / f"after-{appearance}.png"
+                before[appearance].write_bytes(appearance.encode())
+                after[appearance].write_bytes((appearance + "-after").encode())
+            rows = worker.scene_rows("look", [("web", "entry.a", appearance,
+                                                before[appearance], after[appearance])
+                                               for appearance in w.WEB_APPEARANCES])
+            self.assertEqual([row["appearance"] for row in rows], ["light", "dark"])
+            self.assertEqual([row["scene"] for row in rows], ["entry.a", "entry.a"])
 
 
 
@@ -1364,6 +1382,21 @@ class ContentCacheTests(unittest.TestCase):
         receipt = worker.look(request(head_sha=head, base_sha=base, ui_files=["webviews/src/a.tsx"]))
         self.assertIsNotNone(receipt["posted_at"], receipt.get("error"))
         return receipt
+
+    def test_a_web_side_cache_needs_both_appearances(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            worker = self.worker(tmp)
+            cache = worker.shot_dir("web", BASE)
+            cache.mkdir(parents=True)
+            light = cache / "entry.a.light.png"
+            dark = cache / "entry.a.dark.png"
+            light.write_bytes(b"light")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name}}))
+            self.assertFalse(worker.is_cached("web", BASE, ["entry.a"]))
+            dark.write_bytes(b"dark")
+            cache.joinpath("index.json").write_text(json.dumps({"entry.a": {"light": light.name,
+                                                                                "dark": dark.name}}))
+            self.assertTrue(worker.is_cached("web", BASE, ["entry.a"]))
 
     def test_a_base_that_draws_the_entry_alike_is_not_shot(self):
         with tempfile.TemporaryDirectory() as tmp:
