@@ -30,6 +30,9 @@ concurrency:
 permissions: {}
 
 jobs:
+  # RFD 0284: this workflow starts on an event of its own, where no caller uploads cmux-infra's scripts/ci at
+  # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
+  # Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
@@ -38,6 +41,7 @@ jobs:
       CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   pass:
+    needs: ci-infra-overlay
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
     runs-on: cmux-need-xl
     timeout-minutes: 90
@@ -56,12 +60,11 @@ jobs:
             cmux-tui
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: "scripts/ci"
+          path: scripts/ci
       - name: Keep ci-stable script modes (RFD 0284)
         continue-on-error: true
         shell: bash

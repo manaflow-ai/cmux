@@ -50,6 +50,7 @@ on:
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
       - "cmux-tui/crates/cmux-rd-screen/**"
       - "cmux-tui/crates/cmux-relay-snapshot/**"
+      - "cmux-tui/crates/cmux-deadline/**"
       - "schemas/terminal-sizing/**"
       # The generated wire types (cmux-cloud-wire) and their vector gate.
       - "backend/catalog/cloud-operations.json"
