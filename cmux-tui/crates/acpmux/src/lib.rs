@@ -241,6 +241,7 @@ pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
+pub(crate) mod forum_hosted_env;
 pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
@@ -332,6 +333,7 @@ mod home_writers_by_path_tests;
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
+pub mod host_label;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
