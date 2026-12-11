@@ -30,7 +30,7 @@ struct RemoteSpaceWindows {
 
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,
     /// after the person bound that space to a remote computer. One still on its way (Create pressed while its create ran: only its claim
-    /// exists) arrives quiet and closes once listed; the wait ends then, or at the next change of This Mac's list once its create failed.
+    /// exists, made quiet at Create) closes once listed; the wait ends then, or at the next change of This Mac's list once its create failed.
     func closeTemporaryLocalWorkspace(_ id: String) {
         let windows = windows, local = windows.services.machines.local
         if windows.services.machines.workspace(id: id) == nil, windows.claims.pending[id] != nil {
