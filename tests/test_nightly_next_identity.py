@@ -184,10 +184,15 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     assert ('          if [ "$NIGHTLY_VARIANT" = "universal" ]; then\n            NIGHTLY_APPCAST="appcast.xml"\n'
             '          else\n            NIGHTLY_APPCAST="appcast-${NIGHTLY_VARIANT}.xml"\n          fi\n') in builder
     assert builder.count("NIGHTLY_APPCAST=") == 3, "the two assignments above, and its export"
-    # nightly-next and main NIGHTLY build arm64 only (appcast-arm64.xml);
-    # RC builds universal + arm64 + x86_64 and publishes all three feeds.
-    assert "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];" in WORKFLOW
-    assert "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];" in WORKFLOW
+    # Main NIGHTLY builds arm64 only (appcast-arm64.xml); nightly-next adds x86_64 (appcast-x86_64.xml);
+    # RC builds universal + arm64 + x86_64 and publishes all three feeds. decide.cjs holds this since the decide
+    # step moved out of nightly.yml (the inline `const variants = ...` line this read no longer exists).
+    decide_js = re.sub(r"\s+", " ", (ROOT / "scripts/ci/nightly-steps/decide.cjs").read_text())
+    assert ("const variants = fastBuild ? ['arm64'] : track === 'nightly-next' ? ['arm64', 'x86_64'] "
+            ": track === 'rc' ? ['universal', 'arm64', 'x86_64'] : ['arm64'];") in decide_js
+    assert ("const feeds = track === 'nightly-next' ? ['appcast-arm64.xml', 'appcast-x86_64.xml'] "
+            ": track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] "
+            ": ['appcast-arm64.xml'];") in decide_js
     upload = WORKFLOW[WORKFLOW.index("- name: Upload nightly-next appcasts to R2"):]
     upload = upload[:upload.index("\n      - name:", 10)]
     # publish-nightly-next-r2.py write-feed puts nightly-out/<feed> at NIGHTLY_NEXT_R2_PREFIX + <feed>
@@ -201,7 +206,8 @@ def test_each_app_reads_the_feed_its_publisher_writes():
     publisher = job_containing("- name: Upload nightly-next appcasts to R2")
     assert job_env(publisher, "NIGHTLY_FEEDS") == "${{ needs.decide.outputs.feeds }}"
     assert "\n      feeds: ${{ steps.decide.outputs.feeds }}\n" in job_block("decide")
-    assert "core.setOutput('feeds', feeds.join(' '));" in WORKFLOW
+    # nightly-next-one (oneJobArm64) publishes the arm64 feed alone; every other run publishes the list above.
+    assert "core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));" in decide_js
     assert next_base + "/" == host + env_value("NIGHTLY_NEXT_R2_PREFIX")
     # files-next.cmux.com serves this bucket; both uploaders write to it.
     assert env_value("NIGHTLY_NEXT_R2_BUCKET") == "cmux-nightly-next"
@@ -312,7 +318,10 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
         "verify-signed-nightly",
         "verify-final-dmg-nightly",
     ):
-        block = job_block(job_name)
+        # A shared runs-on is a scalar anchor (`runs-on: &rc-verify-runner ...`, `runs-on: *rc-verify-runner`
+        # since #80506): read the anchored value in place of the alias.
+        block = re.sub(r"(?m)^(\s*runs-on: )\*([A-Za-z0-9_-]+)$",
+                       lambda m: m.group(1) + re.search(rf"&{m.group(2)} (.+)", WORKFLOW).group(1), job_block(job_name))
         assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
             f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
         )
