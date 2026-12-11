@@ -16,6 +16,8 @@ protocol AgentChatEarlierStager: AnyObject, Sendable {
     /// A page of newer turns is about to come back from disk: `turns` is what the list shows once it
     /// has, the turns from `from` on are new to it, and `endsEarly` says newer ones stay on disk after.
     func stageNewer(_ turns: [AgentTurn], from: Int, endsEarly: Bool) async
+    /// The page being made ready goes into the chat now, as it is: the reader jumped away from it.
+    func stopStaging()
 }
 
 /// One prompt and everything the agent did for it.
@@ -266,6 +268,41 @@ public final class AgentChatStore {
     /// The Mac's older page that is with the stager, or waits behind one that is: pages go in in the
     /// order they came.
     @ObservationIgnored private var earlierStaging: Task<Void, Never>?
+    /// A page with the stager, and what puts it in the chat (once).
+    @MainActor
+    private final class StagedLanding {
+        private var land: (() -> Void)?
+        init(_ land: @escaping () -> Void) { self.land = land }
+        func callAsFunction() {
+            let go = land
+            land = nil
+            go?()
+        }
+    }
+    /// The pages with the stager, in the order they came.
+    @ObservationIgnored private var stagedLandings: [StagedLanding] = []
+
+    /// `land` puts a page in the chat once the list has made it ready (`wait`), or at once when
+    /// the reader jumps to an end of the chat first (`landStagedNow`).
+    private func landStaged(after wait: () async -> Void, _ land: @escaping () -> Void) async {
+        let landing = StagedLanding(land)
+        stagedLandings.append(landing)
+        await wait()
+        stagedLandings.removeAll { $0 === landing }
+        landing()
+    }
+
+    /// The pages a list is making ready go in now, as they are. A jump to the newest or the first
+    /// turn waits for a page on its way (`collapseToNewest`, `collapseToOldest`): a disk read is a
+    /// few milliseconds, but a page being made ready is tens of them, more in a fling, and the
+    /// jump would scroll the rows the reader is leaving until it landed.
+    private func landStagedNow() {
+        guard !stagedLandings.isEmpty else { return }
+        let landings = stagedLandings
+        stagedLandings = []
+        stager?.stopStaging()
+        for landing in landings { landing() }
+    }
     /// The main actor's time spent putting older pages in, in all (the scroll-up bench reads it
     /// per frame: a page that lands costs the frame it lands in).
     @ObservationIgnored public private(set) var earlierApplyTime: Duration = .zero
@@ -1500,7 +1537,11 @@ public final class AgentChatStore {
                     let shown = Set(self.turns.map(\.id))
                     let back = page.reversed().filter { !shown.contains($0.id) }
                     if !back.isEmpty {
-                        await stager.stageEarlier(back, hasEarlierAfter: self.sourceHasEarlier || self.turnsOnDisk > page.count)
+                        let more = self.sourceHasEarlier || self.turnsOnDisk > page.count
+                        await self.landStaged(after: { await stager.stageEarlier(back, hasEarlierAfter: more) }) { [weak self] in
+                            self?.restoreSpilled(page)
+                        }
+                        return
                     }
                 }
                 self?.restoreSpilled(page)
@@ -1913,7 +1954,11 @@ public final class AgentChatStore {
             if let self, let stager = self.stager, !page.isEmpty {
                 let after = self.shownTurns(afterNewer: Array(page.reversed()))
                 if after.from < after.turns.count {
-                    await stager.stageNewer(after.turns, from: after.from, endsEarly: self.newerOnDisk > page.count)
+                    let endsEarly = self.newerOnDisk > page.count
+                    await self.landStaged(after: { await stager.stageNewer(after.turns, from: after.from, endsEarly: endsEarly) }) { [weak self] in
+                        self?.restoreNewer(page.reversed())
+                    }
+                    return
                 }
             }
             self?.restoreNewer(page.reversed())
@@ -1972,6 +2017,8 @@ public final class AgentChatStore {
     /// turns alone. Nothing is read back into memory, and only the smaller of the two spills is
     /// moved on disk (`joined`): a jump from either end of a long chat moves next to nothing.
     public func collapseToNewest() {
+        // A page a list is making ready goes in first, as it is: the jump does not wait for it.
+        if newerOnDisk > 0 { landStagedNow() }
         guard newerOnDisk > 0, let newerSpill, let edge = newerEdge else { return }
         guard !isLoadingNewer, !isLoadingEarlier, gapFiller == nil else {
             // Done when the page on its way lands (from disk either side, or from the Mac).
@@ -2023,6 +2070,8 @@ public final class AgentChatStore {
     /// Whether it started.
     @discardableResult
     public func collapseToOldest() -> Bool {
+        // A page a list is making ready goes in first, as it is: the jump does not wait for it.
+        if oldestOnDisk, gapFiller == nil { landStagedNow() }
         guard oldestOnDisk, let spill, !isLoadingEarlier, !isLoadingNewer, gapFiller == nil else { return false }
         var edge = newerEdge ?? turns.count
         if newerOnDisk == 0 {
@@ -2224,24 +2273,30 @@ public final class AgentChatStore {
         let before = earlierStaging
         earlierStaging = Task { @MainActor [weak self, weak stager] in
             await before?.value
-            if !added.isEmpty, let stager, let self {
-                await stager.stageEarlier(added, hasEarlierAfter: hasEarlier || self.turnsOnDisk > 0)
-            }
             guard let self else { return }
-            let start = ContinuousClock.now
-            let cpuStart = Self.threadCpuMs()
-            defer {
-                self.earlierApplyTime += start.duration(to: .now)
-                Self.perfCount("chat.macPageMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
-                Self.perfCount("chat.landCpuMs", Self.threadCpuMs() - cpuStart)
+            let land = { [weak self] in
+                guard let self else { return }
+                let start = ContinuousClock.now
+                let cpuStart = Self.threadCpuMs()
+                defer {
+                    self.earlierApplyTime += start.duration(to: .now)
+                    Self.perfCount("chat.macPageMs", Double(start.duration(to: .now).components.attoseconds) / 1e15)
+                    Self.perfCount("chat.landCpuMs", Self.threadCpuMs() - cpuStart)
+                }
+                self.revision &+= 1
+                self.isLoadingEarlier = false
+                self.sourceHasEarlier = hasEarlier
+                self.refreshEarlierHistory()
+                self.prepend(older)
+                self.collapseIfAsked()
+                self.refreshDerived()
             }
-            self.revision &+= 1
-            self.isLoadingEarlier = false
-            self.sourceHasEarlier = hasEarlier
-            self.refreshEarlierHistory()
-            self.prepend(older)
-            self.collapseIfAsked()
-            self.refreshDerived()
+            if !added.isEmpty, let stager {
+                let more = hasEarlier || self.turnsOnDisk > 0
+                await self.landStaged(after: { await stager.stageEarlier(added, hasEarlierAfter: more) }, land)
+            } else {
+                land()
+            }
         }
     }
 

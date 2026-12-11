@@ -1142,10 +1142,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func showNewest() {
         topJump = nil
         guard endsBeforeNewest else { return }
-        // A page being made ready lands now, as it is: the store goes to the newest turns only once
-        // no page is on its way, and the reader who asked for the newest turns is not kept waiting
-        // behind a page they are leaving.
-        if landsWhole { stageEpoch &+= 1 }
+        // (A page being made ready goes in first, as it is: `stopStaging`.)
         store.collapseToNewest()
         reload()
     }
@@ -2571,8 +2568,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             return
         }
         ChatPerfSignal.count("chat.landStageStopped")
-        // The page goes in as it is. The layouts still on their way ask for the reload that takes
-        // their rows in (no batch of the list's own will: the rows are already queued).
+        reloadWhenStageLayoutsLand()
+    }
+
+    /// A stage stopped and its page goes in as it is: the layouts still on their way ask for the
+    /// reload that takes their rows in (no batch of the list's own will: the rows are already queued).
+    private func reloadWhenStageLayoutsLand() {
         let tasks = stageLayouts
         let ids = Array(stagedRows)
         stageLayouts = []
@@ -2581,6 +2582,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             for task in tasks { await task.value }
             self?.layoutsReady(ids)
         }
+    }
+
+    /// The reader jumped to an end of the chat: the page being made ready goes in now, as it is
+    /// (the store puts it in right after this), and the reload that follows takes its rows as the chat's own.
+    func stopStaging() {
+        guard !stagedTurns.isEmpty else { return }
+        stageEpoch &+= 1
+        reloadWhenStageLayoutsLand()
+        stagedUntil = 0
     }
 
     /// `stage`'s work; false when it stopped before the page was ready.
