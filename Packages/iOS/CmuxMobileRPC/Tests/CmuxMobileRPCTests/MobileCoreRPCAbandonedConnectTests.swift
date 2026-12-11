@@ -578,6 +578,82 @@ import Testing
         await firstSession.tearDown(error: .connectionClosed)
     }
 
+    /// A retired client must not reserve its route in the shared registry.
+    /// A same-Mac redial releases the old client and dials at once; an RPC the
+    /// old client still had queued (an event resubscribe after teardown
+    /// finished its listeners) used to take the route's active lease for two
+    /// actor hops before the retired lifecycle gate refused its transport, so
+    /// the replacement dial failed fast with `connectAttemptGated`
+    /// (MobileMacConnectionPoolTests.sameMacRedialWaitsForLeaseHandoffButNotPhysicalClose).
+    @Test func retiredClientRequestNeverReservesSharedRoute() async throws {
+        let registry = MobileRPCConnectAttemptRegistry()
+        let route = try hostPortRoute(
+            kind: .debugLoopback,
+            host: "127.0.0.1",
+            port: 59_136
+        )
+        let ticket = try CmxAttachTicket(
+            workspaceID: "workspace-main",
+            terminalID: "terminal-main",
+            macDeviceID: "test-mac",
+            macDisplayName: "Test Mac",
+            routes: [route],
+            expiresAt: Date().addingTimeInterval(60),
+            authToken: "ticket-secret"
+        )
+        let retiredClient = MobileCoreRPCClient(
+            runtime: TestMobileSyncRuntime(
+                transportFactory: RetiredRouteTransportFactory()
+            ),
+            route: route,
+            ticket: ticket,
+            allowsStackAuthFallback: true,
+            connectAttemptRegistry: registry
+        )
+        await retiredClient.disconnect()
+
+        // The replacement owns the route while the retired client's late
+        // request arrives.
+        let replacementTransport = ReleasableConnectTransport()
+        let replacement = MobileCoreRPCSession(
+            connectAttemptKey: MobileRPCConnectAttemptKey(route: route),
+            connectAttemptRegistry: registry,
+            makeTransport: { replacementTransport }
+        )
+        let replacementTask = Task {
+            try await replacement.send(
+                payload: MobileCoreRPCClient.requestData(
+                    method: "mobile.host.status",
+                    id: "replacement-owner"
+                ),
+                requestID: "replacement-owner",
+                deadlineUptimeNanoseconds:
+                    DispatchTime.now().uptimeNanoseconds
+                    + 60_000_000_000
+            )
+        }
+        #expect(await replacementTransport.waitUntilConnectStarted())
+
+        do {
+            _ = try await retiredClient.sendRequest(
+                MobileCoreRPCClient.requestData(
+                    method: "mobile.events.subscribe",
+                    id: "late-resubscribe"
+                )
+            )
+            Issue.record("A retired client must not send")
+        } catch MobileShellConnectionError.connectionClosed {
+        } catch {
+            // connectAttemptGated means the retired client reached the
+            // shared registry and could have held the route's lease.
+            Issue.record("Expected connectionClosed before route admission, got \(error)")
+        }
+
+        await replacementTransport.releaseConnect()
+        _ = try await replacementTask.value
+        await replacement.tearDown(error: .connectionClosed)
+    }
+
     @Test func connectAttemptKeySeparatesPeersAndIgnoresIrohHintChurn()
         async throws {
         let identityA = try CmxIrohPeerIdentity(
