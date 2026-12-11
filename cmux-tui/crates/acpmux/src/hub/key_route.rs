@@ -40,6 +40,59 @@ pub(crate) struct Candidate {
 }
 
 impl Hub {
+    /// The live session here standing in for `key` (a bare name, or `HOST/NAME` with this
+    /// machine's host) as its answering session, as `locate.rs` (`standing_in`) reads it: when no
+    /// live session here has the name (or the name the reply-to table keeps it for) as its name
+    /// or alias, the newest live one tagged `session.reply_to` with it. A Chief's seat is tagged
+    /// `chief`; its turns' names are kept for it. So `send chief` reaches the session
+    /// `resolve chief` names instead of refusing peers' Chiefs as a tie (Leo: "chiefs need to be
+    /// aliased/aliasable and messageable and visible to all other agent sessions").
+    fn answering_route(&self, key: &str) -> Option<String> {
+        let name = match key.split_once('/') {
+            None => key,
+            Some((host, name))
+                if !name.is_empty()
+                    && !name.contains('/')
+                    && (host == crate::session_identity::LOCAL_HOST_ID
+                        || super::own_host::is_own_machine_name(host)) =>
+            {
+                name
+            }
+            Some(_) => return None,
+        };
+        let wanted = self.reply_to_name(name).unwrap_or_else(|| name.to_owned());
+        let sessions: Vec<Arc<Session>> = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        let mut newest: Option<String> = None;
+        for s in &sessions {
+            let (live, named, answers) = s.read_meta(|m| {
+                let alias = m.tags.get("session.alias").map(|t| t.value.as_str());
+                let is = |n: &str| m.name == n || alias == Some(n);
+                let answers = m.tags.get(crate::reply_to::TAG).map(|t| t.value.trim());
+                (
+                    m.status != SessionStatus::Closed,
+                    is(name) || is(&wanted),
+                    answers == Some(&*wanted),
+                )
+            });
+            if !live {
+                continue;
+            }
+            if named {
+                return None;
+            }
+            if answers && newest.as_deref().map_or(true, |n| s.id.as_str() > n) {
+                newest = Some(s.id.clone());
+            }
+        }
+        newest
+    }
+
     /// The exact route `key` names, when it is a bare name or prefix: `Ok(None)` when it is
     /// already exact or matches nothing (the usual not-found answer follows), an error when
     /// several live sessions match.
@@ -58,6 +111,11 @@ impl Hub {
         // whatever starts with it (`harness_key.rs`).
         if let Some(refusal) = self.harness_key_refusal(key, &own) {
             return Err(refusal);
+        }
+        // A session here that answers for the name (`session.reply_to`): the one `resolve` names
+        // (`locate.rs`, `standing_in`), ahead of peers' sessions of that name.
+        if let Some(route) = self.answering_route(key) {
+            return Ok(Some(route));
         }
         if let Some((host, rest)) = key.split_once('/').filter(|(_, rest)| !rest.is_empty()) {
             // `HOST/NAME` with a peer's or this machine's exact name, and a qualified id: an
