@@ -169,6 +169,8 @@ OWNED_SECRET_JOBS = {
                                           "nightly-only route, so the token never reaches cmux-linux",
     'resolve-nightly-cmux-tui-client': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; "
                                        "attempt 1 the reserved nightly label, a rerun decide's nightly-only route",
+    'retry-nightly-next': "retries the nightly-next publish through the isolated Linux control runner; its actions and issues writes use the workflow token",
+    'report-nightly-failure': "opens or updates the nightly failure issue on the isolated Linux control runner; its optional App key is scoped to issue reporting",
     'published-build': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; attempt 1 the "
                        "reserved nightly label, a rerun decide's nightly-only route",
     'build-nightly-deltas': "the CI pool tokens (ci-routing-agent) for its artifact reads; the nightly-only Mac pool",
