@@ -519,6 +519,12 @@ inputs = [
   "scripts/ci/proof_record.py",
   "scripts/ci/ui_proof_verdict.py",
   "scripts/cmux-next/hot-verify.py",
+  "scripts/cmux-next/bench_launch.py",
+  "scripts/measure/hot-apply-nightly.py",
+  "scripts/measure/ext-reload-nightly.py",
+  "scripts/measure/look-keys-readback.py",
+  "scripts/measure/try-pr-live-code.sh",
+  "tests/test_bench_control_socket.py",
   "scripts/ci/ios_verify.py",
   "scripts/ci/ios_gate_screen_diff.py",
   "scripts/ci/ios-verify.sh",
@@ -547,6 +553,7 @@ python3 -I tests/test_ci_proof_record.py || status=1
 python3 -I tests/test_ci_ui_proof_verdict.py || status=1
 python3 tests/test_ci_routed_jobs_check_needs.py || status=1
 python3 tests/test_cmux_next_pair_e2e_guards.py || status=1
+python3 tests/test_bench_control_socket.py || status=1
 exit "$status"
 '''
 
@@ -3929,6 +3936,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/connection_frame/*",
   "cmux-tui/crates/cmux-tui-core/src/server/message_writer/*",
   "cmux-tui/crates/cmux-tui-core/src/server/remote_relay/*",
+  "cmux-tui/crates/cmux-tui-core/src/server/takeover/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/server/tests/list_request_counts/*",
   "cmux-tui/crates/cmux-tui-core/src/shell_integration/*",
@@ -4644,6 +4652,7 @@ nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
   "nightly.yml:nightly-next-prebuild:Generate third-party notices (cmux-next)",
   "nightly.yml:build-nightly-app:Generate third-party notices (cmux-next)",
+  "nightly.yml:nightly-next-build:Generate third-party notices (cmux-next)",
 ]
 inputs = [
   "**/Cargo.toml",
