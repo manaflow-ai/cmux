@@ -45,6 +45,7 @@
 use super::transfer_precopy::PREFIX_SCHEMA;
 use super::*;
 use crate::hub::transfer_out::{bundle_files, inside, transfers_dir};
+use crate::store::{LogFilter, LogMarks};
 use cmux_session_pack as pack;
 
 /// The one file of a history export's manifest: a session-pack bundle.
@@ -130,13 +131,6 @@ struct LoggedLine<'a> {
     msg: &'a serde_json::value::RawValue,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host_seq: Option<u64>,
-}
-
-/// The most records one scan of [`Hub::write_lines`] writes before it lets the store's
-/// fork-view lock go and scans on from the last one. Three in tests, so every export and pack
-/// test writes its lines in several passes and checks they are the bytes one pass wrote.
-fn write_lines_pass() -> usize {
-    if pack_as_it_grows::test_sizes() { 3 } else { 2_000 }
 }
 
 /// The calling thread at the lowest CPU priority, and the threads it starts after: nice 19 on
@@ -647,26 +641,27 @@ impl Hub {
     ) -> anyhow::Result<(u64, String, bool)> {
         use std::io::Write as _;
         let (mut last, mut digest, mut failed) = (after, String::new(), None::<anyhow::Error>);
+        let mut marks = LogMarks::default();
+        let mut bytes = Vec::new();
         let mut capped = false;
-        // In passes of at most WRITE_LINES_PASS records, each a scan of its own: a scan holds the
-        // store's fork-view lock (`store/fork_view.rs` `dropping`, one for every chat) shared for
-        // its whole run, a cold archive commit waits for it exclusively, and every read of any
-        // chat queues behind that waiting commit. A whole 30 MB log written in one scan, on the
-        // pack worker's background-priority thread (`pack_as_it_grows.rs`) of a loaded host, held
-        // it for minutes (the coordinator Mac, 2026-11-27: every acpmux delivery there timed out).
-        //
-        // Each pass reads the log's lines as they are (`Store::scan_raw`) and copies a line that
-        // reads the same written back (every record `display_logged` leaves as it is: the
-        // stored line is `serde_json`'s of the record, and so the bytes it writes) without
-        // parsing its message; only the last line (its digest) and the ones `display_logged` may
-        // change are parsed whole. Parsing every line into a `Value` was a whole core on a
-        // loaded host (cosmic-gray, 2026-11-28: the pack-grow thread, 1,079 of 1,846 samples in
-        // `scan_lines` and its allocations).
+        // `read_log` keeps a segment and byte-offset cursor in `marks`, so each chunk advances
+        // through the raw log without scanning the segment prefix again. It also leaves the
+        // store's fork-view lock between chunks. Each line is copied as it is when
+        // `display_logged` would leave it unchanged, parsing only lines that need rewriting.
+        let mut again = Vec::new();
         loop {
-            let (mut seen, mut ended) = (0usize, true);
-            let from = last;
-            let mut again = Vec::new();
-            self.store.scan_raw(&session.id, from, &mut |line: &[u8]| {
+            let from = last.saturating_add(1);
+            let stamp = self.store.log_stamp(&session.id)?;
+            let chunk = self.store.read_log(
+                &session.id,
+                from,
+                LogFilter { through, kinds: None },
+                stamp,
+                &mut marks,
+                &mut bytes,
+            )?;
+            let mut ended = chunk.at_end;
+            for line in bytes.split(|byte| *byte == b'\n').filter(|line| !line.is_empty()) {
                 let head = serde_json::from_slice::<LoggedLine>(line).ok();
                 let seq = match &head {
                     Some(head) => head.seq,
@@ -674,14 +669,15 @@ impl Hub {
                     // below, or skipped as `scan` skips one it cannot read.
                     None => match serde_json::from_slice::<EventRecord>(line) {
                         Ok(rec) => rec.seq,
-                        Err(_) => return true,
+                        Err(_) => continue,
                     },
                 };
-                if seq <= from {
-                    return true;
+                if seq < from {
+                    continue;
                 }
                 if seq > through {
-                    return false;
+                    ended = true;
+                    break;
                 }
                 let at_end = seq == through;
                 let step = (|| -> anyhow::Result<()> {
@@ -716,20 +712,14 @@ impl Hub {
                 if let Err(e) = step {
                     failed = Some(e);
                 }
-                seen += 1;
                 let more = failed.is_none() && !at_end;
                 if more && out.1 >= cap {
                     capped = true;
-                    return false;
-                }
-                if more && seen >= write_lines_pass() {
-                    // This pass ends here; the next one starts after `last`.
                     ended = false;
-                    return false;
+                    break;
                 }
-                more
-            })?;
-            if failed.is_some() || capped || ended || last == from {
+            }
+            if failed.is_some() || capped || ended || last < from {
                 break;
             }
         }
