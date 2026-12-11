@@ -1,4 +1,6 @@
 public import CmuxNextAgentActivity
+public import CmuxNextSidebar
+import CmuxNextCompat
 public import Foundation
 public import Observation
 
@@ -19,9 +21,13 @@ public final class AgentPriorityMarks {
         /// Archived from the view; acpmux hides it from its lists too.
         public var archived: Set<String> = []
         public var collapsed = false
+        /// The Archived fold is open (folded by default).
+        public var archivedOpen = false
         /// Session id to the place (0 is the top) the person dragged it to: it shows there until
         /// they drag it again, whatever its state (Leo 2026-10-21).
         public var placed: [String: Int] = [:]
+        /// The filter chip picked while `sidebar.priorityView.filters` is on.
+        public var filter: SidebarPriorityFilter = .all
 
         public nonisolated struct Snooze: Codable, Hashable, Sendable {
             public var stamp: String
@@ -30,7 +36,7 @@ public final class AgentPriorityMarks {
 
         public init() {}
 
-        enum CodingKeys: String, CodingKey { case pinned, read, snoozed, archived, collapsed, placed }
+        enum CodingKeys: String, CodingKey { case pinned, read, snoozed, archived, collapsed, placed, archivedOpen, filter }
 
         /// Each mark may be missing: marks saved by an older build still load.
         public init(from decoder: any Decoder) throws {
@@ -40,7 +46,10 @@ public final class AgentPriorityMarks {
             snoozed = try c.decodeIfPresent([String: Snooze].self, forKey: .snoozed) ?? [:]
             archived = try c.decodeIfPresent(Set<String>.self, forKey: .archived) ?? []
             collapsed = try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false
+            archivedOpen = try c.decodeIfPresent(Bool.self, forKey: .archivedOpen) ?? false
             placed = try c.decodeIfPresent([String: Int].self, forKey: .placed) ?? [:]
+            // A filter a later build added reads as All here.
+            filter = (try? c.decodeIfPresent(SidebarPriorityFilter.self, forKey: .filter)) ?? .all
         }
 
         public func isSnoozed(_ id: String, stamp: String, now: Date) -> Bool {
@@ -49,9 +58,15 @@ public final class AgentPriorityMarks {
         }
     }
 
+    /// Every mark, for a reader of all of them (the Priority view, the Dock menu). A setter writes it only when
+    /// the mark changes, so an equal write wakes no reader.
     public private(set) var state: State {
         didSet { if state != oldValue { save() } }
     }
+
+    /// Each chat's read stamp (`state.read`), one observed cell per chat: a sidebar row reads only its own chats'
+    /// marks (``readStamp(_:)``), so marking one chat read maps only the rows that show it, not every row.
+    @ObservationIgnored private let readCells = ObservedMap<String, String>()
 
     @ObservationIgnored private let defaults: UserDefaults?
     private static let key = "cmux.next.sidebar.priorityMarks"
@@ -61,7 +76,11 @@ public final class AgentPriorityMarks {
         self.defaults = defaults
         let saved = defaults?.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(State.self, from: $0) }
         state = saved ?? State()
+        for (id, stamp) in state.read { readCells[id] = stamp }
     }
+
+    /// The stamp `id` was marked read on (`state.read[id]`); observes that chat's cell only.
+    public func readStamp(_ id: String) -> String? { readCells[id] }
 
     /// What a mark on `lane` holds for: its state and since when, or the notice it shows when the
     /// lane names one (`markKey`: another machine's chat, whose notice may have no time).
@@ -69,7 +88,12 @@ public final class AgentPriorityMarks {
         "\(lane.state.rawValue)@\(lane.markKey ?? String(lane.since.map { Int64($0.timeIntervalSince1970 * 1000) } ?? 0))"
     }
 
-    public func markRead(_ lane: AgentActivityLane) { state.read[lane.id] = Self.stamp(lane) }
+    public func markRead(_ lane: AgentActivityLane) {
+        let stamp = Self.stamp(lane)
+        guard state.read[lane.id] != stamp else { return }
+        state.read[lane.id] = stamp
+        readCells[lane.id] = stamp
+    }
 
     public func togglePin(_ id: String) {
         if state.pinned.remove(id) == nil { state.pinned.insert(id) }
@@ -80,19 +104,28 @@ public final class AgentPriorityMarks {
     }
 
     /// Hides the chat; its pin stays until acpmux stops listing it, so a refused archive keeps it.
-    public func archive(_ id: String) { state.archived.insert(id) }
+    public func archive(_ id: String) { if !state.archived.contains(id) { state.archived.insert(id) } }
 
     /// Undoes `archive` when acpmux refused it, so the chat is not hidden here only.
-    public func unarchive(_ id: String) { state.archived.remove(id) }
+    public func unarchive(_ id: String) { if state.archived.contains(id) { state.archived.remove(id) } }
 
-    public func setCollapsed(_ collapsed: Bool) { state.collapsed = collapsed }
+    public func setCollapsed(_ collapsed: Bool) { if state.collapsed != collapsed { state.collapsed = collapsed } }
+
+    public func setFilter(_ filter: SidebarPriorityFilter) { if state.filter != filter { state.filter = filter } }
+
+    /// Opens or folds the Archived fold.
+    public func setArchivedOpen(_ open: Bool) { if state.archivedOpen != open { state.archivedOpen = open } }
 
     /// The person dragged `id` in the Priority view, which now shows `order`: it keeps that place,
-    /// and each chat dragged before keeps the place it shows at now.
-    public func place(_ id: String, in order: [String]) {
+    /// and each chat dragged before keeps the place it shows at now. `moved` are other chats whose
+    /// places the drag changed (the rows a filter showed, which trade the slots they held): they keep
+    /// theirs too, so the ranking puts them back where the drag left them.
+    public func place(_ id: String, in order: [String], moved: Set<String> = []) {
         var placed = state.placed
-        for (index, other) in order.enumerated() where other == id || placed[other] != nil { placed[other] = index }
-        state.placed = placed
+        for (index, other) in order.enumerated() where other == id || moved.contains(other) || placed[other] != nil {
+            placed[other] = index
+        }
+        if placed != state.placed { state.placed = placed }
     }
 
     /// Drops the marks of sessions acpmux no longer lists, so the saved marks stay small.
@@ -103,7 +136,9 @@ public final class AgentPriorityMarks {
         next.read = next.read.filter { ids.contains($0.key) }
         next.snoozed = next.snoozed.filter { ids.contains($0.key) }
         next.placed = next.placed.filter { ids.contains($0.key) }
-        if next != state { state = next }
+        guard next != state else { return }
+        state = next
+        readCells.compact { next.read[$0] != nil }
     }
 
     private func save() {

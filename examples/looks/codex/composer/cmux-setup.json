@@ -1,0 +1,19 @@
+{
+  "cmuxSetup": 1,
+  "id": "manaflow-ai/codex-composer",
+  "name": "Reference composer",
+  "tagline": "A round composer with controls below.",
+  "description": "A round composer with controls below.",
+  "version": "1.0.0",
+  "license": "MIT",
+  "repository": "https://github.com/manaflow-ai/cmux",
+  "screenshots": [],
+
+  "cmuxProfile": 1,
+  "settings": {
+    // Taller than one line at baseline: the in-box composer, the prompt on its own line over the
+    // controls row. Studio is the in-box look a setting can pick today (Codex's own is staged only
+    // by gallery previews, composerLook.ts).
+    "agentPane.composerLook": "studio"
+  }
+}

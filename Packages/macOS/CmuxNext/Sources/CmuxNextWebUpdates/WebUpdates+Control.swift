@@ -50,8 +50,9 @@ extension WebUpdates {
                     return await MainActor.run { Self.json(web) }
                 }
             }.withDeadline(.fixed(.seconds(60))),
-            .mainActor("updates.web.pieces.check") { _ in
-                .followUp { await web.piecesChecked() }
+            .mainActor("updates.web.pieces.check") { call in
+                let drill = call.params["drill"]?.boolValue
+                return .followUp { await web.piecesChecked(drill: drill) }
             }.withDeadline(.fixed(.seconds(30))),
             .mainActor("updates.web.apply") { _ in
                 let reloaded = web.applyPending()
@@ -69,6 +70,7 @@ extension WebUpdates {
         case .some(nil): .string("bundled")
         case .some(.some(let tree)): .string(tree.lastPathComponent)
         }
+        let pieces: JSONValue = web.pieces?.json ?? .null
         return .object([
             "available": .bool(true),
             "channel": .string(updater.channel.rawValue),
@@ -84,11 +86,29 @@ extension WebUpdates {
             "pages_behind": JSONValue(web.pending.map { WebBundleServedViews.shared.behind(web.target($0)).count } ?? 0),
             // What the channel's signed switch file switched out of the active update (each piece:
             // `bundled` or `last-good`, and why), its serial, and why the newest file was refused.
-            "pieces": web.pieces?.json ?? .null,
+            "pieces": pieces,
+            "pieces_drill": .bool(web.piecesDrill),
             "app_abi": JSONValue(updater.app.abi),
             "app_web_built_at": JSONValue(updater.app.webBuiltAt),
             "last_check": updater.lastCheck.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
             "last_refusal": updater.lastRefusal.map { .string(String(describing: $0)) } ?? .null,
+            // How the last update's tree came (RFD 0166): `cas` with what it read, or `archive`
+            // with why cas missed (nil: `updates.webCas` off or the pointer named no cas).
+            "last_fetch": updater.lastFetch.map(json) ?? .null,
+        ])
+    }
+
+    private static func json(_ fetch: WebUpdater.FetchOutcome) -> JSONValue {
+        let cas: JSONValue = fetch.cas.map { report in
+            .object([
+                "tree_bytes": JSONValue(report.treeBytes), "chunks": JSONValue(report.chunks),
+                "reused": JSONValue(report.reused), "ranges": JSONValue(report.ranges),
+                "range_bytes": JSONValue(report.rangeBytes), "meta_bytes": JSONValue(report.metaBytes),
+            ])
+        } ?? .null
+        return .object([
+            "key": .string(fetch.key), "by": .string(fetch.by.rawValue), "cas": cas,
+            "cas_miss": fetch.casMiss.map { .string($0) } ?? .null, "archive_bytes": JSONValue(fetch.archiveBytes),
         ])
     }
 

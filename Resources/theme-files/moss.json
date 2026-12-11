@@ -7,6 +7,7 @@
 
   // Everforest's darkest terminal theme, with a moss-green selection.
   "appearance.theme": "Everforest Dark Hard",
+  "appearance.appTheme": "followTerminal",
   "colors": { "background": "#1e2326", "foreground": "#d3c6aa", "selection": "#3c4d3b", "accent": "#a7c080" },
   "appearance.accent": "theme",
 
@@ -14,7 +15,7 @@
   "appearance.background": "none",
   "appearance.backgroundBlur": "none",
   "appearance.glassTransparency": 0,
-  "appearance.chromeStyle": "blocks",
+  "appearance.chromeStyle": "shell",
 
   // The sidebar and tab bar a shade darker than the panes, like shade under a canopy.
   "appearance.sidebarSurface": "separate",

@@ -43,7 +43,7 @@ final class AgentPanePageSettings {
         // `agentPane.needsYou.enabled` (App Store): read as each new agent page is made.
         AgentPaneTunables.needsYouInstalled = { [weak settings] in settings?.snapshot.agentPaneNeedsYouEnabled ?? false }
         previewObservation = observe({ settings.snapshot.previewFeatures }, push: push) { $0.previewFeatures = $1 }; liveTreeObservation = observe({ settings.snapshot.liveTree }, push: push) { $0.liveTree = $1 }
-        experimentsObservation = observe({ settings.snapshot.experimentSwitches }, push: push) { $0.experiments = $1 }
+        experimentsObservation = observe({ settings.snapshot.experimentSwitches.merging(DesignSettings.shared.effectiveReleaseGates) { _, gate in gate } }, push: push) { $0.experiments = $1 }  // + the server release gates (cloudRelease, …), live
         editedFilesObservation = observe({ settings.snapshot.agentPaneEditedFiles }, push: push) { $0.editedFiles = $1 }
         zoomObservation = observe({ settings.snapshot.agentPaneZoom }, push: push) { $0.zoom = $1 }
         composerObservation = Task { [weak self] in
@@ -86,9 +86,11 @@ final class AgentPanePageSettings {
     private func followDisplay(_ settings: SettingsController, push: @escaping () -> Void) {
         // task-owner: lives as long as the tabs; event-driven (Observation)
         displayObservation = Task { [weak self] in
-            for await (root, managed) in ObservationStream({ settings.chatDisplayInputs }) {
+            for await (inputs, lookRoot) in ObservationStream({ (settings.chatDisplayInputs, settings.applied.root) }) {
                 guard let fontFaces = self?.fontFaces else { return }
-                let value = await AgentPaneDisplaySetting.read(fileRoot: root, managedHarnessPlacement: managed, fontFaces: fontFaces)
+                let value = await AgentPaneDisplaySetting.read(fileRoot: inputs.root, lookRoot: lookRoot,
+                                                               managedHarnessPlacement: inputs.managedHarnessPlacement,
+                                                               fontFaces: fontFaces)
                 guard let self, value != display else { continue }
                 display = value
                 push()

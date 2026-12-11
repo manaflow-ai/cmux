@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextTabs
 import Foundation
 
 extension AppServices {
@@ -14,15 +15,7 @@ extension AppServices {
     /// of another machine's workspace that runs here (cx-whr7: the page
     /// notice sits under a Chromium page's child window; the chip does not).
     func browserMachineBadge(key: String, url: URL?) -> (text: String, help: String)? {
-        if let tab = remoteLocalhost.tab(id: key) {
-            let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-            if let badge = remoteLocalhost.badge(for: tab, url: url, engine: engine) { return badge }
-        }
-        // A machine browser page runs (or waits) on the machine, whatever address it shows.
-        guard !MachineBrowserRecord.matches(url), !(cache.existingBrowser(key)?.tab is MachineBrowserPageTab),
-              let daemon = daemon(ofBrowserTab: key), !daemon.isLocal else { return nil }
-        let name = machines.machineName(daemon.machineID) ?? daemon.machineID
-        return (MachineBrowserStrings.thisMac, RemoteStrings.browserRunsOnThisMac(name))
+        CloudChatFocus.browserOmnibarBadge(key: key, url: url, services: self)
     }
 
     /// The daemon of browser tab `key`: its record's, else the pane that
@@ -59,7 +52,7 @@ extension AppServices {
 
     func attachMachineBadgeMenu(_ entry: BrowserEntry) {
         guard let key = entry.state.tabKey else { return }
-        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }
+        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }; remoteLocalhost.attachEgressSwitch(to: entry.state, key: key, browser: { [weak self] in self?.cache.existingBrowser($0) }, recreate: { [weak self] in self?.cache.reroute($0, to: $1) }) // and the Cloud browser's egress switch
     }
 
     func wireBrowserTabMachines() {

@@ -4,8 +4,8 @@
   scripts/cmux-next/page-hover-zoom-live.py --socket PATH
 
 Against a running app (a capture slot's, `build-fleet/capture-host launch`): opens Settings at the
-Chief pet in Chromium and, at each UI scale (`app.uiScale` 0.85, 1.25, 1.5, 1), waits until the
-page's `devicePixelRatio` shows that zoom, then hovers a different pet choice, taking the ones
+agent chat's UI font tiles in Chromium and, at each UI scale (`app.uiScale` 0.85, 1.25, 1.5, 1), waits
+until the page's `devicePixelRatio` shows that zoom, then hovers a different font tile, taking the ones
 farthest from the viewport origin. Each hover must answer `hovered: true` natively, the page must
 report that same choice as `:hover`, and at a scale other than 1 a point scaled wrongly (by the zoom
 or by its inverse) would have moved off the card on one axis, so it would have missed.
@@ -19,6 +19,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True)
 opts = parser.parse_args()
 failures = []
+# A Settings row of many hoverable tiles (FontPreview.tsx): 15 font choices, so four far ones exist.
+FONT_SETTING = "agentPane.display.font.ui"
+TILE = ".font-tile"
 
 
 def check(ok, what):
@@ -63,36 +66,36 @@ before = call("settings.get", {"path": "app.uiScale"}) or {"error": None}
 if "error" in before:
     check(False, f"read app.uiScale before changing it ({before})")
     sys.exit(1)
-call("settings.open", {"setting": "home.chiefPetMascot"})
+call("settings.open", {"setting": FONT_SETTING})
 wait_for(lambda: page().get("painted") is True, "Settings painted")
 check(page().get("engine") == "chromium", "Settings shows in Chromium")
-pets = []
+tiles = []
 
 
-def read_pets():
-    found = [e["data"].get("pet") for e in page("query", selector=".chief-pet-choice[data-pet]").get("elements", [])]
-    pets[:] = [pet for pet in found if pet and pet != "none"]
-    return len(pets) >= 4
+def read_tiles():
+    found = [e["data"].get("fontChoice") for e in page("query", selector=TILE + "[data-font-choice]").get("elements", [])]
+    tiles[:] = [tile for tile in found if tile]
+    return len(tiles) >= 4
 
 
-wait_for(read_pets, "four pet choices to hover")
+wait_for(read_tiles, "four font tiles to hover")
 try:
     reply = call("settings.set", {"path": "app.uiScale", "value": 1.0})
     check("error" not in (reply or {"error": None}), f"uiScale 1.0: set ({reply})")
     # The display's scale is the ratio over the zoom (1 or 2); a zoom of 1 shows it whole.
     wait_for(lambda: float(page().get("device_pixel_ratio") or 0) in (1.0, 2.0), "zoom 1 reached the page")
     base = float(page().get("device_pixel_ratio") or 1)
-    # The smallest change in zoom gets the pet farthest from the origin.
-    for scale, pet in zip((0.85, 1.25, 1.5, 1.0), reversed(pets)):
+    # The smallest change in zoom gets the tile farthest from the origin.
+    for scale, tile in zip((0.85, 1.25, 1.5, 1.0), reversed(tiles)):
         reply = call("settings.set", {"path": "app.uiScale", "value": scale})
         check("error" not in (reply or {"error": None}), f"uiScale {scale}: set ({reply})")
         wait_for(lambda: abs(float(page().get("device_pixel_ratio") or 0) - base * scale) < 0.02,
                  f"uiScale {scale}: zoom reached the page")
-        reply = page("hover", selector=f".chief-pet-choice[data-pet={pet}]")
-        hovered = [e["data"].get("pet") for e in page("query", selector=".chief-pet-choice:hover").get("elements", [])]
+        reply = page("hover", selector=f'{TILE}[data-font-choice="{tile}"]')
+        hovered = [e["data"].get("fontChoice") for e in page("query", selector=TILE + ":hover").get("elements", [])]
         check(reply.get("hovered") is True and reply.get("native") is True,
-              f"uiScale {scale}: hover {pet} answers hovered natively ({reply})")
-        check(hovered == [pet], f"uiScale {scale}: the page hovers {pet} ({hovered})")
+              f"uiScale {scale}: hover {tile} answers hovered natively ({reply})")
+        check(hovered == [tile], f"uiScale {scale}: the page hovers {tile} ({hovered})")
         if scale != 1.0:
             # A point scaled by the zoom or by its inverse moves by at least k times its coordinate.
             k = min(abs(1 - scale), abs(1 - 1 / scale))

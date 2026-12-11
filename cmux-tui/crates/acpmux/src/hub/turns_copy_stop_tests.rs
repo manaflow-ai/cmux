@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! A Stop that comes while a prompt's model-sized copies are made (`model_copies.rs`,
 //! `turns::agent_blocks`) is never overtaken: the prompt is not written to the agent, at a
 //! turn's start, for a steer into a running turn, or on the fallback after a failover.
@@ -11,7 +12,7 @@ const WAIT: Duration = Duration::from_secs(20);
 /// (`FAKE_FALLBACK=1`) when `fails_over`.
 async fn chat(env: &[&str], fails_over: bool) -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);

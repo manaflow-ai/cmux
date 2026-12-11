@@ -1,13 +1,14 @@
 import AppKit
 import CmuxHomeCore
 import CmuxHomeRender
+import CmuxNextAccounts
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextActions
 import CmuxNextAgentPane
 import CmuxNextChiefMemory
-import CmuxNextChiefPetWiring
+import CmuxNextCloud
 import CmuxNextDesign
 import CmuxNextHome
 import CmuxNextHomeModel
@@ -18,7 +19,6 @@ import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSidebar
 import CmuxNextWakeups
-import ImageIO
 
 /// A conversation tab's content (`conversation-tabs-v1`, home.md 7): the
 /// native AppKit transcript (`HomeNativeTranscriptView`, MessagesLab's code,
@@ -32,9 +32,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     /// The Chief's settings, a popover under the header's name pill, which toggles it (Chief
     /// conversation only), made on its first open (``HomeChiefSettingsCard``), never by a switch.
     private let card = HomeChiefSettingsCard()
-    private var petRows: ChiefPetSettingsRows?  // the pet's rows in the popover's Appearance section, made with it
-    /// The Chief whose character the popover offers and the header wears (nil: the default Chief).
-    private var petChief: String? { didSet { if petChief != oldValue { petRows?.chief = petChief; followChosenPicture() } } }
     private(set) var isChief = false { didSet { if isChief != oldValue { watchHeaderPanels(); watchNeedsYou(); watchSetupCard() } } }
     /// The header's top-right panel toggles follow their panels (HomeHostView+HeaderPanels.swift).
     var headerPanelsWatch: Task<Void, Never>?
@@ -51,9 +48,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private var chiefOnboardingWatch: Task<Void, Never>?
     private var shortcutsWatch: Task<Void, Never>?
     private var spellCheckingWatch: Task<Void, Never>?
-    /// The Chief's avatar when its profile sets none: `picture` (`AppServices.chosenPicture(of:)`, its
-    /// upload or picked character), else its monogram (``HomeChiefAvatar/chiefDefault``, CH; Lawrence 2026-10-30).
-    static func defaultTileAvatar(picture: URL?) -> HomeChiefAvatar { picture.map(HomeChiefAvatar.picture) ?? .chiefDefault }
     private var firstPage: Task<Void, Never>?
     /// Which brain answers this conversation (this Mac's or a paired server's).
     private(set) var control: HomeChiefControl
@@ -64,12 +58,14 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     private var isWorking = false
     /// The Chief is answering (Esc stops it; the floating Chief panel hides on Esc only when it is not).
     lazy var turnActions = control.services.home.chiefHomes.turnActions(for: transcript)
+    /// What this Home's stop button runs on it; tests watch it.
+    var stopChief: @MainActor (HomeHostView) -> Void = { HomeChiefActions.stop(shown: $0) }
     /// Where this Chief runs and its other host, for the settings card (no floating switch over the chat).
     private var hostWatch: Task<Void, Never>?
-    /// The card's Runs On chip, on the Chief that `cmux chief move` moves (the header has none).
-    private var runsOn: ChiefRunsOnChip?
     /// Where attachments open and their right-click menu (the transcript holds it weakly).
     private var fileActions: HomeFileActions?
+    /// The live view over the chat while a Chief uses its computer (cmux issue 31488); made at its first turn.
+    private var computerPopup: HomeChiefComputerPopup?
 
     #if DEBUG || CMUX_BENCH_HOOKS
     /// The conversation this view shows (`HomeService.debugHostViews`).
@@ -103,20 +99,13 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         loadAvatar()
         // The header's top-right toggles (Share Screen, Memory): each runs its panel's action.
-        transcript.onHeaderPanel = { [weak self] id in
-            if let self { HomeHeaderPanels.toggle(id, headerPanelContext) }
-        }
-        followChosenPicture()
+        transcript.onHeaderPanel = { [weak self] id in if let self { HomeHeaderPanels.toggle(id, headerPanelContext) } }
         transcript.chatColors = service.chatColors  // Chat Colors…: this chat's own colours, live
         // task-owner: lives as long as this view; event-driven (Observation)
         hostWatch = Task { [weak self, weak service] in
             for await host in ObservationStream({ service?.chiefHost(of: conversation) ?? HomeChiefHostLine() }) {
                 self?.card.setHost(host)
             }
-        }
-        runsOn = ChiefRunsOnChip(model: services.chiefTeleport)
-        runsOn?.follow(for: self, { [weak service] in service?.showsTeleport(conversation: conversation) ?? false }) { [weak self] in
-            self?.card.showTeleport($0)
         }
         // The stop button (HomeHostView+StopAll): a click, Esc and Cmd-. stop the Chief; Option-click stops all agents.
         let registry = services.registry
@@ -143,17 +132,16 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // A link pressed and moved: dragged into the layout's drop zones, a split or a pane opens it (LinkDragSession).
         transcript.onDragLink = { [weak services] url, point in services?.linkDrags.begin(url, screenPoint: point) ?? false }
-        // Forward… on a bubble: Send To… with its text (the palette asks where).
-        transcript.onForward = { text in
-            _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user))
-        }
+        // Forward… on a bubble: Send To… with its text (the palette asks where). Sign in on a signed-out Chief's card: the agent's own login typed and run in a terminal tab.
+        transcript.onForward = { text in _ = registry.perform("home.sendSelectionTo", invocation: ActionInvocation(arguments: ["text": .string(text)], origin: .user)) }
+        transcript.onChiefSignIn = { agent in _ = registry.perform("accounts.reauthenticate", invocation: ActionInvocation(arguments: ["provider": .string(agent)], origin: .user)) }
         let store = service.homeStore
         // task-owner: lives as long as this view; event-driven (Observation):
         // whether this is the Chief conversation, and a refresh of the
         // settings' last turn on each new message.
         engineWatch = Task { [weak self] in
-            for await (isChief, _, title, cloud, typing, named, hosted, participant, lastSeq) in ObservationStream({
-                () -> (Bool, Int, String, Bool, Bool, String?, Bool, String?, Seq) in
+            for await (isChief, _, title, cloud, typing, named, hosted, lastSeq) in ObservationStream({
+                () -> (Bool, Int, String, Bool, Bool, String?, Bool, Seq) in
                 let row = store.rows.first { $0.summary.id == id }
                 let chief = row?.summary.participants.contains { $0.agentClass == .chief } ?? false
                 // A cloud Chief's brain runs on its paired server, never on
@@ -163,8 +151,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 let name = service.chiefName(of: id)
                 return (chief, store.transcriptVersion[id] ?? 0, name ?? row?.summary.title ?? "", service.isCloudConversation(id),
                         row?.isTyping ?? false, row.flatMap { ChiefHome.namedChief(in: $0.summary.participants) },
-                        service.cloudChiefPlacement(of: conversation)?.placed != true,
-                        row.flatMap { HomeService.soleChief(of: $0.summary.participants) }, row?.summary.lastSeq ?? 0)
+                        service.cloudChiefPlacement(of: conversation)?.placed != true, row?.summary.lastSeq ?? 0)
             }) {
                 guard let self else { return }
                 // A named Chief's conversation: its panel, Stop and avatar name it (cx-327wl).
@@ -173,12 +160,13 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                     card.view?.use(control.engineSource())
                     loadAvatar()
                 }
-                // The popover's characters are this Chief's own (a new one redraws the header).
-                petChief = participant
                 self.isChief = isChief
                 openPendingSettings()
                 isWorking = isChief && typing
                 transcript.isWorking = isWorking
+                // A Cloud Chief's own computer, or the Cloud machine a Chief of this Mac uses.
+                let usesComputer = cloud || ChiefComputerWiring.attachedMachine(control.services, id.rawValue) != nil
+                if isWorking && usesComputer || computerPopup != nil { followComputerPopup(working: isWorking && usesComputer) }
                 turnActions.update(control: control.turnControl, isChief: isChief, working: isWorking, sequence: lastSeq)
                 if cloud != showsCloud || (cloud && hosted != showsHosted) {
                     showsCloud = cloud
@@ -187,12 +175,18 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
                 }
                 card.setName(title)
                 transcript.headerTitle = isChief ? service.chiefName(of: id) : nil
-                if card.isShown { if isChief { card.view?.refresh() } else { card.close() } }
+                if card.isShown {
+                    if isChief {
+                        card.view?.refresh()
+                        card.popover?.profile.refresh()
+                        followComputerControl()
+                    } else { card.close() }
+                }
             }
         }
         // task-owner: lives as long as this view; event-driven (Observation): each Chief of
         // this conversation wears its Home row's avatar beside a group's bubbles, again after a
-        // swap (a Chief's picture or text, the pet character a Chief with none wears).
+        // swap (a Chief's picture or text).
         avatarsWatch = Task { [weak self, weak service] in
             for await avatars in ObservationStream({ () -> [String: HomeChiefAvatar] in
                 guard let service else { return [:] }
@@ -204,6 +198,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         }
         // Settings > Home: whether attached photos and videos keep their location.
         transcript.keepLocation = { [weak services] in services?.settings?.snapshot.homeKeepLocation ?? false }
+        transcript.clipboardHistory = service.clipboardHistory; transcript.installPlusMenuActions(services.registry)  // the + menu's recent copies and its rows' actions
 
         spellCheckingWatch = Task { [weak self, weak services] in
             for await enabled in ObservationStream({ services?.settings?.snapshot.agentPaneComposer.spellChecking ?? false }) {
@@ -216,7 +211,6 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             let id: ActionID = switch action {
             case .openTerminal: Self.openTerminalAction
             case .startAgent: Self.startAgentAction
-            case .togglePet: "home.toggleChiefPet"
             }
             _ = registry.perform(id, invocation: ActionInvocation(origin: .user))
         }
@@ -253,7 +247,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
                                       intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry)
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }, setup: services.onboarding.signInHarnesses))
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys
@@ -327,10 +321,11 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         for task in [availability, engineWatch, avatarsWatch, hostWatch, agentsWatch, shortcutsWatch, spellCheckingWatch, headerPanelsWatch, needsYouWatch, setupCardWatch, firstPage, chiefIntroWatch, chiefOnboardingWatch] {
             task?.cancel()
         }
-        let card = card, transcript = transcript, setupCard = setupCard
+        let card = card, transcript = transcript, setupCard = setupCard, computerPopup = computerPopup
         // task-owner: the main-actor half of this view's release; one call each, then it ends
         Task { @MainActor in
             card.close()
+            computerPopup?.follow(working: false)
             setupCard?.close()
             transcript.stop()
         }
@@ -353,24 +348,34 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
     }
 
     /// The name pill's click (or `home.toggleChiefSettings`): the Chief's settings open under the pill, or
-    /// close again (never with `openOnly`, the pet's Chief Pet Settings…). Only over the Chief. True if shown.
+    /// close again (never with `openOnly`). Only over the Chief. True if shown.
     @discardableResult func toggleChiefSettings(openOnly: Bool = false) -> Bool {
         if card.isShown { if !openOnly { card.close() }; return openOnly }
         guard isChief, window != nil, !isHiddenOrHasHiddenAncestor else { return false }
         card.view?.refresh()  // a card made now reads its engine as it is made
-        return chiefSettings().show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
+        let popover = chiefSettings()
+        followComputerControl()
+        return popover.show(relativeTo: transcript.namePill, toggles: transcript.namePillToggles)
     }
 
-    /// The Chief's settings popover, made and wired on its first open.
-    private func chiefSettings() -> HomeChiefSettingsPopover { card.made({ HomeChiefSettingsView(muxHome: control.brainHome, source: control.engineSource()) }, configure: wire) }
+    /// The profile opens at `tab` (the computer popup's click). True if shown.
+    @discardableResult
+    func openProfile(_ tab: HomeChiefProfileTab) -> Bool {
+        let shown = toggleChiefSettings(openOnly: true)
+        if shown { chiefSettings().profile.select(tab) }
+        return shown
+    }
+
+    /// The Chief's settings popover, made and wired on its first open (its Computer tab too).
+    private func chiefSettings() -> HomeChiefSettingsPopover {
+        if let popover = card.popover { return popover }
+        let popover = card.made({ HomeChiefSettingsView(muxHome: control.brainHome, source: control.engineSource()) }, configure: wire)
+        wireComputer(popover, services: control.services)
+        return popover
+    }
 
     private func wire(_ settingsView: HomeChiefSettingsView) {
         let services = control.services, service = services.home, conversation = control.conversation.rawValue
-        let petRows = ChiefPetSettingsRows(settings: { [weak services] in services?.settings }, homes: services.chiefPetHomes, picks: services.chiefMascotPicks, uploads: services.chiefAvatarUploads)
-        (petRows.chief, self.petRows) = (petChief, petRows)
-        petRows.onRefusal = { [settingsView] in settingsView.showNote($0) }  // why an upload was refused
-        petRows.install(in: self, addRow: { [settingsView] in settingsView.addAppearanceRow($0, control: $1) },
-                        open: { [weak self] in self?.toggleChiefSettings(openOnly: true) ?? false })
         // Each Chief's tile reads its own brain home: this re-reads them, so only the
         // Chief whose picture changed draws differently (cx-327wl).
         settingsView.onAvatar = { [weak self, weak service] in self?.loadAvatar(); service?.refreshChiefAvatars() }
@@ -388,15 +393,18 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             let arguments: [String: ActionValue] = server.map { ["server": .string($0)] } ?? chief.map { ["chief": .string($0)] } ?? [:]
             _ = services?.registry.perform(ChiefInspectorHandlers.actionID, invocation: ActionInvocation(arguments: arguments, origin: .user))
         }
-        settingsView.recents = services.chiefModelRecents
         // All Chief Settings…: Settings > Chief, the page with every Chief setting.
         settingsView.onAllSettings = { [weak self, weak services] in
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
-        settingsView.checkHarness = { [weak services] id in (try? await services?.agentHarnesses.doctor(id: id))?["ok"]?.boolValue == true }
-        // Every harness this Mac's acpmux has (Settings > Agents' list), after the official engines.
-        settingsView.listHarnesses = { [weak services] in (try? await services?.agentHarnesses.listed())?.sorted() ?? [] }
+        // Settings > Chief's Backend menu: every acpmux harness on this Mac the model picker lists
+        // and a Chief can run on, and Connect other models… opening Settings > Models.
+        settingsView.useHarnesses(services.agentHarnesses)
+        settingsView.onConnectModels = { [weak self, weak services] in
+            self?.card.close()
+            try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/models")
+        }
         // One rename path for every Chief (HomeService.renameChief): every surface shows the new name at once.
         settingsView.onRename = { [weak service] name in
             await service?.renameChief(conversation: conversation, to: name) ?? .noConnection
@@ -404,15 +412,12 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         settingsView.bindPrimary(directory: service.directory, conversation: conversation)  // the Primary Chief row
     }
 
-    /// The header redraws its avatar when the Chief's picked character or upload changes.
-    private func followChosenPicture() { let (services, chief) = (control.services, petChief); card.followPicture({ [weak services] in services?.chosenPicture(of: chief) }) { [weak self] in self?.loadAvatar() } }
-
     /// The popover is a child panel of the window, not a subview: Home leaving
     /// its window (a tab or workspace switch, Cmd-W) or hiding closes it, so it
     /// never stays over the next pane.
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        if newWindow !== window { card.close() }
+        if newWindow !== window { closeChiefSurfaces() }
     }
 
     override func viewDidMoveToWindow() {
@@ -423,7 +428,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
 
     override func viewDidHide() {
         super.viewDidHide()
-        card.close()
+        closeChiefSurfaces()
     }
 
     /// This view shows a Chief conversation on screen: the front window's Home that
@@ -452,44 +457,34 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         return (avatars, HomeChiefAvatars.chiefID(named: control.named))
     }
 
-    /// The picture the Chief shown here wears where its profile sets none: its upload, else its pick, else nil.
-    private var fallbackPicture: URL? {
-        control.services.chosenPicture(of: petChief)
-    }
-
     /// The header avatar of the Chief shown here: its registry picture, else its profile's text,
-    /// else its worn upload, else nil and the header draws its name's monogram.
+    /// else nil and the header draws its name's monogram.
     private func loadAvatar() {
         let home = control.brainHome
         let files = HomeChiefFiles(muxHome: home)
         let store = pictureStore()
         card.setPictureStore(store)
-        let fallback = fallbackPicture
         // task-owner: one avatar read (registry, else files off the main actor); ends when it is shown
         Task { [weak self] in
             let avatar = if let store {
-                await store.avatars.headerAvatar(chief: store.chief, fallback: fallback)
+                await store.avatars.headerAvatar(chief: store.chief)
             } else {
-                await HomeChiefAvatars.headerAvatar(files: files, fallback: fallback)
+                await HomeChiefAvatars.headerAvatar(files: files)
             }
-            // Decoded off the main actor: an upload's still or the registry picture.
+            // Decoded off the main actor: the registry picture.
             let data = avatar.picture
             // task-owner: one decode of the avatar picture; ends when it is shown
-            let decoded = await Task.detached(priority: WorkPriority.userBlocking.taskPriority) { data.flatMap(Self.decode) }.value
-            // A read for the Chief or the character shown before (another came in since) is dropped.
-            guard let self, control.brainHome == home,
-                  fallback == fallbackPicture else { return }
+            let decoded = await Task.detached(priority: WorkPriority.userBlocking.taskPriority) { data.flatMap(HomePictureDecode.firstFrame) }.value
+            // A read for the Chief shown before (another came in since) is dropped.
+            guard let self, control.brainHome == home else { return }
             let picture = decoded.map { NSImage(cgImage: $0, size: .zero) }
             let text = avatar.text  // nil: the header and the hero draw the name's monogram (CH)
             transcript.setChiefAvatar(picture: picture, text: text)  // the header and the first-run hero
             card.setAvatar(picture: picture, text: text ?? transcript.shownMonogram)
+            // The expanded computer page shows the same face.
+            (control.services.pages.provider(.chiefComputer) as? ChiefComputerPages)?
+                .setAvatar(conversation: control.conversation.rawValue, picture: picture, text: text)
         }
-    }
-
-    /// The first frame of the picture `data` holds, decoded now.
-    private nonisolated static func decode(_ data: Data) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
     }
 
     #if DEBUG || CMUX_BENCH_HOOKS
@@ -530,6 +525,67 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         if view === focusTarget || view.ownsTypedText { return false }
         if view is NSText || view is NSTextField { return true }
         return transcript.primaryInputShouldTakeKeyboard(from: responder)
+    }
+}
+
+// MARK: The Chief's computer (cmux issue 31488)
+
+extension HomeHostView {
+    /// The popup's place over the page: under the chat's header, at its right edge.
+    private static let computerPopupTop: CGFloat = 60
+    private static let computerPopupInset: CGFloat = 12
+
+    /// Home left its window or hid: the popover closes, so it never stays over the next pane, and the
+    /// computer's live view goes (the next turn brings it back).
+    private func closeChiefSurfaces() {
+        card.close()
+        computerPopup?.follow(working: false)
+        computerPopup?.removeFromSuperview()
+        computerPopup = nil
+    }
+
+    /// The profile's Computer tab and Expand (ChiefComputerWiring), the card's vault, connections
+    /// (cmux issue 34263) and Computer Use picker (cmux issue 36047).
+    private func wireComputer(_ popover: HomeChiefSettingsPopover, services: AppServices) {
+        ChiefComputerWiring.wirePopover(popover, host: services, conversation: control.conversation.rawValue,
+                                        popupChanged: { [weak self] in self?.computerPopup?.update() },
+                                        controlChanged: { [weak self] in self?.followComputerControl() })
+        let view = popover.content, work = services.work
+        view.vault.names = {
+            let index = try? await work.run(.userVisible, mayBlock: .files) { CloudMachineSecrets.read(CloudMachineSecrets.indexURL().path) }
+            return index.flatMap(CloudMachineSecrets.index(from:)).map(CloudMachineSecrets.names(in:))
+        }
+        view.connections.source = .init(services.accounts.chiefConnections)
+        view.bindCloudComputers(services.registry) { [] }
+    }
+
+    private func followComputerControl() {
+        ChiefComputerWiring.followControl(card.popover, popup: computerPopup, host: control.services, conversation: control.conversation.rawValue)
+    }
+
+    /// A Chief turn started or ended (`working`: a Chief that uses a computer answers): the live view over the chat follows it.
+    private func followComputerPopup(working: Bool) {
+        // A chat kept hidden for a quick switch back (TopHomePageView's recent chats) shows no popup.
+        guard window != nil, !isHiddenOrHasHiddenAncestor || !working else { return }
+        (computerPopup ?? makeComputerPopup()).follow(working: working)
+    }
+
+    /// The popup at the chat's top right, over the page, so no message moves. A click opens the profile at Computer.
+    private func makeComputerPopup() -> HomeChiefComputerPopup {
+        let services = control.services, conversation = control.conversation.rawValue
+        let popup = ChiefComputerWiring.makePopup(host: services, conversation: conversation, suppressed: { [weak self, weak services] in
+            guard let self else { return false }
+            if card.isShown, card.popover?.profile.selectedTab == .computer { return true }
+            return (services?.pages.provider(.chiefComputer) as? ChiefComputerPages)?.shows(conversation, in: window) ?? false
+        }, open: { [weak self] in _ = self?.openProfile(.computer) })
+        computerPopup = popup
+        addSubview(popup)
+        NSLayoutConstraint.activate([
+            popup.topAnchor.constraint(equalTo: topAnchor, constant: Self.computerPopupTop),
+            popup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.computerPopupInset),
+        ])
+        followComputerControl()
+        return popup
     }
 }
 

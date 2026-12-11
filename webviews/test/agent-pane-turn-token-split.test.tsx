@@ -11,7 +11,7 @@ import { tokenDetail } from "../src/agent-session/acpmux/conversation/turnTokens
 import { turnView } from "../src/agent-session/acpmux/conversation/turns";
 import { translatorFor } from "../src/agent-session/acpmux/i18n";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { SPLIT, tokenLineMarkup, tokenLines } from "./support/turnTokenLines";
+import { SPLIT, TABULAR_NUMS, tokenLineMarkup, tokenLines } from "./support/turnTokenLines";
 import { describedText, factsCardText, renderInDom } from "./support/factsCard";
 
 const text = (html: string) =>
@@ -37,7 +37,9 @@ for (const [name, line] of Object.entries(tokenLines))
       expect(html).not.toContain("cv-worked__sep");
       expect(text(html)).not.toMatch(/↓|↑|tokens|12\.4K|60K/);
       // The time is in its own quieter span.
-      expect(html).toMatch(/<span class="cv-worked__(label-)?time">35s<\/span>/);
+      expect(html).toMatch(
+        /<span class="(?:ui-clock )?cv-worked__(label-)?time"(?: data-clock-size="[^"]*")?>35s<\/span>/,
+      );
     });
 
 test("standalone token formatting still shows output and uncached input with the full split on hover", async () => {
@@ -100,12 +102,12 @@ test("inline durations inherit their label colour while separate elapsed times r
   expect(at).toBeGreaterThan(-1);
   const rule = css.slice(at, css.indexOf("}", at));
   expect(rule).toContain("color: var(--cv-text-dim);");
-  expect(rule).toContain("font-variant-numeric: tabular-nums;");
+  expect(rule).toMatch(TABULAR_NUMS);
   const labelAt = css.indexOf("\n.cv-worked__label-time {");
   expect(labelAt).toBeGreaterThan(-1);
   const labelRule = css.slice(labelAt, css.indexOf("}", labelAt));
   expect(labelRule).toContain("color: inherit;");
-  expect(labelRule).toContain("font-variant-numeric: tabular-nums;");
+  expect(labelRule).toMatch(TABULAR_NUMS);
 });
 
 // A finished connected turn has one Worked-for line, including its intermediate replies and

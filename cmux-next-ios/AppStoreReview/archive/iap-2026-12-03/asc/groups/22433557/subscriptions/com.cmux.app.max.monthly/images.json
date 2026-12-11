@@ -1,0 +1,33 @@
+{
+  "data": [
+    {
+      "type": "subscriptionImages",
+      "id": "5519d12d-9351-465d-9d5b-e1bc39d38575",
+      "attributes": {
+        "fileSize": 847610,
+        "fileName": "SOURCE",
+        "sourceFileChecksum": "d7fdcdb4af65af3370bfbc5b093c883c",
+        "assetToken": "9900940e-931a-7408-8912-e5f9ed765fa4",
+        "imageAsset": {
+          "templateUrl": "https://is1-ssl.mzstatic.com/image/thumb/DviHASdIPv5e-Yju6H3Kdw/{w}x{h}bb.{f}",
+          "width": 1024,
+          "height": 1024
+        },
+        "uploadOperations": [],
+        "state": "WAITING_FOR_REVIEW"
+      },
+      "links": {
+        "self": "https://api.appstoreconnect.apple.com/v1/subscriptionImages/5519d12d-9351-465d-9d5b-e1bc39d38575"
+      }
+    }
+  ],
+  "links": {
+    "self": "https://api.appstoreconnect.apple.com/v1/subscriptions/6818444182/images?limit=50"
+  },
+  "meta": {
+    "paging": {
+      "total": 1,
+      "limit": 50
+    }
+  }
+}

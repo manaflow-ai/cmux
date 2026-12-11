@@ -35,12 +35,14 @@ pub mod egress;
 pub mod kept;
 pub mod plan;
 pub mod pull;
+#[cfg(unix)]
+pub mod reach;
 pub mod store;
 pub mod wire;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod kept_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -505,11 +507,14 @@ pub async fn bounded<T>(wait: Duration, first: impl std::future::Future<Output =
 /// pulls first, for at most [`INITIAL_WAIT`], before this returns (agent
 /// spawns wait for startup); then every [`EVERY`], with backoff after a failure.
 pub async fn start_worker() {
+    // Launches read the vault env through `login_env` (a lower module); it stays empty until
+    // `ACTIVE` is set below, as `env_for_children` does.
+    crate::login_env::set_vault_env(env_for_children);
     if ACTIVE.swap(true, Ordering::SeqCst) {
         return;
     }
     // A machine that is not joined never touches the store.
-    let joined = matches!(crate::cli::cloud_join::machine_credential(), Ok(Some(_)));
+    let joined = matches!(crate::machine_record::machine_credential(), Ok(Some(_)));
     let mut failures = 0u32;
     // The refusal last explained in the log: a standing one is said once, with its next step.
     let mut said: Option<String> = None;
@@ -619,7 +624,7 @@ pub fn backoff(failures: u32) -> Duration {
 }
 
 async fn run_once() -> Result<&'static str, String> {
-    match crate::cli::cloud_join::machine_credential() {
+    match crate::machine_record::machine_credential() {
         Ok(Some(_)) => {}
         Ok(None) => return Ok("not_joined"),
         Err(_) => return Err("vault.credential_unreadable".to_owned()),

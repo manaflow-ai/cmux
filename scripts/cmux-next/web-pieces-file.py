@@ -35,7 +35,8 @@ import time
 
 SCHEMA = 1
 PURPOSE = "cmux-web-pieces"
-CHANNELS = ("every-merge", "nightly")
+# A drill- channel rehearses the one it names: no app reads it unless told to (web_pieces.rs CHANNELS).
+CHANNELS = ("every-merge", "nightly", "drill-every-merge", "drill-nightly")
 # cmux-web-pieces PIECES; tests/test_web_pieces_file.sh holds the two lists equal.
 PIECES = ("agent-pane", "pages", "agent-activity", "webviews-app", "inspector")
 # The iPhone app's file: cmux-web-pieces phone::PURPOSE, phone::channel and phone::PIECES.
@@ -47,8 +48,9 @@ SERVES = ("last-good", "bundled")
 KEY = re.compile(r"[0-9a-f]{64}")
 # A finer id: its piece, then `/` and a name the fix-forward tools give (a page, a PR).
 PIECE_ID = re.compile(r"[a-z0-9-]+(/[A-Za-z0-9._-]+)*")
-# cmux-web-pieces MAX_BYTES bounds the whole signed file (the payload is base64 inside it).
-MAX_PAYLOAD_BYTES = 40 * 1024
+# cmux-web-pieces MAX_BYTES (64 KiB) bounds the whole signed file (base64 payload + envelope
+# + hybrid Ed25519/ML-DSA-87 signatures, including dual-slot PQ rotation ~16 KiB overhead).
+MAX_PAYLOAD_BYTES = (64 * 1024 - 16 * 1024) * 3 // 4
 MAX_REASON = 200
 
 
@@ -101,8 +103,11 @@ def make(args):
             fail(f"--refuse {key!r} is no update key (64 hex digits, the pointer's `key`)")
         if key not in refuse:
             refuse.append(key)
+    now = int(time.time())
     payload = {"schema": SCHEMA, "purpose": PURPOSE, "channel": args.channel, "serial": serial + 1,
-               "published_at": int(time.time()), "pieces": pieces, "refuse": sorted(refuse)}
+               "published_at": now, "pieces": pieces, "refuse": sorted(refuse)}
+    if args.expires_days > 0:
+        payload["expires_at"] = now + args.expires_days * 86400
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     if len(data.encode()) > MAX_PAYLOAD_BYTES:
         fail("the switch file is too large for the app to take; drop old refuse entries")
@@ -125,6 +130,8 @@ def main(argv):
     p.add_argument("--refuse", action="append", default=[], metavar="KEY")
     p.add_argument("--allow", action="append", default=[], metavar="KEY")
     p.add_argument("--all-live", action="store_true")
+    p.add_argument("--expires-days", type=int, default=30,
+                   help="days until expires_at on the switch file (default 30; 0 omits expires_at)")
     sub.add_parser("pieces").add_argument("--kind", choices=sorted(KINDS), default="web")
     args = parser.parse_args(argv)
     if args.command == "pieces":

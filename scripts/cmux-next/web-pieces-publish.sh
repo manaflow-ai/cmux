@@ -26,7 +26,7 @@ esac
 stamp=${GITHUB_RUN_ID:-$$}
 
 words=(--kind "$kind" --channel "$CHANNEL" --out "$dir/payload.json")
-code=$(curl -sS -o "$dir/current.json" -w '%{http_code}' --retry 3 --max-time 60 "$base/$name?switch=$stamp" 2>/dev/null || true)
+code=$(curl -sS -o "$dir/current.json" -w '%{http_code}' --retry 3 --max-time 60 --retry-max-time 120 "$base/$name?switch=$stamp" 2>/dev/null || true)
 case "$code" in
   200)
     # A published file no pinned key covers is never continued: fail, and a person looks.
@@ -34,7 +34,9 @@ case "$code" in
       --purpose "$purpose" --allow-expired > "$dir/current-payload.json"
     words+=(--current "$dir/current-payload.json")
     ;;
-  403 | 404) ;;
+  # Only a 404 is "no file yet" (files.cmux.com answers 404 for a missing file); a 403 or any
+  # other answer may hide a published file, and restarting its serial at 1 would be wrong.
+  404) ;;
   *)
     echo "web-pieces-publish: could not read $base/$name (HTTP $code); not guessing its serial" >&2
     exit 1
@@ -55,5 +57,5 @@ python3 "$ptr" verify --pointer "$dir/$name" --keys "$keys" --channel "$CHANNEL"
 python3 "$ROOT/scripts/ci/upload-r2-object.py" --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
   --cache-control "public, max-age=60, must-revalidate" --file "$dir/$name" \
   --key "cmux-next-web/ota/$name" --content-type application/json
-curl -fsS --retry 3 --max-time 60 -o "$dir/check.json" "$base/$name?check=$stamp"
+curl -fsS --retry 3 --max-time 60 --retry-max-time 120 -o "$dir/check.json" "$base/$name?check=$stamp"
 python3 "$ptr" verify --pointer "$dir/check.json" --keys "$keys" --channel "$CHANNEL" --purpose "$purpose" --allow-expired >/dev/null

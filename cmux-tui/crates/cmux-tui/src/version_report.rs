@@ -11,24 +11,28 @@ use std::path::Path;
 pub(crate) use cmux_tui_core::release::InstallChannel;
 use cmux_tui_core::release::is_release;
 
-/// This binary's release stamp, `None` for a build that has none. Read only
-/// here: cmux-tui-core gets it at start (`install_distribution_version`), so a
-/// new stamp recompiles this crate and not the libraries.
-pub(crate) const DISTRIBUTION_STAMP: Option<&str> = option_env!("CMUX_TUI_DISTRIBUTION_VERSION");
+/// This binary's release stamp, `None` for a build that has none. The binary
+/// reads it and installs it at start (`build_identity::Stamps`), and
+/// cmux-tui-core gets it from main (`install_distribution_version`), so a new
+/// stamp relinks the binary and recompiles no library.
+pub(crate) fn distribution_stamp() -> Option<&'static str> {
+    crate::build_identity::stamps().distribution
+}
 
 /// The npm/PyPI release that contains this binary, as
 /// `cmux_tui_core::release::distribution_version` reports it once installed.
-pub(crate) const DISTRIBUTION_VERSION: &str = match DISTRIBUTION_STAMP {
-    Some(version) if is_release(version) => version,
-    _ => env!("CARGO_PKG_VERSION"),
-};
+pub(crate) fn distribution_version() -> &'static str {
+    match distribution_stamp() {
+        Some(version) if is_release(version) => version,
+        _ => env!("CARGO_PKG_VERSION"),
+    }
+}
 
 /// Whether this binary was stamped as an npm/PyPI release (not a `0.0.0-…`
 /// placeholder): crash forwarding and the update check run only then.
-pub(crate) const RELEASE_STAMPED: bool = match DISTRIBUTION_STAMP {
-    Some(version) => is_release(version),
-    None => false,
-};
+pub(crate) fn release_stamped() -> bool {
+    distribution_stamp().is_some_and(is_release)
+}
 
 /// The release `cmux --version` names. An unpublished commit artifact (the R2
 /// tree builds the cmux-next app bundles, stamped `0.0.0-r2.sha-<commit>`)
@@ -51,6 +55,33 @@ pub(crate) fn version_text(
     }
 }
 
+/// The `CMUXCommit` of the app bundle around `exe`, when the CLI runs from
+/// inside one (`X.app/Contents/Resources/bin/cmux`). A nightly can bundle a
+/// client built from another commit of the same tree (RFD 0021), so the
+/// compiled commit alone does not say which app this is; this does.
+#[cfg(unix)]
+pub(crate) fn app_commit(exe: &Path) -> Option<String> {
+    let bundle = crate::app_identity::containing_app_bundle(exe)?;
+    let info = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    let commit = info.as_dictionary()?.get("CMUXCommit")?.as_string()?.trim();
+    (!commit.is_empty()).then(|| commit.to_owned())
+}
+
+/// Windows has no app bundle around the CLI.
+#[cfg(not(unix))]
+pub(crate) fn app_commit(_exe: &Path) -> Option<String> {
+    None
+}
+
+/// `cmux --version`'s whole output: the first line as before (scripts parse
+/// it), then the enclosing app's commit on its own line when there is one.
+pub(crate) fn version_lines(first: &str, app_commit: Option<&str>) -> String {
+    match app_commit {
+        Some(commit) => format!("cmux {first}\napp {commit}"),
+        None => format!("cmux {first}"),
+    }
+}
+
 /// Facts `--version --json` reports that this module cannot read itself.
 pub(crate) struct BuildFacts<'a> {
     pub(crate) build_identity: Option<&'a str>,
@@ -62,14 +93,16 @@ pub(crate) struct BuildFacts<'a> {
 
 pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) -> serde_json::Value {
     let channel = executable.map_or(InstallChannel::Other, InstallChannel::detect);
+    let app_commit = executable.and_then(app_commit);
     serde_json::json!({
         "app": "cmux-tui",
-        "version": DISTRIBUTION_VERSION,
+        "version": distribution_version(),
         "crate_version": env!("CARGO_PKG_VERSION"),
         "build_identity": facts.build_identity,
         "build_time": facts.build_time,
         "build_commit": facts.build_commit,
         "ghostty_commit": facts.ghostty_commit,
+        "app_commit": app_commit,
         "protocol": cmux_tui_core::server::PROTOCOL_VERSION,
         "remote_protocol": facts.remote_protocol,
         "os": std::env::consts::OS,
@@ -77,6 +110,20 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
         "install": channel.as_str(),
         "update_command": channel.update_command(),
     })
+}
+
+/// `cmux --version`'s line.
+pub(crate) fn version_string() -> String {
+    // Packaged builds stamp both source identities so artifact validation can
+    // reject a cmux binary built against a different Ghostty checkout before
+    // it enters an app bundle. Local builds report the crate version alone.
+    // The version is the npm/PyPI release (above), not the crate's.
+    let stamp = crate::build_stamp();
+    version_text(
+        release_version(distribution_version(), env!("CARGO_PKG_VERSION")),
+        stamp.build_commit(),
+        stamp.ghostty_commit(),
+    )
 }
 
 #[cfg(test)]

@@ -191,6 +191,29 @@ impl Routes {
         listed
     }
 
+    /// Windows has no route sockets yet (a route is a unix socket the app connects to): each
+    /// machine is listed, unavailable, with why. The host side (this PC answering another
+    /// machine's Open Terminal) does not need a route.
+    #[cfg(not(unix))]
+    pub async fn reconcile(
+        &self,
+        _hub: &Arc<Hub>,
+        _daemon_socket: &Path,
+        machines: &[(String, String)],
+    ) -> Vec<Value> {
+        machines
+            .iter()
+            .map(|(key, host)| {
+                json!({
+                    "host": host, "daemonId": key, "via": "hub", "route": null,
+                    "state": "unavailable",
+                    "refusal": {"reason": "route.platform", "error":
+                        "machine routes need a unix socket, which this platform has none of yet"},
+                })
+            })
+            .collect()
+    }
+
     /// Every route, dropped (the daemon stops, or the carrier left with the join).
     pub fn clear(&self) {
         let all = std::mem::take(&mut *self.routes.lock().unwrap_or_else(|e| e.into_inner()));
@@ -211,13 +234,13 @@ impl Routes {
 #[cfg(unix)]
 fn same_user(stream: &tokio::net::UnixStream) -> bool {
     // SAFETY: geteuid has no preconditions.
-    stream.peer_cred().is_ok_and(|cred| cred.uid() == unsafe { libc::geteuid() })
+    crate::server::stream_peer_uid(stream) == Some(unsafe { libc::geteuid() })
 }
 
 /// Dial one session circuit to `key`: the stream, or the refusal as `{reason, error}`. Refused
 /// by name when the carrier is off or the hub no longer lists the machine for this person.
 pub async fn dial(hub: &Hub, key: &str) -> Result<crate::hub_carrier::HubStream, Value> {
-    if hub.mesh_book_machine(key).is_none() {
+    if hub.mesh_book_machine_settled(key).await.is_none() {
         return Err(json!({
             "reason": "machine.unlisted",
             "error": "the hub no longer lists that machine for this account",
@@ -231,10 +254,6 @@ pub async fn dial(hub: &Hub, key: &str) -> Result<crate::hub_carrier::HubStream,
     })?;
     carrier.dial_service(key, CircuitService::CmuxTuiSession).await.map_err(|e| refusal_of(&e))
 }
-
-/// The most circuits one route carries at once: a person opens a few workspaces on a machine,
-/// and each circuit costs a ticket call and a relay circuit.
-const MAX_CIRCUITS: usize = 32;
 
 #[cfg(unix)]
 async fn serve(
@@ -253,12 +272,12 @@ async fn serve(
         };
         let mut stream = match accepted {
             Ok((stream, _)) => stream,
-            Err(error) if crate::server::accept_ends_listener(&error) => {
+            Err(error) if crate::accept_errors::accept_ends_listener(&error) => {
                 tracing::warn!(machine = %key, "a workspace route's listener ended: {error}");
                 return;
             }
             Err(error) => {
-                let pause = crate::server::accept_retry_delay(&error);
+                let pause = crate::accept_errors::accept_retry_delay(&error);
                 if !pause.is_zero() {
                     // timeout: a passing shortage (EMFILE); the next accept goes after it.
                     tokio::time::sleep(pause).await;
@@ -266,7 +285,9 @@ async fn serve(
                 continue;
             }
         };
-        if !same_user(&stream) || circuits.len() >= MAX_CIRCUITS {
+        // No count cap: each circuit is one socket here and one relay circuit, which the
+        // relay bounds itself (256 live a slot); a descriptor shortage only pauses accept.
+        if !same_user(&stream) {
             continue;
         }
         let Some(hub) = hub.upgrade() else { return };
@@ -292,45 +313,6 @@ async fn serve(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_reads_back_its_reason() {
-        let refused = refusal_of("waiting for the person on that machine (consent_required)");
-        assert_eq!(refused["reason"], "consent_required");
-        assert_eq!(refused["error"], "waiting for the person on that machine");
-        let odd = refusal_of("the machine closed the circuit before answering");
-        assert_eq!(odd["reason"], "machine.unreachable");
-    }
-
-    #[test]
-    fn a_route_socket_is_short_and_beside_the_daemons() {
-        let daemon = Path::new("/tmp/acpmux-501/acpmux.sock");
-        let socket = socket_for(daemon, "a2V5LW9mLW1hY2hpbmUtYg==");
-        assert_eq!(socket.parent(), daemon.parent());
-        assert!(socket.file_name().unwrap().len() <= 32);
-        // Never longer than the daemon's own: a socket path that fits for the daemon fits for
-        // each route (sockaddr_un holds 107 bytes).
-        // A daemon socket 106 bytes long, as a deep test home makes it (its route was 121).
-        let deep = format!("/{}/acpmux.sock", "d".repeat(93));
-        for daemon in ["/tmp/acpmux-501/acpmux.sock", deep.as_str(), "/run/a.sock"] {
-            let daemon = Path::new(daemon);
-            let route = socket_for(daemon, "a2V5LW9mLW1hY2hpbmUtYg==");
-            assert!(
-                route.as_os_str().len() <= daemon.as_os_str().len().max(16),
-                "{} is longer than {}",
-                route.display(),
-                daemon.display()
-            );
-        }
-        assert_ne!(socket, socket_for(daemon, "another-key"));
-        let other = Path::new("/tmp/acpmux-501/other.sock");
-        assert_ne!(
-            socket_for(daemon, "k"),
-            socket_for(other, "k"),
-            "two daemons never share a route"
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "machine_routes_tests.rs"]
+mod tests;

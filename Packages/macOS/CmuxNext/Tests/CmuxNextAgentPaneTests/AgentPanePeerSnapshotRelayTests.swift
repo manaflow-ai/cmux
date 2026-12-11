@@ -59,17 +59,19 @@ struct AgentPanePeerSnapshotRelayTests {
         let reads = { server.peers.first?.frames.filter { $0.contains("_acpmux/peer_snapshot") } ?? [] }
 
         #expect(await transport.send(connection: id, frames: [Self.read(id: 1, params: #"{"sessionId":"m1","host":"other"}"#)])
-                == .intentInvalid, "a param the pane never sends")
-        #expect(reads().isEmpty, "a refused read reached acpmux: \(reads())")
+                == nil, "a param this app does not know is dropped, not refused (P0)")
+        _ = await inbox.frame(containing: #""id":1"#)
+        #expect(reads().count == 1 && reads().allSatisfy { !$0.contains("host") && !$0.contains("other") },
+                "a refused read or a dropped param reached acpmux: \(reads())")
 
         // The chat is not in the pane's scope yet: the copy is drawn before its attach.
         #expect(await transport.send(connection: id, frames: [Self.read(id: 2, params: #"{"sessionId":"huge-blue/lane"}"#)]) == nil,
                 "the relay refused the pane's _acpmux/peer_snapshot")
         _ = await inbox.frame(containing: #""id":2"#)
-        let sent = try #require(reads().first, "the read never reached acpmux")
+        let sent = try #require(reads().last, "the read never reached acpmux")
         let object = try JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any]
         let params = try #require(object?["params"] as? [String: Any])
         #expect(params as NSDictionary == ["sessionId": "huge-blue/lane"] as NSDictionary)
-        #expect(reads().count == 1)
+        #expect(reads().count == 2)
     }
 }

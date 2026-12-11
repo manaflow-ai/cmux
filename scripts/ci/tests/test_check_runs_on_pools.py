@@ -86,6 +86,29 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(found, [("w.yml", "a", ["ubuntu-22.04"]),
                                  ("w.yml", "b", ["blacksmith-4vcpu-ubuntu-2404-arm"])])
 
+    def test_a_frozen_exception_line_keeps_its_literal_and_only_its_kind(self):
+        found = self.run_on(f"""
+            on: push
+            jobs:
+              deploy:
+                runs-on: ${{{{ {FORK_REPO} || 'blacksmith-4vcpu-ubuntu-2404' }}}} # frozen-label: credentialed job
+                steps: []
+              publish:
+                runs-on: ubuntu-latest # github-hosted-required: npm provenance
+                steps: []
+              plain:
+                runs-on: ${{{{ {FORK_REPO} || 'blacksmith-4vcpu-ubuntu-2404' }}}} # a note, not a reason
+                steps: []
+              wrong-kind:
+                runs-on: ubuntu-latest # frozen-label: a frozen reason does not admit hosted
+                steps: []
+              one-job:
+                runs-on: ubuntu-24.04 # ephemeral-required: boots a microVM as root (#69303: hosted is the one-job label)
+                steps: []
+            """)
+        self.assertEqual(found, [("w.yml", "plain", ["blacksmith-4vcpu-ubuntu-2404"]),
+                                 ("w.yml", "wrong-kind", ["ubuntu-latest"])])
+
     def test_exceptions_are_skipped(self):
         found = self.run_on("""
             on: push
@@ -105,7 +128,7 @@ class HostedLabelTests(unittest.TestCase):
     flow")."""
 
     def test_hosted_fallbacks_are_hits(self):
-        jit = "'cmux-gcp-nightly-jit-x64'"
+        jit = "'cmux-need-secret-nightly'"
         self.assertEqual(hosted.hosted_labels(f"${{{{ {FORK_REPO} || github.run_attempt == 1 && {jit} || 'ubuntu-24.04' }}}}"),
                          ["ubuntu-24.04"])
         self.assertEqual(hosted.hosted_labels("${{ vars.X == 'macos-26' && 'macos-26' || 'glaeda-trusted-next-signing' }}"),
@@ -115,13 +138,13 @@ class HostedLabelTests(unittest.TestCase):
 
     def test_a_hosted_entry_in_a_selector_list_is_a_hit(self):
         text = (f"${{{{ {FORK_REPO} || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\"]'), "
-                "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-gcp-gate-jit-x64' }}")
+                "vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'cmux-need-gate' }}")
         self.assertEqual(hosted.hosted_labels(text), ["ubuntu-24.04"])
 
     def test_owned_labels_fork_branches_and_comparisons_pass(self):
-        for text in (f"${{{{ {FORK_REPO} || 'cmux-gcp-nightly-jit-x64' }}}}", "cmux-fleet-linux-x64",
+        for text in (f"${{{{ {FORK_REPO} || 'cmux-need-secret-nightly' }}}}", "cmux-fleet-linux-x64",
                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
-                     "${{ vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || 'x' }}",
+                     "${{ vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || 'x' }}",
                      "blacksmith-6vcpu-macos-26 # macos-26 named in a comment"):
             self.assertEqual(hosted.hosted_labels(text), [], text)
 
