@@ -751,10 +751,8 @@ install_zig_with_sudo() {
     local staged="${install_root}.staging.$$"
     # ZIG_DIR is this run's own scratch copy: move it (a rename on one filesystem) rather than copy it file by
     # file (`sudo cp -R` took 5 min on a slow Freestyle disk, 2026-11-25), then make it root's as a copy was.
-    if ! sudo -n mv "$ZIG_DIR" "$staged"; then
-      sudo -n rm -rf "$staged"
-      sudo -n cp -R "$ZIG_DIR" "$staged"
-    fi
+    # (STAGED is this job's own pid-named path: nothing to clear before the copy.)
+    sudo -n mv "$ZIG_DIR" "$staged" || sudo -n cp -R "$ZIG_DIR" "$staged"
     # Root's (0:0 on Linux and macOS), as `sudo cp -R` left it. Every call takes -n: one that
     # would ask a password fails at once rather than waiting on a terminal the job has not got.
     sudo -n chown -R 0:0 "$staged"
