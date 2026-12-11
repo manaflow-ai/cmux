@@ -66,8 +66,16 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// colors through as mid tones, and a 3.5% film left the cards barely apart from it (Leo,
     /// 2026-12-11: "the tinting on the background is a bit uncomfy and too intense"). Dark keeps its own.
     public func cardFill(_ tokens: ThemeTokens) -> ThemeRGB {
-        guard selection != nil, !isOpaque, !tokens.isDark else { return tokens.cardFill }
-        return tokens.surfaceBackground.withAlpha(Self.lightCardLift)
+        let lift = cardLift(tokens)
+        return lift > 0 ? tokens.surfaceBackground.withAlpha(lift) : tokens.cardFill
+    }
+
+    /// How much of the theme background a card lays under its content on this window: ``lightCardLift`` over a
+    /// picture in a light theme, else 0 (the card keeps its faint film). Pages read it as
+    /// `--cmux-picture-card-lift` (``WebTheme``), so the Settings page's cards lift with the native ones.
+    public func cardLift(_ tokens: ThemeTokens) -> Double {
+        guard selection != nil, !isOpaque, !tokens.isDark else { return 0 }
+        return Self.lightCardLift
     }
 
     /// How much of the theme background a card lays over a picture in a light theme
