@@ -41,6 +41,24 @@ def load_nightly() -> dict:
     return yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))
 
 
+def handoff_job(doc: dict) -> dict:
+    caller = doc["jobs"]["nightly-handoff-gate"]
+    assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
+    assert caller["permissions"] == {} and "secrets" not in caller, caller
+    callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
+    trigger = callee.get("on", callee.get(True))
+    assert set(trigger) == {"workflow_call"}, trigger
+    inputs = trigger["workflow_call"]["inputs"]
+    assert set(inputs) == set(caller["with"]), (inputs, caller)
+    assert all(spec == {"type": "string", "required": True} for spec in inputs.values()), inputs
+    for key, flag in (("nightly_build_only", "build_only"), ("nightly_seed_only", "seed_only"), ("nightly_fast", "fast")):
+        assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
+    assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
+    job = callee["jobs"]["nightly-handoff-gate"]
+    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    return job
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -51,7 +69,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
     def test_early_gates_have_no_network_overlay_and_adequate_timeouts(self) -> None:
         doc = load_nightly()
         for name in self.EARLY_GATES:
-            job = doc["jobs"][name]
+            job = handoff_job(doc) if name == "nightly-handoff-gate" else doc["jobs"][name]
             timeout = int(re.search(r"\d+", str(job["timeout-minutes"])).group(0))
             self.assertGreaterEqual(timeout, 10, f"{name} timeout {timeout} < 10")
             for step in job.get("steps") or []:
@@ -60,7 +78,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     step_name.startswith("Run cmux-infra's CI scripts"),
                     f"{name} must not run the network-fetching *ci-infra-scripts step",
                 )
-        handoff = doc["jobs"]["nightly-handoff-gate"]
+        handoff = handoff_job(doc)
         self.assertEqual(
             [s.get("uses", "") for s in handoff["steps"] if "actions/checkout" in str(s.get("uses", ""))],
             [],
@@ -69,7 +87,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
 
     def test_handoff_gate_passes_rc_and_fails_loudly_on_main_without_network(self) -> None:
         doc = load_nightly()
-        script = doc["jobs"]["nightly-handoff-gate"]["steps"][0]["run"]
+        script = handoff_job(doc)["steps"][0]["run"]
         with tempfile.TemporaryDirectory() as tmp:
             # Point mirror at a nonexistent path so the inline zero-network fallback runs.
             base_env = {
@@ -165,6 +183,14 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-host\n")
 
+            # A malformed explicit pin must behave like the later network-capable
+            # overlay: use the in-tree scripts, never the unpinned host install.
+            proc, ws = run_local({"CMUX_INFRA_LOCAL_DIR": str(host), "CI_INFRA_PIN": "bad-pin"}, "invalid-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
+            self.assertIn("CI_INFRA_PIN is not a full commit sha", proc.stdout)
+            self.assertFalse((tmp / "env-invalid-pin").exists())
+
             # 3. Local tool-cache -> overlays locally with zero network.
             tc = tmp / "tc-warm"
             entry = tc / "cmux-ci-infra" / SHA_A
@@ -175,6 +201,18 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc)}, "cache")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # A valid pin takes its exact cache key even with a host install present.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": SHA_A}, "pinned-cache")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # An unavailable valid pin must not silently select the unpinned host/cache.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": "e" * 40}, "missing-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
 
             # 4. Local git mirror -> archives locally with zero network.
             mirror_root = tmp / "mirror-dir"
@@ -207,6 +245,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
         step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
         self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["run"], "bash -e scripts/nightly/rc-redundant-run.sh")
         self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
         self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
 
@@ -234,7 +273,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
                     "HEAD_SHA": SHA_A,
                     "GITHUB_OUTPUT": str(out_file),
                 }
-                proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                proc = subprocess.run(["bash", "-ec", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
                 out_text = out_file.read_text() if out_file.exists() else ""
                 return proc.returncode, proc.stdout + proc.stderr, out_text
 

@@ -3848,6 +3848,22 @@ inputs = [
 ]
 run = '''
 set -euo pipefail
+# A reviewed base can precede the crate cut. Only the intact legacy layout
+# may skip; partial or missing relocations must fail.
+fs_manifest=cmux-tui/crates/cmux-tui-fs-ops/Cargo.toml
+git_manifest=cmux-tui/crates/cmux-tui-git-seed/Cargo.toml
+if [ ! -f "$fs_manifest" ] && [ ! -f "$git_manifest" ]; then
+  if [ -f cmux-tui/crates/cmux-tui-core/src/fs_ops.rs ] && [ -f cmux-tui/crates/cmux-tui-core/src/git_seed.rs ]; then
+    echo "Legacy filesystem and git seed layout; extracted tests not applicable"
+    exit 0
+  fi
+  echo "::error::both extracted crate manifests missing without intact legacy modules"
+  exit 1
+fi
+if [ ! -f "$fs_manifest" ] || [ ! -f "$git_manifest" ]; then
+  echo "::error::partial filesystem/git seed crate extraction"
+  exit 1
+fi
 python3 -I tests/test_ci_daemon_pr_member_steps.py ExtractedCrateTests
 cd cmux-tui
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
