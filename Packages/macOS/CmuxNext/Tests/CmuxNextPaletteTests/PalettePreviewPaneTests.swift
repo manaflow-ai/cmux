@@ -7,7 +7,7 @@ import Testing
 
 /// The preview look (`experiments.palettePreview`): the detail pane lists the highlighted row's facts from what the
 /// app already has (a workspace's folder and counts, a session's kind, place and agent, a command's shortcut), read for
-/// that row only; Cmd-K opens the row's Actions menu, while with the look off it keeps editing an action's shortcut.
+/// that row only; Cmd-K opens the row's Actions menu, with the look on or off.
 @MainActor
 @Suite(.paletteRanker, .closesItsWindows)
 struct PalettePreviewPaneTests {
@@ -149,13 +149,14 @@ struct PalettePreviewPaneTests {
         #expect(palette.model.actionsMenu == nil)
     }
 
-    @Test func cmdKStillEditsTheShortcutWithThePreviewOff() async {
+    @Test func cmdKOpensTheActionsMenuWithThePreviewOff() async throws {
         let edited = Box()
         let palette = await Self.palette(preview: false, edited: edited)
         defer { palette.closeForTest() }
         #expect(!palette.model.experiments.preview)
         #expect(palette.model.handle(.toggleActions))
-        #expect(edited.ids == ["toggleSidebar"])
-        #expect(palette.model.actionsMenu == nil)
+        #expect(edited.ids.isEmpty)
+        let menu = try #require(palette.model.actionsMenu)
+        #expect(menu.commands.map(\.id).contains("editShortcut"))
     }
 }

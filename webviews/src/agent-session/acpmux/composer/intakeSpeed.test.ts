@@ -1,7 +1,7 @@
 // Detector: a file the person drops or pastes from disk is a sendable chip at once, whatever its
-// size (Leo, 2026-11-22: "NO MATTER HOW FUCKING LONG THE VIDEO IS, THE PREVIEW SHOULD BE FUCKING
-// INSTANT, THE POSSIBLE SEND SHOULD BE INSTANT ... IT IS LITERALLY COMING FROM FUCKING DISK ... WHAT
-// THE FUCK ARE WE LOADING IT TO!?"). A file whose path the host knows goes as that path: nothing is
+// size (Leo, 2026-11-22: "No matter how long the video is, the preview should be
+// instant, the possible send should be instant ... It is literally coming from disk ... WHAT
+// are we loading it to!?"). A file whose path the host knows goes as that path: nothing is
 // streamed, copied or read in proportion to its size, so a 2 GB recording is ready as fast as a 5 MB
 // one. Before, a 188 MB screen recording that reached the session's store took 128 s.
 import { expect, test } from "bun:test";

@@ -2,9 +2,9 @@
 //! socket, give it back with `--drop`. Behind `CMUX_APP_TRY_TIP=1` (a new verb, default off).
 //!
 //! Leo (2026-11-29): "we should be aebl to have a few copies of cmux at latest tip where you can just try
-//! random shit out and you can literally just have that there and it just loads and it just works." And: "like
+//! random stuff out and you can literally just have that there and it just loads and it just works." And: "like
 //! some persistent simulator in which changes can just ship onto them asap isntead of blah blah then you get to
-//! start it angain then you get to NAH FUCK THAT".
+//! start it angain then you get to NAH THAT".
 //!
 //! The pool is a folder (`pool.json` under one file lock, `leases.jsonl`, `updates.jsonl`) on a preview Mac.
 //! Each slot is a side instance `tip-K` (scripts/cmux-next/side-instance.sh, a copy of the NIGHTLY with its own
@@ -410,16 +410,7 @@ impl Store {
     }
 
     fn lock(&self) -> Result<cmux_file_lock::FileLock, String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(self.root.join("lock"))
-            .map_err(|e| e.to_string())?;
-        cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-            .map_err(|e| e.to_string())
+        super::live::store_lock(&self.root)
     }
 
     pub(super) fn read(&self) -> Result<Pool, String> {
@@ -728,6 +719,7 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
     let Some(root) = Store::default_root() else {
         return super::failure("try.no_state", "no HOME for the tip pool", global.output);
     };
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
     let store = Store { root };
     let host = || -> Result<SideHost, String> {
         let engine = engine().ok_or_else(|| {

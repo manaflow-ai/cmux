@@ -261,7 +261,7 @@ impl SubagentTree {
     /// The recipient a Claude Code `SendMessage` call of the chat's own agent names, for its
     /// `_meta.acpmux.recipient` (``recipient``). The row that draws it ("Sent to <name>") reads
     /// this, and so names the subagent even when the chat's page holds no row of its Agent call:
-    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some bullshit
+    /// a reload's window starts after it (Leo, 2026-11-22, on "Sent to a6c31b7e": "some nonsense
     /// line about like... cmux... did something", paraphrased).
     fn send_recipient(&self, update: &Value) -> Option<String> {
         if !matches!(
@@ -728,6 +728,10 @@ impl SubagentTree {
                 }
                 if update.get("recovered") == Some(&Value::Bool(true)) {
                     event.insert("recovered".into(), json!(true));
+                }
+                // A resumed agent runs in the background again (`claude_stdio`'s `running_again`).
+                if update.get("background") == Some(&Value::Bool(true)) {
+                    event.insert("background".into(), json!(true));
                 }
                 self.remember_label(&id, &event);
                 self.label(&id, &mut event);

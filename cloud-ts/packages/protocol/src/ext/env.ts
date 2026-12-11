@@ -71,7 +71,8 @@ export type EnvironmentInfo = {
 
 export type EnvironmentCreateRequest = {
   name: string;
-  repo: RepoSpec;
+  /** Optional: omit or pass null for an environment with variables/setup only (no repo snapshot). */
+  repo?: RepoSpec | null;
   setup?: string;
   env?: Record<string, string>;
   /** Git credential used for builds and for threads of this environment. Stored; never returned. */
@@ -83,7 +84,13 @@ export type EnvironmentCreateRequest = {
   /** Start a build now when there is no current snapshot (default true). */
   build?: boolean;
 };
-export type EnvironmentUpdateRequest = Partial<Omit<EnvironmentCreateRequest, "gitToken">> & { gitToken?: string | null };
+export type EnvironmentUpdateRequest = Partial<Omit<EnvironmentCreateRequest, "gitToken">> & {
+  gitToken?: string | null;
+  /** Merge these variables into the stored env map without replacing untouched write-only keys. */
+  setEnv?: Record<string, string>;
+  /** Remove these variable names from the stored env map. */
+  removeEnv?: string[];
+};
 /** `log` starts at `?since` (default 0); pass `logOffset` back as `since` to tail a running build. */
 export type EnvironmentBuildResponse = { build: EnvironmentBuild; log: string; logOffset: number };
 

@@ -19,7 +19,7 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     // Everything else is served from the assets without starting the Worker.
-    "run_worker_first": ["/v1/*"]
+    "run_worker_first": ["/v1/*", "/mcp"]
   },
   "durable_objects": { "bindings": [{ "name": "TEAM", "class_name": "TeamControl" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TeamControl"] }],

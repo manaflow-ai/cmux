@@ -82,6 +82,23 @@ with both numbers. It skips an issue with the same title that is still open.
 
 Tests: `python3 -m unittest discover -s scripts/bench/tests -p 'test_*.py'` (pure Python, no app).
 
+## Workspace open on NIGHTLY
+
+```sh
+scripts/bench/cmux-bench workspace-open-nightly --arg ref=HARNESS_SHA --arg pairs=20 --arg rows=1500
+scripts/bench/cmux-bench workspace-open-nightly --import artifacts/workspace-open-nightly.json --no-ledger
+```
+
+Each pair selects two fresh workspaces with answered chats, one local and one on a loopback WebSocket
+peer, alternating which route goes first. The report keeps the session-matched `seen=true` paint
+receipt for each successful selection and counts each paint deadline separately. Timing starts at
+`goToWorkspace` dispatch. The pane duration inside the receipt includes all stages before paint.
+The difference between those two clocks estimates dispatch to pane start for the same selection.
+The peer connects and lists its sessions before any selection. One setup receipt times that connection
+and the subsequent listing observation. Separate history RPC probes run after all selections. Those
+probes measure the request and reply for a bounded history page and cannot be used to derive render time.
+Use this run to compare the two warm routes on one Mac. A cross-host run is needed to measure WAN behavior.
+
 ## Composer typing under load
 
 The canonical browser diagnostic is `webviews/bench/composer-typing.bench.ts`, registered as the

@@ -328,8 +328,11 @@ pub(crate) fn newest_prompt_start_open(file: &mut File, want: usize) -> Option<u
 /// A line that can add to a turn: a `user` or `assistant` record. Others (progress, snapshots,
 /// summaries) are not parsed: neither word appears in them as a whole JSON string.
 pub(super) fn parse(line: &[u8]) -> Option<Value> {
-    let finder = |needle: &[u8]| memchr::memmem::find(line, needle).is_some();
-    if !finder(b"\"user\"") && !finder(b"\"assistant\"") {
+    static USER: std::sync::LazyLock<crate::store::Needle> =
+        std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"user\""));
+    static ASSISTANT: std::sync::LazyLock<crate::store::Needle> =
+        std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"assistant\""));
+    if !USER.in_line(line) && !ASSISTANT.in_line(line) {
         return None;
     }
     serde_json::from_slice(line).ok()

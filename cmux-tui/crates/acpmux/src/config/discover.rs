@@ -11,27 +11,92 @@ pub fn discover_harnesses() -> BTreeMap<String, HarnessProfile> {
     let mut found = discover_harnesses_from(acpx.as_deref(), &which);
     add_uniichat(&mut found, self_argv());
     add_chief(&mut found, self_exe(), &|path| path.is_file());
-    if cloud_v2_enabled() {
+    // Cloud is cloud-ts: the bridge is offered whenever it is here. The `cloud.backend` setting and
+    // the `CMUX_CLOUD_V2` switch that chose the Cloud before it are gone (2026-12-04).
+    {
         let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
         let beside =
             self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
         let bridge = cloud_v2_bridge(env(CLOUD_V2_BRIDGE_ENV), beside, &which, &|p| p.is_file());
         let cli = crate::login_env::cmux_cli().to_string_lossy().into_owned();
         add_cloud_v2(&mut found, bridge, &cli, env(CLOUD_V2_TOKEN_ENV).is_some());
+        add_cmux_models(
+            &mut found,
+            which("claude"),
+            &cli,
+            cmux_cloud_client::backend::platform_origin_env(),
+        );
     }
     found
+}
+
+/// The profile name of the built-in cmux models harness: Claude Code on cmux's own model router,
+/// signed in as the person's cmux account. The picker shows it as the cmux entry (webviews acpmux
+/// `cloudV2Inference.ts` `isLocalCmuxId`), under Antigravity and over OpenCode in the rail.
+pub const CMUX_MODELS_PROFILE: &str = "cmux";
+
+/// The model the built-in cmux models harness starts on: Particle-1, free for everyone signed in
+/// (cmux-platform `SignedInFree.ts`; cmux issue https://github.com/manaflow-ai/cmux/issues/74496).
+pub const CMUX_MODELS_DEFAULT_MODEL: &str = "particle-ai/particle-1";
+
+/// Adds `cmux`: the cmux models endpoint (`byo_endpoint`'s cmux models) built in, so a person
+/// signed in to cmux has cmux's own models on this Mac with nothing to add (Austin, 2026-12-08:
+/// "particle must also be able to run on cmux as well... also on local"). It is the profile
+/// Settings > Agents > Add > Endpoint > cmux models writes: Claude Code (`claude` on PATH, `None`:
+/// nothing added) at `<platform>/v1/inference`, each request signed with a short-lived cmux access
+/// token through `cmux auth token` (`apiKeyHelper`), so no key or token is in the profile, an env
+/// or on disk; a signed-out person's turn is refused with the sign-in fix, and the router admits
+/// only a cmux client's token (the install grant). `platform` is the cmux platform the app runs
+/// against (`CMUX_PLATFORM_ORIGIN`, which the app sets from its Cloud selection): only one of the
+/// three cmux platforms, else nothing is added (a local stack has no such router). A profile
+/// named `cmux` still wins, and the config drops this one when the person has a cmux models
+/// endpoint of their own (`Config::join_discovered`).
+pub fn add_cmux_models(
+    found: &mut BTreeMap<String, HarnessProfile>,
+    claude: Option<String>,
+    cmux_cli: &str,
+    platform: Option<String>,
+) {
+    use crate::byo_endpoint as byo;
+    if found.contains_key(CMUX_MODELS_PROFILE) {
+        return;
+    }
+    let Some(claude) = claude else { return };
+    let Some(origin) = platform
+        .filter(|origin| cmux_cloud_client::backend::Backend::of_platform(origin).is_some())
+    else {
+        return;
+    };
+    let models = vec![CMUX_MODELS_DEFAULT_MODEL.to_owned()];
+    let mut env: BTreeMap<String, String> =
+        byo::claude_env(&byo::cmux_models_base(&origin), &models)
+            .into_iter()
+            .map(|(key, value)| (key.to_owned(), value))
+            .collect();
+    env.insert(byo::CMUX_HELPER_TTL_ENV.to_owned(), byo::CMUX_HELPER_TTL_MS.to_owned());
+    env.insert(byo::OWN_ENDPOINT_KEY.to_owned(), byo::Kind::Anthropic.marker().to_owned());
+    let settings = byo::cmux_models_settings(&byo::cmux_models_helper(cmux_cli));
+    found.insert(
+        CMUX_MODELS_PROFILE.to_owned(),
+        HarnessProfile {
+            kind: HarnessKind::ClaudeStdio,
+            argv: vec![claude, "--settings".into(), settings],
+            env,
+            description: Some("cmux models, signed in as your cmux account".into()),
+            fallback: None,
+            family: None,
+            models: vec![super::DeclaredModel::Id(CMUX_MODELS_DEFAULT_MODEL.to_owned())],
+            model: Some(CMUX_MODELS_DEFAULT_MODEL.to_owned()),
+            effort: None,
+            policy: None,
+        },
+    );
 }
 
 /// The profile name of the built-in Cloud v2 bridge harness (cloud-ts/apps/cmux-bridge
 /// `HARNESS_ID`). The chat page starts a Cloud pick on it when the catalog lists it
 /// (webviews acpmux `cloudV2.ts`), so listing it is what turns Cloud v2 on.
 pub const CLOUD_V2_PROFILE: &str = "cloud-v2";
-
-/// The setting that picks the Cloud backend: `v1` (default) or `v2`.
-pub const CLOUD_BACKEND_SETTING: &str = "cloud.backend";
-
-/// `1` turns Cloud v2 on and `0` off, whatever the setting says.
-pub const CLOUD_V2_SWITCH_ENV: &str = "CMUX_CLOUD_V2";
 
 /// The bridge to run: a program, or a `.ts`/`.js` entry run with `bun`.
 pub const CLOUD_V2_BRIDGE_ENV: &str = "CMUX_CLOUD_V2_BRIDGE";
@@ -42,34 +107,6 @@ pub const CLOUD_V2_TOKEN_ENV: &str = "CMUX_CLOUD_V2_TOKEN";
 
 /// The bridge's program name, beside this binary or on PATH.
 pub const CLOUD_V2_BRIDGE_BIN: &str = "cmux-cloud-v2-bridge";
-
-/// Whether Cloud v2 is on for this daemon: [`CLOUD_V2_SWITCH_ENV`], else the
-/// [`CLOUD_BACKEND_SETTING`] setting. Read on each discovery, which a settings change runs again.
-fn cloud_v2_enabled() -> bool {
-    let switch = std::env::var(CLOUD_V2_SWITCH_ENV).ok();
-    // The switch decides alone: the settings file is not read for it.
-    if matches!(switch.as_deref().map(str::trim), Some("0" | "1")) {
-        return cloud_v2_on(switch.as_deref(), None);
-    }
-    let setting = match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => {
-            crate::user_settings::value(&doc, CLOUD_BACKEND_SETTING)
-                .and_then(|v| v.as_str().map(str::to_owned))
-        }
-        _ => None,
-    };
-    cloud_v2_on(None, setting.as_deref())
-}
-
-/// [`cloud_v2_enabled`] over the switch's value and the setting's: the switch wins when it is
-/// `0` or `1`; else only the setting's `v2` turns it on. Nothing set is off.
-pub fn cloud_v2_on(switch: Option<&str>, setting: Option<&str>) -> bool {
-    match switch.map(str::trim) {
-        Some("1") => true,
-        Some("0") => false,
-        _ => setting == Some("v2"),
-    }
-}
 
 /// The bridge's argv: what [`CLOUD_V2_BRIDGE_ENV`] names (a script runs with `bun`), else
 /// `cmux-cloud-v2-bridge` beside this binary, else that name on PATH. None: no bridge here.
@@ -125,6 +162,17 @@ pub fn add_cloud_v2(
             policy: None,
         },
     );
+}
+
+/// Whether `argv` is the Cloud v2 bridge that ships beside this binary, and nothing else: the one
+/// harness this daemon reads a connection's credential for (`hub/permissions.rs`). A bridge
+/// named by [`CLOUD_V2_BRIDGE_ENV`], found on PATH, or set in a profile file is not it.
+pub fn bundled_cloud_v2(argv: &[String]) -> bool {
+    let beside = self_exe().and_then(|(exe, _)| exe.parent().map(|d| d.join(CLOUD_V2_BRIDGE_BIN)));
+    match (argv, beside) {
+        ([program], Some(beside)) => program.as_str() == beside.to_string_lossy().as_ref(),
+        _ => false,
+    }
 }
 
 /// Whether PATH discovery adds a harness `head` names (a profile or a family) once its program is
@@ -328,6 +376,9 @@ pub fn discover_harnesses_from(
         // (antigravity.google/docs/ide/extensions/acp). Without `agy`, the
         // ACP Registry's `agy_acp_server.par` still takes `antigravity`.
         ("antigravity", "agy"),
+        // Kiro CLI (Amazon's `kiro-cli`) speaks ACP itself: `kiro-cli acp`
+        // (kiro.dev/docs/cli/acp/).
+        ("kiro", "kiro-cli"),
     ] {
         // An ~/.acpx entry keeps its name, except the reserved Claude names:
         // `claude` and `claude-sr` are acpmux's own Claude Code adapter
@@ -350,7 +401,7 @@ pub fn discover_harnesses_from(
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),
-                "cursor-agent" | "hermes" | "agy" | "openclaw" => {
+                "cursor-agent" | "hermes" | "agy" | "openclaw" | "kiro-cli" => {
                     (HarnessKind::Acp, vec![path, "acp".into()])
                 }
                 "gemini" => (HarnessKind::Acp, vec![path, "--experimental-acp".into()]),
@@ -528,6 +579,10 @@ mod chief_tests;
 mod cloud_v2_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_cmux_models_tests.rs"]
+mod cmux_models_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_acpx_codex_tests.rs"]
 mod acpx_codex_tests;
 
@@ -542,6 +597,10 @@ mod hermes_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_kiro_tests.rs"]
+mod kiro_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]

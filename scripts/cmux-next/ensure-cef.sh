@@ -46,7 +46,8 @@
 #   GH_TOKEN/GITHUB_TOKEN  used when `gh` is not logged in (private repo)
 #
 # Cache layout: <root>/<version>/ holds the extracted artifact and a
-# .verified file with the archive sha256. A damaged entry is re-downloaded.
+# .verified file with the archive sha256. A damaged entry, or one whose framework
+# fails codesign --verify (seal_broken), is re-downloaded.
 set -euo pipefail
 
 optional=0
@@ -126,19 +127,43 @@ r2_key="$(field "${prefix}r2_key")"
 
 root="$("$SCRIPT_DIR/cef-cache-root.sh")"
 dest="$root/$version$suffix"
-# The framework's GN args (archive.json gn_args): DCHECKs must be off, or a
-# DCHECK that web content reaches aborts cmux (crash-elimination.md). A warning
-# until the manifest sets "require_dcheck_off": true (the cmux.17 pin).
+# The framework's GN args and security metadata (archive.json gn_args,
+# security_flags, ct_log_list_timestamp): DCHECKs must be off, or a DCHECK
+# that web content reaches aborts cmux (crash-elimination.md). A warning
+# until the manifest sets "require_dcheck_off": true (cmux.17+); manifests
+# setting "require_security_flags": true (CEF 159+, CMUX-2537) positively
+# require V8 sandbox, DBSC, Safe Browsing, and CT log list metadata.
 check_build_flags() { # <cef folder>
-  local require=()
-  case "$(field require_dcheck_off)" in true|True|1) require=(--require) ;; esac
-  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${require[@]+"${require[@]}"} >&2 ||
-    fail "CEF $version was built with DCHECKs on; pin a framework built with dcheck_always_on=false"
+  local flags=()
+  case "$(field require_dcheck_off)" in true|True|1) flags+=(--require) ;; esac
+  case "$(field require_security_flags)" in true|True|1) flags+=(--require-security-flags) ;; esac
+  python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${flags[@]+"${flags[@]}"} >&2 ||
+    fail "CEF $version failed build/security flag verification (see stderr); pin a framework built with dcheck_always_on=false and Chromium security boundaries enabled"
+}
+# Whether a cached framework's code seal is broken (prints codesign's complaint; nothing when it
+# holds). The .verified mark records the archive's sha256 at extraction, so a file changed or lost
+# in the cache since then still reads as verified: one build host's hot-verify copy failed codesign with
+# "invalid Info.plist (plist or signature have been modified)" on 2026-12-04. An unsigned fixture
+# (tests) or a host without codesign is not a broken seal. CMUX_CEF_CODESIGN overrides the tool.
+seal_broken() { # <framework dir>
+  local tool="${CMUX_CEF_CODESIGN:-/usr/bin/codesign}" out
+  [[ -x "$tool" ]] || return 1
+  out="$("$tool" --verify --strict "$1" 2>&1)" && return 1
+  case "$out" in
+    *"not signed at all"*|*"bundle format unrecognized"*) return 1 ;;
+  esac
+  printf '%s\n' "$out" | tail -c 400
+  return 0
 }
 if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
-  check_build_flags "$dest"
-  echo "$dest"
-  exit 0
+  if seal="$(seal_broken "$dest/$FRAMEWORK")"; then
+    echo "warning: cached CEF at $dest fails codesign --verify; fetching it again: $seal" >&2
+    rm -f "$dest/.verified"
+  else
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 fi
 
 mkdir -p "$root"
@@ -147,7 +172,11 @@ waited=0
 while ! mkdir "$lock" 2>/dev/null; do
   if (( waited > 900 )); then rm -rf "$lock"; continue; fi
   sleep 1; waited=$((waited + 1))
-  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" ]]; then echo "$dest"; exit 0; fi
+  if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
+    check_build_flags "$dest"
+    echo "$dest"
+    exit 0
+  fi
 done
 tmp="$(mktemp -d "$root/.incoming.XXXXXX")"
 trap 'rm -rf "$tmp" "$lock"' EXIT

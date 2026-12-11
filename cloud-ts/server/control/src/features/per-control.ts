@@ -15,8 +15,11 @@ const HOOKS = [
   "machineEnv",
   "placeThread",
   "beforeSessionStart",
+  "sessionEnv",
   "onThreadCreated",
   "onThreadEvent",
+  "onResume",
+  "onResumeMarked",
   "onMachineExt",
   "onClientExt",
   "onMachineBin",
@@ -41,6 +44,7 @@ export function perControl<F extends Feature>(make: () => F): PerControl<F> {
   const out: Record<string, unknown> = { name: shape.name, of };
   if (shape.runtimes) out.runtimes = shape.runtimes;
   if (shape.binNs) out.binNs = shape.binNs;
+  if (shape.stickyExt) out.stickyExt = shape.stickyExt;
   for (const h of HOOKS) {
     if (typeof shape[h] !== "function") continue;
     // Every hook takes its ctx last.

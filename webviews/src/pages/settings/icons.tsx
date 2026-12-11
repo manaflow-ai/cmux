@@ -39,6 +39,10 @@ const paths: Record<string, ReactNode> = {
   "link.slash": (
     <path d="M9 4.6l1.4-1.4a2.6 2.6 0 0 1 3.7 3.7l-1.4 1.4M7 11.4l-1.4 1.4a2.6 2.6 0 0 1-3.7-3.7l1.4-1.4M5 1.8v1.8M1.8 5h1.8M11 14.2v-1.8M14.2 11h-1.8" />
   ),
+  // Sign out: crisp door bracket with right exit arrow (readable at 14px in menus).
+  "rectangle.portrait.and.arrow.right": (
+    <path d="M6.4 2.6H4a1.4 1.4 0 0 0-1.4 1.4v8A1.4 1.4 0 0 0 4 13.4h2.4M10.4 5.2 13.4 8l-3 2.8M6.2 8h7" />
+  ),
   house: <path d="M2.4 7.4 8 2.6l5.6 4.8M3.8 6.2v7.2h3V10h2.4v3.4h3V6.2" />,
   // Settings > Customize: two switches, one on, one off (SF Symbol switch.2).
   "switch.2": (
@@ -174,8 +178,11 @@ const paths: Record<string, ReactNode> = {
   ),
   // The app areas What's New and the Updated popover group changes under (changelog/SheetPage.tsx
   // AREA_SYMBOLS; Leo 2026-11-14 on the popover's blobby cloud and its blank Other: "theese are kinda
-  // crappy looking icons and stuff").
+  // poor looking icons and stuff").
   // Cloud: Codex-style smooth minimalist cloud.
+  folder: (
+    <path d="M2.2 4.6a1.2 1.2 0 0 1 1.2-1.2h3l1.4 1.6h4.8a1.2 1.2 0 0 1 1.2 1.2v6a1.2 1.2 0 0 1-1.2 1.2H3.4a1.2 1.2 0 0 1-1.2-1.2Z" />
+  ),
   cloud: <path d="M4.8 12.2h6.8a2.5 2.5 0 0 0 .35-4.97 3.7 3.7 0 0 0-7.15-.78 2.95 2.95 0 0 0 0 5.75Z" />,
   command: (
     <path d="M6 6H4.5A1.5 1.5 0 1 1 6 4.5V6Zm4 0V4.5A1.5 1.5 0 1 1 11.5 6H10Zm0 4h1.5a1.5 1.5 0 1 1-1.5 1.5V10Zm-4 0v1.5A1.5 1.5 0 1 1 4.5 10H6ZM6 6h4v4H6Z" />
