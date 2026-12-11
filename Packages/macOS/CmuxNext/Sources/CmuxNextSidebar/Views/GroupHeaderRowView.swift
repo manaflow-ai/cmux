@@ -27,6 +27,8 @@ import QuartzCore
 /// (Lawrence 2026-10-20).
 final class GroupHeaderRowView: SidebarRowView {
     let name = SidebarRowView.label(font: SidebarStyle.headerFont)
+    /// Draws ``name`` as a workspace row draws its title: a clipped end fades, a hover scrolls it (`SidebarMarqueeTitle`).
+    let nameMarquee = SidebarMarqueeTitle()
     /// A collapsed group's member count, after the name.
     private let count = SidebarRowView.label(font: SidebarStyle.headerFont)
     /// The disclosure chevron: one glyph that turns as the group opens and closes (Lawrence msg 15763).
@@ -129,6 +131,7 @@ final class GroupHeaderRowView: SidebarRowView {
         pill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         dot.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
         [glyph, name, count, pin, chevron, activitySlot, badge, machineMark, machineWords, addButton, moreButton, pinButton].forEach(addSubview)
+        nameMarquee.install(over: name, in: self)
         // Hidden until a hover first shows them; from then on a hover sets their opacity only (`setHoverPainted`).
         [addButton, moreButton, pinButton].forEach { $0.isHidden = true }
         // The header's label says the name, the count and (through AXExpanded) the chevron.
@@ -317,6 +320,8 @@ final class GroupHeaderRowView: SidebarRowView {
 
     override func updateLayer() {
         performWithTheme {
+            // Every paint below sets the name's ink; the marquee takes it, inside the theme's scope.
+            defer { nameMarquee.syncInk(from: name) }
             // The solid bar in the group's color (Lawrence 2026-10-11); hover
             // and a drop take tonal steps over it (the open editor lights its more button only).
             let tokens = themeTokens
@@ -699,6 +704,11 @@ final class GroupHeaderRowView: SidebarRowView {
         // No two icons share a box (Leo 2026-11-22: "overlapping icons"): the unread count clears while it
         // meets the chevron or a hover control, at any width.
         clearMarksMeetingIcons(keep: [chevron, moreButton, addButton, pinButton], marks: [badge], fades: false)
+        // The fade runs after the last leading mark shown (a trailing machine mark is not one).
+        let leadingMarks: [NSView] = [glyph, pin] + (leadsWithMachineMark ? [machineMark] : [])
+        let fadeStart = leadingMarks.filter { !$0.isHidden && $0.frame.width > 0 && $0.frame.maxX <= name.frame.minX }
+            .map(\.frame.maxX).max()
+        nameMarquee.sync(to: name, fadeStart: fadeStart ?? lead)
         // The members' line starts under this bar: one layer per group
         // under the rows (SidebarListView+GroupLines, cx-qno.17).
         needsDisplay = true
@@ -708,6 +718,10 @@ final class GroupHeaderRowView: SidebarRowView {
         super.hoverChanged()
         // The fill still shows at once on entry; the + and more fade both ways (u2397).
         fadesNextHover = true
+        // A clipped name scrolls, as a workspace title does; not for rows passing under a still pointer in a scroll.
+        let list = superview as? SidebarListView
+        let scrolling = list?.hoverFollowsScroll == true || list?.suppressHoverEffects == true
+        nameMarquee.hoverChanged(isHovered && !renaming && !scrolling)
         needsLayout = true
     }
 }

@@ -98,7 +98,13 @@ export default agentPaneEntry({
         "chat.resumeInterrupted": chat(
           [
             ...work,
-            summary(0.75, { id: "parity-turn-stopped", status: "cancelled", durationMs: 15_000, toolCount: 1 }),
+            summary(0.75, {
+              id: "parity-turn-stopped",
+              status: "cancelled",
+              stopCause: "person",
+              durationMs: 15_000,
+              toolCount: 1,
+            }),
             assistant("Continuing the retry check.", 0.5, {
               id: "parity-resumed-commentary",
               streaming: true,

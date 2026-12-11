@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import tempfile
 import unittest
+import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -74,9 +76,8 @@ class MigrationVerificationTests(unittest.TestCase):
             "runs": 1,
             "appVersion": "2.0.0",
             "workspaces": {
-                "classic-lab-ws-terminals": {"stage": "done", "nextWorkspace": "ws-1"},
-                "classic-lab-ws-browsers": {"stage": "done", "nextWorkspace": "ws-2"},
-                "classic-lab-ws-mixed": {"stage": "done", "nextWorkspace": "ws-3"},
+                ws["key"]: {"stage": "done", "nextWorkspace": f"ws-{index}"}
+                for index, ws in enumerate(expected, start=1)
             },
         }
         daemon = {
@@ -346,6 +347,102 @@ class MigrationVerificationTests(unittest.TestCase):
                 (root / name).mkdir(parents=True)
             found = [p.name for p in mod.stable_tui_session_dirs(Path(tmp))]
             self.assertEqual(found, ["cmux-app-b8bbe2ca34de19a2"])
+
+
+class StaleBackupTests(unittest.TestCase):
+    """A lab backup from days ago must never be restored over newer real Classic state."""
+
+    def _session(self, mod, tmp: Path, title: str) -> str:
+        seed = mod.build_seed_session(tmp / "fixture")
+        ws = seed["windows"][0]["tabManager"]["workspaces"][0]
+        ws["stableId"] = f"real-{title}"
+        ws["customTitle"] = title
+        return json.dumps(seed)
+
+    def test_existing_manifest_is_refreshed_when_real_session_changed(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            lab = tmp_path / "lab"
+            sess = tmp_path / "session-com.cmuxterm.app.json"
+            mod.classic_session_path = lambda *a, **k: sess
+            mod.next_migration_dir = lambda *a, **k: tmp_path / "no-migration"
+            mod.stable_tui_session_dirs = lambda *a, **k: []
+
+            sess.write_text(self._session(mod, tmp_path, "old"), encoding="utf-8")
+            first = mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            backup = Path(first["classic_session_backup"])
+            self.assertIn("real-old", backup.read_text(encoding="utf-8"))
+
+            sess.write_text(self._session(mod, tmp_path, "new"), encoding="utf-8")
+            second = mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            self.assertIn("real-new", Path(second["classic_session_backup"]).read_text(encoding="utf-8"))
+            saved = json.loads((lab / "backup" / "manifest.json").read_text(encoding="utf-8"))
+            self.assertIn("refreshed_at", saved)
+
+    def test_seeded_fixture_never_replaces_the_real_backup(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            lab = tmp_path / "lab"
+            sess = tmp_path / "session-com.cmuxterm.app.json"
+            mod.classic_session_path = lambda *a, **k: sess
+            mod.next_migration_dir = lambda *a, **k: tmp_path / "no-migration"
+            mod.stable_tui_session_dirs = lambda *a, **k: []
+
+            sess.write_text(self._session(mod, tmp_path, "real"), encoding="utf-8")
+            mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            sess.write_text(json.dumps(mod.build_seed_session(tmp_path / "fixture")), encoding="utf-8")
+            again = mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            self.assertIn("real-real", Path(again["classic_session_backup"]).read_text(encoding="utf-8"))
+
+            # A fixture written by an older lab still cannot replace this backup.
+            old_fixture = mod.build_seed_session(tmp_path / "fixture")
+            workspaces = old_fixture["windows"][0]["tabManager"]["workspaces"]
+            for ws, key in zip(workspaces, sorted(mod.LEGACY_SEEDED_WORKSPACE_KEYS)):
+                ws["stableId"] = key
+            sess.write_text(json.dumps(old_fixture), encoding="utf-8")
+            again = mod.backup_real_state(lab, backup_session=True, backup_migration=True)
+            self.assertIn("real-real", Path(again["classic_session_backup"]).read_text(encoding="utf-8"))
+
+
+class ClassicFixtureTests(unittest.TestCase):
+    # test-category: guard why=Classic v0.65.2.2 rejects the entire session when a fixture omits required snapshot fields or uses invalid UUIDs.
+    def test_seed_matches_classic_snapshot_contract_and_has_a_dock(self):
+        mod = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            session = mod.build_seed_session(Path(tmp))
+        window = session["windows"][0]
+        self.assertEqual(window["sidebar"]["selection"], "tabs")
+        manager = window["tabManager"]
+        group_ids = {uuid.UUID(g["id"]) for g in manager["workspaceGroups"]}
+        for workspace in manager["workspaces"]:
+            self.assertEqual(str(uuid.UUID(workspace["stableId"])).upper(), workspace["stableId"])
+            uuid.UUID(workspace["workspaceId"])
+            if "groupId" in workspace:
+                self.assertIn(uuid.UUID(workspace["groupId"]), group_ids)
+
+        def leaf_panel_ids(layout):
+            if layout["type"] == "split":
+                return leaf_panel_ids(layout["split"]["first"]) + leaf_panel_ids(layout["split"]["second"])
+            pane = layout["pane"]
+            self.assertIn(pane["selectedPanelId"], pane["panelIds"])
+            return [uuid.UUID(panel_id) for panel_id in pane["panelIds"]]
+
+        for container in [*manager["workspaces"], window["dock"]]:
+            ids = []
+            for panel in container["panels"]:
+                ids.append(uuid.UUID(panel["id"]))
+                self.assertIsInstance(panel["isPinned"], bool)
+                self.assertIsInstance(panel["isManuallyUnread"], bool)
+                self.assertIsInstance(panel["listeningPorts"], list)
+                if panel["type"] == "browser":
+                    browser = panel["browser"]
+                    self.assertTrue(browser["shouldRenderWebView"])
+                    self.assertGreater(browser["pageZoom"], 0)
+                    self.assertIsInstance(browser["developerToolsVisible"], bool)
+            self.assertCountEqual(ids, leaf_panel_ids(container["layout"]))
+        self.assertEqual(window["dock"]["panels"][0]["browser"]["urlString"], "https://example.org/")
 
 
 if __name__ == "__main__":

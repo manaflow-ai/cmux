@@ -53,7 +53,7 @@ extension SidebarListViewComponents {
         var target = change.settle(offset: offset, anchored: anchored, focused: previousActive, newFocus: active,
                                    padding: SidebarLayout.revealPadding, userMoved: userMoved,
                                    extent: selectionReveal(in: layout, height: height))
-        // A workspace new to the model (Cmd-N). A known one the selection lists again (a collapsed group's member, a
+        // A workspace new to the model (Cmd-N). A known one the selection lists again (a
         // Done row out of its fold, Cmd-1…9) is a move like any other: it opens in its gap while the list slides (a
         // reveal too long to slide jumps, and the row stands whole where it lands, as below).
         let toNewRow = active.map { displayed.row(for: $0) == nil && layout.row(for: $0) != nil && isNewToModel($0) } ?? false
@@ -157,7 +157,8 @@ extension SidebarListViewComponents {
     /// first workspace under them, as `SidebarItemOrder.revealsTop`, #22253).
     /// A top item the band above the list draws reveals the list's top alone.
     /// Read from the drawn rows only: never the whole item order (a space
-    /// switch with 500 workspaces). Nil when the list shows nothing for it.
+    /// switch with 500 workspaces). Nil when the list shows nothing for it, and for a workspace a collapsed group
+    /// hides: its row is not drawn, so the list stays where it is (only Reveal Workspace in Sidebar opens the group).
     ///
     /// The extent reaches past the row by what covers the clip's ends (`coveredEnds`), so every reveal that reads it
     /// (a selection change by any path, the list's first viewport, Cmd-`n` again) shows the row clear of the
@@ -177,6 +178,9 @@ extension SidebarListViewComponents {
 
     /// `selectionReveal`'s row or block item, as the list draws it.
     private func listedReveal(_ id: SidebarRowKey, in layout: SidebarLayout, height: CGFloat) -> ListViewport<SidebarRowKey>.Item? {
+        // A workspace with no row of its own (a collapsed group hides it) scrolls nothing: the header that stands
+        // for it (`selectedRowKey`) is not the selection, and a selection the list cannot show moves no row.
+        if case let .workspace(hidden)? = model.selectedItem, layout.row(for: .workspace(hidden)) == nil { return nil }
         if let key = layout.selectedRowKey(for: model.selectedItem, in: model.sections) {
             return layout.revealExtent(id: id, row: key, height: height)
         }

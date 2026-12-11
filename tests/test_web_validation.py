@@ -508,7 +508,8 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
 
     cmux#78091 (job 148134040905): the first base replay, 1 file at a time on 4 vCPU, spent 26 of 28 minutes on 15
     base files and left 6 NOT RUN. webviews-base-verdict.yml now replays them once per feat-cmux-next commit, in
-    parallel shards, and the base check takes those results, so its timeout stays at 55 minutes or less.
+    parallel shards, and the base check takes those results. When that verdict is unread its files still replay here
+    one at a time, so the timeout stays at 75: at 55 the first replay reached 9 of 15 files before its stop.
     """
 
     def setUp(self):
@@ -524,10 +525,6 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
         self.assertEqual(len(clocks), 2, clocks)
         self.assertEqual({int(c) for c in clocks}, {timeout})
         self.assertIn('"${JOB_TIMEOUT_MINUTES:-%d}"' % timeout, self.job)
-
-    def test_the_base_check_stays_within_55_minutes(self):
-        timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))
-        self.assertLessEqual(timeout, 55)
 
     def test_the_base_check_reads_the_verdict_before_early_known(self):
         fetch = self.job.index("webviews_test_history.py\" fetch-verdict \"$RUNNER_TEMP/base-early\"")
@@ -549,6 +546,12 @@ class ReactAppsBaseCheckBudget(unittest.TestCase):
         # The names early-known and fetch-verdict read.
         self.assertIn('"$early/out/early-verdict-$SHARD.json"', self.verdict)
         self.assertIn("name: webviews-base-verdict-${{ needs.plan.outputs.sha }}", self.verdict)
+
+    def test_the_first_replay_fits_a_red_bases_fifteen_files(self):
+        timeout = int(re.search(r"\n    timeout-minutes: (\d+)\n", self.job).group(1))
+        reserve = int(re.search(r'REPLAY_RESERVE: "(\d+)"', self.job).group(1))
+        # Job 148134040905: 2 min of setup, then 21 min for 9 files and up to 15 min for the 6 it never reached.
+        self.assertGreaterEqual(timeout * 60 - reserve - 120, 36 * 60)
 
 
 if __name__ == "__main__":
