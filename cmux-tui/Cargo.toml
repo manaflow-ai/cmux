@@ -961,9 +961,6 @@ opt-level = 0
 [profile.dev.package."asn1-rs-impl"]
 opt-level = 0
 
-[profile.dev.package."async-recursion"]
-opt-level = 0
-
 [profile.dev.package."async-trait"]
 opt-level = 0
 
@@ -1000,9 +997,6 @@ opt-level = 0
 [profile.dev.package."convert_case"]
 opt-level = 0
 
-[profile.dev.package."curve25519-dalek-derive"]
-opt-level = 0
-
 [profile.dev.package."darling"]
 opt-level = 0
 
@@ -1028,9 +1022,6 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."enum-assoc"]
-opt-level = 0
-
-[profile.dev.package."enumflags2_derive"]
 opt-level = 0
 
 [profile.dev.package."find-msvc-tools"]
@@ -1081,9 +1072,6 @@ opt-level = 0
 [profile.dev.package."openapiv3"]
 opt-level = 0
 
-[profile.dev.package."paste"]
-opt-level = 0
-
 [profile.dev.package."pin-project-internal"]
 opt-level = 0
 
@@ -1132,9 +1120,6 @@ opt-level = 0
 [profile.dev.package."serde_derive_internals"]
 opt-level = 0
 
-[profile.dev.package."serde_repr"]
-opt-level = 0
-
 [profile.dev.package."serde_tokenstream"]
 opt-level = 0
 
@@ -1145,6 +1130,9 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."strum_macros"]
+opt-level = 0
+
+[profile.dev.package."syn@3.0.6"]
 opt-level = 0
 
 [profile.dev.package."synstructure"]
@@ -1201,13 +1189,10 @@ opt-level = 0
 [profile.dev.package."wasm-bindgen-macro-support"]
 opt-level = 0
 
-[profile.dev.package."wayland-scanner"]
+[profile.dev.package."winnow@1.0.4"]
 opt-level = 0
 
 [profile.dev.package."yoke-derive"]
-opt-level = 0
-
-[profile.dev.package."zbus_macros"]
 opt-level = 0
 
 [profile.dev.package."zerocopy-derive"]
@@ -1220,8 +1205,5 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package."zerovec-derive"]
-opt-level = 0
-
-[profile.dev.package."zvariant_derive"]
 opt-level = 0
 # <<< dev-host-opt0 <<<
