@@ -2927,15 +2927,32 @@ test("one email in a personal and a Team org lists two rows, and picking the oth
       active: "personal",
       scope: "chat",
       accounts: [
-        { id: "personal", name: "Claude 2", kind: "direct-subscription", email: "austin@cmux.dev", plan: "max" },
-        { id: "team", name: "Claude 3", kind: "direct-subscription", email: "austin@cmux.dev", plan: "team" },
+        {
+          id: "personal",
+          name: "Claude 2",
+          kind: "direct-subscription",
+          email: "austin@cmux.dev",
+          plan: "max",
+          org: "Personal",
+        },
+        {
+          id: "team",
+          name: "Claude 3",
+          kind: "direct-subscription",
+          email: "austin@cmux.dev",
+          plan: "team",
+          org: "Manaflow",
+        },
       ],
     },
   });
   await openCard();
   expect(accountsPanel()!.querySelectorAll(".acpmux-cols-acct-row[data-current]")).toHaveLength(1);
+  // Both rows read the email, so each names its org.
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent).toBe("Personal");
   const other = otherAccountRows();
   expect(other).toHaveLength(1);
+  expect(other[0]!.querySelector(".acpmux-cols-acct-sub")?.textContent).toBe("Manaflow");
   await click(other[0]!);
   await settle();
   expect(calls.routes).toEqual(["team"]);
