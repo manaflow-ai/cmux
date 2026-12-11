@@ -263,6 +263,67 @@ check("handoff" in dmg_job["outputs"] and "cmux-next-dev-tip-$GITHUB_RUN_ATTEMPT
       and feed_job["env"]["DMG_RUN_TAG"] == "${{ needs.tip-dmg.outputs.run_tag }}",
       "each tip-dmg attempt hands off under its own artifact name, which tip reads from its outputs")
 check("ubuntu" in feed_job["runs-on"] and "macos" not in feed_job["runs-on"], "tip, left with only R2 writes, runs on Linux")
+
+# Exercise the actual signer and its two packaging branches on one filesystem.
+# The signing and appcast tools are stubs; the shell's file operations are real.
+def run_tip_handoff(candidate):
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        tools = tmp / "scripts/ci"
+        tools.mkdir(parents=True)
+        signer = tools / "rcodesign-notarize-dmg-dev.sh"
+        signer.write_text('#!/bin/bash\nset -eu\nprintf "stapled" >> "$1"\n')
+        signer.chmod(0o755)
+        (tools / "tip_appcast_linux.py").write_text(
+            'import sys\nfrom pathlib import Path\n'
+            'assert Path(sys.argv[2]).read_bytes() == b"dmg-stapled"\n'
+            'Path(sys.argv[-1]).write_text("<rss/>")\n'
+        )
+        (tools / "tip_feed.py").write_text('import sys\nassert sys.argv[1] == "check"\n')
+        unsigned = tmp / "tip-unsigned"
+        unsigned.mkdir()
+        dmg = unsigned / "cmux-NEXT-DEV.dmg"
+        dmg.write_bytes(b"dmg-")
+        inode = dmg.stat().st_ino
+        signed = tmp / "signed-handoff"
+        signed.mkdir()
+        (signed / "cmux-NEXT-DEV.zip").write_bytes(b"archive")
+        receipt = b"exact archive receipt\n"
+        (signed / "cmux-NEXT-DEV.zip.sha256").write_bytes(receipt)
+        out = tmp / "output"
+        env = dict(os.environ, TIP_DMG_NAME=dmg.name, TIP_BUILD="102",
+                   TIP_RUN_TAG="r7-1", APP_ARCHIVE_NAME="cmux-NEXT-DEV.zip",
+                   APP_NAME="cmux NEXT DEV", DOWNLOAD_URL_PREFIX="https://example.invalid/",
+                   RELEASE_NOTES_URL="https://example.invalid/commit", TIP_APPCAST="appcast-arm64.xml",
+                   GITHUB_RUN_ATTEMPT="1", GITHUB_OUTPUT=str(out),
+                   GITHUB_STEP_SUMMARY=str(tmp / "summary"), PR_NUMBER="42",
+                   PR_HEAD_SHA="a" * 40 if candidate else "")
+        names = ("Sign, notarize and staple the tip DMG",
+                 "Keep the candidate DMG as this run's artifact" if candidate else "Generate the full-DMG tip appcast")
+        for name in names:
+            result = subprocess.run(["bash", "-e", "-c", dmg_steps[name]["run"]], cwd=tmp,
+                                    env=env, capture_output=True, text=True, timeout=15)
+            if result.returncode:
+                return False, result.stderr
+        dest = tmp / ("candidate-out" if candidate else "tip-handoff-out")
+        name = ("cmux-NEXT-DEV-candidate-pr42-" + "a" * 12 + ".dmg"
+                if candidate else "cmux-NEXT-DEV-102-r7-1.dmg")
+        final = dest / name
+        files = list(tmp.rglob("*.dmg"))
+        expected_output = ("name=cmux-next-candidate-pr42-" + "a" * 40 + "\n"
+                           if candidate else "handoff=cmux-next-dev-tip-1\nrun_tag=r7-1\n")
+        ok = (files == [final] and final.stat().st_ino == inode
+              and final.read_bytes() == b"dmg-stapled"
+              and (dest / "built-from.sha256").read_bytes() == receipt
+              and out.read_text() == expected_output
+              and (candidate or (dest / "appcast-arm64.xml").read_text() == "<rss/>"))
+        return ok, [str(p.relative_to(tmp)) for p in files]
+
+for candidate in (False, True):
+    ok, detail = run_tip_handoff(candidate)
+    check(ok, f"tip handoff preserves the stapled DMG inode and keeps one copy (candidate={candidate}): {detail}")
 feed_steps = [step.get("name") for step in feed_job["steps"]]
 check(feed_steps.index("Require the archive verify tested") < feed_steps.index("Upload the tip feed to R2")
       and "if" not in feed_job["steps"][feed_steps.index("Upload the tip feed to R2")],
