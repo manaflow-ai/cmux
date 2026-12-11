@@ -10,7 +10,18 @@ import UiShellShootKit
 public enum UiAgentPaneScenes {
     public static func all() -> [UiShellScene] {
         #if DEBUG
-        [UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show)]
+        [
+            UiShellScene(name: "agentpane-native", module: "CmuxNextAgentPane", keeping: AgentPaneUiScene.show),
+            UiShellScene(name: "agentpane-header", module: "CmuxNextAgentPane") {
+                AgentPaneUiScene.show(variant: "header")
+            },
+            UiShellScene(name: "agentpane-placement", module: "CmuxNextAgentPane") {
+                AgentPaneUiScene.show(variant: "placement")
+            },
+            UiShellScene(name: "agentpane-permission", module: "CmuxNextAgentPane") {
+                AgentPaneUiScene.show(variant: "permission-card")
+            },
+        ]
         #else
         []
         #endif

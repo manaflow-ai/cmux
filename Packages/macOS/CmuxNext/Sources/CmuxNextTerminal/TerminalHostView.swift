@@ -286,6 +286,17 @@ public final class TerminalHostView: NSView {
         if surfaceView.session?.model.backgroundOverride != nil || old?.session?.model.backgroundOverride != nil { paintBackground() }
     }
 
+#if DEBUG
+    /// Installs a deterministic drawing surface for the UI shell. The preview uses the same host layout and chrome
+    /// as a live terminal while its cells come from a fixed fixture instead of a Ghostty session.
+    func installPreviewSurface(_ surface: NSView) {
+        surface.autoresizingMask = [.width, .height]
+        surface.frame = surfacePlacement.frame
+        addSubview(surface, positioned: .below, relativeTo: nil)
+        needsLayout = true
+    }
+#endif
+
     /// The current surface's program set its background (OSC 11, ``TerminalSurfaceModel/backgroundOverride``): what the
     /// host shows beside its surface (a held frame's grow strip, RESIZE P0 15) is the colour of the program's empty cells.
     func programBackgroundDidChange(_ surfaceView: TerminalSurfaceView) {

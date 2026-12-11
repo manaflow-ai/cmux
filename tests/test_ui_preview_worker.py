@@ -92,6 +92,13 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(w.plan(["Prototypes/UiLayerHost/Sources/UiPaletteHost/UiPaletteHostMain.swift"])["swift"],
                          ["palette-commands"])
 
+    def test_agent_pane_native_variants_share_the_agent_pane_host(self):
+        self.assertEqual(w.HEAVY_SCENES["agentpane-header"], "cmux-ui-agentpane")
+        self.assertEqual(w.HEAVY_SCENES["agentpane-placement"], "cmux-ui-agentpane")
+        self.assertEqual(w.HEAVY_SCENES["agentpane-permission"], "cmux-ui-agentpane")
+        self.assertEqual(w.plan(["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneHeaderState.swift"])["swift"],
+                         ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"])
+
     def test_the_accounts_module_shoots_its_section_host(self):
         for f in ("Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/Views/AccountRowView.swift",
                   "Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsStrings.swift",
@@ -124,8 +131,10 @@ class PlanTests(unittest.TestCase):
         # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share and location states.
         browser = ["browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"]
         for path, scenes in [
-            (src + "CmuxNextAgentPane/AgentPaneModel.swift", ["agentpane-native"]),
-            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", ["agentpane-native"]),
+            (src + "CmuxNextAgentPane/AgentPaneModel.swift",
+             ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"]),
+            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift",
+             ["agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"]),
             (src + "CmuxNextMacScreen/MacScreenHub.swift", ["mac-screen-home"]),
             (src + "CmuxNextBrowser/CEF/CEFTab.swift", browser),
             (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", ["layout-columns"]),
@@ -150,6 +159,14 @@ class PlanTests(unittest.TestCase):
             for page in pages:
                 self.assertTrue((ROOT / page).is_file(), page)
                 self.assertTrue(page.startswith(w.WEB_PREFIXES), page)
+
+    def test_pages_module_shows_page_gallery_fixtures(self):
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageWebView.swift"
+        p = w.plan([f])
+        self.assertEqual((p["web"], p["needs_build"], p["swift"]), (True, [], []))
+        self.assertEqual(p["web_page_of"], ["CmuxNextPages"])
+        self.assertGreater(len(p["web_pages"]), 20)
+        self.assertIn("webviews/src/pages/settings/settings.gallery.ts", p["web_pages"])
 
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"

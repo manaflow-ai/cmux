@@ -144,6 +144,9 @@ SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "u
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
+    "agentpane-header": "cmux-ui-agentpane",
+    "agentpane-placement": "cmux-ui-agentpane",
+    "agentpane-permission": "cmux-ui-agentpane",
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
     "screen-share-picker": "cmux-ui-browser",  # CmuxNextBrowser: ScreenShareUiScene
@@ -159,7 +162,7 @@ HEAVY_SCENES = {
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
-    "UiAgentPaneHost": ("agentpane-native",),
+    "UiAgentPaneHost": ("agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"),
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
@@ -177,7 +180,7 @@ SWIFT_SCENES = {
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
     "CmuxNextHomeEngine": ("chief-teleport",),
-    "CmuxNextAgentPane": ("agentpane-native",),
+    "CmuxNextAgentPane": ("agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"),
     "CmuxNextMacScreen": ("mac-screen-home",),
     "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "CmuxNextLayout": ("layout-columns",),
@@ -195,6 +198,38 @@ SWIFT_SCENES = {
 # one per file name: not tabled until a file-to-page map exists.
 SWIFT_WEB_PAGES = {
     "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
+    # CmuxNextPages owns the bundled page hosts. A Swift change can affect any of these page
+    # surfaces, so the worker shoots the page gallery fixtures instead of reporting needs_build.
+    "CmuxNextPages": (
+        "webviews/src/pages/apps/community.gallery.ts",
+        "webviews/src/pages/artifacts/artifacts.gallery.tsx",
+        "webviews/src/pages/bookmarks/bookmarks.gallery.tsx",
+        "webviews/src/pages/changelog/updateSurfaces.gallery.tsx",
+        "webviews/src/pages/chief-inspector/chief-inspector.gallery.tsx",
+        "webviews/src/pages/chief-usage/usage-billing.gallery.tsx",
+        "webviews/src/pages/chief-views/chief-views.gallery.tsx",
+        "webviews/src/pages/cloud/FilesSection.gallery.tsx",
+        "webviews/src/pages/debug-settings/debug-settings.gallery.tsx",
+        "webviews/src/pages/feed/feed.gallery.tsx",
+        "webviews/src/pages/files/files.gallery.tsx",
+        "webviews/src/pages/forum/forum.gallery.tsx",
+        "webviews/src/pages/github/github.gallery.tsx",
+        "webviews/src/pages/group-editor/group-editor.gallery.tsx",
+        "webviews/src/pages/history/history.gallery.ts",
+        "webviews/src/pages/home-channels/home-channels.gallery.tsx",
+        "webviews/src/pages/icon-picker/icon-picker.gallery.ts",
+        "webviews/src/pages/keybindings/keybindings.gallery.ts",
+        "webviews/src/pages/onboarding/Onboarding.gallery.tsx",
+        "webviews/src/pages/passwords/passwords.gallery.ts",
+        "webviews/src/pages/setup-card/SetupCard.gallery.tsx",
+        "webviews/src/pages/sidebar-chats/sidebar-chats.gallery.tsx",
+        "webviews/src/pages/settings/settings.gallery.ts",
+        "webviews/src/pages/stash/stash.gallery.tsx",
+        "webviews/src/pages/stats/stats.gallery.tsx",
+        "webviews/src/pages/task-manager/taskManager.gallery.tsx",
+        "webviews/src/pages/tasks/tasks.gallery.ts",
+        "webviews/src/pages/terminal-history/terminal-history.gallery.tsx",
+    ),
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
