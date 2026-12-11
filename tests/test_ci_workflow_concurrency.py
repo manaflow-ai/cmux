@@ -8,7 +8,9 @@ detect_parallel, more than 4 runs of one workflow live on one branch) paged for 
 ci-parallel-2200). The usual group is `${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}`
 with `cancel-in-progress: true`: one run per PR or branch, the newest wins. A workflow whose every push must be judged
 (a release, a seed) keys its push runs on the sha and does not cancel them; that is a
-group too.
+group too. A base workflow that checks every commit since its last verdict coalesces its push runs instead: one group
+per branch for a first-attempt push, the run id otherwise, `cancel-in-progress: false` (one running, the newest
+pending; tests/test_ci_push_runs_coalesce.py). Its group holds, so it counts.
 
 Checked: a workflow triggered by `push` to a shared branch (no branch filter, a glob, main or feat-cmux-next),
 `pull_request` or `pull_request_target` has a workflow-level `concurrency:`, or one on at least one job. A
@@ -127,6 +129,11 @@ class WorkflowConcurrency(unittest.TestCase):
                                            "  b:\n    runs-on: x\n")
             (d / "jobid.yml").write_text("on: push\njobs:\n  a:\n    runs-on: x\n"
                                          "    concurrency: a-${{ github.run_id }}\n")
+            (d / "coalesce.yml").write_text(
+                "on:\n  push:\n    branches: [feat-cmux-next]\n  workflow_dispatch:\nconcurrency:\n"
+                "  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && "
+                "format('c-run-push-{0}', github.ref) || format('c-run-{0}', github.run_id) }}\n"
+                "  cancel-in-progress: false\njobs:\n  a:\n    runs-on: x\n")
             (d / "lane.yml").write_text("on:\n  push:\n    branches: [lane/x]\njobs:\n  a:\n    runs-on: x\n")
             (d / "dispatch.yml").write_text("on:\n  workflow_dispatch:\n  issues:\njobs:\n  a:\n    runs-on: x\n")
             found = findings(d, {"gone.yml": "stale entry"})
