@@ -877,11 +877,15 @@ struct DemoDriver {
         await until(30) { model.connectionState.isAttached }
         await until(20) { model.debugState != "-" && !model.debugState.contains("draws=0 ") }
         await pause(1.5)
-        model.composerText = #"clear; for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
-            + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[10${i}m   "; done; printf "\e[0m\n"; "#
-            + #"printf "\e[31mred \e[32mgreen \e[33myellow \e[34mblue \e[35mmagenta \e[36mcyan \e[1;37mbold\e[0m \e[2mfaint\e[0m\n""#
-        model.send()
-        await pause(2.5)
+        // pair-e2e's terminal leg (`-cmux-mobile-terminal-e2e`) relaunches the phone to read what the Mac
+        // printed while it was gone: the colour rows' `clear` erased exactly that (run 20261211T164942Z-30540).
+        if !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-terminal-e2e") {
+            model.composerText = #"clear; for i in 0 1 2 3 4 5 6 7; do printf "\e[4${i}m   "; done; printf "\e[0m\n"; "#
+                + #"for i in 0 1 2 3 4 5 6 7; do printf "\e[10${i}m   "; done; printf "\e[0m\n"; "#
+                + #"printf "\e[31mred \e[32mgreen \e[33myellow \e[34mblue \e[35mmagenta \e[36mcyan \e[1;37mbold\e[0m \e[2mfaint\e[0m\n""#
+            model.send()
+            await pause(2.5)
+        }
         let known = CmuxMobileTerminalThemes.shared.theme(for: ws.macID)?.background ?? "none"
         step("live-terminal theme \(model.hostTheme?.background ?? "none"), known for its Mac \(known), state \(model.debugState)")
         step("live-terminal shown")
