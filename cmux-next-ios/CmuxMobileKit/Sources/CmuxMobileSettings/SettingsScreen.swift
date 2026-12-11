@@ -46,7 +46,6 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
-    @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
     @State private var deviceList = SettingsDeviceList()
@@ -238,21 +237,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     Text("About")
                 }
                 Section {
-                    Button(role: .destructive) {
-                        confirmsSignOut = true
-                    } label: {
-                        CmuxMobileGutterRow {
-                            SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
-                        } content: {
-                            Text("Sign out").font(theme.type.rowTitle)
-                        }
-                        .foregroundStyle(theme.colors.danger)
-                    }
-                    .accessibilityIdentifier("settings.logout")
-                    .confirmationDialog("Sign out of cmux?", isPresented: $confirmsSignOut, titleVisibility: .visible) {
-                        Button("Sign out", role: .destructive) { Task { await auth.signOut() } }
-                        Button("Cancel", role: .cancel) {}
-                    }
+                    SignOutRow(auth: auth)
                 } footer: {
                     VersionFooter().id("bottom")
                 }
