@@ -786,27 +786,27 @@
   "programs": [
     {
       "name": "cmux-tui",
-      "version": "6fb687d7b2b4bffc454e78719d8307e1ee7f2856",
-      "url": "https://files.cmux.com/cmux-tui/6fb687d7b2b4bffc454e78719d8307e1ee7f2856/machine/cmux-tui-x86_64-unknown-linux-musl",
-      "sha256": "afccc1a2041918e2f8568febee2da82e5efe5f7b232da0e76006c7cdc652cff7",
-      "size": 248758216,
+      "version": "ffe30b8d95683a2b0f05dc8eb895c0a1483c6090",
+      "url": "https://files.cmux.com/cmux-tui/ffe30b8d95683a2b0f05dc8eb895c0a1483c6090/cmux-tui-x86_64-unknown-linux-musl",
+      "sha256": "36e942ae5dad9184cca2a9d45b77e6cd4ee0cc6771c71201ae2359558dc12d82",
+      "size": 239108872,
       "format": "raw",
       "fileName": "cmux-tui",
       "bin": { "acpmux": "cmux-tui", "cmux": "cmux-tui", "cmux-tui": "cmux-tui" },
       "versionArgs": ["--version"],
-      "source": "https://files.cmux.com/cmux-tui/6fb687d7b2b4bffc454e78719d8307e1ee7f2856/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/ffe30b8d95683a2b0f05dc8eb895c0a1483c6090/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/48890673592; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "cmux-tui-hook",
-      "version": "6fb687d7b2b4bffc454e78719d8307e1ee7f2856",
-      "url": "https://files.cmux.com/cmux-tui/6fb687d7b2b4bffc454e78719d8307e1ee7f2856/machine/cmux-tui-hook-x86_64-unknown-linux-musl",
-      "sha256": "154a6223b5938b9224da200ad0dd3cf5350956341a68aac0492ff6dfee70de48",
-      "size": 7532352,
+      "version": "ffe30b8d95683a2b0f05dc8eb895c0a1483c6090",
+      "url": "https://files.cmux.com/cmux-tui/ffe30b8d95683a2b0f05dc8eb895c0a1483c6090/cmux-tui-hook-x86_64-unknown-linux-musl",
+      "sha256": "d4bf547d75cfddec0002b68a39f31d0125c0ce37ecb5caa329c03540a8dd364d",
+      "size": 2819144,
       "format": "raw",
       "fileName": "cmux-tui-hook",
       "bin": { "cmux-tui-hook": "cmux-tui-hook" },
       "versionArgs": [],
-      "source": "https://files.cmux.com/cmux-tui/6fb687d7b2b4bffc454e78719d8307e1ee7f2856/machine/ (the Cloud machine build, write-once; pinned by images/cmux-vm/pin-cmux-tui.ts)"
+      "source": "https://files.cmux.com/cmux-tui/ffe30b8d95683a2b0f05dc8eb895c0a1483c6090/manifest.json (https://github.com/manaflow-ai/cmux/actions/runs/48890673592; pinned by images/cmux-vm/pin-cmux-tui.ts)"
     },
     {
       "name": "optchat-chief",
@@ -866,6 +866,17 @@
       "bin": { "pi": "bin/pi" },
       "versionArgs": ["--version"],
       "expect": "0.85.1"
+    },
+    {
+      "name": "pi-acp",
+      "version": "0.0.34",
+      "url": "https://registry.npmjs.org/pi-acp/-/pi-acp-0.0.34.tgz",
+      "sha256": "4b3bf6bc71bed2b7f43dd7fcfa1906e464828e471740da593107e4f1608f2650",
+      "size": 77965,
+      "format": "npm",
+      "bin": { "pi-acp": "bin/pi-acp" },
+      "versionArgs": [],
+      "source": "npm pi-acp 0.0.34 (MIT); sha256 of the registry tarball, whose sha512 matches the registry's dist.integrity. acpmux lists pi only with this adapter on PATH (cmux-tui/crates/acpmux/src/config/discover.rs); it runs `pi --mode rpc` from the profile."
     },
     {
       "name": "cursor-agent",
