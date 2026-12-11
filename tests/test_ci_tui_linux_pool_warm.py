@@ -40,8 +40,13 @@ class LinuxPoolWarmTest(unittest.TestCase):
         build = named("Build cmux-tui (Linux cross)")
         record = named("Record the warm target")
         release = named("Release the pool warm target")
+        locate = named("Locate the persistent Linux target")
         namespace = named("Locate the persistent Linux target")["env"]["MACHINE_CHANNEL_WARM_POOL_NAMESPACE"]
         self.assertEqual(build["env"]["MACHINE_CHANNEL_WARM_POOL_NAMESPACE"], namespace)
+        for step in (locate, build, record, release):
+            self.assertIn("steps.stored-key.outputs.tree", step["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"])
+            self.assertIn("github.run_id", step["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"])
+            self.assertIn("matrix.target", step["env"]["MACHINE_CHANNEL_WARM_POOL_JOB"])
         for step in (build, record, release):
             self.assertIn("steps.pool-warm-linux.outputs.disk", step["env"]["POOL_DISK"])
         for step in (record, release):

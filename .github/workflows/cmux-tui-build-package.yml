@@ -915,6 +915,7 @@ jobs:
         env:
           WARM_TARGET: ${{ matrix.build_target }}
           MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
         shell: bash
         run: |
@@ -1183,6 +1184,7 @@ jobs:
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           POOL_DISK: ${{ steps.pool-warm-linux.outputs.disk }}
           MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
           MACHINE_CHANNEL_WARM_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
         working-directory: cmux-tui
@@ -1706,6 +1708,7 @@ jobs:
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
           LINUX_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
           LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2001,6 +2004,7 @@ jobs:
           WARM_TARGET: ${{ matrix.build_target }}
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
           LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
+          MACHINE_CHANNEL_WARM_POOL_JOB: ${{ steps.stored-key.outputs.tree || github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
         shell: bash
         run: |
           [[ -z "$LINUX_POOL_NAMESPACE" ]] || export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
