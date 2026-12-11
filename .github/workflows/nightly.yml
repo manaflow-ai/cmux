@@ -5247,7 +5247,7 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-5.md
     if: "always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && (needs.decide.outputs.track != 'nightly-next' || needs.decide.outputs.should_publish != 'true' || needs.republish-nightly-next.result == 'success' || needs.macos-matrix-nightly.outputs.verdict == 'pass' || !vars.MACOS_MATRIX_BLOCKS)"
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-3.md
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'glaeda-trusted-next-signing' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: ${{ 180 }}
     env:
       NIGHTLY_LEGACY_VARIANT: ${{ needs.decide.outputs.legacy_variant }}
@@ -5260,7 +5260,6 @@ jobs:
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
     steps:
-      - *hold-the-whole-mac
       - *clean-owned-workdir
       # Why: docs/ci/nightly-workflow-notes/github-token-for-git.md
       - *github-token-for-git
@@ -5329,10 +5328,6 @@ jobs:
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
       # Why: docs/ci/nightly-workflow-notes.md#note-45
       - *ci-infra-scripts
-
-      - &claim-publication-mac
-        name: Claim the whole Mac for signing
-        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-checkout-publish-ref-2.md
       - &gh-app-token-write
@@ -6366,7 +6361,9 @@ jobs:
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
-      - *claim-publication-mac
+      - &claim-publication-mac
+        name: Claim the whole Mac for signing
+        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       - *gh-app-token-read
 
