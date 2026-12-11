@@ -629,6 +629,8 @@ public struct AgentChatTranscript: View {
     @State private var filePreview: FilePreviewRequest?
     #if DEBUG
     private let director = DemoDirector.shared
+    /// What ran the body last (the bench's traces).
+    @State private var cause = ChatBodyCause()
     #endif
 
     /// A workspace tab's transcript: full screen under the tab chrome, with
@@ -670,11 +672,36 @@ public struct AgentChatTranscript: View {
             || surface.showDisplaySettings || surface.editingEarlier != nil
     }
 
+    #if DEBUG
+    /// What the body reads (the bench's traces).
+    private var causeInputs: [(String, AnyHashable)] {
+        var inputs: [(String, AnyHashable)] = []
+        inputs.append(("hasTurns", store.hasTurns))
+        inputs.append(("find", surface.find != nil))
+        inputs.append(("navigator", surface.turnNavigator != nil))
+        inputs.append(("route", surface.diffRoute != nil || surface.parityRoute != nil))
+        inputs.append(("covered", covered))
+        inputs.append(("scene", String(describing: scenePhase)))
+        inputs.append(("following", surface.following))
+        inputs.append(("faceHidden", faceHidden))
+        inputs.append(("pageAway", pageAway))
+        inputs.append(("store", ObjectIdentifier(store)))
+        inputs.append(("warning", warningTrigger))
+        inputs.append(("permission", String(describing: store.pendingPermission?.request.id)))
+        inputs.append(("question", String(describing: store.pendingQuestion?.id)))
+        inputs.append(("insets", "\(topInset ?? -1) \(leadingInset) \(trailingInset) \(chromeBottom ?? -1)"))
+        inputs.append(("telegram", chatTelegram))
+        inputs.append(("director", String(describing: director.serial)))
+        return inputs
+    }
+    #endif
+
     public var body: some View {
         let _ = ChatOpenTrace.count("body.transcript")
         #if DEBUG
         let _ = ListApplyProbe.shared.count("chat.transcript.body")
         let _ = ChatPerfSignal.count("chat.transcript.body")
+        let _ = cause.note("chat.transcript.body", causeInputs)
         #endif
         // The chat in the light or dark style of the Mac's theme while it follows the Mac.
         transcript.cmuxMobileChatLookStyle(CmuxMobileChatLook.current)

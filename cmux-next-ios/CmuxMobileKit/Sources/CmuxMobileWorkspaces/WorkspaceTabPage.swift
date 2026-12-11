@@ -21,9 +21,39 @@ struct WorkspaceTabPage: View {
     /// terminal its size claim back (`coversTerminal` reads the same key, `TerminalChatPage`).
     @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
     private var chatToggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
+    /// Finger travel for a held transcript (`chat.wrapBody`).
+    @State private var scroll = PageScrollRelay()
+    #if DEBUG
+    /// What ran the body last (the bench's traces).
+    @State private var cause = ChatBodyCause()
+    #endif
+
+    /// `devswitch.chat.wrapBody` at `held`, read once a launch (`CMUX_MOBILE_CHAT_WRAP_BODY` says it for one
+    /// DEBUG launch).
+    static let holdsChat: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_WRAP_BODY"] { return asked == "held" }
+        #endif
+        return DevSwitch.chatWrapBody.current() == "held"
+    }()
+
+    #if DEBUG
+    /// What the body reads (the bench's traces).
+    private var causeInputs: [(String, AnyHashable)] {
+        var inputs: [(String, AnyHashable)] = []
+        inputs.append(("tab", source.entry(tabID)?.tab))
+        inputs.append(("workspace", source.listedWorkspace))
+        inputs.append(("toggle", chatToggleOn))
+        inputs.append(("context", String(describing: SettledTabPage.Inputs(context))))
+        return inputs
+    }
+    #endif
 
     var body: some View {
         let _ = chatToggleOn
+        #if DEBUG
+        let _ = cause.note("chat.tabPage.body", causeInputs)
+        #endif
         let _ = ChatOpenTrace.count("body.tabPage")
         let _ = Self.traceInputs(context)
         // The tab's own entry, not the workspace: a Mac publish re-runs the
@@ -76,12 +106,22 @@ struct WorkspaceTabPage: View {
         switch tab.kind {
         case .agent:
             let surface = source.surface(tab.id)
-            AgentChatTranscript(
-                store: source.chatStore(tab, workspace), surface: surface,
-                topInset: insets.top + 8, chromeBottom: insets.top,
-                leadingInset: insets.leading, trailingInset: insets.trailing,
-                onUserScroll: { context.reportScroll(fingerDelta: $0) }
-            )
+            Group {
+                if Self.holdsChat {
+                    // `chat.wrapBody` at `held`: the page's finger travel goes through `scroll`, which this run
+                    // points at its own context, so a transcript kept from an older run reports as a new one would.
+                    HeldChatTranscript(store: source.chatStore(tab, workspace), surface: surface, insets: insets,
+                                       scroll: scroll.pointed { [context] in context.reportScroll(fingerDelta: $0) })
+                        .equatable()
+                } else {
+                    AgentChatTranscript(
+                        store: source.chatStore(tab, workspace), surface: surface,
+                        topInset: insets.top + 8, chromeBottom: insets.top,
+                        leadingInset: insets.leading, trailingInset: insets.trailing,
+                        onUserScroll: { context.reportScroll(fingerDelta: $0) }
+                    )
+                }
+            }
             .background(CmuxMobileChatBackdrop())
             // A page built during a zoom or swipe is laid out before its
             // composer is measured; once it settles, a following chat goes
@@ -187,6 +227,41 @@ struct WorkspaceTabPage: View {
         terminal.isCovered = source.coversTerminal(tab, in: workspace) || context.isQuickSliding
         terminal.isNeighbour = !context.isActivePage
         return terminal
+    }
+}
+
+/// `devswitch.chat.wrapBody` `held`: a tab page's chat transcript, run again when its store, its
+/// surface or its insets change, not each time the page's body runs (the tab's title, subtitle or
+/// image changing on the Mac runs the page). Its finger travel goes through `scroll`, a relay the
+/// page points at its newest context each run.
+struct HeldChatTranscript: View, Equatable {
+    let store: AgentChatStore
+    let surface: AgentChatSurface
+    let insets: EdgeInsets
+    let scroll: PageScrollRelay
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.store === b.store && a.surface === b.surface && a.insets == b.insets && a.scroll === b.scroll
+    }
+
+    var body: some View {
+        AgentChatTranscript(
+            store: store, surface: surface,
+            topInset: insets.top + 8, chromeBottom: insets.top,
+            leadingInset: insets.leading, trailingInset: insets.trailing,
+            onUserScroll: { [scroll] in scroll.report?($0) }
+        )
+    }
+}
+
+/// Where a held transcript reports finger travel: the closure of the page's newest run.
+@MainActor
+final class PageScrollRelay {
+    var report: ((CGFloat) -> Void)?
+
+    func pointed(_ report: @escaping (CGFloat) -> Void) -> PageScrollRelay {
+        self.report = report
+        return self
     }
 }
 

@@ -208,6 +208,8 @@ final class ChatScrollBench: NSObject {
         var events: [[Any]] = []
         var heavy: [[String: Any]] = []
         var heavyRaw: [ChatFrameSampler.Raw?] = []
+        /// Each SwiftUI body that ran and what ran it (`NAME.body`, `NAME.body.cause.INPUT`), and the tab's changed fields.
+        var bodies: [[Any]] = []
         var turnsBefore = 0
         var sawRunning = false, sawFirst = false, sawText = false
         var endedAt: CFTimeInterval?
@@ -589,6 +591,9 @@ final class ChatScrollBench: NSObject {
             emit(Self.line(["phase": "block", "change": detail, "step": stepIndex >= 0 ? steps[stepIndex].name : "",
                             "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]))
         }
+        if name == "tabs.changed", trace != nil, (trace?.bodies.count ?? 0) < 600 {
+            trace?.bodies.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), "tabs.changed " + detail])
+        }
         if name == "chat.composerPrimary" {
             if trace != nil { trace?.events.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), "primary:" + detail]) }
             primaryChanges += 1
@@ -651,6 +656,9 @@ final class ChatScrollBench: NSObject {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
+        if trace != nil, name.contains(".body"), (trace?.bodies.count ?? 0) < 600 {
+            trace?.bodies.append([num((CACurrentMediaTime() - stepStartWall) * 1000, 1), name])
+        }
         if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
             || name.hasPrefix("chat.late") || name.hasPrefix("chat.near") || name == "chat.forcedIn" || name == "chat.opens"
             || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
@@ -2355,7 +2363,7 @@ final class ChatScrollBench: NSObject {
         if traces, let seen = trace {
             if let raw = seen.startRaw { line["profileStart"] = ChatFrameSampler.inclusive(raw, top: 44) }
             if let raw = seen.endRaw { line["profileEnd"] = ChatFrameSampler.inclusive(raw, top: 44) }
-            line["trace"] = ["f": seen.frames, "ev": seen.events, "rows": list.layout.items.count,
+            line["trace"] = ["f": seen.frames, "ev": seen.events, "bodies": seen.bodies, "rows": list.layout.items.count,
                              "heavy": zip(seen.heavy, seen.heavyRaw).map { frame, raw -> [String: Any] in
                                  var frame = frame
                                  if let raw { frame["stacks"] = ChatFrameSampler.summary(raw, top: 10) }

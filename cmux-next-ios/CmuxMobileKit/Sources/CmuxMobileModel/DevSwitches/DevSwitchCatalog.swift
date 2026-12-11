@@ -96,7 +96,9 @@ extension DevSwitches {
         .resourcesSentinelWrite,
         .chatTailPicture,
         .chatHostedWarm,
-        .chatSendSwap,
         .tabsPageBuild,
+        .chatPaceHandoff,
+        .chatComposerBody,
+        .chatWrapBody,
     ]
 }

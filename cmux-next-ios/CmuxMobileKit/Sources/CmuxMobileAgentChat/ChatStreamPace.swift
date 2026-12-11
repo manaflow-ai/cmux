@@ -99,6 +99,37 @@ final class ChatStreamPace {
     /// `turns` as the transcript shows them now. `instant`: nothing trails (Reduce Motion, a
     /// replayed batch, history loading, the first reload, a held transcript).
     func present(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
+        let out = paced(turns, instant: instant)
+        #if DEBUG
+        // An answer shown shorter than the reload before showed it: text that was on screen went away.
+        if let turn = out.last, case .message(let id, let text)? = turn.items.last {
+            let bytes = text.utf8.count
+            if let lastShown, lastShown.id == id, bytes < lastShown.bytes {
+                ChatPerfSignal.count("chat.paceCutBack")
+                ChatPerfSignal.count("chat.paceCutBackBytes", Double(lastShown.bytes - bytes))
+            }
+            lastShown = (id, bytes)
+        }
+        #endif
+        return out
+    }
+
+    #if DEBUG
+    private var lastShown: (id: String, bytes: Int)?
+    #endif
+
+    /// `devswitch.chat.paceHandoff` at `paced` (`CMUX_MOBILE_CHAT_PACE_HANDOFF` says it for one DEBUG launch).
+    static var handsOffPaced: Bool {
+        #if DEBUG
+        if let benchHandoff { return benchHandoff == "paced" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.paceHandoff")) == "paced"
+    }
+    #if DEBUG
+    private static let benchHandoff = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PACE_HANDOFF"]
+    #endif
+
+    private func paced(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
         guard Self.isOn, let last = turns.last else {
             reset()
             return turns
@@ -106,6 +137,15 @@ final class ChatStreamPace {
         var index: Int?
         if let tracked, tracked.turnID == last.id {
             index = last.items.lastIndex { if case .message(let id, _) = $0 { id == tracked.messageID } else { false } }
+        }
+        if Self.handsOffPaced, let found = index, let state = tracked, case .message(_, let text) = last.items[found],
+           state.shown >= text.utf8.count, !(last.status == .running && found == last.items.count - 1) {
+            // The answer followed is all out and something stands after it: an answer at the turn's
+            // end starts paced in this reload (below), not whole now and from its first word next time.
+            index = nil
+            #if DEBUG
+            ChatPerfSignal.count("chat.paceHandoff")
+            #endif
         }
         if index == nil {
             // Nothing followed: the answer at the end of the running turn, if there is one.

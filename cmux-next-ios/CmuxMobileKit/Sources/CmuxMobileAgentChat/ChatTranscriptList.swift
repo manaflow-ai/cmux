@@ -1360,12 +1360,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return false
         #endif
     }()
-    private var hostedWarmed = false
+    /// Once a launch, whichever list asks first: a type's first build is the costly one, and every list after
+    /// it found the types built (a list that goes before it is through hands the rest to the next).
+    private static var hostedWarmStarted = false
 
-    /// Starts the warm-up once (`warmsHosted`): a row of each kind, measured as any hosted row is.
+    /// Starts the warm-up once a launch (`warmsHosted`): a row of each kind, measured as any hosted row is.
     private func warmHostedOnce() {
-        guard Self.warmsHosted, !hostedWarmed, steady != nil, var working = lookup.rows.values.first else { return }
-        hostedWarmed = true
+        guard Self.warmsHosted, !Self.hostedWarmStarted, steady != nil, var working = lookup.rows.values.first else { return }
+        Self.hostedWarmStarted = true
         working.id = "warm-working"
         working.kind = .working(label: "Working", since: nil)
         // A call's line and a group of calls as they show while they run: SwiftUI views then (native rows at rest),
@@ -1385,7 +1387,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 tries += 1
                 // A cadence for work nobody waits on, not a wait on any state.
                 try? await Task.sleep(for: .milliseconds(350))
-                guard let self, let steady = self.steady else { return }
+                guard let self, let steady = self.steady else { ChatTranscriptList.hostedWarmStarted = false; return }
                 let view = self.collectionView
                 let width = self.layout.columnWidth
                 // Not under a finger, a fling, a reload or a running turn: a frame nobody is watching move.

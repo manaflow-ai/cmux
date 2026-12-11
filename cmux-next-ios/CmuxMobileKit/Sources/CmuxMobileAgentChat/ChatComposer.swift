@@ -57,8 +57,6 @@ struct ChatComposer: View {
     /// An attachment tapped before sending: previewed full screen.
     @State private var preview: FilePreviewRequest?
     @State private var sendCount = 0
-    /// A prompt was sent and its turn does not run yet (`chat.sendSwap` at `direct`).
-    @State private var awaitsRun = false
     /// A prompt went to the agent: the transcript brings the reader to it, as the Mac's send does.
     @Environment(\.chatPromptSent) private var promptSent
     @State private var planMode = false
@@ -86,11 +84,16 @@ struct ChatComposer: View {
     @State private var placedCollapsible: Bool?
     /// `chat.openLand=resting`: the composer is collapsed for a chat with no turns, its history on its way.
     @State private var restedForLoad = false
+    #if DEBUG
+    /// What ran the body last (the bench's traces).
+    @State private var cause = ComposerCause()
+    #endif
 
     var body: some View {
         let _ = ChatOpenTrace.count("body.composer")
         #if DEBUG
         let _ = ChatPerfSignal.count("chat.composer.body")
+        let _ = cause.body.note("chat.composer.body", causeInputs)
         #endif
         // The list over the card, sized from the height the composer is offered (the bottom
         // stack's room less what shows over the composer, `BottomStackColumn`) and the card's
@@ -170,7 +173,6 @@ struct ChatComposer: View {
         #endif
         // A returned prompt the Mac turned out to have run: out of the composer again,
         // unless the person already changed it.
-        .onChange(of: store.isRunningSteady) { _, running in if running, awaitsRun { awaitsRun = false } }
         .onChange(of: store.withdrawnDraft) { _, draft in
             guard let draft else { return }
             store.withdrawnDraft = nil
@@ -188,7 +190,9 @@ struct ChatComposer: View {
         }
         #if DEBUG
         // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
-        .onChange(of: primaryState, initial: true) { _, state in ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        .onChange(of: Self.scopesBody ? PrimaryState?.none : primaryState, initial: true) { _, state in
+            if let state { ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        }
         // The scroll bench's `sendturn` pass: a draft put in the field, then sent as the send button sends it.
         .onReceive(NotificationCenter.default.publisher(for: ChatScrollBench.composeNotification)) { note in
             guard ChatScrollBench.isRequested else { return }
@@ -323,20 +327,11 @@ struct ChatComposer: View {
                 }
                 if collapsed {
                     // One placeholder: the collapsed capsule reads the same as the field it opens.
-                    Text(placeholder)
-                        .lineLimit(1)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture { expand() }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel(placeholder)
-                        // The label is the chat's name, so tests find the capsule by this id.
-                        .accessibilityIdentifier("agentChat.composer.collapsed")
+                    if Self.scopesBody { ChatObservedScope { collapsedLabel } } else { collapsedLabel }
                 } else {
                     if hasPicker, !pillOwnRow { pickerMenu }
                     Spacer(minLength: 0)
-                    if let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+                    if !Self.scopesBody, let usage = store.contextUsage { ContextUsageRing(usage: usage) }
                 }
                 // Voice mode instead of a dictation mic (the keyboard's own mic still
                 // dictates into the field): with no draft, the send circle is the voice
@@ -345,15 +340,21 @@ struct ChatComposer: View {
                 // with nothing: the send arrow comes with a draft, as ChatGPT's does. Both grow in
                 // and fade, and shrink and fade out (`composerSendTransition`, T18): the voice
                 // button and send cross-fade in the same trailing place.
-                if primaryState == .empty || primaryState == .stop, voice.isAvailable {
-                    voiceButton.composerSendTransition()
+                if Self.scopesBody {
+                    // `chat.composerBody` at `scoped`: the run state and the ring's use are read in this body alone.
+                    let ring = !collapsed
+                    ChatObservedScope { scopedTrailing(ring: ring) }
+                } else {
+                    if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                        voiceButton.composerSendTransition()
+                    }
+                    if primaryState != .empty { primaryButton.composerSendTransition() }
                 }
-                if primaryState != .empty { primaryButton.composerSendTransition() }
             }
             // The row makes room for the send button on the same spring, so the context ring
             // beside it glides rather than jumps; with Reduce Motion it moves at once and only
             // the button fades (its transition carries its own fade).
-            .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
+            .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: Self.scopesBody ? [] : sendSlot)
             // The controls' 44 pt targets 1 pt in from the card's edges: `+` and send centred
             // 23 pt from the side and the bottom, as in ChatGPT's composer (I60). At rest the
             // capsule is the 44 pt row plus 1 pt each side, 46 pt (CMUX-46: a true capsule, its
@@ -373,6 +374,71 @@ struct ChatComposer: View {
         .padding(.horizontal, ChatComposerMetrics.sideMargin(keyboardUp: focus.wrappedValue))
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: focus.wrappedValue)
     }
+
+    /// The resting capsule's label: the chat's name (`placeholder`).
+    private var collapsedLabel: some View {
+        Text(placeholder)
+            .lineLimit(1)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, minHeight: ChatComposerMetrics.target, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture { expand() }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(placeholder)
+            // The label is the chat's name, so tests find the capsule by this id.
+            .accessibilityIdentifier("agentChat.composer.collapsed")
+    }
+
+    /// `chat.composerBody` at `scoped`: the row's trailing controls as today's, in the same order and with the
+    /// row's spring, built in a body of their own (`ChatObservedScope`).
+    @ViewBuilder
+    private func scopedTrailing(ring: Bool) -> some View {
+        #if DEBUG
+        let _ = notePrimary()
+        #endif
+        Group {
+            if ring, let usage = store.contextUsage { ContextUsageRing(usage: usage) }
+            if primaryState == .empty || primaryState == .stop, voice.isAvailable {
+                voiceButton.composerSendTransition()
+            }
+            if primaryState != .empty { primaryButton.composerSendTransition() }
+        }
+        .animation(ComposerSendMotion(reduceMotion: false).animation.unlessReduceMotion, value: sendSlot)
+    }
+
+    /// `devswitch.chat.composerBody` at `scoped`, read once a launch (`CMUX_MOBILE_CHAT_COMPOSER_BODY` says it
+    /// for one DEBUG launch).
+    static let scopesBody: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_COMPOSER_BODY"] { return asked == "scoped" }
+        #endif
+        return DevSwitch.chatComposerBody.current() == "scoped"
+    }()
+
+    #if DEBUG
+    /// What the body reads (the bench's traces): under `scoped`, less what the scopes read.
+    private var causeInputs: [(String, AnyHashable)] {
+        var inputs: [(String, AnyHashable)] = []
+        inputs.append(("text", text.count))
+        inputs.append(("attachments", attachments.count))
+        inputs.append(("focus", focus.wrappedValue))
+        inputs.append(("collapsed", collapsed))
+        if !Self.scopesBody {
+            inputs.append(("running", store.isRunningSteady))
+            inputs.append(("placeholder", placeholder))
+            inputs.append(("usage", collapsed ? "" : String(describing: store.contextUsage)))
+        }
+        return inputs
+    }
+
+    /// The bench's count of the send button's changes, from the scoped controls' own body.
+    private func notePrimary() {
+        let state = "\(primaryState)"
+        guard cause.primary != state else { return }
+        cause.primary = state
+        ChatPerfSignal.event("chat.composerPrimary", state)
+    }
+    #endif
 
     private var placeholder: String {
         // A started chat is named by its title, never by the tab's title, which is the first
@@ -708,24 +774,8 @@ struct ChatComposer: View {
     private var primaryState: PrimaryState {
         // Held through the gap between back-to-back turns: Stop does not come and go with each.
         if store.isRunningSteady { return hasContent ? .queue : .stop }
-        // `chat.sendSwap` at `direct`: Send becomes Stop in the frame of the tap.
-        if awaitsRun, !hasContent { return .stop }
         return hasContent ? .send : .empty
     }
-
-    /// `devswitch.chat.sendSwap` at `direct`: a prompt sent while no turn runs shows Stop at once and
-    /// keeps it until its turn runs. Today (`now`) the button leaves with the text (the field is
-    /// empty and no turn runs yet) and comes back as Stop one to three frames later: two changes
-    /// of the composer's row, each its own SwiftUI update. Developer builds only, read once a
-    /// launch; `CMUX_MOBILE_CHAT_SEND_SWAP` says it for one launch.
-    private static let swapsDirect: Bool = {
-        #if DEBUG
-        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_SEND_SWAP"] { return asked == "direct" }
-        return UserDefaults.standard.string(forKey: "devswitch.chat.sendSwap") == "direct"
-        #else
-        return false
-        #endif
-    }()
 
     /// Voice mode on this chat: the agent's words read aloud, the user's
     /// speech sent as prompts. On while it runs here; a tap ends it.
@@ -816,14 +866,6 @@ struct ChatComposer: View {
             return
         }
         store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
-        if Self.swapsDirect, !store.isRunningSteady {
-            awaitsRun = true
-            // A prompt no turn takes (refused, or held for a Mac that is away) gets its button back.
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(2))
-                awaitsRun = false
-            }
-        }
         text = ""
         attachments = []
         sendCount += 1
@@ -1224,5 +1266,14 @@ struct ChatPromptSentAction {
 
 extension EnvironmentValues {
     @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}
+#endif
+
+#if DEBUG
+/// The composer's DEBUG notes for the bench: what ran its body last, and the send button's last state.
+@MainActor
+final class ComposerCause {
+    let body = ChatBodyCause()
+    var primary: String?
 }
 #endif
