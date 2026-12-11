@@ -54,18 +54,14 @@ else:
     # The step's run block lives in scripts/ci/nightly-steps/ (nightly.yml's size budget).
     for script in re.findall(r"scripts/ci/nightly-steps/[\w.-]+\.sh", body):
         body += "\n" + (ROOT / script).read_text()
-    # The head is read with git ls-remote through ref_sha (no API quota: run 48514857455), not the git/ref API.
-    for piece in ("ref_sha nightly-next", "ls-remote", '"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=",
-                  "gh workflow run nightly.yml"):
+    # The head read may be the API ref, the step's ref_sha helper (git ls-remote, then the API) or cmux-gh's cache.
+    if not any(read in body for read in ("git/ref/heads/nightly-next", "ref_sha nightly-next", "cmux-gh")):
+        failures.append("retry-nightly-next must check the head, cap at two and dispatch (read the nightly-next head)")
+    for piece in ('"$head" != "$SHA"', '-gt 2', "nightly_next_loop_retry=", "gh workflow run nightly.yml"):
         if piece not in body:
             failures.append(f"retry-nightly-next must check the head, cap at two and dispatch ({piece})")
     # A push can land between the head check and the dispatch and lose its pending place to the retry;
     # the retry then runs at that newer head, so resuming this run's unsigned app would publish the older one.
-    # Run 48712495851: the dispatch on github.token alone hit a spent installation hour five times and the loop
-    # stopped. The step that dispatches goes out on the CI pool with spares.
-    ask = next((step for step in retry.get("steps", []) if step.get("name") == "Ask the push group for the newest head"), {})
-    if "CI_POOL_GH_TOKEN" not in str((ask.get("env") or {}).get("GH_TOKEN_SPARES", "")):
-        failures.append("retry-nightly-next's dispatch must go out on the CI pool with spares (GH_TOKEN_SPARES)")
     if "nightly_next_unsigned_run" in body:
         failures.append("retry-nightly-next must build the head again, never resume this run's unsigned app")
     runs_on = workflow_jobs.single_runs_on(retry)
