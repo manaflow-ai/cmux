@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48827523003",
+  "recorded_at": "2026-12-11T17:05:43Z",
+  "reason": "cmux-tui ffefce5259ef changes the image's cmux-tui (pinned 4dfcb1d10f42)",
+  "dry_run": false,
+  "cmux_tui": "ffefce5259efab74abbe8ba023cba88a2577a3c4",
+  "fixes": [
+    {
+      "sha": "aa8f0e38dffaa6d1c0c4e8b336e0160eaa9131da",
+      "mergedAt": "2026-12-11T07:56:42-08:00",
+      "subject": "refactor(acpmux): sink sender helpers, host_label, forum env names, QueueOrigin, adopt_shown method into base (RFD 0280) (#80420)"
+    },
+    {
+      "sha": "03165f640f53abdc5bac9c1af3bfe3d527251431",
+      "mergedAt": "2026-12-11T15:51:40+00:00",
+      "subject": "Cloud move: keep a refusal's details (route host facts) through control plane, bridge and CLI (#80485)"
+    },
+    {
+      "sha": "4670e2a4aba9b3892ce8b42153c2602af7cb789a",
+      "mergedAt": "2026-12-11T07:50:01-08:00",
+      "subject": "Revert \"fix rust auth FFI wire expectation (#80440)\" (#80671)"
+    },
+    {
+      "sha": "e7af6a383200beabd00836f0a160b24e6b3a82e1",
+      "mergedAt": "2026-12-11T15:48:02+00:00",
+      "subject": "chat.list: each chat's usage and plan limits (tokens, cost, 5-hour and weekly windows) (#46882)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T17:05:43Z",
+    "snapshot_id": "sh-4160681e3cd149c9bb227207fc0755b9",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48827523003): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "348e7ec7d7810f5b3464c10bbfdf3bafbbfb23f5",
+    "image": "cloud-native-auto-ffefce52-48827523003-1",
+    "revision": "ci-48827523003-1",
+    "at": "2026-12-11T17:05:43Z"
+  },
+  "rolled_back": false
+}
