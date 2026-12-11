@@ -44,20 +44,47 @@ final class ChatInstantSendUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The Mac takes 8 s to record the message: it is in the chat, once, long before that, the
+    /// composer empty and the turn shown as started.
+    @MainActor func testAMessageIsShownBeforeTheMacRecordsIt() {
+        let app = launch("dark", history: true, delay: 8)
+        let field = composer(app)
+        focus(field, in: app)
+        field.typeText("how are u")
+        let send = app.buttons["Send"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 3), "the send arrow\n\(app.debugDescription)")
+        mark("slow Mac: tap")
+        let tapped = Date()
+        send.tap()
+        let message = app.staticTexts.matching(NSPredicate(format: "label == %@", "how are u"))
+        XCTAssertTrue(message.firstMatch.waitForExistence(timeout: 3), "shown at once\n\(app.debugDescription)")
+        XCTAssertLessThan(Date().timeIntervalSince(tapped), 6, "shown before the Mac recorded it (8 s)")
+        XCTAssertEqual(message.count, 1, "shown once")
+        XCTAssertTrue(app.buttons["Stop"].firstMatch.waitForExistence(timeout: 2), "the turn shows as started\n\(app.debugDescription)")
+        attach(app, "slow-mac-shown")
+        pause(max(0, 9.5 - Date().timeIntervalSince(tapped)))
+        mark("slow Mac: recorded")
+        XCTAssertEqual(message.count, 1, "once after the Mac's record took its place\n\(app.debugDescription)")
+        attach(app, "slow-mac-recorded")
+        waitForTurnEnd(app)
+        XCTAssertEqual(message.count, 1, "and once when the turn ended")
+        app.terminate()
+    }
+
     /// The Mac refuses the message: it was shown at once, then leaves the transcript and is back in
     /// the composer to send again.
     @MainActor func testARefusedMessageComesBackToTheComposer() {
-        let app = launch("dark", history: true, refuses: true)
+        let app = launch("dark", history: true, refuses: true, delay: 4)
         let field = composer(app)
-        mark("refused: send")
+        focus(field, in: app)
         field.typeText("love y xoxo")
+        mark("refused: tap")
         app.buttons["Send"].firstMatch.tap()
         let message = app.staticTexts["love y xoxo"].firstMatch
-        XCTAssertTrue(message.waitForExistence(timeout: 1), "shown before the Mac answers\n\(app.debugDescription)")
-        pause(0.9)
+        XCTAssertTrue(message.waitForExistence(timeout: 2.5), "shown before the Mac answers\n\(app.debugDescription)")
         attach(app, "refused-shown")
         let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "love y xoxo"), object: app.textViews["chat.composer.field"])
-        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 6), .completed, "the refused message is back in the composer\n\(app.debugDescription)")
+        XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 10), .completed, "the refused message is back in the composer\n\(app.debugDescription)")
         XCTAssertTrue(message.waitForNonExistence(timeout: 2), "and gone from the transcript")
         pause(1.5)
         attach(app, "refused-returned")
@@ -79,27 +106,25 @@ final class ChatInstantSendUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Types `text`, taps send, and checks the message is on screen while the Mac still holds its
-    /// record back, once.
+    /// Types `text` and taps send, then leaves the app alone while the message flies (a query
+    /// snapshots the app on its main thread, and the flight's frames are what a `video` run
+    /// measures), and checks it is in the chat once after the Mac's record took its place.
     @MainActor private func send(_ text: String, in app: XCUIApplication, field: XCUIElement, name: String) {
-        focus(field)
+        focus(field, in: app)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "\(name): the keyboard comes up")
         field.typeText(text)
         let send = app.buttons["Send"].firstMatch
         XCTAssertTrue(send.waitForExistence(timeout: 3), "\(name): the send arrow\n\(app.debugDescription)")
-        pause(1.0)
+        let center = CGPoint(x: send.frame.midX, y: send.frame.midY)
+        pause(1.2)
         mark("\(name) tap")
-        let tapped = Date()
-        send.tap()
-        let message = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
-        XCTAssertTrue(message.firstMatch.waitForExistence(timeout: 1), "\(name): shown at once\n\(app.debugDescription)")
-        XCTAssertLessThan(Date().timeIntervalSince(tapped), 1.4, "\(name): shown before the Mac recorded it (1.5 s)")
-        XCTAssertEqual(message.count, 1, "\(name): shown once")
-        XCTAssertEqual((app.textViews["chat.composer.field"].value as? String) ?? "", "", "\(name): the field emptied")
-        // Through the Mac's record taking the shown message's place.
-        pause(2.2)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x, dy: center.y)).tap()
+        pause(2.6)
         mark("\(name) recorded")
-        XCTAssertEqual(message.count, 1, "\(name): still once after the Mac's record\n\(app.debugDescription)")
+        let message = app.staticTexts.matching(NSPredicate(format: "label == %@", text))
+        XCTAssertEqual(message.count, 1, "\(name): in the chat once after the Mac's record\n\(app.debugDescription)")
+        let composer = app.textViews["chat.composer.field"]
+        XCTAssertTrue(!composer.exists || ((composer.value as? String) ?? "").isEmpty, "\(name): the field emptied")
         attach(app, name)
     }
 
@@ -115,11 +140,11 @@ final class ChatInstantSendUITests: XCTestCase {
         return field
     }
 
-    @MainActor private func launch(_ look: String, history: Bool, refuses: Bool = false, extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(_ look: String, history: Bool, refuses: Bool = false, delay: Double = 1.5, extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_ECHO_DELAY"] = "1.5"
+        app.launchEnvironment["CMUX_MOBILE_ECHO_DELAY"] = String(delay)
         if history { app.launchEnvironment["CMUX_MOBILE_ECHO_HISTORY"] = "1" }
         if refuses { app.launchEnvironment["CMUX_MOBILE_ECHO"] = "refuse" }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
@@ -133,7 +158,14 @@ final class ChatInstantSendUITests: XCTestCase {
     }
 
     /// Taps until the field has the keyboard (a first tap can land while the chat still settles).
-    @MainActor private func focus(_ field: XCUIElement) {
+    /// With the keyboard down in a chat with turns the composer is one line (`agentChat.composer.collapsed`);
+    /// a tap opens it.
+    @MainActor private func focus(_ field: XCUIElement, in app: XCUIApplication) {
+        if !field.exists {
+            let collapsed = app.descendants(matching: .any)["agentChat.composer.collapsed"].firstMatch
+            if collapsed.waitForExistence(timeout: 5) { collapsed.tap() }
+            XCTAssertTrue(field.waitForExistence(timeout: 5), "the composer opens\n\(app.debugDescription)")
+        }
         for _ in 0..<5 where !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? false) {
             field.tap()
             _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
