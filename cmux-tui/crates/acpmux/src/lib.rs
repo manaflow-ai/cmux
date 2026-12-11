@@ -20,6 +20,7 @@
 pub mod abi_compat;
 pub mod abi_hello;
 pub use acpmux_sandbox::accept_errors;
+pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
