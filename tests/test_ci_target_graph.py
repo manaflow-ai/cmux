@@ -18,6 +18,7 @@ import io
 import json
 import os
 import sys
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -543,6 +544,84 @@ class PartitionReportCase(unittest.TestCase):
         self.plan["moves"] = {}
         with self.assertRaisesRegex(ValueError, "ambiguous source ownership"):
             self.report()
+
+
+
+class HistoryEditSetsCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@example.invalid")
+        self.graph = {"targets": {"Core": {"path": "Package/Sources/Core"}}}
+        self.a = "Package/Sources/Core/a space.swift"
+        self.b = "Package/Sources/Core/b.swift"
+        self.old = "Package/Sources/Core/old.swift"
+        self.note = "Package/Package.swift"
+        self.doc = "Package/README.md"
+        self.write(self.a, "a")
+        self.write(self.b, "b")
+        self.write(self.old, "old")
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout
+
+    def write(self, path, content):
+        p = self.root / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-qm", message)
+
+    def test_actual_git_history_groups_edits_and_reports_omissions(self):
+        self.write(self.a, "a1")
+        self.write(self.b, "b1")
+        self.commit("both")
+        self.write(self.a, "a2")
+        self.write(self.b, "b2")
+        self.write(self.doc, "doc")
+        self.commit("both with non-swift input")
+        (self.root / self.old).unlink()
+        self.write(self.a, "a3")
+        self.commit("one edit and deleted historical source")
+        self.write(self.note, "manifest only")
+        self.commit("unowned Swift")
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a, self.b, self.note], self.base + "..HEAD",
+                                         self.root, "Package")
+        self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.a, self.b], "weight": 2}])
+        self.assertEqual(stats["package_commits"], 4)
+        self.assertEqual(stats["retained_commits"], 3)
+        self.assertEqual(stats["partially_projected_commits"], 2)
+        self.assertEqual(stats["omitted_swift_path_occurrences"], 2)
+        self.assertEqual(stats["omitted_non_swift_path_occurrences"], 1)
+
+    def test_first_parent_merge_counts_landed_edit_once(self):
+        main = self.git("branch", "--show-current").strip()
+        self.git("checkout", "-qb", "side")
+        self.write(self.a, "side change")
+        self.commit("side")
+        self.git("checkout", "-q", main)
+        self.write(self.b, "main change")
+        self.commit("main")
+        self.git("merge", "--no-ff", "-qm", "merge side", "side")
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a, self.b, self.old], self.base + "..HEAD",
+                                         self.root, "Package")
+        self.assertEqual(edits, [{"paths": [self.a], "weight": 1}, {"paths": [self.b], "weight": 1}])
+        self.assertEqual(stats["retained_commits"], 2)
+
+    def test_empty_and_invalid_ranges(self):
+        edits, stats = load_graph_module().history_edit_sets(self.graph, [self.a], self.base + "..HEAD", self.root, "Package")
+        self.assertEqual(edits, [])
+        self.assertEqual(stats["package_commits"], 0)
+        for invalid in ("HEAD", "..HEAD", "HEAD...HEAD", "HEAD.."):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "explicit BASE..TIP"):
+                load_graph_module().history_edit_sets(self.graph, [self.a], invalid, self.root, "Package")
 
 
 if __name__ == "__main__":
