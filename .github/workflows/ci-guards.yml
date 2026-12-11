@@ -1290,6 +1290,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
 
+      - name: Validate the RC Intel dry run's ref-move token may write workflows
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rc_intel_move_token_can_write_workflows.py
+
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
