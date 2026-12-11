@@ -3169,7 +3169,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
-        shoot.sockets[pid] = sock
+        if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
+            shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
