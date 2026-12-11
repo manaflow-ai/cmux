@@ -6156,7 +6156,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
-    runs-on: *shared-runs-on-10
+    runs-on: *shared-runs-on-13
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -6175,6 +6175,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
+      - *hold-the-whole-mac
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-2.md
       - &forget-kept-sparse-mode
         name: Forget the kept clone's sparse-checkout mode
@@ -6219,12 +6220,15 @@ jobs:
             scripts/ci/r2_cas.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
+            scripts/ci/lib/signing-runtime-guard.sh
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
       - *ci-infra-scripts
+
+      - *claim-publication-mac
 
       - *gh-app-token-read
 
@@ -7803,6 +7807,8 @@ jobs:
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
       - *ci-infra-scripts
+      - name: Claim the whole Mac for signing
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
