@@ -143,7 +143,7 @@ const AUTH_KEYS: Record<AgentAuth, string> = {
   unknown: "onboarding.agents.auth.unknown",
 };
 
-/** The line under an agent's name: its install while one runs or failed, else its sign-in. */
+/** An agent's status in words (the compact look's pill): its install while one runs or failed, else its sign-in. */
 export function agentDetail(strings: Strings, row: AgentRow): string {
   const install = row.install;
   if (install != null && install.state !== "installed") {
