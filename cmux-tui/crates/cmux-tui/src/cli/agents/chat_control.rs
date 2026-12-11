@@ -938,9 +938,15 @@ pub(in crate::cli) fn set_model(
     model: &str,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    set_chat_setting(global, target, "chat.set_model", "model", model, |chat, socket| {
-        chat::acp::set_model(chat, model, socket)
-    }, origin)
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_model",
+        "model",
+        model,
+        |chat, socket| chat::acp::set_model(chat, model, socket),
+        origin,
+    )
 }
 
 /// `chat set-mode <chat> <mode>` changes a live chat's mode.
@@ -950,9 +956,15 @@ pub(in crate::cli) fn set_mode(
     mode: &str,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    set_chat_setting(global, target, "chat.set_mode", "mode", mode, |chat, socket| {
-        chat::acp::set_mode(chat, mode, socket)
-    }, origin)
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_mode",
+        "mode",
+        mode,
+        |chat, socket| chat::acp::set_mode(chat, mode, socket),
+        origin,
+    )
 }
 
 /// `chat set-effort <chat> <effort>` changes a live chat's effort config option.
@@ -962,9 +974,15 @@ pub(in crate::cli) fn set_effort(
     effort: &str,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    set_chat_setting(global, target, "chat.set_effort", "effort", effort, |chat, socket| {
-        chat::acp::set_config_option(chat, "effort", effort, socket)
-    }, origin)
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_effort",
+        "effort",
+        effort,
+        |chat, socket| chat::acp::set_config_option(chat, "effort", effort, socket),
+        origin,
+    )
 }
 
 /// `chat set-config <chat> <config> <value>` changes a live ACP config option.
@@ -975,9 +993,15 @@ pub(in crate::cli) fn set_config(
     value: &str,
     origin: &str,
 ) -> Result<Value, CallFailure> {
-    set_chat_setting(global, target, "chat.set_config", config, value, |chat, socket| {
-        chat::acp::set_config_option(chat, config, value, socket)
-    }, origin)
+    set_chat_setting(
+        global,
+        target,
+        "chat.set_config",
+        config,
+        value,
+        |chat, socket| chat::acp::set_config_option(chat, config, value, socket),
+        origin,
+    )
 }
 
 #[cfg(test)]

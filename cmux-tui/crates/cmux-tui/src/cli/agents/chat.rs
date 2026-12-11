@@ -71,13 +71,26 @@ pub(in crate::cli) enum ChatCommand {
         target: String,
     },
     /// Change a chat's active model.
-    SetModel { target: String, model: String },
+    SetModel {
+        target: String,
+        model: String,
+    },
     /// Change a chat's active mode.
-    SetMode { target: String, mode: String },
+    SetMode {
+        target: String,
+        mode: String,
+    },
     /// Change a chat's thinking effort.
-    SetEffort { target: String, effort: String },
+    SetEffort {
+        target: String,
+        effort: String,
+    },
     /// Change an arbitrary ACP session config option.
-    SetConfig { target: String, config: String, value: String },
+    SetConfig {
+        target: String,
+        config: String,
+        value: String,
+    },
 }
 
 /// `chat send <chat> [--] <text>`, `chat read <chat> [--after N]

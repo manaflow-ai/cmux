@@ -483,10 +483,9 @@ impl AgentTool {
                     "target".into(),
                     id_schema("The chat: its acpmux session id, name or unique prefix."),
                 );
-                for (name, description) in [
-                    ("config", "The ACP config id."),
-                    ("value", "The config value, as a string."),
-                ] {
+                for (name, description) in
+                    [("config", "The ACP config id."), ("value", "The config value, as a string.")]
+                {
                     properties.insert(
                         name.into(),
                         json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
