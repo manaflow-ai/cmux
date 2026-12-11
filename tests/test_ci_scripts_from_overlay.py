@@ -328,7 +328,9 @@ def findings(name: str, text: str) -> list[str]:
                 if unpack:
                     at = norm((step.get("env") or {}).get("SCRIPTS_DIR"))
                 ref = str((step.get("with") or {}).get("ref", "")) if isinstance(step.get("with"), dict) else ""
-                if ref in ("main", "refs/heads/main") or re.fullmatch(r"[0-9a-f]{40}", ref):
+                # ci-infra/stable is the overlay's own source: a checkout of it carries the ci-stable scripts/ci.
+                if ref in ("main", "refs/heads/main", "ci-infra/stable", "refs/heads/ci-infra/stable") \
+                        or re.fullmatch(r"[0-9a-f]{40}", ref):
                     # main, or a fixed older commit: that tree still carries its own scripts/ci.
                     checkouts[at] = None
                     trees[at] = {"all": True, "base": False, "uncovered": set(), "lays": set()}

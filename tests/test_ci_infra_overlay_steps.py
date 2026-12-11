@@ -114,6 +114,13 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 if not public and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
+            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
+            w = step.get("with") if isinstance(step.get("with"), dict) else {}
+            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
+                laid = True
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
+                continue
             if cmux_tree(step):
                 tree, laid = True, False
                 checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
