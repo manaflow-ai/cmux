@@ -298,6 +298,10 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
     let mut unsignalable = false;
     let mut exited = look(pid, &mut unsignalable);
     let mut phase = Phase::Running;
+    let deadline = spec
+        .timeout_seconds
+        .map(|seconds| tokio::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    let mut timed_out = false;
     let mut stop_wanted = stop_now || *wakes.stop_all.borrow_and_update();
     loop {
         if stop_wanted {
@@ -350,7 +354,8 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
         let wake_at = match phase {
             Phase::Term(deadline) => Some(deadline.min(tokio::time::Instant::now() + GRACE_LOOK)),
             Phase::Kill(deadline) => Some(deadline),
-            _ => None,
+            Phase::Running => deadline,
+            Phase::Killed => None,
         };
         tokio::select! {
             ready = async { match reader.as_ref() { Some(r) => r.readable().await, None => std::future::pending().await } },
@@ -418,14 +423,26 @@ pub(crate) async fn supervise(started: Started, mut wakes: Wakes, stop_now: bool
                     Some(at) => tokio::time::sleep_until(at).await,
                     None => std::future::pending().await,
                 }
-            } => {}
+            } => {
+                if matches!(phase, Phase::Running) {
+                    timed_out = true;
+                    stop_wanted = true;
+                }
+            }
         }
     }
     drop(reader);
     drop(control);
     let status = child.wait().ok();
     record.ended_at = Some(crate::store::now_ms());
-    record.exit_code = status.and_then(|s| s.code());
+    record.exit_code = if timed_out {
+        let message =
+            format!("\nWait timed out after {} s.\n", spec.timeout_seconds.unwrap_or_default());
+        let _ = spool.write(message.as_bytes());
+        Some(124)
+    } else {
+        status.and_then(|s| s.code())
+    };
     record.signal = status.and_then(|s| s.signal());
     let _ = bg_run::write_record(&dir, &record);
     let _ = crate::home_fs::remove_file(bg_run::ctl_path(&dir, &id));

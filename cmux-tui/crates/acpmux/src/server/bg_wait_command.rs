@@ -6,17 +6,30 @@ use std::borrow::Cow;
 use crate::run_elsewhere::shell_quote;
 use crate::shell_words::{Command, lex};
 
-pub(super) fn without_wait_tail(script: &str) -> Cow<'_, str> {
+/// A standalone wait, optionally followed by one output truncation stage.
+pub(super) fn prepare_wait(script: &str) -> (Cow<'_, str>, Option<u64>) {
     let mut words = script.split_whitespace();
-    match (words.next(), words.next()) {
-        (Some("cmux-gh" | "glaeda-gh" | "wait_for"), Some("wait" | "file" | "time" | "pid")) => {
-            if let Some((command, _)) = crate::acpmux_mcp::bg::without_trailing_truncation(script) {
-                return Cow::Owned(command);
-            }
-        }
-        _ => {}
+    if !matches!(
+        (words.next(), words.next()),
+        (Some("cmux-gh" | "glaeda-gh"), Some("wait"))
+            | (Some("wait_for"), Some("file" | "time" | "pid"))
+    ) {
+        return (Cow::Borrowed(script), None);
     }
-    Cow::Borrowed(script)
+    let Some(parsed) = lex(script) else {
+        return (Cow::Borrowed(script), None);
+    };
+    let wait = match parsed.commands.as_slice() {
+        [wait] => wait,
+        [wait, stage] if wait.pipeline == stage.pipeline => wait,
+        _ => return (Cow::Borrowed(script), None),
+    };
+    let timeout =
+        (!wait.words.iter().any(|word| word == "--timeout" || word.starts_with("--timeout=")))
+            .then_some(crate::bg_run::MAX_TIMEOUT_SECONDS);
+    let command = crate::acpmux_mcp::bg::without_trailing_truncation(script)
+        .map_or(Cow::Borrowed(script), |(command, _)| Cow::Owned(command));
+    (command, timeout)
 }
 
 pub(super) fn polling_refusal(script: &str) -> Option<String> {
@@ -137,8 +150,8 @@ mod tests {
                 ["wait_for file", "/tmp/build log", "--nonempty", "--timeout 10m"],
             ),
             (
-                "until reach datapacket-1 'grep -q READY /tmp/status'; do sleep 15; done",
-                ["reach", "datapacket-1", "--contains", "--timeout 10m"],
+                "until reach build-host 'grep -q READY /tmp/status'; do sleep 15; done",
+                ["reach", "build-host", "--contains", "--timeout 10m"],
             ),
             ("while kill -0 123; do\n sleep 2\ndone", ["wait_for pid", "123", "--timeout", "10m"]),
         ] {
@@ -147,6 +160,21 @@ mod tests {
                 assert!(reason.contains(fragment), "{reason}");
             }
         }
+    }
+
+    #[test]
+    fn bg_wait_command_drops_truncation_and_defaults_to_a_bound() {
+        let wait = "cmux-gh wait pr owner/repo#12";
+        let script = format!("{wait} | tail -3");
+        let (command, bound) = prepare_wait(&script);
+        assert_eq!(command, wait);
+        assert_eq!(bound, Some(crate::bg_run::MAX_TIMEOUT_SECONDS));
+
+        let explicit = "wait_for pid 123 --timeout 10m";
+        assert_eq!(prepare_wait(explicit), (Cow::Borrowed(explicit), None));
+
+        let compound = "cmux-gh wait pr owner/repo#12; cat log | tail -3";
+        assert_eq!(prepare_wait(compound), (Cow::Borrowed(compound), None));
     }
 
     #[test]

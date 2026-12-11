@@ -17,6 +17,67 @@ async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
     r.c.request(method::MUX_BG_OUTPUT, params).await.unwrap()
 }
 
+#[tokio::test]
+async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut r.c, "event wait").await;
+    let gate = r.dir.join("wait-gate");
+    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
+    let command = format!("read -r line < '{}'; printf '%s' \"$line\"", gate.display());
+    let started = start(&mut r, &id, &command).await;
+    let task = started["id"].as_str().unwrap();
+    let before =
+        r.c.request(
+            method::MUX_BG_WAIT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 20
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(before["state"], "running", "{before}");
+    tokio::fs::write(&gate, b"finished\n").await.unwrap();
+    let after =
+        r.c.request(
+            method::MUX_BG_WAIT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 5000
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after["state"], "exited", "{after}");
+    assert_eq!(after["text"], "finished", "{after}");
+}
+
+#[tokio::test]
+async fn bg_wait_command_supervisor_bounds_the_task() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    let id = new_session(&mut r.c, "wait deadline").await;
+    let started =
+        r.c.request(
+            method::MUX_BG_START,
+            json!({
+                "sessionId": id, "command": "sleep 30", "timeoutSeconds": 1
+            }),
+        )
+        .await
+        .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let after =
+        r.c.request(
+            method::MUX_BG_WAIT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 10000
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after["state"], "stopped", "{after}");
+    assert_eq!(after["exitCode"], 124, "{after}");
+    assert!(after["text"].as_str().unwrap().contains("Wait timed out after 1 s."), "{after}");
+}
+
 /// A connection that proved it runs in chat `id` (`hub/person.rs` (a)): its agent's tools.
 async fn acpmux_caller(hub: &Arc<Hub>, id: &str) -> TestClient {
     let (tx, in_rx) = tokio::sync::mpsc::channel(64);

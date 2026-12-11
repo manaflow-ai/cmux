@@ -44,7 +44,7 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({"name": "bg_start", "description": "Start a background command that survives hibernation and restarts. Returns its task id at once, not the command you sent (bg_list and bg_output read it back). Read it with bg_output.",
             "inputSchema": {"type": "object", "properties": {
-                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh)."},
+                "command": {"type": "string", "description": "Runs in the agent environment with bash -c (fallback /bin/sh). For file, PID or time conditions, use wait_for with a deadline; for GitHub checks use run_wait."},
                 "cwd": {"type": "string", "description": "Working directory (default: chat folder)."},
                 "description": {"type": "string", "description": "Short task title for listings, output and completion."},
                 "notify": {"type": "boolean", "description": "Send exit status and last lines when it ends (default true); a running turn reads it at its next tool step."},
@@ -66,7 +66,7 @@ pub(super) fn tools() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {"id": id, "description": description,
                 "force_other_owner": {"type": "boolean", "description": "Another caller's task: only if its owner asked or is gone, never as cleanup."}},
                 "required": ["id"]}}),
-        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, or failed naming the jobs. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
+        json!({"name": "run_wait", "description": "Wait in the background for a GitHub Actions run or a PR's checks (one shared poller; needs gh); one message when done: passed, failed naming the jobs, or timed out after 1800 s. Returns a task id at once. With id (bg-...), waits for that task to end (default 600 s, max 1800 s), answering as bg_output.",
             "inputSchema": {"type": "object", "properties": {
                 "repo": {"type": "string", "description": "OWNER/REPO."},
                 "id": {"type": "string", "description": "Instead of repo: a task id (bg-...)."},
@@ -1326,7 +1326,7 @@ fn glaeda_wait(target: &str) -> String {
     let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
         "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
-         case $rc in 2) why='timed out after 6 h' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
+         case $rc in 2) why='timed out after {timeout} s' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
 
@@ -1362,12 +1362,12 @@ const SHARED_WATCH: &str = r#"shared_watch() {
 }"#;
 
 /// How long a refused head read waits at most for the quota to come back: the wait's own bound.
-const HEAD_READ_DEADLINE_S: u64 = 21600;
+const HEAD_READ_DEADLINE_S: u64 = crate::bg_run::MAX_TIMEOUT_SECONDS;
 
 /// `read_head`: sets `head` from READ (the `gh pr view` of the pinned pull request). A read the
 /// shared quota refused with its reset time (gh-quota exit 3, "... spent for read-pool until
 /// 06:26Z (reset)", or the broker's "retry after N s") sleeps until that reset and reads again,
-/// within the wait's own 6 h bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
+/// within the wait's own bound, instead of ending the wait on a false failure (cmuxterm-hq#16309
 /// and #16265 twice in 10 minutes, 2026-11-21). Any other refusal, or a reset past the bound, returns
 /// false with `refusal` set to the read's last stderr line. A reset time already passed (the quota's
 /// reset slips) reads again after 60 s.

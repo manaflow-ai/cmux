@@ -84,7 +84,7 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
                 return Err(RpcError::invalid_params(reason));
             }
             // Shell and folded calls also reach this launcher without the MCP adapter.
-            let command = wait_command::without_wait_tail(command);
+            let (command, default_timeout) = wait_command::prepare_wait(command);
             let timeout_seconds = params
                 .get("timeoutSeconds")
                 .filter(|value| !value.is_null())
@@ -101,7 +101,8 @@ async fn handle(hub: &Arc<Hub>, conn: &Conn, m: &str, params: &Value) -> Result<
                             ))
                         })
                 })
-                .transpose()?;
+                .transpose()?
+                .or(default_timeout);
             let cwd = str_param(params, "cwd").filter(|c| !c.is_empty()).map(Into::into);
             let description = str_param(params, "description").map(str::to_owned);
             // Off unless asked: the `acpmux` MCP server's `bg_start` asks by default.
