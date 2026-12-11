@@ -40,6 +40,7 @@ public final class ChatOpenBench: NSObject {
         var cpu: Double
         var named: Double
         var spans: [String: Double]
+        var counts: [String: Double]
     }
 
     private let open: @MainActor (Int) -> String?
@@ -87,6 +88,18 @@ public final class ChatOpenBench: NSObject {
         emit("waiting")
         // The launch's own work is not an open's.
         try? await Task.sleep(for: .seconds(3))
+        // The warm-up first (`ChatOpenWarmUp`): a first open is measured after it, never during it.
+        let waitStart = CACurrentMediaTime()
+        while !ChatOpenWarmUp.isDone, CACurrentMediaTime() - waitStart < 60 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        // What the launch made ready for the first open, and what that cost.
+        var warm: [String: Any] = ChatOpenWarmUp.report.mapValues(Self.round)
+        warm["mode"] = ChatOpenWarmUp.mode.rawValue
+        warm["done"] = ChatOpenWarmUp.isDone
+        warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
+        warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
+        emit("warm " + Self.line(warm))
         for cycle in 0..<Self.cycles {
             var before = await quiet()
             var name: String?
@@ -132,7 +145,7 @@ public final class ChatOpenBench: NSObject {
         quietRun = cpu - lastCPU < 2 ? quietRun + 1 : 0
         guard measuring else { return }
         let taken = ChatOpenTrace.takeFrame()
-        frames.append(Frame(at: (lastTick - windowStart) * 1000, wall: (now - lastTick) * 1000, cpu: cpu - lastCPU, named: taken.named, spans: taken.spans))
+        frames.append(Frame(at: (lastTick - windowStart) * 1000, wall: (now - lastTick) * 1000, cpu: cpu - lastCPU, named: taken.named, spans: taken.spans, counts: taken.counts))
     }
 
     /// Waits until the main thread has been idle for half a second of frames (at most 8 s), so one
@@ -202,10 +215,14 @@ public final class ChatOpenBench: NSObject {
         let heavy = frames.sorted { $0.cpu > $1.cpu }.prefix(4).filter { $0.cpu >= 8 }
         out["heavy"] = heavy.map { frame -> [String: Any] in
             var entry: [String: Any] = ["at": Self.round(frame.at), "cpu": Self.round(frame.cpu), "wall": Self.round(frame.wall), "named": Self.round(frame.named),
-                                        "spans": frame.spans.mapValues(Self.round)]
+                                        "spans": frame.spans.mapValues(Self.round), "counts": frame.counts]
             let from = windowStart + frame.at / 1000
             if let raw = ChatFrameSampler.take(from: from, to: from + frame.wall / 1000) { entry["profile"] = ChatFrameSampler.inclusive(raw, top: 28) }
             return entry
+        }
+        // The frame the action ran in: what the tap itself waits for before anything moves.
+        if let first = frames.first {
+            out["frame0"] = ["cpu": Self.round(first.cpu), "wall": Self.round(first.wall), "spans": first.spans.mapValues(Self.round), "counts": first.counts] as [String: Any]
         }
         out["spans"] = windowTrace.spans
         out["counts"] = windowTrace.counts
