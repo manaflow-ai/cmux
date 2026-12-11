@@ -93,7 +93,7 @@ impl PendingSidecars {
         LinkSidecars {
             watch: self.watch.clone(),
             forward,
-            ports_relink: None,
+            ports_relinks: tokio::task::JoinSet::new(),
             cell: self.cell.clone(),
             ports: self.ports.clone(),
             #[cfg(unix)]
@@ -120,9 +120,10 @@ impl Drop for PendingSidecars {
 pub(super) struct LinkSidecars {
     watch: NetworkWatch,
     forward: tokio::task::JoinHandle<()>,
-    /// The port forwards' move to the newest session (`LinkPorts::relink`), beside the session's
-    /// serving: a terminal does not wait for the forwards' routes.
-    ports_relink: Option<tokio::task::JoinHandle<()>>,
+    /// The port forwards' moves to the newest session (`LinkPorts::relink`), beside the
+    /// session's serving: a terminal does not wait for the forwards' routes. They run one after
+    /// another; one that a newer session overtakes leaves its forwards to the newer one.
+    ports_relinks: tokio::task::JoinSet<()>,
     cell: Arc<LinkCell>,
     ports: Arc<LinkPorts>,
     #[cfg(unix)]
@@ -149,18 +150,18 @@ impl LinkSidecars {
         multiplexer: &Arc<ServiceMultiplexer>,
     ) {
         self.cell.attach(connection);
-        if let Some(previous) = self.ports_relink.take() {
-            previous.abort();
-        }
+        // Attached now, so a `port-forward` from here on opens on the new session.
+        self.ports.attach(multiplexer);
+        while self.ports_relinks.try_join_next().is_some() {}
         let ports = self.ports.clone();
         let multiplexer = multiplexer.clone();
-        self.ports_relink = Some(tokio::spawn(async move {
+        self.ports_relinks.spawn(async move {
             for (host, port) in ports.relink(&multiplexer).await {
                 eprintln!(
                     "remote connect: the forward of {host}:{port} did not open on the new session; forward it again"
                 );
             }
-        }));
+        });
         self.forward.abort();
         self.forward = tokio::spawn(network_watch::forward(
             self.watch.subscribe(),
@@ -172,9 +173,7 @@ impl LinkSidecars {
 impl Drop for LinkSidecars {
     fn drop(&mut self) {
         self.forward.abort();
-        if let Some(ports_relink) = self.ports_relink.take() {
-            ports_relink.abort();
-        }
+        self.ports_relinks.abort_all();
         self.cell.close();
     }
 }

@@ -23,22 +23,23 @@ use super::{RemoteDaemon, ServerConnection};
 pub const MAX_HELD_SESSIONS: usize = 8;
 
 impl ServerConnection {
-    /// When this session's lease ends and the generation it lost, while it is held.
-    async fn held(&self) -> Option<(Instant, u64)> {
-        let lifecycle = self.lifecycle.lock().await;
+    /// When this session's lease ends and the generation it lost, while it is held. `None` too
+    /// while its lifecycle is busy (a client resuming it holds it across the replay).
+    fn held(&self) -> Option<(Instant, u64)> {
+        let lifecycle = self.lifecycle.try_lock().ok()?;
         Some((lifecycle.resume_deadline?, lifecycle.disconnected_generation?))
     }
 }
 
 impl RemoteDaemon {
-    /// Ends the oldest held sessions until at most `keep` are held. Each ends only if it is
-    /// still held at the generation it lost (a client that resumed it meanwhile keeps it).
-    /// Returns how many ended.
+    /// Ends the oldest held sessions until at most `keep` are held. A session ends only if it
+    /// is still held at the generation it lost, and only while no link of its client registers
+    /// (its registration lock is free): a client that is resuming it keeps it. Returns how many
+    /// ended.
     pub(super) async fn release_held_beyond(&self, keep: usize) -> usize {
-        let connections = self.connections().await;
         let mut held = Vec::new();
-        for connection in connections {
-            if let Some((deadline, generation)) = connection.held().await {
+        for connection in self.connections().await {
+            if let Some((deadline, generation)) = connection.held() {
                 held.push((deadline, generation, connection));
             }
         }
@@ -49,13 +50,20 @@ impl RemoteDaemon {
         held.sort_by_key(|(deadline, _, _)| *deadline);
         let over = held.len() - keep;
         let mut ended = 0;
-        for (_, generation, connection) in held.into_iter().take(over) {
-            if matches!(
-                connection.close_if_disconnected_generation(Some(generation)).await,
-                Ok(true)
-            ) {
+        for (_, generation, connection) in held {
+            if ended == over {
+                break;
+            }
+            let registration = self.registration_lock(&connection.key).await;
+            if let Ok(_registering) = registration.try_lock()
+                && matches!(
+                    connection.close_if_disconnected_generation(Some(generation)).await,
+                    Ok(true)
+                )
+            {
                 ended += 1;
             }
+            self.release_registration_lock(&connection.key, &registration).await;
         }
         ended
     }
@@ -70,7 +78,7 @@ impl RemoteDaemon {
     async fn held_count(&self) -> usize {
         let mut count = 0;
         for connection in self.connections().await {
-            count += usize::from(connection.held().await.is_some());
+            count += usize::from(connection.held().is_some());
         }
         count
     }

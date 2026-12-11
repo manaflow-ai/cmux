@@ -267,6 +267,9 @@ struct ShareInner {
     /// Runs may dial on their own when no person can answer ssh
     /// ([`SshConnectionShare::with_unattended_dials`]).
     unattended: bool,
+    /// The count of network changes, once the caller follows them
+    /// ([`SshConnectionShare::follow_network`]).
+    network: StdMutex<Option<tokio::sync::watch::Receiver<u64>>>,
 }
 
 impl fmt::Debug for SshConnectionShare {
@@ -290,6 +293,7 @@ impl SshConnectionShare {
                     clock: Arc::new(SshAuthClock::default()),
                     slow_banner: AtomicBool::new(false),
                     unattended: false,
+                    network: StdMutex::new(None),
                 })),
             }
         } else {
@@ -303,9 +307,9 @@ impl SshConnectionShare {
 
     /// When no ssh of this process can prompt, this share's runs may dial the host on their
     /// own: a master open is hedged (several ssh runs beside one another, the first that
-    /// authenticates wins, [`open_master`]), and a redial's runs skip the master
-    /// ([`Self::fresh_dials`]). For a caller that owns its link (`remote connect`); off, every
-    /// run goes through one master as before.
+    /// authenticates wins, [`open_master`]), and a redial opens a new master unless the one it
+    /// finds is known to reach the host now ([`Self::fresh_dials`], `redial`). For a caller
+    /// that owns its link (`remote connect`); off, every run goes through one master as before.
     pub fn with_unattended_dials(mut self) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
             inner.unattended = true;
@@ -318,14 +322,15 @@ impl SshConnectionShare {
         self.inner.as_ref().map(|inner| Arc::clone(&inner.clock))
     }
 
-    /// Whether a run for `target` may dial the host on its own, with its own TCP connection
-    /// beside the shared master: sharing is on with unattended dials
+    /// Whether a run for `target` may dial the host with a new TCP connection of its own (a new
+    /// master, or a run on its own): sharing is on with unattended dials
     /// ([`Self::with_unattended_dials`]), the caller does not manage sharing, and no ssh
     /// of this process can ask a person anything ([`ssh_can_prompt`]). Then the master
-    /// authenticated with nothing a person typed, so a run on its own authenticates the same
+    /// authenticated with nothing a person typed, so a new dial authenticates the same
     /// way, and several can dial at once without asking for a password once each. A redial
     /// does that: a master whose connection the network dropped still looks alive until its
-    /// keepalive gives up (45 s), and every run sent through it waits that long.
+    /// keepalive gives up (45 s), and every run sent through it waits that long, so a redial
+    /// opens a new master unless the one it finds is known to reach the host now (`redial`).
     pub fn fresh_dials(&self, target: &SshTarget) -> bool {
         self.inner.as_ref().is_some_and(|inner| inner.unattended)
             && !caller_manages_connection_sharing(&target.extra_args)
@@ -470,9 +475,11 @@ struct ControlMaster {
     /// `None` only inside `Drop`, which hands it to the thread that ends it.
     process: Option<MasterProcess>,
     socket: PathBuf,
-    /// When it became ready, and when a run through it last proved its connection
-    /// ([`redial`]).
+    /// When it became ready, which open made it, and when a run through it last proved its
+    /// connection ([`redial`]).
     opened_at: Instant,
+    /// The network change count when it authenticated.
+    opened_network: u64,
     proof: MasterProof,
     /// Held so the socket's private directory is removed with the master.
     _directory: PrivateDirectory,
@@ -577,6 +584,7 @@ impl ControlMaster {
             process: Some(process),
             socket,
             opened_at: Instant::now(),
+            opened_network: 0,
             proof: MasterProof::default(),
             _directory: directory,
         };

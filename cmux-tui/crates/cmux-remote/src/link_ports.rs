@@ -91,12 +91,36 @@ impl Held {
     }
 }
 
+/// A forward between two sessions: its listener ended with the lost session, and the newest
+/// relink opens it again on the same local port.
+struct Moving {
+    root: String,
+    local: SocketAddr,
+}
+
+impl Moving {
+    fn record(&self, host: &str, port: u16) -> LinkForward {
+        let local_port = self.local.port();
+        LinkForward {
+            port,
+            host: host.to_owned(),
+            local_port,
+            url: format!("http://127.0.0.1:{local_port}/"),
+        }
+    }
+}
+
 /// A link's forwards. Answers before the link is up (each forward is refused with why until
 /// [`LinkPorts::attach`]); held weakly by the link's socket like the link itself.
 #[derive(Default)]
 pub struct LinkPorts {
     multiplexer: RwLock<Weak<ServiceMultiplexer>>,
     forwards: Mutex<BTreeMap<(String, u16), Held>>,
+    /// Forwards a relink has yet to open on the newest session. A relink that a newer one
+    /// overtakes leaves the rest here for it: no forward is lost between two quick relinks.
+    moving: Mutex<BTreeMap<(String, u16), Moving>>,
+    /// Relinks run one after another.
+    relinking: Mutex<()>,
 }
 
 impl LinkPorts {
@@ -110,25 +134,54 @@ impl LinkPorts {
             Arc::downgrade(multiplexer);
     }
 
-    /// The link opened a new session (the daemon lost the last one): forwards go through
-    /// `multiplexer` from now on. Each forward of the lost session is opened again on the new one,
-    /// on the same local port, so a URL a person copied keeps working. A forward the new session
-    /// refuses (the port's host is gone, the local port was taken meanwhile) is dropped; the next
-    /// `port-forward` for it opens a new one. Returns the forwards that did not come back.
+    /// Whether `multiplexer` is the newest session's and has not ended.
+    fn serves(&self, multiplexer: &Arc<ServiceMultiplexer>) -> bool {
+        std::ptr::eq(
+            self.multiplexer.read().unwrap_or_else(PoisonError::into_inner).as_ptr(),
+            Arc::as_ptr(multiplexer),
+        ) && multiplexer.subscribe_fatal().borrow().is_none()
+    }
+
+    /// The link opened a new session (the daemon lost the last one) and attached its
+    /// `multiplexer` ([`Self::attach`]). Each forward of the lost session is opened again on the
+    /// new one, on the same local port, so a URL a person copied keeps working. A forward the new
+    /// session refuses (the port's host is gone, the local port was taken meanwhile) is dropped;
+    /// the next `port-forward` for it opens a new one. A session that ends meanwhile (or a newer
+    /// one attached) stops this relink: the forwards it has not opened wait for the next
+    /// relink, none is dropped. Returns the forwards that did not come back.
     pub async fn relink(&self, multiplexer: &Arc<ServiceMultiplexer>) -> Vec<(String, u16)> {
-        let mut forwards = self.forwards.lock().await;
-        self.attach(multiplexer);
-        let stale = std::mem::take(&mut *forwards);
-        let mut lost = Vec::new();
+        let _one = self.relinking.lock().await;
+        if !self.serves(multiplexer) {
+            return Vec::new();
+        }
+        let stale = std::mem::take(&mut *self.forwards.lock().await);
         for ((host, port), held) in stale {
-            let local = held.forward.local_addr();
-            let root = held.root.clone();
+            let moving = Moving { root: held.root.clone(), local: held.forward.local_addr() };
             // The old route was the lost session's: only its listener needs to end, and it must
             // end first, so the new one can take its port.
             held.forward.shutdown().await;
-            match open_forward(multiplexer.clone(), root, &host, port, local).await {
+            self.moving.lock().await.insert((host, port), moving);
+        }
+        let mut lost = Vec::new();
+        while self.serves(multiplexer) {
+            let Some(((host, port), moving)) = self.moving.lock().await.pop_first() else {
+                break;
+            };
+            match open_forward(multiplexer.clone(), moving.root.clone(), &host, port, moving.local)
+                .await
+            {
                 Ok(again) => {
-                    forwards.insert((host, port), again);
+                    let mut forwards = self.forwards.lock().await;
+                    if forwards.contains_key(&(host.clone(), port)) {
+                        drop(forwards);
+                        again.close().await;
+                    } else {
+                        forwards.insert((host, port), again);
+                    }
+                }
+                // The session ended meanwhile: the next relink opens it.
+                Err(_) if !self.serves(multiplexer) => {
+                    self.moving.lock().await.insert((host, port), moving);
                 }
                 Err(_) => lost.push((host, port)),
             }
@@ -153,7 +206,14 @@ impl LinkPorts {
         if let Some(held) = forwards.get(&(host.clone(), port)) {
             return Ok(held.record(&host, port));
         }
-        if forwards.len() >= MAX_LINK_FORWARDS {
+        let moving = self.moving.lock().await;
+        // A relink is opening it again on the same local port.
+        if let Some(moving) = moving.get(&(host.clone(), port)) {
+            return Ok(moving.record(&host, port));
+        }
+        let count = forwards.len() + moving.len();
+        drop(moving);
+        if count >= MAX_LINK_FORWARDS {
             return Err(format!(
                 "this machine already has {MAX_LINK_FORWARDS} forwarded ports; close one with port-close first"
             ));
@@ -177,19 +237,22 @@ impl LinkPorts {
     /// Every forward, in (host, port) order.
     pub async fn list(&self) -> LinkForwards {
         let forwards = self.forwards.lock().await;
-        LinkForwards {
-            forwards: forwards
-                .iter()
-                .map(|((host, port), held)| held.record(host, *port))
-                .collect(),
-        }
+        let moving = self.moving.lock().await;
+        let mut records = forwards
+            .iter()
+            .map(|((host, port), held)| held.record(host, *port))
+            .chain(moving.iter().map(|((host, port), moving)| moving.record(host, *port)))
+            .collect::<Vec<_>>();
+        records.sort_by(|a, b| (&a.host, a.port).cmp(&(&b.host, b.port)));
+        LinkForwards { forwards: records }
     }
 
     /// Stop forwarding the machine's `host:port`: its listener and connections close.
     pub async fn close(&self, port: u16, host: Option<String>) -> LinkForwardClosed {
         let host = host.filter(|h| !h.is_empty()).unwrap_or_else(|| DEFAULT_FORWARD_HOST.into());
         let held = self.forwards.lock().await.remove(&(host.clone(), port));
-        let closed = held.is_some();
+        let moving = self.moving.lock().await.remove(&(host.clone(), port));
+        let closed = held.is_some() || moving.is_some();
         if let Some(held) = held {
             held.close().await;
         }

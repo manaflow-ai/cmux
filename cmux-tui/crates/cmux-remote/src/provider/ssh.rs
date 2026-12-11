@@ -416,8 +416,9 @@ struct SshProcessLink {
     /// ended link waits for it to settle, so ssh's last words are written
     /// before the caller reports the end.
     forwarding: Option<Arc<StderrTail>>,
-    /// The shared master this run went through: a run that ends with the remote command's own
-    /// exit status proves the master reaches the host, so the redial that follows keeps it.
+    /// The shared master this run went through: a frame from the host, or an end with the
+    /// remote command's own exit status, proves the master reaches the host, so the redial that
+    /// follows keeps it.
     proof: Option<MasterProof>,
 }
 
@@ -625,7 +626,12 @@ impl FrameLink for SshProcessLink {
 
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
         match self.inner.receive().await {
-            Ok(Some(frame)) => Ok(Some(frame)),
+            Ok(Some(frame)) => {
+                if let Some(proof) = &self.proof {
+                    proof.heard();
+                }
+                Ok(Some(frame))
+            }
             ended => {
                 // A forwarded stderr is written out first; a captured one
                 // (and the run's exit, either way) goes into the error.

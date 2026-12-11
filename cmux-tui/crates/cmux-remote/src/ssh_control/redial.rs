@@ -11,44 +11,79 @@
 //! runs through it, and what runs next (the relink's probe and link, in one remote exec) rides
 //! the same master: one login for each recovery, whatever the lease.
 //!
-//! A redial keeps the master it finds only when that master is known to reach the host now: it
-//! became ready moments before ([`FRESH`]: another dial of the same round opened it, and a round
-//! starts a dial every wave while none has finished its handshake), or a run through it ended
-//! moments before with the remote command's own exit status ([`MasterProof`]). A daemon restart
-//! or an update ends the link in that way while the network is good, so the redial and the
-//! relink after it cost no login.
+//! A redial keeps the master it finds only when that master is known to reach the host now:
+//! - it authenticated at most [`OPENED_FRESH`] before, and the network did not change since
+//!   ([`SshConnectionShare::follow_network`]). A redial round starts a dial every wave, and each
+//!   lane dials, while none has finished its handshake; the next round starts when the last one
+//!   ran out of time. All of them ride the master the first of them opened, instead of ending
+//!   the handshakes in flight through it with a new login each; or
+//! - the host was heard through it at most [`FRESH`] before the redial began, and the network
+//!   did not change since ([`MasterProof`]: a frame from the host, or a run that ended with the
+//!   remote command's own exit status). A daemon restart or an update ends the link in that way
+//!   while the network is good, so the redial and the relink after it cost no login; a round
+//!   whose handshakes the host answers (it refuses a session it no longer has) keeps its master.
 
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use tokio::sync::watch;
 
 use super::{
     ControlMaster, SharedTarget, SshConnectionError, SshConnectionShare, SshTarget, open_master,
 };
 use crate::ssh_args::caller_manages_connection_sharing;
 
-/// How recently a master must have become ready, or been proven ([`MasterProof`]), for a redial
-/// to keep it. Longer than a redial wave (a round's next dial must not replace the master its
-/// first dial opened) and short enough that a later round opens a new one. A network that dies
-/// inside this window costs one attempt's deadline on the master, then a new master.
+/// How long before a redial began the host must have been heard through the master for the
+/// redial to keep it ([`MasterProof`]). The link's end and the redial that follows it are
+/// moments apart; a link that a silent network cut is noticed later than this.
 pub(super) const FRESH: Duration = Duration::from_secs(2);
 
-/// When a run through one master last ended with the remote command's own exit status. ssh
-/// exits 255 for its own failures (the master's connection died, the control socket is gone);
-/// any other status came from the host, over the master's connection, at that moment.
+/// How long a master that just authenticated serves redials with no proof (on the network it
+/// authenticated on). Longer than any sane handshake through it (a later wave must not replace
+/// the master an earlier dial still runs through: each replacement is one more login), short
+/// enough that a master that went silent soon stops taking redials.
+pub(super) const OPENED_FRESH: Duration = Duration::from_secs(10);
+
+/// When the host was last heard through one master, and the network change count then: a
+/// frame from the host, or a run that ended with the remote command's own exit status (ssh
+/// exits 255 for its own failures: the master's connection died, the control socket is gone;
+/// any other status came from the host, over the master's connection, at that moment).
 #[derive(Clone, Default, Debug)]
-pub struct MasterProof(Arc<StdMutex<Option<Instant>>>);
+pub struct MasterProof(Arc<ProofInner>);
+
+#[derive(Default, Debug)]
+struct ProofInner {
+    heard: StdMutex<Option<(Instant, u64)>>,
+    network: Option<watch::Receiver<u64>>,
+}
 
 impl MasterProof {
+    fn following(network: Option<watch::Receiver<u64>>) -> Self {
+        Self(Arc::new(ProofInner { heard: StdMutex::new(None), network }))
+    }
+
+    /// A frame from the host came through the master.
+    pub fn heard(&self) {
+        let network = self.0.network.as_ref().map_or(0, |changes| *changes.borrow());
+        *self.0.heard.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((Instant::now(), network));
+    }
+
     /// A run through the master exited with `code`. Only a status from the host proves the
     /// master.
     pub fn run_exited(&self, code: i32) {
         if code != 255 {
-            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            self.heard();
         }
     }
 
-    fn proven_since(&self, at: Instant) -> bool {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).is_some_and(|proven| proven >= at)
+    /// The host was heard at `at` or later, with the network change count `network`.
+    fn proven_since(&self, at: Instant, network: u64) -> bool {
+        self.0
+            .heard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|(heard, changes)| heard >= at && changes == network)
     }
 }
 
@@ -60,10 +95,13 @@ pub struct SharedRun {
 }
 
 impl ControlMaster {
-    /// Whether a redial that began at `began` may keep this master.
-    fn reaches_host_since(&self, began: Instant) -> bool {
-        let Some(since) = began.checked_sub(FRESH) else { return true };
-        self.opened_at >= since || self.proof.proven_since(since)
+    /// Whether a redial that began at `began` may keep this master (this module's docs).
+    /// `network`: the network change count now.
+    fn reaches_host_for(&self, began: Instant, network: u64) -> bool {
+        let fresh = self.opened_network == network && self.opened_at.elapsed() < OPENED_FRESH;
+        let proven =
+            began.checked_sub(FRESH).is_none_or(|since| self.proof.proven_since(since, network));
+        fresh || proven
     }
 
     fn run(&self) -> SharedRun {
@@ -72,13 +110,31 @@ impl ControlMaster {
 }
 
 impl SshConnectionShare {
+    /// Network changes, so that a redial round's later dials stop riding a master the round
+    /// opened on a network that went away (a wake from sleep counts as a change). Without it a
+    /// round's master serves the round for [`ROUND_FRESH`].
+    pub fn follow_network(&self, changes: watch::Receiver<u64>) {
+        if let Some(inner) = &self.inner {
+            *inner.network.lock().unwrap_or_else(PoisonError::into_inner) = Some(changes);
+        }
+    }
+
+    fn network(&self) -> Option<watch::Receiver<u64>> {
+        self.inner
+            .as_ref()
+            .and_then(|inner| inner.network.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
+
+    fn network_changes(&self) -> u64 {
+        self.network().map_or(0, |changes| *changes.borrow())
+    }
+
     /// One run for `target` through the shared master, opening it first when none serves.
-    /// `redial_began`: the run is a redial that began then, and keeps a live master only when
-    /// it is known to reach the host now (this module's docs); otherwise a new master replaces
-    /// it. `None`: any live master serves (a first connect, a relink, a bootstrap step).
-    /// `Ok(None)`: no master serves this run (sharing is off, the caller set up connection
-    /// sharing itself, or ssh could not listen on a control socket); the run connects on its
-    /// own.
+    /// `redial_began`: the run is a redial that began then, and keeps a live master only when it
+    /// is known to reach the host now (this module's docs); otherwise a new master replaces it.
+    /// `None`: any live master serves (a first connect, a relink, a bootstrap step). `Ok(None)`: no master serves
+    /// this run (sharing is off, the caller set up connection sharing itself, or ssh could not
+    /// listen on a control socket); the run connects on its own.
     pub async fn shared_run(
         &self,
         target: &SshTarget,
@@ -97,9 +153,10 @@ impl SshConnectionShare {
         };
         let mut shared = entry.lock().await;
         let generation = inner.reconnect_generation.load(std::sync::atomic::Ordering::Acquire);
+        let network = self.network_changes();
         let serving = match shared.as_mut() {
             Some(super::Shared::Master(master)) => (master.is_alive()
-                && redial_began.is_none_or(|began| master.reaches_host_since(began)))
+                && redial_began.is_none_or(|began| master.reaches_host_for(began, network)))
             .then(|| master.run()),
             Some(super::Shared::Unavailable(failed)) if *failed == generation => return Ok(None),
             _ => None,
@@ -111,7 +168,11 @@ impl SshConnectionShare {
         *shared = None;
         let _clock = inner.clock.begin();
         match open_master(target, open_args, inner.unattended, &inner.slow_banner).await? {
-            Some(master) => {
+            Some(mut master) => {
+                // Counted when it authenticated: a master that authenticated after a change
+                // (the network came back while it dialed) reaches the host on the new network.
+                master.opened_network = self.network_changes();
+                master.proof = MasterProof::following(self.network());
                 let run = master.run();
                 *shared = Some(super::Shared::Master(Box::new(master)));
                 Ok(Some(run))

@@ -20,7 +20,7 @@ use cmux_remote::daemon::{DaemonSessionPolicy, UnixServer};
 const HANG_GUARD: Duration = Duration::from_secs(30);
 
 const STAND_IN_SSH: &str = r#"#!/usr/bin/env python3
-import os, signal, socket, sys
+import os, signal, socket, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 WITH_VALUE = set("BbcDEeFIiJLlmOoPpQRSWw")
 args = sys.argv[1:]
@@ -50,7 +50,7 @@ command = args[i + 1:]
 
 def note(word):
     with open(os.path.join(here, "ssh.log"), "a") as log:
-        log.write(f"{word} {os.getpid()}\n")
+        log.write(f"{word} {os.getpid()} {time.monotonic():.3f}\n")
 
 def unreachable():
     note("unreachable")
@@ -103,10 +103,13 @@ os.execv(command[0], command)
 "#;
 
 const STAND_IN_REMOTE_BINARY: &str = r#"#!/usr/bin/env python3
-import os, socket, sys, threading
+import os, socket, sys, threading, time
 here = os.path.dirname(os.path.abspath(__file__))
 if sys.argv[1:2] != ["remote-link"]:
     sys.exit(2)
+# A slow host: the link's start takes longer than a redial wave and the old 2 s freshness.
+if os.path.exists(os.path.join(here, "slow")):
+    time.sleep(3)
 with open(os.path.join(here, "daemon-path")) as target:
     path = target.read().strip()
 daemon = socket.socket(socket.AF_UNIX)
@@ -246,7 +249,8 @@ impl StandInHost {
         fs::write(self.path("cut"), b"").unwrap();
         let mine = self.directory.path().to_string_lossy().into_owned();
         for line in self.log() {
-            let (word, pid) = line.split_once(' ').unwrap();
+            let mut words = line.split(' ');
+            let (Some(word), Some(pid)) = (words.next(), words.next()) else { continue };
             if !matches!(word, "login-master" | "mux" | "login-direct") {
                 continue;
             }
@@ -289,18 +293,35 @@ async fn await_ready(host: &StandInHost) {
 /// after it reaches the host on one new ssh connection, and the relink's new session rides it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_longer_than_the_resume_lease_costs_one_ssh_login() {
+    logins_after_a_long_cut(false).await;
+}
+
+/// The same on a slow host: each link's start takes 3 s, longer than a redial wave (750 ms).
+/// The round's later waves keep the master its first dial opened; replacing it would end the
+/// handshake in flight and cost one more login each wave.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_link_start_after_a_long_cut_costs_one_ssh_login() {
+    logins_after_a_long_cut(true).await;
+}
+
+async fn logins_after_a_long_cut(slow_link_start: bool) {
     let host = StandInHost::new();
     let lease = Duration::from_millis(400);
     let (server, _clients) = host.serve("daemon.sock", lease).await;
     let runtime = start(host.options()).await;
     let mut sessions = runtime.subscribe_sessions();
     await_ready(&host).await;
-    assert_eq!(host.count_since(0, "login"), 1, "the first connect: {:?}", host.log());
+    // The first connect's master open is hedged: a stand-in that starts slowly (a cold
+    // interpreter on a busy machine) gets a second ssh beside the first after 750 ms.
+    assert!(host.count_since(0, "login") >= 1, "the first connect: {:?}", host.log());
 
     host.cut();
     // A fixed outage, four leases long: the daemon gives the session up meanwhile.
     tokio::time::sleep(lease * 4).await;
     let mark = host.log().len();
+    if slow_link_start {
+        fs::write(host.path("slow"), b"").unwrap();
+    }
     host.restore();
     // A person's act ends any backoff at once.
     let act = tokio::spawn({

@@ -899,6 +899,8 @@ async fn run_client(
             None => default_client_socket(&options.state_dir, options.session)?,
         };
         let sidecars = link_sidecars::PendingSidecars::start(&local_socket).await;
+        // A redial round's later dials stop riding a master opened before a network change.
+        options.ssh.connection_share.follow_network(sidecars.network());
         if recovering && sidecars.answers() {
             // The owner forwards a person's wait as soon as the link's socket answers, before
             // any dial reports (a stalled first dial says only that it is still connecting).
@@ -1886,10 +1888,11 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
-    /// Every route this client can authenticate on is SSH, and its runs dial on their own
-    /// connection (`SshConnectionShare::fresh_dials`): each new group is a new `ssh` and TCP
-    /// connection, so a redial races fresh dials of its route. A link with one route too: the
-    /// route race between routes (`self.race`, two routes or more) is not needed for that.
+    /// Every route this client can authenticate on is SSH, and a redial may dial the host anew
+    /// (`SshConnectionShare::fresh_dials`): a new group's open dials through a new master unless
+    /// the one it finds is known to reach the host now, so a redial races fresh dials of its
+    /// route. A link with one route too: the route race between routes (`self.race`, two routes
+    /// or more) is not needed for that.
     fn redials_afresh(&self) -> bool {
         let auth = followup_auth_kind(&self.options.auth);
         let mut routes = self
@@ -2137,9 +2140,9 @@ impl ReconnectRouteAttempt<Arc<dyn LinkGroup>> for RuntimeReconnectRouteAttempt<
         }
         // A master lost with the network authenticates again here, out of the attempt budget:
         // a person may be typing a password, and a 15 s cut would kill ssh and prompt again each
-        // attempt. A redial whose runs cannot prompt dials on its own connection instead
-        // (`SshConnectionShare::fresh_dials`): opening a master here would hold every fresh dial
-        // of the round behind one TCP connect.
+        // attempt. A redial whose runs cannot prompt opens its master in the group's open instead
+        // (`SshConnectionShare::fresh_dials`): that open is hedged and bounded by the attempt,
+        // and opening one here would hold every fresh dial of the round behind one TCP connect.
         if endpoint.scheme() == "ssh" && !ssh_fresh_dials(&endpoint, &self.options.ssh) {
             tokio::select! {
                 result = open_shared_ssh_connection(&endpoint, &self.options.ssh) => {

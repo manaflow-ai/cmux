@@ -234,6 +234,7 @@ async fn a_forward_keeps_its_local_port_across_a_new_session() {
                 let second_state = tempdir().unwrap();
                 let (_second_client, second, _second_held) =
                     connected_link(second_state.path()).await;
+                ports.attach(&second);
                 let lost = ports.relink(&second).await;
 
                 assert!(lost.is_empty(), "forwards that did not come back: {lost:?}");
@@ -244,6 +245,50 @@ async fn a_forward_keeps_its_local_port_across_a_new_session() {
             })
             .await
             .expect("the forward relink finished in time");
+        })
+        .await;
+}
+
+/// The link relinked twice in a row: the second session ended before its forwards opened on it
+/// (it was lost at once). No forward is dropped: it waits, listed on its local port, and the
+/// third session opens it on that same port.
+#[tokio::test(flavor = "current_thread")]
+async fn a_forward_survives_a_session_that_ended_before_it_moved() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(TEST_TIMEOUT, async {
+                let (target, target_task) = start_ping_target().await;
+                let workspace_root = tempdir().unwrap();
+                let root = workspace_root.path().to_string_lossy().into_owned();
+                let first_state = tempdir().unwrap();
+                let (_first_client, first, first_held) = connected_link(first_state.path()).await;
+                let ports = LinkPorts::new();
+                ports.attach(&first);
+                let forward = ports.forward(target.port(), None, Some(root.clone())).await.unwrap();
+                drop(first_held);
+
+                let second_state = tempdir().unwrap();
+                let (second_client, second, _second_held) =
+                    connected_link(second_state.path()).await;
+                second_client.close().await.unwrap();
+                second.subscribe_fatal().wait_for(Option::is_some).await.unwrap();
+                ports.attach(&second);
+                let lost = ports.relink(&second).await;
+                assert!(lost.is_empty(), "a session that ended dropped {lost:?}");
+                assert_eq!(ports.list().await.forwards, vec![forward.clone()], "it waits");
+
+                let third_state = tempdir().unwrap();
+                let (_third_client, third, _third_held) = connected_link(third_state.path()).await;
+                ports.attach(&third);
+                let lost = ports.relink(&third).await;
+
+                assert!(lost.is_empty(), "forwards that did not come back: {lost:?}");
+                assert_eq!(ports.list().await.forwards, vec![forward.clone()], "the forward moved");
+                assert_eq!(ping(forward.local_port).await, b"PONG\n");
+                target_task.abort();
+            })
+            .await
+            .expect("the forward relinks finished in time");
         })
         .await;
 }
