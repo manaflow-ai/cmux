@@ -134,9 +134,6 @@ jobs:
       # `true` when no changed path reaches an iOS target (pr_router.py ios_fast_skip): pr-pipeline.yml's ios fast verdict
       # runner skips instead of taking a runner to plan nothing.
       ios_fast_skip: ${{ steps.route.outputs.ios_fast_skip }}
-      # The fast gates' heavy jobs' Linux label (scripts/ci/fast_gates_runner.py): the overflow switch's label while the
-      # owned queue is long and the overflow holds under its cap, else empty (they keep cmux-linux).
-      fast_gates_linux: ${{ steps.fast-gates-runner.outputs.linux }}
       # The machine channel's plan for this head (scripts/ci/cmux-machine-channel-pr-plan.sh), when the route
       # starts it; empty when it does not or the step failed, and cmux-machine-channel.yml's plan job answers then.
       machine_channel_build: ${{ steps.machine-channel.outputs.build }}
@@ -215,7 +212,6 @@ jobs:
             scripts/ci/install-actionlint.sh
             .gitmodules
             scripts/ci/github_refusal.py
-            scripts/ci/fast_gates_runner.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -409,18 +405,6 @@ jobs:
           # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
           CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
-      # Where the fast gates' heavy jobs run: decided once per head from the controller's cached queue summary, never a
-      # GitHub call per job. The overflow switch (vars.CI_OVERFLOW_LINUX) must be on, the owned queue long and the
-      # overflow under its cap (scripts/ci/fast_gates_runner.py); any failure answers no label and the jobs keep cmux-linux.
-      - name: Pick the fast gates' Linux runner
-        id: fast-gates-runner
-        if: ${{ vars.CI_OVERFLOW_LINUX != '' && contains(fromJSON(steps.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          OVERFLOW_LABEL: ${{ vars.CI_OVERFLOW_LINUX }}
-          CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-        run: python3 -I scripts/ci/fast_gates_runner.py pick
       # One plan per push, in shadow (cmuxterm-hq RFD 0217 part 3, RFD 0013 slice 4): which pull request workflows
       # outside this plan (pr_router.json) GitHub starts themselves on this head, written to the summary. It changes
       # nothing and reads only the workflows' `on:` blocks (about 0.4 s). CI_PLAN_SHADOW=0 turns it off.
@@ -1162,8 +1146,6 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-fast-gates.yml') }}
     uses: ./.github/workflows/cmux-next-fast-gates.yml
-    with:
-      linux_runner: ${{ needs.route.outputs.fast_gates_linux }}
     concurrency:
       group: pr-router-callee-${{ github.event.pull_request.number || github.run_id }}-fast-gates-${{ needs.route.outputs.qkey || github.run_id }}
       cancel-in-progress: false
