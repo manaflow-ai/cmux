@@ -308,8 +308,15 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
     for (const frame of shown) {
       // Never somewhere else in between.
       expect(close(frame.tile!, last.tile!)).toBe(true);
-      // Never above the row the attachments sit in.
-      if (frame.row) expect(frame.tile!.y).toBeGreaterThanOrEqual(frame.row.y - 1);
+      // A shape-aware tile can be taller than the existing tile. When they share a line, the
+      // inline chips are bottom-aligned. A wrapped tile starts below the existing row, never above it.
+      if (frame.row) {
+        const tileBottom = frame.tile!.y + frame.tile!.height;
+        const rowBottom = frame.row.y + frame.row.height;
+        const sharesRow = frame.tile!.y < rowBottom - 1 && frame.row.y < tileBottom - 1;
+        if (sharesRow) expect(Math.abs(tileBottom - rowBottom)).toBeLessThanOrEqual(1);
+        else expect(frame.tile!.y).toBeGreaterThanOrEqual(rowBottom - 1);
+      }
     }
     // Every tile, in every frame, is in the text (the inline view draws no strip), and the one
     // already there keeps its place and size: in the composer (which grows upward from its bottom
