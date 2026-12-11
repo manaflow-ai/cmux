@@ -26,17 +26,12 @@ extension WindowController {
         }
         root.hostPressureIndicator = HostPressureIndicatorView(services: services, onVisibilityChange: topRowChanged)
         root.extensionStatusStrip = services.apps.client.statusItems.titlebarStrip(onWidthChange: topRowChanged)
-        // Which DEV build this is (DevBuildMark: commit, slot, build time, branch or PR), where Swift live mode's mark
-        // goes: the sidebar's footer, and the top row while the sidebar is hidden. Leo, 2026-12-10: "you can roll
-        // back and clone and whatever the thing really quickly. we want it to feel as ergonomic as an electron app".
-        // NIGHTLY, RC, staging and Stable have none.
-        let devMark = DevBuildMark(info: Bundle.main.infoDictionary ?? [:], identity: BuildIdentity(bundle: .main))
-        if let devMark { showChromeMark(title: devMark.line(), help: devMark.details, identifier: "window.devBuild.badge") }
-        // Swift live mode's mark, in a DEV build as one line with its build.
-        services.liveCode.whenLive { [weak self] in
-            let title = devMark.map { "\(LiveModeBadgeView.title) \u{00B7} \($0.line())" } ?? LiveModeBadgeView.title
-            self?.showChromeMark(title: title, help: LiveModeBadgeView.help, identifier: "window.liveMode.badge")
+        // Swift live mode's mark and a DEV build's (DevBuildMark): in the sidebar's footer, and in the top row while the sidebar is hidden.
+        let show: @MainActor (Bool) -> Void = { [weak self, dev = DevBuildMark(info: Bundle.main.infoDictionary ?? [:], identity: BuildIdentity(bundle: .main))] live in
+            guard let self, let mark = LiveModeBadgeView.chromeMark(live: live, devBuild: dev?.line(), details: dev?.details) else { return }
+            sidebar.container.sidebarView.liveModeBadge = mark(); root.liveModeBadge = mark(); relayoutTopRowStrips()
         }
+        show(false); services.liveCode.whenLive { show(true) }
         sidebar.container.sidebarView.experimentsMark = services.customizeExperiments.makeMark { [weak services = services] in try? services?.settingsWindow.show(section: nil, focus: true, route: CustomizeExperiments.libraryRoute) } // PR pages on: native, so a broken page can't hide the way out
         root.sidebarFloat.isAllowed = { [weak self] in self.map { $0.state.page != .home && !$0.root.presentsPage } ?? false }
         let model = sidebar.model
@@ -51,13 +46,6 @@ extension WindowController {
                 pagesDidChangeChrome()
             }
         }
-    }
-
-    /// The quiet text mark in the sidebar's footer and, while the sidebar is hidden, last in the top row.
-    func showChromeMark(title: String, help: String, identifier: String) {
-        sidebar.container.sidebarView.liveModeBadge = LiveModeBadgeView(title: title, help: help, identifier: identifier)
-        root.liveModeBadge = LiveModeBadgeView(title: title, help: help, identifier: identifier)
-        relayoutTopRowStrips()
     }
 
     /// Strips under the traffic lights recompute their inset.

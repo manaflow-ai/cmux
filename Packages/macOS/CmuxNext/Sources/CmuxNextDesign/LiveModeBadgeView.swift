@@ -23,6 +23,22 @@ public final class LiveModeBadgeView: NSView, TitlebarPressDeciding {
     /// The text it shows (tests).
     public var text: String { label.stringValue }
 
+    /// The window's quiet mark, as a maker (the sidebar's footer and the top row each take their own view): a DEV
+    /// build's line (CmuxNextCompat `DevBuildMark`, Leo 2026-12-10: "you can roll back and clone and whatever the
+    /// thing really quickly. we want it to feel as ergonomic as an electron app"), in live mode after "Live mode";
+    /// nil for a build that is neither (NIGHTLY, RC, staging, Stable).
+    public static func chromeMark(live: Bool, devBuild: String?, details: String?) -> (() -> LiveModeBadgeView)? {
+        switch (live, devBuild) {
+        case (false, nil):
+            return nil
+        case let (false, line?):
+            return { LiveModeBadgeView(title: line, help: details ?? line, identifier: "window.devBuild.badge") }
+        case let (true, line):
+            let text = line.map { "\(title) \u{00B7} \($0)" } ?? title
+            return { LiveModeBadgeView(title: text, help: help, identifier: "window.liveMode.badge") }
+        }
+    }
+
     override public convenience init(frame frameRect: NSRect) {
         self.init(title: Self.title, help: Self.help, identifier: "window.liveMode.badge")
         frame = frameRect
