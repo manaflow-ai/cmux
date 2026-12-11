@@ -35,10 +35,7 @@ impl Fixture {
             &format!("protocol = \"claude-stdio\"\ncommand = \"{}\"\n", cli.display()),
         );
         std::fs::write(root.join("auto.json"), "[\"work-profile\"]").unwrap();
-        let (port, asked) = latest_server(vec![(
-            "/npm/@anthropic-ai%2Fclaude-code/latest",
-            json!({"version":"3.0.0"}),
-        )]);
+        let (port, asked) = latest_server(vec![("/claude/latest", json!({"version":"3.0.0"}))]);
         let hub = hub_for(&root, &user, &home);
         let f = Self { root, hub, cli, asked };
         f.cache(json!([f.native()]), port);

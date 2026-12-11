@@ -35,7 +35,7 @@ async fn check(name: &str, registry: Registry, expected_ok: bool) {
         Registry::Missing | Registry::Version(_) => {
             let answers = match registry {
                 Registry::Version(v) => {
-                    vec![("/npm/@anthropic-ai%2Fclaude-code/latest", json!({"version":v}))]
+                    vec![("/claude/latest", json!({"version":v}))]
                 }
                 _ => vec![],
             };
