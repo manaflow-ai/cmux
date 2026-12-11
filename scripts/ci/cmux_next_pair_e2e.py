@@ -62,7 +62,7 @@ phone from its DEBUG launch environment (CMUX_MOBILE_STACK_REFRESH_TOKEN, adopte
 session), the Mac from its own token store file, written before its launch. The refresh token is
 never printed, and is in no argv and no artifact.
 """
-import argparse, calendar, glob, hashlib, json, math, os, plistlib, pwd, random, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
+import argparse, struct, zlib, calendar, glob, hashlib, json, math, os, plistlib, pwd, random, re, secrets, shutil, signal, socket, stat, statistics, subprocess, sys, tempfile, threading, time, traceback
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../.."))
 sys.path.insert(0, os.path.join(ROOT, "scripts/cmux-next"))
@@ -787,6 +787,9 @@ def main():
     # hub machine, and a chat moved mid-turn from A to B and back with agent.moveToMachine (cmux#78245). On with the
     # commit's `Pair-E2E-Move: 1` trailer (below), as for mac-order.
     ap.add_argument("--move", action="store_true")
+    # The files leg (files_leg): previews, kept copies, a resumed upload. Like mac-order, the commit's
+    # `Pair-E2E-Files: 1` trailer asks for it.
+    ap.add_argument("--files", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
     # device id, the phone's bundle and udid), then hold both up until the Mac app exits or SIGTERM. No leg runs.
     # The Mac is not signed out at the end: its session is the pair host's own, which the phone shares.
@@ -974,7 +977,8 @@ def main():
     a.move = a.move or commit_trailer("Pair-E2E-Move") == "1"
     move_ok, move_ends = None, []
     # A run of one leg after pairing: the theme, upload, attach, reconnect, flap and restart legs are the ordinary runs'.
-    one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send
+    a.files = a.files or commit_trailer("Pair-E2E-Files") == "1"
+    one_leg = a.web_pane or a.terminal or a.mac_order or a.start_on_send or a.files
     if a.hold:
         # Only pairing: the hold below is the run. Every leg reads as passed and is skipped.
         a.screens, probe, attach, discovery, drops, a.flaps, open_live_runs, connect_runs = (
@@ -1163,6 +1167,15 @@ def main():
                 except Exception as error:  # noqa: BLE001  the leg fails; the run still tears down
                     theme_ok = False
                     note(f"- start-on-send: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
+            elif paired and a.files:
+                # Only the files leg: the theme, upload, attach and restart legs are the ordinary runs'.
+                uploaded, attach_ok, restart_ok = True, True, True
+                try:
+                    theme_ok = files_leg(simctl, a.udid, a.bundle_id, phone_env, upload_root, RIG_MAC_NAME, a.out,
+                                         phone_shot, note)
+                except Exception as error:  # noqa: BLE001  the leg fails with its reason in the summary
+                    theme_ok = False
+                    note(f"- files: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")
             elif paired and a.mac_order:
                 # Only the mac-order leg: the theme, upload, attach and restart legs are the ordinary runs'.
                 uploaded, attach_ok, restart_ok = True, True, True
@@ -3191,6 +3204,160 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
                         f"{', relay only' if relay_only else ''}{', UDP blocked' if block_udp else ''}, sha256 "
                         f"{want[1][:16]}..., in {took:.1f} s ({size / max(took, 1e-9) / 1e6:.2f} MB/s); stored at .../{os.path.relpath(stored, root)}; app footprint "
                         f"{result.get('footprintBefore', 0) >> 20} MiB before, +{grew >> 20} MiB at its peak")
+
+
+FILES_NOTES_BYTES = 5 << 20   # the text file opened twice
+FILES_UPLOAD_BYTES = 256 << 20  # the upload cut twice: big enough that a cut lands before it ends on one Mac
+FILES_EXTRA = 50              # more files in the folder, for the listing
+
+
+def _files_png(side=256):
+    """A valid RGB PNG (a gradient), built here: the rig has no image file of its own."""
+    rows = b"".join(b"\x00" + bytes(v for x in range(side) for v in (x, y, (x + y) // 2)) for y in range(side))
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def _files_pdf():
+    """A valid one-page PDF with one line of text."""
+    stream = b"BT /F1 24 Tf 72 720 Td (cmux files leg) Tj ET"
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+               b"/Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+
+
+def _files_notes(path, word):
+    """FILES_NOTES_BYTES of text lines carrying `word` (two versions of one size differ in every line)."""
+    line = (f"{word} " * 16).encode()[:79] + b"\n"
+    with open(path, "wb") as f:
+        f.write(line * (FILES_NOTES_BYTES // len(line)))
+
+
+def has_files_probe():
+    """Whether this ref's app has the DEBUG files probe (FilesProbe.swift): the leg runs only there."""
+    return os.path.exists(os.path.join(ROOT, "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/FilesProbe.swift"))
+
+
+def files_leg(simctl, udid, bundle_id, phone_env, root, mac_name, out, phone_shot, note, wait=900):
+    """The phone's own file code against the paired Mac (FilesProbe, a DEBUG launch argument), over the real link:
+    the folder's listing; an image, a PDF and a 5 MB text file previewed; the text opened again (a kept copy:
+    no file bytes cross the link), rewritten on the Mac at the same size and opened twice more (read again
+    with the new bytes, then kept); a small upload; a 256 MB upload whose link the probe closes at 30% and
+    70% (it goes on from what the Mac holds, the stored file matches, no part is left); the sign-out hook,
+    after which the text is read from the Mac again. simctl records the phone for the whole leg; the probe's
+    steps are files-probe.json in the artifacts."""
+    if not has_files_probe():
+        note("- files: FAIL, this ref has no FilesProbe.swift")
+        return False
+    data = subprocess.run(simctl + ["get_app_container", udid, bundle_id, "data"],
+                          check=True, capture_output=True, text=True).stdout.strip()
+    documents = os.path.join(data, "Documents")
+    result_path, mark = os.path.join(documents, "files-probe.json"), os.path.join(documents, "files-probe-changed")
+    source = os.path.join(data, "tmp", "files-probe-upload.bin")
+    for d in (documents, os.path.dirname(source), root):
+        os.makedirs(d, exist_ok=True)
+    for stale in (result_path, mark):
+        if os.path.exists(stale):
+            os.unlink(stale)
+    notes = os.path.join(root, "notes.txt")
+    _files_notes(notes, "before")
+    open(os.path.join(root, "pic.png"), "wb").write(_files_png())
+    open(os.path.join(root, "doc.pdf"), "wb").write(_files_pdf())
+    for i in range(FILES_EXTRA):
+        open(os.path.join(root, f"file-{i:02d}.txt"), "w").write(f"file {i}\n")
+    first, png, pdf = sha256(notes), sha256(os.path.join(root, "pic.png")), sha256(os.path.join(root, "doc.pdf"))
+    random_file(source, FILES_UPLOAD_BYTES)
+    want_upload = sha256(source)
+    video = os.path.join(out, "files-leg.mp4")
+    rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec=h264", "--force", video],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(2)  # recordVideo's first frame
+
+    def read():
+        try:
+            return json.load(open(result_path))
+        except (OSError, ValueError):
+            return {}
+    second = first
+    try:
+        subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True)
+        subprocess.run(simctl + ["launch", udid, bundle_id, "-CmuxMobileFilesProbe", root, "-CmuxMobileFilesProbeMac",
+                                 mac_name, "-CmuxMobileFilesProbeUpload", source],
+                       env=phone_env, check=True, capture_output=True)
+        # Bounded waits on the app's own result file (no event reaches this script for it).
+        if wait_for(lambda: read().get("phase") in ("change-it", "done"), wait, every=1):
+            note(f"- files: the phone after its first opens {phone_shot('files-opened')}")
+            _files_notes(notes, "after")
+            second = sha256(notes)
+            open(mark, "w").write("changed\n")
+            wait_for(lambda: read().get("phase") == "done", wait, every=2)
+        result = read()
+        note(f"- files: the phone at the end {phone_shot('files-done')}")
+    finally:
+        rec.send_signal(signal.SIGINT)  # recordVideo writes the file's index on SIGINT
+        try:
+            rec.wait(30)
+        except subprocess.TimeoutExpired:
+            rec.kill()
+        os.unlink(source)
+    json.dump(result, open(os.path.join(out, "files-probe.json"), "w"), indent=1)
+    steps = {s.get("step"): s for s in result.get("steps", [])}
+
+    def step(name):
+        return steps.get(name) or {}
+
+    def opened(name, want, moved):
+        s = step(name)
+        return (s.get("shown") == "text" and (s.get("size"), s.get("sha256")) == want
+                and (s.get("linkBytes", -1) >= want[0] if moved else s.get("linkBytes", -1) == 0))
+    small, cut = step("upload-small").get("path", ""), step("upload-cut")
+    stored = cut.get("path", "")
+    resumed = cut.get("resumedAt") or []
+    parts = [os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs if f.endswith(".part")]
+    same_folder = [f for f in (os.listdir(os.path.dirname(stored)) if os.path.isfile(stored) else []) if f.startswith("big")]
+    checks = {
+        "probe finished": result.get("phase") == "done",
+        f"listing has the {FILES_EXTRA + 3} files": step("list").get("entries", 0) >= FILES_EXTRA + 3 and not step("list").get("error"),
+        "image preview is the Mac's bytes": step("image").get("shown") == "image" and step("image").get("size") == png[0],
+        "pdf preview is the Mac's bytes": step("pdf").get("shown") == "pdf" and (step("pdf").get("size"), step("pdf").get("sha256")) == pdf,
+        "first open reads the whole text": opened("open-1", first, True),
+        "second open moves no file bytes": opened("open-2", first, False),
+        "after the Mac's file changed: the new bytes, read again": second != first and opened("open-3-changed", second, True),
+        "then kept again": opened("open-4", second, False),
+        "small upload stored": os.path.isfile(small) and open(small, "rb").read() == b"a small note from the phone\n",
+        "cut upload stored with the same size and SHA-256": os.path.isfile(stored) and sha256(stored) == want_upload,
+        "both cuts happened": cut.get("cutsLeft") == 0 and len(resumed) >= 3,
+        "each new link went on from what the Mac held": len(resumed) >= 3 and 0 < resumed[1] <= resumed[2] < want_upload[0],
+        "progress never went back": cut.get("forward") == 0,
+        "one stored file, no part left": len(same_folder) == 1 and not parts,
+        "after the sign-out hook the text is read again": opened("open-after-clear", second, True),
+    }
+    for name in ("list", "image", "pdf", "open-1", "open-2", "open-3-changed", "open-4", "upload-small", "upload-cut",
+                 "open-after-clear"):
+        s = step(name)
+        extra = (f", {s['entries']} entries in {s.get('bytes', 0):,} bytes" if "entries" in s else
+                 f", {s.get('linkBytes', 0):,} file bytes over the link" if "linkBytes" in s else
+                 f", went on at {', '.join(f'{r:,}' for r in s.get('resumedAt', []))}" if "resumedAt" in s else "")
+        note(f"- files: {name}: {s.get('seconds', 0):.3f} s{extra}"
+             + (f"; error {redact(str(s.get('error')))[:200]} {redact(str(s.get('message', '')))[:200]}" if s.get("error") else "")
+             if s else f"- files: {name}: did not run")
+    failed = [name for name, ok in checks.items() if not ok]
+    note(f"- files: {'PASS' if not failed else 'FAIL: ' + '; '.join(failed)} ({len(checks) - len(failed)}/{len(checks)} checks; "
+         f"files-probe.json, {os.path.basename(video) if os.path.exists(video) else 'no recording'})")
+    return not failed
 
 
 # A run's own tag: cmux-next-ios-sim.sh's step (`iospair-<sha8>-<pid>`, its PID in it) or an always-on pair's

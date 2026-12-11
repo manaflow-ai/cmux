@@ -370,6 +370,7 @@ extension LiveCoordinator {
         for relay in session.cloudChats.values { relay.bind(link) }
         #if DEBUG
         UploadProbe.start(on: link, macName: session.name)  // the pair-e2e rig's upload leg; inert without its launch argument
+        FilesProbe.start(on: link, macName: session.name)  // the pair-e2e rig's files leg; inert without its launch argument
         #endif
         // The workspaces deadline waited while the Mac asked its person: start it again.
         if !listWhole(session) { armWorkspacesDeadline(session, link) }
