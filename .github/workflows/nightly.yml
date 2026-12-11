@@ -488,6 +488,7 @@ jobs:
       variants: ${{ steps.decide.outputs.variants }}
       compile_archs: ${{ steps.decide.outputs.compile_archs }}
       feeds: ${{ steps.decide.outputs.feeds }}
+      optional_variants: ${{ steps.decide.outputs.optional_variants }}
       legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
       fast_build: ${{ steps.decide.outputs.fast_build }}
       build_only: ${{ steps.decide.outputs.build_only }}
@@ -2998,6 +2999,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: ${{ fromJSON(needs.decide.outputs.variants) }}
+    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
     env:
       NIGHTLY_VARIANT: ${{ matrix.variant }}
       NIGHTLY_FAST_BUILD: ${{ needs.decide.outputs.fast_build }}
@@ -3344,8 +3346,8 @@ jobs:
     if: "!cancelled() && needs.decide.outputs.rc_dry_run != 'true' && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && needs.decide.outputs.build_only != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && needs.decide.outputs.continue_only != 'true'"
     outputs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-4.md
-      notary_pending: ${{ steps.notarize-nightly.outputs.submission_pending }}
-      stapled_app_fallback_id: ${{ steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
+      notary_pending: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.submission_pending || '' }}
+      stapled_app_fallback_id: ${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.stapled_app_fallback == 'true' && steps.notarize-nightly.outputs.stapled_app_pending_id || '' }}
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-3.md
     permissions:
       contents: read
@@ -3359,6 +3361,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: ${{ fromJSON(needs.decide.outputs.variants) }}
+    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -3717,7 +3720,7 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           CMUX_STAPLE_APP_IN_DMG: ${{ needs.decide.outputs.notary_test == 'true' && 'false' || 'true' }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-notarize-app-ticket-through-fina.md
-          CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && 'true' || 'false' }}
+          CMUX_NOTARY_PENDING_ON_TIMEOUT: ${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}
           CMUX_CHANNEL: ${{ needs.decide.outputs.sign_channel }}
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-notarize-app-ticket-through-fina-2.md
           CMUX_DEFER_LAUNCH_SMOKES: "true"
@@ -3791,6 +3794,7 @@ jobs:
         id: prepare-notarization-recovery
         if: >-
           always() && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.no_publish != 'true' &&
+          !contains(needs.decide.outputs.optional_variants, matrix.variant) &&
           (steps.notarize-nightly.outputs.submission_pending == 'true' || steps.notarize-nightly.outcome == 'failure') &&
           steps.signed-app-checks.outcome == 'success'
         env:
@@ -4009,6 +4013,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: ${{ fromJSON(needs.decide.outputs.variants) }}
+    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
     env:
       STAPLED_APP_FALLBACK_ID: ${{ needs.build-sign-notarize-nightly.outputs.stapled_app_fallback_id }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
@@ -4089,6 +4094,22 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         run: bash -e scripts/ci/nightly-steps/verify-signed-ssh-daemon-contract.sh
 
+      # Per-variant proof that every step above passed. Optional variants can
+      # fail without failing the matrix job, so publication reads this receipt.
+      - name: Record the verified variant
+        if: success() && !env.LEFT_SLOT
+        run: |
+          mkdir -p signed-verified
+          printf '%s\n' "$NIGHTLY_BUILD" > "signed-verified/signed-verified-${NIGHTLY_VARIANT}"
+
+      - name: Upload the verified variant record
+        if: success() && !env.LEFT_SLOT
+        uses: *a-upload
+        with:
+          name: cmux-nightly-signed-verified-${{ matrix.variant }}
+          path: signed-verified/signed-verified-${{ matrix.variant }}
+          if-no-files-found: error
+          retention-days: 3
 
 
 
@@ -4108,6 +4129,7 @@ jobs:
       fail-fast: false
       matrix:
         variant: ${{ fromJSON(needs.decide.outputs.variants) }}
+    continue-on-error: ${{ contains(needs.decide.outputs.optional_variants, matrix.variant) }}
     env:
       STAPLED_APP_FALLBACK_ID: ${{ needs.build-sign-notarize-nightly.outputs.stapled_app_fallback_id }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
@@ -5357,6 +5379,54 @@ jobs:
           pattern: ${{ steps.source.outputs.tested_pattern }}
           path: tested
           merge-multiple: true
+
+      # Missing for a variant whose verify-signed-nightly leg failed.
+      - name: Download verified variant records
+        if: steps.source.outputs.source == 'own'
+        continue-on-error: true
+        uses: *a-download
+        with:
+          pattern: cmux-nightly-signed-verified-*
+          path: signed-verified
+          merge-multiple: true
+
+      - name: Choose variants that passed this run
+        id: published-variants
+        env:
+          VARIANTS: ${{ needs.decide.outputs.variants }}
+          OPTIONAL_VARIANTS: ${{ needs.decide.outputs.optional_variants }}
+          NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
+          SOURCE: ${{ steps.source.outputs.source }}
+        run: |
+          set -euo pipefail
+          read -ra variants <<< "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])))' "$VARIANTS")"
+          publish=() feeds=" $NIGHTLY_FEEDS "
+          for variant in "${variants[@]}"; do
+            if [[ " $OPTIONAL_VARIANTS " != *" $variant "* ]]; then
+              publish+=("$variant")
+              continue
+            fi
+            if [ "$SOURCE" = own ] \
+              && [ -f "tested/tested-${variant}.sha256" ] \
+              && [ "$(cat "signed-verified/signed-verified-${variant}" 2>/dev/null)" = "$NIGHTLY_BUILD" ] \
+              && [ -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}-${NIGHTLY_BUILD}.dmg" ] \
+              && [ -f "nightly-out/appcast-${variant}.xml" ]; then
+              publish+=("$variant")
+              continue
+            fi
+            echo "::warning title=Optional variant not published::${variant} did not pass every leg of build $NIGHTLY_BUILD; its downloads and feed keep their last build"
+            rm -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.dmg "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}.dmg" \
+              "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.delta "nightly-out/appcast-${variant}.xml"
+            feeds="${feeds// appcast-${variant}.xml / }"
+          done
+          read -ra feeds <<< "$feeds"
+          echo "Publishing variants: ${publish[*]}; feeds: ${feeds[*]}"
+          {
+            echo "NIGHTLY_PUBLISH_VARIANTS=${publish[*]}"
+            echo "NIGHTLY_PUBLISH_FEEDS=${feeds[*]}"
+            echo "NIGHTLY_FEEDS=${feeds[*]}"
+          } >> "$GITHUB_ENV"
+          echo "variants=${publish[*]}" >> "$GITHUB_OUTPUT"
 
       - &x80
         name: Require every DMG to match a tested digest
