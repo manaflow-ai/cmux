@@ -986,6 +986,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var picturesAt = -CGFloat.greatestFiniteMagnitude
     private var picturesDown = true
     private var picturesSeen: (offset: CGFloat, time: CFTimeInterval) = (0, 0)
+    private var picturesSpeed: CGFloat = 0
     /// The list's rows when the pictures were last asked for: how many, the first and the last.
     private var picturesRows: (count: Int, first: String?, last: String?) = (0, nil, nil)
     /// How far past the screen the pictures last asked for reach (the budget can cut the window short of what
@@ -1011,9 +1012,23 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard let pictures = lookup.pictures else { return }
         let offset = collectionView.contentOffset.y, screen = collectionView.bounds.height
         guard screen > 0 else { return }
+        if reloading, !again {
+            // The reload's own offset change (rows went in above the reader, who is kept on their rows): the
+            // reader did not move. Read as motion, a page landing above a reader flinging up asked for the rows
+            // below them, twice, and left the rows ahead waiting: where the pictures were asked for moves with it.
+            let shift = offset - picturesSeen.offset
+            picturesSeen.offset = offset
+            picturesAt += shift
+            if let target = picturesTarget { picturesTarget = (target.offset + shift, target.until) }
+            return
+        }
         let now = CACurrentMediaTime()
         let moved = offset - picturesSeen.offset
-        let speed = picturesSeen.time > 0 && now > picturesSeen.time ? abs(moved) / CGFloat(now - picturesSeen.time) : 0
+        let since = now - picturesSeen.time
+        // Asked with no motion since the last look (a reload's end): the speed the list had a moment ago.
+        var speed = picturesSpeed
+        if abs(moved) >= 1 || since > 0.1 { speed = picturesSeen.time > 0 && since > 0 ? abs(moved) / CGFloat(since) : 0 }
+        picturesSpeed = speed
         let down = abs(moved) < 1 ? picturesDown : moved > 0
         picturesSeen = (offset, now)
         let ahead = min(max(speed * 0.33, screen * 1.5), screen * 4)
