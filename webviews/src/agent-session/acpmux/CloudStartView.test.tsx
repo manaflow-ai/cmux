@@ -315,16 +315,16 @@ test("a plan refusal opens the pricing dialog over the message, with no startup 
     ["next_max", false],
   ]);
   expect(cards.map((el) => el.querySelector(".acpmux-pricing-card__price")?.textContent)).toEqual([
-    "$10/mo",
+    "$20/mo",
     "$50/mo",
     "$200/mo",
   ]);
   expect(
     cards.map((el) => Array.from(el.querySelectorAll(".acpmux-pricing-card__specs li"), (li) => li.textContent)),
   ).toEqual([
-    ["4 vCPU, 16 GB RAM", "64 GB disk per VM", "Up to 8 machines"],
-    ["8 vCPU, 32 GB RAM", "128 GB disk per VM", "Up to 32 machines"],
-    ["16 vCPU, 64 GB RAM", "256 GB disk per VM", "Up to 64 machines"],
+    ["4 vCPU, 16 GB RAM", "64 GB disk per VM", "Up to 8 machines", "30,000 machine minutes"],
+    ["8 vCPU, 32 GB RAM", "128 GB disk per VM", "Up to 32 machines", "75,000 machine minutes"],
+    ["32 vCPU, 64 GB RAM", "256 GB disk per VM", "Up to 64 machines", "300,000 machine minutes"],
   ]);
   expect(pricing.textContent).toContain("Popular");
   expect([...pricing.querySelectorAll("footer button")].map((b) => b.getAttribute("data-action"))).toEqual([

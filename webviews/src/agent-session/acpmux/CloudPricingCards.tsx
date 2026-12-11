@@ -140,6 +140,12 @@ export function CloudPricingCards({
                   <Icon name="status.check" size={12} />
                   <span>{machinesLine}</span>
                 </li>
+                {offer.machineMinutes !== undefined && (
+                  <li>
+                    <Icon name="status.check" size={12} />
+                    <span>{t("pricing.spec.machineMinutes", { minutes: offer.machineMinutes.toLocaleString() })}</span>
+                  </li>
+                )}
               </ul>
 
               <div className="acpmux-pricing-card__cta">
