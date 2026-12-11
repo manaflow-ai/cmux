@@ -94,7 +94,10 @@ extension WorkspaceDetailView {
     /// opens and closes.
     var ownedBarPlacement: WorkspaceOwnedBarStatusBand {
         if raisesOwnedBarIntoStatusBand {
+            // A reading published for an earlier layout (mid-rotation) is
+            // ignored until the reader catches up with the container.
             if let reading = ownedBarRegionReading,
+               reading.rowSpan.matches(ownedBarContainerTop),
                let band = WorkspaceOwnedBarStatusBand.placement(
                    barRegion: reading.region,
                    row: reading.rowSpan,
