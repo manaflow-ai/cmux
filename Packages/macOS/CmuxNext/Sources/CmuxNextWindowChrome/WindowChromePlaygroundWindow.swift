@@ -113,6 +113,7 @@ private final class WindowChromePlaygroundView: NSView {
 @MainActor
 private final class SidebarChromePreviewView: NSView {
     private let hidden: Bool
+    private var labels: [ThemedLabel] = []
 
     init(hidden: Bool) {
         self.hidden = hidden
@@ -120,10 +121,35 @@ private final class SidebarChromePreviewView: NSView {
         isFlipped = true
         wantsLayer = true
         setAccessibilityIdentifier("cmux.windowChrome.sidebar")
+        if !hidden {
+            let names = [
+                "Home",
+                "Pinned workspace",
+                "This Mac",
+                "Selected workspace",
+                "Agent working",
+                "Unread reply",
+            ]
+            labels = names.enumerated().map { index, label in
+                let text = ThemedLabel(labelWithString: label)
+                text.font = index == 3 ? Typography.bodyEmphasized : Typography.body
+                text.themeColor = { index == 3 ? Palette.textPrimary : Palette.textSecondary }
+                addSubview(text)
+                return text
+            }
+        }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        for (index, label) in labels.enumerated() {
+            let y = 26 + CGFloat(index) * 42
+            label.frame = NSRect(x: 18, y: y, width: max(0, bounds.width - 30), height: 20)
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         Palette.sidebarBackground.setFill()
@@ -133,17 +159,6 @@ private final class SidebarChromePreviewView: NSView {
             NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
             return
         }
-        if subviews.isEmpty {
-            let labels = ["Home", "Pinned workspace", "This Mac", "Selected workspace", "Agent working", "Unread reply"]
-            for (index, label) in labels.enumerated() {
-                let y = 26 + CGFloat(index) * 42
-                let text = ThemedLabel(labelWithString: label)
-                text.font = index == 3 ? Typography.bodyEmphasized : Typography.body
-                text.themeColor = { index == 3 ? Palette.textPrimary : Palette.textSecondary }
-                text.frame = NSRect(x: 18, y: y, width: bounds.width - 30, height: 20)
-                addSubview(text)
-            }
-        }
         Palette.textTertiary.withAlphaComponent(0.2).setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
     }
@@ -151,33 +166,43 @@ private final class SidebarChromePreviewView: NSView {
 
 @MainActor
 private final class ChromeContentPreviewView: NSView {
+    private let heading: ThemedLabel
+    private let detail: ThemedLabel
+
     init() {
+        heading = ThemedLabel(labelWithString: "Window chrome")
+        detail = ThemedLabel(labelWithString: "Titlebar, traffic-light reserve, toolbar band, and pane surface")
         super.init(frame: .zero)
         isFlipped = true
+        heading.font = Typography.title
+        heading.themeColor = { Palette.textPrimary }
+        detail.font = Typography.body
+        detail.themeColor = { Palette.textSecondary }
+        addSubview(heading)
+        addSubview(detail)
         setAccessibilityIdentifier("cmux.windowChrome.content")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func layout() {
+        super.layout()
+        let card = cardRect
+        heading.frame = NSRect(x: card.minX + 28, y: card.minY + 28, width: 360, height: 28)
+        detail.frame = NSRect(x: card.minX + 28, y: card.minY + 68, width: min(620, max(0, card.width - 56)), height: 24)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         Palette.contentBackground.setFill()
         dirtyRect.fill()
-        let card = NSRect(x: 32, y: 34, width: max(0, bounds.width - 64), height: max(0, bounds.height - 68))
+        let card = cardRect
         Palette.elevatedBackground.setFill()
         NSBezierPath(roundedRect: card, xRadius: 12, yRadius: 12).fill()
-        if subviews.isEmpty {
-            let heading = ThemedLabel(labelWithString: "Window chrome")
-            heading.font = Typography.title
-            heading.themeColor = { Palette.textPrimary }
-            heading.frame = NSRect(x: card.minX + 28, y: card.minY + 28, width: 360, height: 28)
-            addSubview(heading)
-            let detail = ThemedLabel(labelWithString: "Titlebar, traffic-light reserve, toolbar band, and pane surface")
-            detail.font = Typography.body
-            detail.themeColor = { Palette.textSecondary }
-            detail.frame = NSRect(x: card.minX + 28, y: card.minY + 68, width: min(620, card.width - 56), height: 24)
-            addSubview(detail)
-        }
+    }
+
+    private var cardRect: NSRect {
+        NSRect(x: 32, y: 34, width: max(0, bounds.width - 64), height: max(0, bounds.height - 68))
     }
 }
 #endif
